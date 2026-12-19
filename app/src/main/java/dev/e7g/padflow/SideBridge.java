@@ -47,7 +47,9 @@ final class SideBridge {
                     Pending w=new Pending(shell,display,gate,cookie,m.replyTo);
                     pending=w;
                     if (!shell.postDelayed(w,SideArrival.WAIT_MS)) w.clear();
-                    else SideRelay.send(ctx,cookie,rect,display.getRotation());
+                    else SideRelay.send(ctx,cookie,rect,display.getRotation(),
+                            m.getData().getParcelable(SideTap.ICON,Rect.class),
+                            m.getData().getLong(SideTap.START,-1));
                 }
             } catch (Throwable failure) { ShellEntry.report(failure); }
             return true;

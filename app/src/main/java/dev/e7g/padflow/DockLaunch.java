@@ -6,16 +6,23 @@ final class DockLaunch {
     final int left,top,width,height;
     final long issued;
     final boolean expanding,fromCard;
+    final SideTap tap;
     final float fromX,fromY,toX,toY,fromScale,toScale;
 
     // Only for a matched sidebar drop. The preview already occupies the end rect.
     DockLaunch(int task,int rotation,int x,int y,int w,int h,long now) {
+        this(task,rotation,x,y,w,h,now,null);
+    }
+
+    DockLaunch(int task,int rotation,int x,int y,int w,int h,long now,SideTap tap) {
         this.task=task; this.rotation=rotation; issued=now;
+        this.tap=tap;
         left=x; top=y; width=w; height=h;
         expanding=false; fromCard=false;
-        fromScale=toScale=1;
-        fromX=toX=x;
-        fromY=toY=y;
+        toScale=1; toX=x; toY=y;
+        fromScale=tap==null ? 1 : tap.scale;
+        fromX=tap==null ? x : tap.x;
+        fromY=tap==null ? y : tap.y;
     }
 
     DockLaunch(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,int rotation,long now) {
@@ -36,6 +43,7 @@ final class DockLaunch {
 
     private DockLaunch(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,
                        int rotation,long now,CardOrigin source) {
+        tap=null;
         this.task=task; this.rotation=rotation; issued=now;
         left=x; top=y; width=w; height=h;
         expanding=side==-1;

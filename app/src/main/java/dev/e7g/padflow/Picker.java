@@ -36,11 +36,24 @@ public class Picker extends Activity {
     private final android.util.LruCache<ComponentName,android.graphics.drawable.Drawable> icons=
             new android.util.LruCache<>(32);
     @Override protected void onDestroy() {
+        cancelTap();
         endHandoff();
         loader.shutdownNow();
         super.onDestroy();
     }
     private boolean launchPending;
+    private DropPreview preparing;
+    private void cancelTap() {
+        if (preparing==null) return;
+        DropPreview old=preparing;
+        preparing=null;
+        old.close();
+    }
+
+    @Override protected void onPause() {
+        cancelTap();
+        super.onPause();
+    }
     private DropPreview handoff;
     private final Runnable handoffTimeout=this::endHandoff;
 
@@ -54,7 +67,10 @@ public class Picker extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        return (side && launchPending) || super.dispatchTouchEvent(event);
+        if (side && preparing!=null && !preparing.gate.confirmed() &&
+                event.getActionMasked()==MotionEvent.ACTION_DOWN) cancelTap();
+        return (side && (launchPending || (preparing!=null && preparing.gate.confirmed()))) ||
+                super.dispatchTouchEvent(event);
     }
     private Messenger split;
     private Messenger arrivals;
@@ -279,6 +295,17 @@ public class Picker extends Activity {
         final int[] origin=new int[2];
         PopupWindow popup;
         TextView hint;
+        ImageView emblem;
+        Rect iconRect;
+        SideTap flight;
+        final SideTap.Gate gate=new SideTap.Gate();
+        TextView pressed;
+        ComponentName component;
+        boolean early;
+        Runnable ready;
+        final Runnable expire=()->{ if (preparing==this && !gate.confirmed()) cancelTap(); };
+        final Runnable frame=()->{ if (preparing==this && gate.frame()) ready.run(); };
+        android.animation.ValueAnimator expansion;
         boolean waiting,fading;
         long submitted;
         final Runnable fallback=()->fade(false);
@@ -301,13 +328,18 @@ public class Picker extends Activity {
             root.setClipChildren(false);
             hint=new TextView(Picker.this);
             hint.setGravity(Gravity.CENTER);
-            hint.setText("松手打开小窗");
+            if (iconRect==null) hint.setText("松手打开小窗");
             var cached=icons.get((ComponentName)source.getTag());
             if (cached!=null && cached.getConstantState()!=null) {
                 var icon=cached.getConstantState().newDrawable(getResources()).mutate();
-                icon.setBounds(0,0,dp(52),dp(52));
-                hint.setCompoundDrawables(null,icon,null,null);
-                hint.setCompoundDrawablePadding(dp(10));
+                if (iconRect==null) {
+                    icon.setBounds(0,0,dp(52),dp(52));
+                    hint.setCompoundDrawables(null,icon,null,null);
+                    hint.setCompoundDrawablePadding(dp(10));
+                } else {
+                    emblem=new ImageView(Picker.this);
+                    emblem.setImageDrawable(icon);
+                }
             }
             hint.setTextSize(17);
             hint.setTextColor(0xffffffff);
@@ -318,6 +350,8 @@ public class Picker extends Activity {
             shape.setCornerRadius(dp(22));
             hint.setBackground(shape);
             root.addView(hint,new FrameLayout.LayoutParams(target.width(),target.height(),Gravity.TOP|Gravity.LEFT));
+            if (emblem!=null) root.addView(emblem,new FrameLayout.LayoutParams(
+                    dp(52),dp(52),Gravity.TOP|Gravity.LEFT));
             popup=new PopupWindow(root,area.width(),area.height(),false);
             popup.setTouchable(false);
             popup.setTouchModal(false);
@@ -326,6 +360,82 @@ public class Picker extends Activity {
             popup.setAnimationStyle(0);
             try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,0,0); }
             catch (android.view.WindowManager.BadTokenException gone) { popup=null; }
+        }
+
+        // Resolve the actual compound icon, not the pressed row's entire width.
+        // If it hasn't loaded, fall through to the ordinary click immediately.
+        boolean prepareTap(ComponentName app,TextView row) {
+            if (arrivals==null || sender<0 || !app.equals(row.getTag()) || !row.isHardwareAccelerated() ||
+                    !android.animation.ValueAnimator.areAnimatorsEnabled() || target.isEmpty()) return false;
+            var cached=icons.get(app);
+            if (cached==null || cached.getConstantState()==null ||
+                    cached!=row.getCompoundDrawablesRelative()[0]) return false;
+            int size=cached.getBounds().width();
+            row.getLocationOnScreen(origin);
+            int x=origin[0]+(row.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ?
+                    row.getWidth()-row.getPaddingRight()-size : row.getPaddingLeft());
+            int y=origin[1]+(row.getHeight()-size)/2;
+            iconRect=new Rect(x,y,x+size,y+size);
+            Rect visible=new Rect();
+            if (!row.getGlobalVisibleRect(visible)) return false;
+            row.getRootView().getLocationOnScreen(origin);
+            visible.offset(origin[0],origin[1]);
+            if (!visible.contains(iconRect)) return false;
+            target.offsetTo(area.centerX()-target.width()/2,area.centerY()-target.height()/2);
+            SideTap first=pose(0);
+            if (!usable.contains(target) || first==null) return false;
+            show(row);
+            if (popup==null || emblem==null) { close(); return false; }
+            preparing=this;
+            pressed=row;
+            component=app;
+            hint.setPivotX(0); hint.setPivotY(0);
+            place(first,0);
+            ready=()->{
+                if (preparing!=this) return;
+                preparing=null;
+                mainHandler.removeCallbacks(frame);
+                mainHandler.removeCallbacks(expire);
+                if (isFinishing() || isDestroyed() || !hasWindowFocus() || !row.isShown() ||
+                        !app.equals(row.getTag()) || getDisplay()==null || rotation!=getDisplay().getRotation()) {
+                    close(); return;
+                }
+                flight=pose(android.os.SystemClock.uptimeMillis());
+                if (flight==null || !popup.isShowing()) { close(); submit(app,row,null); return; }
+                expansion=android.animation.ValueAnimator.ofFloat(0,1);
+                expansion.setDuration(SideTap.MS);
+                expansion.addUpdateListener(a->place(flight,a.getAnimatedFraction()>=1 ? 1 :
+                        flight.progress(android.view.animation.AnimationUtils.currentAnimationTimeMillis())));
+                expansion.start();
+                submit(app,row,this);
+            };
+            mainHandler.postDelayed(expire,220);
+            mainHandler.postDelayed(frame,SideTap.FRAME_LIMIT);
+            popup.getContentView().getViewTreeObserver().registerFrameCommitCallback(frame);
+            return true;
+        }
+
+        void confirm() {
+            mainHandler.removeCallbacks(expire);
+            if (gate.click()) ready.run();
+        }
+
+        private SideTap pose(long start) {
+            return SideTap.from(iconRect.centerX(),iconRect.centerY(),iconRect.width(),target.width(),
+                    target.height(),area.width(),area.height(),start,start,
+                    android.animation.ValueAnimator.getDurationScale());
+        }
+
+        private void place(SideTap tap,float p) {
+            float s=tap.scale+(1-tap.scale)*p;
+            float l=tap.x+(target.left-tap.x)*p,t=tap.y+(target.top-tap.y)*p;
+            hint.setScaleX(s); hint.setScaleY(s);
+            hint.setTranslationX(l); hint.setTranslationY(t);
+            int size=dp(52);
+            float iconScale=p+(1-p)*iconRect.width()/size;
+            emblem.setScaleX(iconScale); emblem.setScaleY(iconScale);
+            emblem.setTranslationX(l+(target.width()*s-size)/2);
+            emblem.setTranslationY(t+(target.height()*s-size)/2);
         }
 
         boolean move(View source,float x,float y,boolean drop) {
@@ -356,6 +466,10 @@ public class Picker extends Activity {
                 Message request=Message.obtain(null,SideArrival.WATCH);
                 request.obj=new Rect(target);
                 request.getData().putBinder(SideArrival.COOKIE,cookie);
+                if (flight!=null) {
+                    request.getData().putParcelable(SideTap.ICON,iconRect);
+                    request.getData().putLong(SideTap.START,flight.start);
+                }
                 request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),m->{
                     if (m.sendingUid==sender && m.what==SideArrival.COMMITTED && handoff==this &&
                             getDisplay()!=null && rotation==getDisplay().getRotation()) fade(true);
@@ -390,9 +504,11 @@ public class Picker extends Activity {
             if (waiting && measured<8) {
                 measured++;
                 android.util.Log.d("PadFlowSide","commit="+committed+
-                        " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted));
+                        " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted)+
+                        " prepared="+early);
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
+            if (emblem!=null) emblem.animate().alpha(0).setDuration(100).start();
             hint.animate().alpha(0).setDuration(committed ? 140 : 120).withEndAction(()->{
                 if (handoff==this) endHandoff();
             }).start();
@@ -400,6 +516,11 @@ public class Picker extends Activity {
 
         void close() {
             mainHandler.removeCallbacks(fallback);
+            gate.cancel();
+            mainHandler.removeCallbacks(frame);
+            mainHandler.removeCallbacks(expire);
+            if (expansion!=null) expansion.cancel();
+            if (emblem!=null) emblem.animate().cancel();
             if (hint!=null) hint.animate().cancel();
             if (popup!=null) popup.dismiss();
             popup=null;
@@ -470,16 +591,54 @@ public class Picker extends Activity {
                 }
                 return true;
             }
-            if (action==MotionEvent.ACTION_UP) clearDrag();
+            if (action==MotionEvent.ACTION_UP) {
+                View pressed=row;
+                Entry selected=item;
+                clearDrag();
+                boolean handled=super.dispatchTouchEvent(e);
+                if (handled && !launchPending && preparing==null && pressed instanceof TextView text &&
+                        hasWindowFocus() && !isFinishing() && !isDestroyed() &&
+                        e.getEventTime()-e.getDownTime()<ViewConfiguration.getLongPressTimeout() &&
+                        dx*dx+dy*dy<=slop*slop && e.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) {
+                    stage(selected.component,text,true);
+                }
+                return handled;
+            }
             return super.dispatchTouchEvent(e);
         }
     }
 
+    private boolean stage(ComponentName app,TextView row,boolean early) {
+        DropPreview tap=null;
+        try {
+            tap=new DropPreview();
+            tap.early=early;
+            return tap.prepareTap(app,row);
+        } catch (RuntimeException unavailable) {
+            if (preparing==tap) preparing=null;
+            if (tap!=null) tap.close();
+            return false;
+        }
+    }
+
     private void launch(ComponentName app,View row,DropPreview landing) {
-        if (launchPending) {
+        if (launchPending || (preparing!=null && preparing.gate.confirmed())) {
             if (landing!=null) landing.close();
             return;
         }
+        if (preparing!=null && (landing!=null || preparing.pressed!=row ||
+                !app.equals(preparing.component))) cancelTap();
+        if (side && landing==null && row instanceof TextView text) {
+            if (!app.equals(row.getTag())) { cancelTap(); return; }
+            if (preparing!=null || stage(app,text,false)) {
+                preparing.confirm();
+                return;
+            }
+        }
+        submit(app,row,landing);
+    }
+
+    private void submit(ComponentName app,View row,DropPreview landing) {
         Rect target=landing==null ? null : new Rect(landing.target);
         ActivityOptions animation;
         if (target==null) {

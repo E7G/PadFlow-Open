@@ -15,12 +15,16 @@ final class SideRelay extends BroadcastReceiver {
     private static final String ACCESS="android.permission.MANAGE_ACTIVITY_TASKS";
     private static final String SHELL="com.android.systemui";
     private boolean installed;
-    private record Hint(IBinder cookie,Rect rect,int rotation,long time) {}
+    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start) {}
     private Hint hint;
 
-    static void send(Context context,IBinder token,Rect target,int rotation) {
+    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start) {
         Bundle extras=new Bundle();
         extras.putBinder(SideArrival.COOKIE,token);
+        if (icon!=null) {
+            extras.putParcelable(SideTap.ICON,icon);
+            extras.putLong(SideTap.START,start);
+        }
         Intent intent=new Intent(ACTION).setPackage("com.android.launcher3")
                 .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtras(extras).putExtra("target",target).putExtra("rotation",rotation)
@@ -52,7 +56,8 @@ final class SideRelay extends BroadcastReceiver {
             IBinder cookie=intent.getExtras().getBinder(SideArrival.COOKIE);
             Rect target=intent.getParcelableExtra("target",Rect.class);
             if (cookie==null || target==null || target.isEmpty()) return;
-            Hint next=new Hint(cookie,target,intent.getIntExtra("rotation",-1),time);
+            Hint next=new Hint(cookie,target,intent.getIntExtra("rotation",-1),time,
+                    intent.getParcelableExtra(SideTap.ICON,Rect.class),intent.getLongExtra(SideTap.START,-1));
             hint=next;
             new Handler(Looper.getMainLooper()).postDelayed(()->{
                 if (hint==next) hint=null;
@@ -74,6 +79,16 @@ final class SideRelay extends BroadcastReceiver {
         int rotation=ctx.getSystemService(DisplayManager.class).getDisplay(0).getRotation();
         if (!SideArrival.anchor((int)callMethod(change,"getMode"),true,h.rect.equals(end),
                 h.rotation,rotation,h.time,SystemClock.elapsedRealtime())) return null;
-        return new DockLaunch(task.taskId,rotation,end.left,end.top,end.width(),end.height(),h.time);
+        SideTap tap=null;
+        if (h.icon!=null) {
+            Rect icon=h.icon;
+            if (icon.width()!=icon.height() || icon.isEmpty()) return null;
+            Rect display=ctx.getSystemService(android.view.WindowManager.class)
+                    .getMaximumWindowMetrics().getBounds();
+            tap=SideTap.from(icon.centerX(),icon.centerY(),icon.width(),end.width(),end.height(),
+                    display.width(),display.height(),h.start,SystemClock.uptimeMillis(),
+                    android.animation.ValueAnimator.getDurationScale());
+        }
+        return new DockLaunch(task.taskId,rotation,end.left,end.top,end.width(),end.height(),h.time,tap);
     }
 }

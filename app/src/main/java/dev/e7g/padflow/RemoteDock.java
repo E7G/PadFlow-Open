@@ -95,7 +95,12 @@ final class RemoteDock {
                 try {
                     animator.setObjectValues(new PointF(a.fromX,a.fromY),new PointF(a.toX,a.toY));
                     scope.bounds=animator;
-                    if (a.fromCard) {
+                    if (a.tap!=null) {
+                        SideTap tap=a.tap;
+                        animator.setDuration(tap.remaining(SystemClock.uptimeMillis()));
+                        animator.setInterpolator(u->u>=1 ? 1 : tap.progress(
+                                android.view.animation.AnimationUtils.currentAnimationTimeMillis()));
+                    } else if (a.fromCard) {
                         if (animator.getDuration()==300) {
                             float phase=scope.phase;
                             if (phase>0) animator.setDuration(CardFlight.remaining(phase));
