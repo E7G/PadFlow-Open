@@ -39,10 +39,9 @@ final class SideHandle extends FrameLayout {
         addView(bar,lp);
     }
 
-    void show(SurfaceControl task,int width,int height) {
+    void show(SurfaceControl task,int width,int top) {
         Context ctx=getContext();
         int w=Math.round(18*d),h=Math.round(74*d);
-        if (width<12*w || height<4*h) return;
         SurfaceControl.Builder builder=new SurfaceControl.Builder().setParent(task).setName("PadFlow/edge");
         callMethod(builder,"setContainerLayer");
         layer=builder.build();
@@ -56,7 +55,13 @@ final class SideHandle extends FrameLayout {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,PixelFormat.TRANSLUCENT);
         p.setTitle("PadFlowEdge");
         callMethod(host,"setView",this,p);
-        int top=EntryPolicy.edgeY(height,h);
+        move(width,top);
+    }
+
+    void move(int width,int top) {
+        if (!strip.empty() && strip.t==top && strip.r==width) return;
+        tracking=false;
+        int w=Math.round(18*d),h=Math.round(74*d);
         try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
             tx.setPosition(layer,width-w,top).setLayer(layer,1_000_001)
                     .setVisibility(layer,true).apply();

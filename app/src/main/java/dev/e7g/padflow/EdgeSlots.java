@@ -14,8 +14,19 @@ final class EdgeSlots {
     final OpenFocus openFocus=new OpenFocus();
     final ReopenPlacement reopen=new ReopenPlacement();
     private final VacantSpace vacant=new VacantSpace();
+    final SideRail rail=new SideRail();
+    Runnable railChanged;
+
+    void refreshRail() {
+        if (railChanged!=null) railChanged.run();
+    }
+
+    int railY(int width,int height,int user,int rotation,float density) {
+        return rail.resolve(visible,width,height,user,rotation,density,imeTop);
+    }
 
     void show(Motion m,boolean focused) {
+        refreshRail();
         int i=visible.indexOf(m);
         if (i>=0) {
             if (!focused || i==visible.size()-1) return;
@@ -27,6 +38,7 @@ final class EdgeSlots {
     void hide(Motion m) {
         visible.remove(m);
         forget(m);
+        refreshRail();
     }
 
     Motion normalPeer(Motion m) {
@@ -138,6 +150,7 @@ final class EdgeSlots {
         if (occupied.remove(m)) {
             stacksDirty=true;
             if (imeTop!=Integer.MAX_VALUE) project(null);
+            refreshRail();
         }
     }
 
@@ -145,6 +158,7 @@ final class EdgeSlots {
         if (imeTop==top) return;
         imeTop=top;
         project(null);
+        refreshRail();
         if (keyboardChanged!=null) keyboardChanged.run();
     }
 
@@ -223,9 +237,13 @@ final class EdgeSlots {
             float x=bubble ? m.bubble.x(m.left,m.right,right,height) :
                     right ? m.right-width-gap : m.left+gap;
             float best=Float.POSITIVE_INFINITY, result=0;
+            boolean reserve=right && rail.blocks(m,x+width) && imeTop==Integer.MAX_VALUE;
+            float padding=m.bubble.space;
             // The closest legal y is either the requested value or an obstacle edge.
-            for (int k=-1;k<occupied.size()*2;k++) {
+            for (int k=reserve ? -3 : -1;k<occupied.size()*2;k++) {
                 float candidate=requested;
+                if (k==-3) candidate=rail.top-height-padding;
+                if (k==-2) candidate=rail.bottom+padding;
                 if (k>=0) {
                     Motion other=occupied.get(k/2);
                     if (!sameLayout(m,other)) continue;
@@ -233,6 +251,8 @@ final class EdgeSlots {
                     candidate=k%2==0 ? other.slotTop-height-spacing : other.slotBottom+spacing;
                 }
                 if (candidate<minY || candidate>maxY || Math.abs(candidate-requested)>=best) continue;
+                if (reserve && candidate+height+padding>rail.top+.01f &&
+                        candidate<rail.bottom+padding-.01f) continue;
                 boolean clear=true;
                 for (int i=0;i<occupied.size();i++) {
                     Motion o=occupied.get(i);
@@ -254,6 +274,7 @@ final class EdgeSlots {
                 int i=0;
                 while (i<occupied.size() && occupied.get(i).slotTop>result) i++;
                 occupied.add(i,m);
+                refreshRail();
                 if (imeTop!=Integer.MAX_VALUE) project(m);
                 else {
                     m.projectedX=x; m.projectedY=result; m.projectedScale=m.scale;

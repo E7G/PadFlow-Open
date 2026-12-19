@@ -134,6 +134,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean focused=getBooleanField(info,"isFocused");
         boolean focusChanged=lastFocused!=focused;
         lastFocused=focused;
+        if (focusChanged) slots.refreshRail();
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
             clearResizePress();
@@ -1085,6 +1086,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private RunningTaskInfo focusedTask() { return liveTask(true); }
+
+    boolean focusedAbove(int user) {
+        return !closed && lastFocused && header!=null && task.isValid() &&
+                getIntField(currentInfo,"userId")==user && liveTask(true)!=null;
+    }
 
     private RunningTaskInfo liveTask(boolean focused) {
         RunningTaskInfo live=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",currentInfo.taskId);

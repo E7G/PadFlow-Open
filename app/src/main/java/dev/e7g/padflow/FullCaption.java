@@ -34,8 +34,15 @@ final class FullCaption {
     private final ShellBubbleEdge exclusions;
     private SidePair sidebar;
     private static final String PICKER="dev.e7g.padflow";
-    FullCaption(BarLaunch launches,ShellBubbleEdge exclusions) {
+    private final EdgeSlots slots;
+    private final SparseArray<TaskWindow> windows;
+    // Unlike the dots, the handle may remain on a visible backing task
+    // while one of our own freeform tasks holds focus.
+    private Session backing;
+    FullCaption(BarLaunch launches,ShellBubbleEdge exclusions,EdgeSlots slots,SparseArray<TaskWindow> windows) {
         this.launches=launches; this.exclusions=exclusions;
+        this.slots=slots; this.windows=windows;
+        slots.railChanged=()->{ if (backing!=null) backing.scheduleEdge(0); };
     }
 
     void install(ClassLoader loader) {
@@ -100,43 +107,70 @@ final class FullCaption {
                 if (Looper.myLooper()==null) return;
                 RunningTaskInfo info=(RunningTaskInfo)p.args[0];
                 try {
-                    if (removed || p.hasThrowable() || !eligible(info)) {
+                    if (removed || p.hasThrowable() || !available(info)) {
                         if (current!=null && current.id==info.taskId) publish(null);
+                        if (backing!=null && backing.id==info.taskId) anchor(null);
+                        else if (backing!=null && removed) backing.scheduleEdge(0);
                         return;
                     }
+                    boolean focused=getBooleanField(info,"isFocused");
+                    if (!focused && current!=null && current.id==info.taskId) publish(null);
+                    // A translucent picker gets a fullscreen task of its own.
+                    // The still-visible app underneath may receive NO callback
+                    // when the picker closes into a focused freeform window.
+                    if (PICKER.equals(info.topActivity.getPackageName()) &&
+                            (PICKER+".Picker$Side").equals(info.topActivity.getClassName())) {
+                        if (focused) {
+                            publish(null);
+                            if (backing!=null) backing.dropEdge();
+                        } else if (backing!=null) backing.scheduleEdge(0);
+                        return;
+                    }
+                    if (!focused && backing!=null && backing.id!=info.taskId) return;
                     Object listener=p.thisObject;
                     Object state=((SparseArray<?>)getObjectField(listener,"mTasks")).get(info.taskId);
                     Object decor=((Optional<?>)getObjectField(listener,"mWindowDecorViewModelOptional")).orElse(null);
-                    if (state==null || decor==null) { publish(null); return; }
+                    if (state==null || decor==null) { publish(null); anchor(null); return; }
                     SurfaceControl leash=(SurfaceControl)getObjectField(state,"mLeash");
-                    if (current!=null && current.leash==leash && current.matches(info)) return;
+                    if (backing!=null && backing.leash==leash && backing.matches(info)) {
+                        if (focused) publish(backing);
+                        backing.scheduleEdge(0);
+                        return;
+                    }
                     Context ctx=(Context)callMethod(getObjectField(decor,"mDisplayController"),"getDisplayContext",0);
-                    publish(ctx!=null && leash.isValid() ? new Session(ctx,info,leash,decor,
-                            getObjectField(listener,"mShellTaskOrganizer")) : null);
-                } catch (Throwable failure) { publish(null); ShellEntry.report(failure); }
+                    Session next=ctx!=null && leash.isValid() ? new Session(ctx,info,leash,decor,
+                            getObjectField(listener,"mShellTaskOrganizer")) : null;
+                    anchor(next);
+                    publish(focused ? next : null);
+                } catch (Throwable failure) { publish(null); anchor(null); ShellEntry.report(failure); }
             }
         };
     }
 
-    private static boolean eligible(RunningTaskInfo info) {
+    private static boolean available(RunningTaskInfo info) {
         return info!=null && info.taskId>=0 && info.topActivity!=null &&
-                getIntField(info,"displayId")==0 && getBooleanField(info,"isFocused") &&
+                getIntField(info,"displayId")==0 &&
                 getBooleanField(info,"isVisible") && (int)callMethod(info,"getActivityType")==1 &&
                 (int)callMethod(info,"getWindowingMode")==1 && !(boolean)callMethod(info,"hasParentTask") &&
                 getIntField(info,"userId")==(int)callStaticMethod(UserHandle.class,"myUserId") &&
                 getBooleanField(info,"supportsMultiWindow") && getBooleanField(info,"isResizeable");
     }
 
+    private void anchor(Session next) {
+        Session old=backing;
+        backing=next;
+        if (old!=null) {
+            old.shell.removeCallbacks(old.showEdge);
+            old.dropEdge();
+        }
+        if (next!=null) next.scheduleEdge(240);
+    }
+
     private void publish(Session next) {
         Session old=current;
         if (next==old) return;
         current=next;
-        if (old!=null) {
-            old.shell.removeCallbacks(old.showEdge);
-            old.hide();
-            if (old.edge!=null) old.edge.release();
-        }
-        if (next!=null) next.shell.postDelayed(next.showEdge,240);
+        if (old!=null) old.hide();
         main.post(()->{ if (dots!=null) dots.refresh(); });
     }
 
@@ -281,29 +315,59 @@ final class FullCaption {
         final float d;
         CaptionMenu menu;
         SideHandle edge;
+        boolean queued;
+        void scheduleEdge(int delay) {
+            if (!queued) queued=shell.postDelayed(showEdge,delay);
+        }
+        void dropEdge() {
+            slots.rail.clear();
+            if (edge!=null) edge.release();
+            edge=null;
+        }
+        RunningTaskInfo railSource() {
+            if (backing!=this || !leash.isValid() || !unlocked(ctx) ||
+                    (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked")) return null;
+            RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
+            if (!available(info) || !matches(info)) return null;
+            if (getBooleanField(info,"isFocused")) return current==this ? info : null;
+            if (current!=null) return null;
+            int user=getIntField(info,"userId");
+            for (int i=0;i<windows.size();i++)
+                if (windows.valueAt(i).focusedAbove(user)) return info;
+            return null;
+        }
         final Runnable showEdge=this::attachEdge;
         void attachEdge() {
+            queued=false;
+            if (backing!=this) return;
             try {
-                if (current!=this || edge!=null || area.left!=0 || area.top!=0 ||
-                        top.getPackageName().equals("dev.e7g.padflow") || live()==null) return;
-                edge=new SideHandle(ctx,this::openEdge,exclusions);
-                edge.show(leash,area.width(),area.height());
+                if (area.left!=0 || area.top!=0 || top.getPackageName().equals(PICKER) ||
+                        area.width()<12*Math.round(18*d) || area.height()<4*Math.round(74*d) ||
+                        railSource()==null) { dropEdge(); return; }
+                int y=slots.railY(area.width(),area.height(),(int)callStaticMethod(UserHandle.class,"myUserId"),
+                        ctx.getDisplay().getRotation(),d);
+                if (y<0) { dropEdge(); return; }
+                if (edge!=null) edge.move(area.width(),y);
+                else {
+                    edge=new SideHandle(ctx,this::openEdge,exclusions);
+                    edge.show(leash,area.width(),y);
+                }
             } catch (Throwable failure) {
-                if (edge!=null) edge.release();
-                edge=null;
+                dropEdge();
                 ShellEntry.report(failure);
             }
         }
         void openEdge() {
             try {
-                if (current!=this || edge==null || !edge.isShown()) return;
-                RunningTaskInfo source=live();
+                if (edge==null || !edge.isShown()) return;
+                RunningTaskInfo source=railSource();
                 if (source==null) return;
                 hide();
                 Intent picker=new Intent().setClassName(PICKER,PICKER+".Picker$Side")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
                 sidebar=null;
-                SplitTarget target=CaptionSplit.fromBar(decor,source);
+                SplitTarget target=current==this && getBooleanField(source,"isFocused") ?
+                        CaptionSplit.fromBar(decor,source) : null;
                 if (target!=null) {
                     int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
                     SidePair request=new SidePair(uid,ctx.getDisplay().getRotation(),target,
@@ -380,7 +444,7 @@ final class FullCaption {
             if (current!=this || !leash.isValid() || !unlocked(ctx) ||
                     (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked")) return null;
             RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
-            return eligible(info) && matches(info) ? info : null;
+            return available(info) && getBooleanField(info,"isFocused") && matches(info) ? info : null;
         }
         void toggle(int width,int bar,long tapped) {
             try {
