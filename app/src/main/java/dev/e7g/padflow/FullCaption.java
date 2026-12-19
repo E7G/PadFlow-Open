@@ -4,6 +4,7 @@ import android.app.ActivityManager.RunningTaskInfo;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -26,7 +27,10 @@ final class FullCaption {
     private final Handler main=new Handler(Looper.getMainLooper());
     private Dots dots; // SystemUI main
     private volatile Session current; // written only on the Shell thread
-    FullCaption(BarLaunch launches) { this.launches=launches; }
+    private final ShellBubbleEdge exclusions;
+    FullCaption(BarLaunch launches,ShellBubbleEdge exclusions) {
+        this.launches=launches; this.exclusions=exclusions;
+    }
 
     void install(ClassLoader loader) {
         Class<?> listener=findClass("com.android.wm.shell.fullscreen.FullscreenTaskListener",loader);
@@ -121,7 +125,12 @@ final class FullCaption {
         Session old=current;
         if (next==old) return;
         current=next;
-        if (old!=null) old.hide();
+        if (old!=null) {
+            old.shell.removeCallbacks(old.showEdge);
+            old.hide();
+            if (old.edge!=null) old.edge.release();
+        }
+        if (next!=null) next.shell.postDelayed(next.showEdge,240);
         main.post(()->{ if (dots!=null) dots.refresh(); });
     }
 
@@ -265,6 +274,29 @@ final class FullCaption {
         final Rect area;
         final float d;
         CaptionMenu menu;
+        SideHandle edge;
+        final Runnable showEdge=this::attachEdge;
+        void attachEdge() {
+            try {
+                if (current!=this || edge!=null || area.left!=0 || area.top!=0 ||
+                        top.getPackageName().equals("dev.e7g.padflow") || live()==null) return;
+                edge=new SideHandle(ctx,this::openEdge,exclusions);
+                edge.show(leash,area.width(),area.height());
+            } catch (Throwable failure) {
+                if (edge!=null) edge.release();
+                edge=null;
+                ShellEntry.report(failure);
+            }
+        }
+        void openEdge() {
+            try {
+                if (current!=this || edge==null || !edge.isShown() || live()==null) return;
+                hide();
+                Intent picker=new Intent().setClassName("dev.e7g.padflow","dev.e7g.padflow.Picker$Side")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+                ctx.startActivity(picker);
+            } catch (Throwable failure) { ShellEntry.report(failure); }
+        }
         long dismissed=-1;
         Session(Context ctx,RunningTaskInfo info,SurfaceControl leash,Object decor,Object organizer) {
             this.ctx=ctx; this.leash=leash; this.decor=decor; this.organizer=organizer;

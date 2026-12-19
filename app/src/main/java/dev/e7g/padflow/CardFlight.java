@@ -23,7 +23,12 @@ final class CardFlight {
     }
 
     void project(float phase) {
-        float p=CardOrigin.progress(phase),r=1-p;
+        projectProgress(CardOrigin.progress(phase));
+    }
+
+    // The bounds animator has already applied its interpolator. Never ease twice.
+    void projectProgress(float progress) {
+        float p=Math.max(0,Math.min(1,progress)),r=1-p;
         float s=launch.fromScale*r+launch.toScale*p;
         center=source.centerX*r+(launch.toX+launch.width*launch.toScale*.5f)*p;
         top=source.top*r+launch.toY*p;

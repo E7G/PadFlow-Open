@@ -28,7 +28,9 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
     private final float durationScale;
     private float sx,sy,tx,ty,tz,outSx,outSy,outTx,outTy,outZ;
     private boolean owns,stopped;
-    private int frames,first=-1;
+    private ValueAnimator remote;
+    private float shared=-1;
+    private int frames,first=-1,followed;
 
     private CardBridge(OverviewEntry.Chip item,View thumbnail,DockLaunch a,CardOrigin start) {
         chip=item; card=item.card; tile=thumbnail; root=card.getRootView();
@@ -56,7 +58,7 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
     }
 
     private boolean valid() {
-        if (stopped || !RemoteDock.current(launch) || !observer.isAlive() ||
+        if (stopped || (shared<0 && !RemoteDock.current(launch)) || !observer.isAlive() ||
                 !card.isAttachedToWindow() || !tile.isShown() || card.getRootView()!=root ||
                 tile.getRootView()!=root || chip.getParent()!=card || !chip.gate.boundTo(launch.task) ||
                 root.getWindowVisibility()!=View.VISIBLE || root.getDisplay()==null ||
@@ -93,6 +95,18 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
                 owns=true;
                 chip.display();
                 card.setTranslationZ(outZ=tz+chip.dp(24));
+            }
+            if (shared>=0) {
+                // Don't restore the original full-size thumbnail in the gap
+                // between creating the remote animator and its first frame.
+                if (remote!=null && remote.isStarted()) {
+                    float p=remote.getAnimatedFraction();
+                    if (Float.isFinite(p) && p>shared) { shared=p; followed++; }
+                }
+                flight.projectProgress(shared);
+                if (!place()) stop();
+                else if (shared<1) root.postInvalidateOnAnimation();
+                return true;
             }
             long elapsed=SystemClock.elapsedRealtime()-launch.issued;
             float phase=CardFlight.phase(elapsed,durationScale);
@@ -139,10 +153,33 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
 
     @Override public void run() { stop(); }
 
+    float handoff() {
+        if (!owns || frames==0 || !valid()) return stop();
+        float phase=flight.close();
+        shared=CardOrigin.progress(phase);
+        root.removeCallbacks(this);
+        if (!root.postDelayed(this,Math.min(1500,Math.round(380*durationScale)+180))) stop();
+        return phase;
+    }
+
+    void follow(ValueAnimator animator) {
+        if (stopped || shared<0) return;
+        if (animator==null || animator.isStarted()) { stop(); return; }
+        remote=animator;
+        animator.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                a.removeListener(this);
+                if (!stopped) root.postOnAnimation(CardBridge.this);
+            }
+            @Override public void onAnimationCancel(android.animation.Animator a) { stop(); }
+        });
+    }
+
     float stop() {
         float phase=flight.close();
         if (stopped) return phase;
         stopped=true;
+        remote=null;
         RemoteDock.detach(this,phase);
         root.removeCallbacks(this);
         if (observer.isAlive()) observer.removeOnPreDrawListener(this);
@@ -157,7 +194,8 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
             chip.display();
         }
         OverviewEntry.stage(1073741824,"bridge frames="+frames+" firstMs="+first+
-                " endMs="+(SystemClock.elapsedRealtime()-launch.issued)+" phase="+Math.round(1000*phase));
+                " endMs="+(SystemClock.elapsedRealtime()-launch.issued)+" phase="+Math.round(1000*phase)+
+                " followed="+followed);
         return phase;
     }
 }

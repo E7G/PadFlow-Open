@@ -8,6 +8,9 @@
     <application android:label="PadFlow" android:icon="@drawable/ic_pad"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:dataExtractionRules="@xml/backup_rules" android:allowBackup="false">
+        <activity android:name=".Picker$Side" android:exported="true"
+            android:taskAffinity="dev.e7g.padflow.side" android:excludeFromRecents="true"
+            android:launchMode="singleTask" android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
         <activity android:name=".Picker" android:exported="true">
             <property android:name="android.window.PROPERTY_SUPPORTS_MULTI_INSTANCE_SYSTEM_UI"
                 android:value="true"/>

@@ -5,6 +5,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CardFlightTest {
+    @Test public void remoteFractionIsNotEasedTwice() {
+        for (int ms=10;ms<900;ms+=13) {
+            float phase=CardFlight.phase(ms,1);
+            flight.project(phase);
+            float x=flight.center,y=flight.top,w=flight.width,h=flight.height;
+            flight.projectProgress(CardFlight.resume(phase,0));
+            assertEquals(x,flight.center,.001); assertEquals(y,flight.top,.001);
+            assertEquals(w,flight.width,.001); assertEquals(h,flight.height,.001);
+        }
+        flight.projectProgress(1);
+        assertEquals(window.toX,flight.center-flight.width/2,.001);
+        assertEquals(window.toY,flight.top,.001);
+    }
     private final CardOrigin card=CardOrigin.capture(1920,1200,1,118,507,560,783);
     private final DockLaunch window=DockLaunch.plan(71,-1,1920,1200,1.75f,601,156,718,888,1,600,card);
     private final CardFlight flight=new CardFlight(window,card);

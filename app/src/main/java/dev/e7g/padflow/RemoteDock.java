@@ -115,15 +115,20 @@ final class RemoteDock {
                             !(callMethod(item,"getTaskInfo") instanceof RunningTaskInfo info) ||
                             pending.task!=info.taskId) return;
                     DockLaunch a=pending;
-                    float start=consume();
                     if (!ShellEntry.eligible(info) || (boolean)callMethod(info,"hasParentTask") ||
                             getIntField(info,"userId")!=(int)callStaticMethod(UserHandle.class,"myUserId") ||
-                            (int)callMethod(item,"getMode")!=3 || (int)callMethod(item,"getEndDisplayId")!=0) return;
+                            (int)callMethod(item,"getMode")!=3 || (int)callMethod(item,"getEndDisplayId")!=0) {
+                        clear(); return;
+                    }
                     Context ctx=(Context)getObjectField(p.thisObject,"context");
                     Rect r=(Rect)callMethod(item,"getEndAbsBounds");
                     int rotation=ctx.getSystemService(DisplayManager.class).getDisplay(0).getRotation();
                     if (!a.matches(info.taskId,rotation,r.left,r.top,
-                            r.width(),r.height(),SystemClock.elapsedRealtime())) return;
+                            r.width(),r.height(),SystemClock.elapsedRealtime())) { clear(); return; }
+                    CardBridge bridge=preview.get();
+                    float start=bridge==null ? submitted : bridge.handoff();
+                    pending=null; submitted=0; generation++;
+                    scope.transfer=bridge;
                     scope.pose=a;
                     scope.phase=start;
                     scope.change=item;
@@ -132,10 +137,18 @@ final class RemoteDock {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()==Looper.getMainLooper() && scope.change==p.args[0]) {
                     try {
-                        if (!p.hasThrowable() && p.getResult() instanceof AnimatorSet set)
+                        if (!p.hasThrowable() && p.getResult() instanceof AnimatorSet set) {
                             scope.trimStationaryBounds(set);
+                            if (scope.transfer!=null && scope.bounds!=null &&
+                                    set.getChildAnimations().contains(scope.bounds)) {
+                                scope.transfer.follow(scope.bounds);
+                                scope.transfer=null;
+                            }
+                        }
                     } catch (Throwable e) { ShellEntry.report(e); }
                     finally {
+                        if (scope.transfer!=null) scope.transfer.stop();
+                        scope.transfer=null;
                         scope.change=null;
                         scope.bounds=null;
                         scope.pose=null;
@@ -161,6 +174,7 @@ final class RemoteDock {
     }
 
     private ValueAnimator bounds;
+    private CardBridge transfer;
     private Object change;
     private DockLaunch pose;
     private float phase;

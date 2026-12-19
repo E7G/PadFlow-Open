@@ -1,0 +1,111 @@
+package dev.e7g.padflow;
+
+import android.app.ActivityManager;
+import android.app.ActivityOptions;
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.Process;
+import android.service.notification.StatusBarNotification;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** Explicit action on the expanded system controls, not on a notification's RemoteViews.
+ * Never read extras, retain a notification, replace normal clicks or dismiss the item. */
+final class NotificationWindow {
+    static void install(ClassLoader loader) {
+        String row="com.android.systemui.statusbar.notification.row.";
+        hook(findClass(row+"NotificationInfo",loader));
+        Class<?> conversation=findClassIfExists(row+"NotificationConversationInfo",loader);
+        if (conversation!=null) hook(conversation);
+    }
+
+    private static void hook(Class<?> info) {
+        findField(info,"mSbn");
+        XposedBridge.hookAllMethods(info,"bindNotification",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || !(p.thisObject instanceof LinearLayout panel)) return;
+                try { bind(panel); } catch (Throwable failure) { ShellEntry.report(failure); }
+            }
+        });
+    }
+
+    private static PendingIntent target(LinearLayout panel) {
+        Context ctx=panel.getContext();
+        KeyguardManager keys=ctx.getSystemService(KeyguardManager.class);
+        ActivityManager am=ctx.getSystemService(ActivityManager.class);
+        if (keys==null || am==null || am.getLockTaskModeState()!=ActivityManager.LOCK_TASK_MODE_NONE ||
+                !(getObjectField(panel,"mSbn") instanceof StatusBarNotification item)) return null;
+        Notification notice=item.getNotification();
+        PendingIntent action=notice.contentIntent;
+        if (action==null || !item.getPackageName().equals(action.getCreatorPackage())) return null;
+        return EntryPolicy.notification(Process.myUserHandle().equals(item.getUser()),
+                item.getUid(),action.getCreatorUid(),action.isActivity(),notice.fullScreenIntent!=null,
+                (notice.flags&Notification.FLAG_GROUP_SUMMARY)!=0,
+                !keys.isKeyguardLocked() && !keys.isDeviceLocked()) ? action : null;
+    }
+
+    @android.annotation.SuppressLint({"DiscouragedApi","WrongConstant"}) // SystemUI's hidden statusbar service
+    private static void bind(LinearLayout panel) {
+        Context ctx=panel.getContext();
+        int id=ctx.getResources().getIdentifier("info","id","com.android.systemui");
+        View settings=id==0 ? null : panel.findViewById(id);
+        if (settings==null || !(settings.getParent() instanceof LinearLayout header) ||
+                header.getOrientation()!=LinearLayout.HORIZONTAL) return;
+        Button button=header.findViewWithTag("dev.e7g.padflow.notification");
+        if (button!=null) {
+            button.setVisibility(View.GONE);
+            button.setOnClickListener(null);
+        }
+        PendingIntent action=target(panel);
+        if (action==null) return;
+        if (button==null) {
+            button=new Button(ctx,null,android.R.attr.borderlessButtonStyle);
+            button.setTag("dev.e7g.padflow.notification");
+            button.setText("小窗");
+            button.setContentDescription("在小窗中打开通知");
+            button.setSingleLine();
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setPadding(0,0,0,0);
+            button.setGravity(Gravity.CENTER);
+            button.setFilterTouchesWhenObscured(true);
+            int side=Math.round(48*ctx.getResources().getDisplayMetrics().density);
+            header.addView(button,header.indexOfChild(settings),new LinearLayout.LayoutParams(side,side));
+        }
+        button.setVisibility(View.VISIBLE);
+        button.setEnabled(true);
+        button.setOnClickListener(v->{
+            try {
+                if (!v.isShown() || v.getDisplay()==null || v.getDisplay().getDisplayId()!=0 ||
+                        !action.equals(target(panel))) return;
+                Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+                float d=ctx.getResources().getDisplayMetrics().density;
+                int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
+                int x=area.centerX()-w/2,y=area.centerY()-h/2;
+                Bundle options=ActivityOptions.makeClipRevealAnimation(v,0,0,v.getWidth(),v.getHeight())
+                        .setLaunchBounds(new Rect(x,y,x+w,y+h))
+                        .setPendingIntentBackgroundActivityStartMode(
+                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle();
+                options.putInt("android.activity.windowingMode",5);
+                v.setEnabled(false);
+                action.send(ctx,0,null,null,null,null,options);
+                try { callMethod(ctx.getSystemService("statusbar"),"collapsePanels"); }
+                catch (Throwable ignored) { /* already sent; don't invite a duplicate */ }
+            } catch (Throwable unavailable) {
+                v.setEnabled(true);
+                Toast.makeText(ctx,"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+}

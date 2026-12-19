@@ -11,6 +11,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -21,13 +23,29 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 /** No exported command channel: a launch is always an explicit user selection. */
-public final class Picker extends Activity {
+public class Picker extends Activity {
+    public static final class Side extends Picker {}
+    private final boolean side=this instanceof Side;
     private record Entry(String name, String key, ComponentName component) {}
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService loader=
+            java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"PadFlow-picker"));
+    private final android.util.LruCache<ComponentName,android.graphics.drawable.Drawable> icons=
+            new android.util.LruCache<>(32);
+    @Override protected void onDestroy() {
+        loader.shutdownNow();
+        super.onDestroy();
+    }
     private boolean launchPending;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
+    @android.annotation.SuppressLint("RtlHardcoded") // Match the physical right edge in both layouts.
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (side) {
+            setFinishOnTouchOutside(true);
+            getWindow().setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+            getWindow().setDimAmount(.18f);
+        }
         LinearLayout page=new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setFocusableInTouchMode(true);
@@ -35,18 +53,25 @@ public final class Picker extends Activity {
         LinearLayout heading=new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=new TextView(this);
-        title.setText(R.string.title);
+        if (side) title.setText("小窗侧边栏");
+        else title.setText(R.string.title);
         title.setTextSize(22);
         title.setSingleLine();
         heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         page.addView(heading);
         boolean supported=android.os.Build.VERSION.SDK_INT==37;
         TextView intro=new TextView(this);
-        intro.setText(supported ? R.string.intro : R.string.unsupported);
+        if (side) intro.setText("点按或向左拖出 · 长按置顶或取消");
+        else intro.setText(supported ? R.string.intro : R.string.unsupported);
         intro.setTextSize(15);
         intro.setPadding(0,dp(8),0,dp(10));
         page.addView(intro);
-        if (supported) {
+        if (side) {
+            Button close=new Button(this);
+            close.setText("关闭");
+            close.setOnClickListener(v->finish());
+            heading.addView(close);
+        } else if (supported) {
             Button help=new Button(this);
             help.setText(R.string.help);
             help.setContentDescription(getString(R.string.show_guide));
@@ -64,7 +89,7 @@ public final class Picker extends Activity {
         search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         search.setSaveEnabled(false);
         page.addView(search,new LinearLayout.LayoutParams(-1,dp(52)));
-        ListView list=new ListView(this);
+        ListView list=side ? new SideList() : new ListView(this);
         page.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         TextView empty=new TextView(this);
         empty.setGravity(Gravity.CENTER);
@@ -83,7 +108,12 @@ public final class Picker extends Activity {
             return i;
         });
         setContentView(page);
-        new Thread(()->{
+        if (side) {
+            Rect screen=getWindowManager().getCurrentWindowMetrics().getBounds();
+            getWindow().setLayout(Math.min(dp(310),screen.width()-dp(24)),
+                    Math.min(dp(590),Math.round(screen.height()*.86f)));
+        }
+        loader.execute(()->{
             PackageManager pm=getPackageManager();
             ArrayList<Entry> apps=new ArrayList<>();
             Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -96,6 +126,10 @@ public final class Picker extends Activity {
             }
             Collator collator=Collator.getInstance();
             apps.sort((a,b)->collator.compare(a.name,b.name));
+            var prefs=getSharedPreferences("sidebar",MODE_PRIVATE);
+            var pins=new java.util.HashSet<>(prefs.getStringSet("pinned",java.util.Set.of()));
+            if (side) apps.sort(java.util.Comparator.comparing(
+                    a->!pins.contains(a.component.flattenToString())));
             runOnUiThread(()->{
                 if (isFinishing() || isDestroyed()) return;
                 ArrayList<Entry> visible=new ArrayList<>();
@@ -105,11 +139,16 @@ public final class Picker extends Activity {
                     public long getItemId(int i){ return i; }
                     public View getView(int i,View old,ViewGroup parent) {
                         TextView row=old==null ? new TextView(Picker.this) : (TextView)old;
-                        row.setText(getItem(i).name);
+                        Entry item=getItem(i);
+                        row.setText(side && pins.contains(item.component.flattenToString()) ?
+                                "★  "+item.name : item.name);
+                        row.setSingleLine();
+                        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
                         row.setTextSize(18);
                         row.setGravity(Gravity.CENTER_VERTICAL);
                         row.setMinHeight(dp(58));
                         row.setPadding(dp(8),0,0,0);
+                        if (side) icon(row,item.component);
                         return row;
                     }
                 };
@@ -131,24 +170,124 @@ public final class Picker extends Activity {
                 search.setOnQueryTextListener(filter);
                 filter.onQueryTextChange(search.getQuery().toString());
                 list.setOnItemClickListener((l,v,i,id)->{
-                    if (i>=0 && i<visible.size()) launch(visible.get(i).component);
+                    if (i>=0 && i<visible.size()) launch(visible.get(i).component,v,-1,-1);
+                });
+                if (side) list.setOnItemLongClickListener((l,v,i,id)->{
+                    if (i<0 || i>=visible.size()) return false;
+                    String key=visible.get(i).component.flattenToString();
+                    if (!pins.remove(key)) pins.add(key);
+                    prefs.edit().putStringSet("pinned",new java.util.HashSet<>(pins)).apply();
+                    apps.sort(java.util.Comparator.<Entry,Boolean>comparing(
+                            a->!pins.contains(a.component.flattenToString()))
+                            .thenComparing((a,b)->collator.compare(a.name,b.name)));
+                    filter.onQueryTextChange(search.getQuery().toString());
+                    return true;
                 });
             });
-        },"PadFlow-picker").start();
+        });
     }
 
-    private void launch(ComponentName app) {
+    private void icon(TextView row,ComponentName app) {
+        if (app.equals(row.getTag()) || loader.isShutdown()) return;
+        row.setTag(app);
+        row.setCompoundDrawablePadding(dp(12));
+        var cached=icons.get(app);
+        if (cached==null) {
+            var blank=new android.graphics.drawable.ColorDrawable(0);
+            blank.setBounds(0,0,dp(34),dp(34));
+            row.setCompoundDrawablesRelative(blank,null,null,null);
+            loader.execute(()->{
+                if (isDestroyed()) return;
+                try {
+                    var icon=getPackageManager().getActivityIcon(app);
+                    runOnUiThread(()->{
+                        if (isDestroyed() || isFinishing()) return;
+                        icon.setBounds(0,0,dp(34),dp(34));
+                        icons.put(app,icon);
+                        if (app.equals(row.getTag())) row.setCompoundDrawablesRelative(icon,null,null,null);
+                    });
+                } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
+            });
+        } else row.setCompoundDrawablesRelative(cached,null,null,null);
+    }
+
+    @android.annotation.SuppressLint("ViewConstructor")
+    private final class SideList extends ListView {
+        private final int slop=ViewConfiguration.get(Picker.this).getScaledTouchSlop();
+        private View row;
+        private Entry item;
+        private float x,y;
+        private boolean dragging;
+        SideList() { super(Picker.this); setFilterTouchesWhenObscured(true); }
+
+        private void clearDrag() {
+            if (row!=null) { row.setTranslationX(0); row.setAlpha(1); }
+            dragging=false; row=null; item=null;
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            int action=e.getActionMasked();
+            if (action==MotionEvent.ACTION_DOWN) {
+                clearDrag();
+                x=e.getRawX(); y=e.getRawY();
+                int pos=pointToPosition((int)e.getX(),(int)e.getY());
+                if (pos>=0 && getItemAtPosition(pos) instanceof Entry entry) {
+                    item=entry;
+                    row=getChildAt(pos-getFirstVisiblePosition());
+                }
+            }
+            if (action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1 ||
+                    (row!=null && !item.component.equals(row.getTag()))) clearDrag();
+            float dx=x-e.getRawX(),dy=Math.abs(y-e.getRawY());
+            if (row!=null && !dragging && action==MotionEvent.ACTION_MOVE) {
+                if (dy>slop && dy>=dx || dx < -slop ||
+                        e.getEventTime()-e.getDownTime()>=ViewConfiguration.getLongPressTimeout()) clearDrag();
+                else if (dx>slop && dx>1.4f*dy) {
+                    MotionEvent cancel=MotionEvent.obtain(e);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                    dragging=true;
+                }
+            }
+            if (dragging) {
+                boolean drop=EntryPolicy.drop(dx,dp(64),e.getRawX(),e.getRawY());
+                row.setTranslationX(-Math.min(dp(42),Math.max(0,dx)*.4f));
+                row.setAlpha(drop ? .65f : 1);
+                if (action==MotionEvent.ACTION_UP) {
+                    View source=row;
+                    ComponentName app=item.component;
+                    clearDrag();
+                    if (drop) launch(app,source,e.getRawX(),e.getRawY());
+                }
+                return true;
+            }
+            if (action==MotionEvent.ACTION_UP) clearDrag();
+            return super.dispatchTouchEvent(e);
+        }
+    }
+
+    private void launch(ComponentName app,View row,float dropX,float dropY) {
         if (launchPending) return;
         Rect area=new Rect(getWindowManager().getMaximumWindowMetrics().getBounds());
         int w=Math.min(dp(410), Math.round(area.width()*.72f));
         int h=Math.min(dp(590), Math.round(area.height()*.74f));
         int x=area.centerX()-w/2, y=area.centerY()-h/2;
-        Bundle options=ActivityOptions.makeBasic().setLaunchBounds(new Rect(x,y,x+w,y+h)).toBundle();
+        if (side && dropX>=0 && dropY>=0) {
+            Insets insets=getWindowManager().getMaximumWindowMetrics().getWindowInsets()
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            x=EntryPolicy.position(dropX,w,area.left+insets.left,area.right-insets.right);
+            y=EntryPolicy.position(dropY,h,area.top+insets.top,area.bottom-insets.bottom);
+        }
+        ActivityOptions animation=side ? ActivityOptions.makeClipRevealAnimation(row,0,0,
+                row.getWidth(),row.getHeight()) : ActivityOptions.makeBasic();
+        Bundle options=animation.setLaunchBounds(new Rect(x,y,x+w,y+h)).toBundle();
         // The system remains the authority: non-resizable apps may open fullscreen.
         options.putInt("android.activity.windowingMode",5);
         try {
             launchPending = true;
             startActivity(Intent.makeMainActivity(app),options);
+            if (side) { finish(); return; }
             /*
              * Picker is a launcher task, so leaving it alive after the target
              * starts keeps a fullscreen opaque window above the new freeform
