@@ -69,6 +69,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private float downX,downY;
     private boolean dragged,scheduled,commit,closed,transformed;
     private SlideBatch slide;
+    private long slideSent=-1;
+    private final Rect slideFrom=new Rect(),slideTo=new Rect();
     private boolean lastFocused,acceptLateHint=true;
     private final long appearedAt=SystemClock.elapsedRealtime();
     private boolean opening=true;
@@ -1053,6 +1055,26 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         request();
     }
 
+    // The translucent sidebar can start closing before our peer slide ends.
+    // Its finish transaction then restores the old surface position, even
+    // though WM has already acknowledged the new task bounds. Correct only
+    // that single position, never a new gesture, resize or projected task.
+    void finishSlide(SurfaceControl.Transaction tx,RunningTaskInfo info,Object change,boolean sidebar) {
+        if (slideSent<0) return;
+        long age=SystemClock.elapsedRealtime()-slideSent;
+        if (age<0 || age>750) { slideSent=-1; return; }
+        if (!sidebar && (info==null || !token.equals(getObjectField(info,"token")) ||
+                !slideFrom.equals(callMethod(change,"getEndAbsBounds")))) return;
+        int displayRotation=context.getDisplay().getRotation();
+        if (lastFocused || !bounds.equals(slideTo) || m.fit.active() ||
+                barTransition!=null || slots.keyboardTop()!=Integer.MAX_VALUE ||
+                !placementCandidate() || locked() || !liveBounds(false) ||
+                displayRotation!=rotation) return;
+        slideSent=-1;
+        if (tx!=null) tx.setPosition(task,bounds.left,bounds.top);
+        else request();
+    }
+
     // Let every leash paint its last frame before the first synchronous WM
     // call. Only collect finished slides; never wait for an interrupted peer.
     private static final class SlideBatch implements Runnable {
@@ -1182,6 +1204,24 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private RunningTaskInfo focusedTask() { return liveTask(true); }
+
+    static long[] sideLanding(SparseArray<TaskWindow> all,int user,int rotation,int width,int height,float d) {
+        SparseArray<TaskWindow> visible=visibleForOpen(all);
+        if (visible.size()!=1 || width<=height) return null;
+        TaskWindow peer=visible.valueAt(0);
+        Motion m=peer.m;
+        if (m.slotUser!=user || m.slotRotation!=rotation || m.displayWidth!=width ||
+                m.displayHeight!=height || m.density!=d || m.fit.active() ||
+                peer.slots.keyboardTop()!=Integer.MAX_VALUE || peer.barTransition!=null ||
+                !peer.placementCandidate() || !peer.liveBounds(peer.lastFocused)) return null;
+        int w=DockCrop.taskWidth(width,d),h=DockCrop.taskHeight(height,d);
+        int y=height/2-h/2;
+        if (y<m.top || y+h>m.bottom || y>=m.y+m.finalHeight() || y+h<=m.y) return null;
+        int x=SideLanding.predict(Math.round(m.left),Math.min(Math.round(m.right),
+                width-Math.round(18*d)-Math.round(6*d)),w,Math.round(m.x),
+                Math.round(m.x+m.finalWidth()),(int)(20*d),width);
+        return x<0 ? null : new long[]{SystemClock.elapsedRealtime(),rotation,width,height,w,h,x};
+    }
 
     boolean focusedAbove(int user) {
         return !closed && lastFocused && header!=null && task.isValid() &&
@@ -1683,6 +1723,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // A focus tap, opening a menu or cancelling a drag must not
             // forget the original pair. Invalidate on an actual bounds edit.
             liveRotation.reset();
+            if (batch!=null && !lastFocused && !m.fit.active() && bounds.width()==pending.width() &&
+                    bounds.height()==pending.height()) {
+                slideFrom.set(bounds);
+                slideTo.set(pending);
+                slideSent=SystemClock.elapsedRealtime();
+            } else slideSent=-1;
             callMethod(wct,"setBounds",token,pending);
             handler.postDelayed(timeout,750);
             boolean resize=(pending.width()!=bounds.width() || pending.height()!=bounds.height()) &&

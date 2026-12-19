@@ -26,6 +26,10 @@ final class HeadsUpPull {
     private Pull active,settling;
     private int samples;
 
+    private final ShellHandoff handoff;
+
+    HeadsUpPull(ShellHandoff handoff) { this.handoff=handoff; }
+
     void install(ClassLoader loader) {
         // The two-column layout can mount the stack outside NotificationPanelView.
         Class<?> panel=findClass("com.android.systemui.shade.NotificationShadeWindowView",loader);
@@ -115,6 +119,7 @@ final class HeadsUpPull {
         final boolean landscape;
         final VelocityTracker speed=VelocityTracker.obtain();
         boolean owned,finished;
+        ShellHandoff.PullHint hint;
         TextView badge;
         Matrix stretch;
         boolean displaced,blocked;
@@ -161,6 +166,7 @@ final class HeadsUpPull {
                     XposedBridge.invokeOriginalMethod(p.method,p.thisObject,new Object[]{cancel});
                 } finally { cancel.recycle(); }
                 owned=true;
+                hint=handoff.predictPull(rotation,panel.getWidth(),panel.getHeight(),d);
                 showBadge();
             }
             float travel=dy-slop;
@@ -173,7 +179,7 @@ final class HeadsUpPull {
                     if (commit && dy>Math.abs(dx) && current()) {
                         follow(travel);
                         int reveal=Math.round(height*renderedScale);
-                        NotificationWindow.send(row,action,reveal);
+                        NotificationWindow.send(row,action,reveal,hint==null ? null : hint.landing);
                         sent=true;
                         endBanner();
                     }

@@ -26,7 +26,7 @@ final class ShellHandoff {
     private final SparseArray<TaskWindow> windows;
     private final CornerTicket ticket;
     private Looper thread;
-    private Handler afterFinish;
+    private volatile Handler afterFinish;
 
     final ReopenBridge reopen;
 
@@ -43,6 +43,23 @@ final class ShellHandoff {
     }
     boolean onShellThread() { return thread!=null && thread==Looper.myLooper(); }
     boolean available() { return onShellThread() && windows.size()!=0; }
+
+    // Never wait on the organizer from the notification input thread. Only
+    // geometry crosses threads, not a view, notification or PendingIntent.
+    static final class PullHint { volatile long[] landing; }
+    PullHint predictPull(int rotation,int width,int height,float density) {
+        Handler shell=afterFinish;
+        if (shell==null || width<=height) return null;
+        PullHint reply=new PullHint();
+        shell.post(()->{
+            try {
+                if (!available()) return;
+                int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
+                reply.landing=TaskWindow.sideLanding(windows,user,rotation,width,height,density);
+            } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+        });
+        return reply;
+    }
 
     // DefaultTransitionHandler has submitted the start state, possibly
     // replacing an already projected task with its native WM rectangle.
@@ -215,6 +232,7 @@ final class ShellHandoff {
         SurfaceControl.Transaction tx=seen==null && !aborted ?
                 (SurfaceControl.Transaction)getObjectField(record,"mFinishT") : null;
         List<?> changes=(List<?>)callMethod(info,"getChanges");
+        boolean closedSide=false;
         for (int i=0;i<changes.size();i++) {
             Object change=changes.get(i);
             RunningTaskInfo task=(RunningTaskInfo)callMethod(change,"getTaskInfo");
@@ -227,8 +245,16 @@ final class ShellHandoff {
                 seen.put(task.taskId,true);
             }
             int mode=(int)callMethod(change,"getMode");
+            if (!aborted && mode==2 && getIntField(task,"displayId")==0) {
+                android.content.ComponentName app=task.baseIntent==null ? null : task.baseIntent.getComponent();
+                if (app==null) app=task.topActivity;
+                if (app!=null && "dev.e7g.padflow".equals(app.getPackageName()) &&
+                        "dev.e7g.padflow.Picker$Side".equals(app.getClassName())) closedSide=true;
+            }
             if (!aborted && mode!=1 && mode!=3 && mode!=6) continue;
             if (w!=null) w.transitionFinished(task,aborted,tx,ticket,mode==6 ? change : null);
+            if (!aborted && w!=null && (mode==3 || mode==6))
+                w.finishSlide(tx,task,change,false);
             // The observer is called before finishTransition. The organizer
             // can still have the *old* focus or be missing the new task.
             if (!aborted && seen==null && (mode==1 || mode==3) && ShellEntry.eligible(task)) {
@@ -244,5 +270,7 @@ final class ShellHandoff {
                 },early ? 0 : 64);
             }
         }
+        if (closedSide && (int)callMethod(info,"getRootCount")==1)
+            for (int i=0;i<windows.size();i++) windows.valueAt(i).finishSlide(tx,null,null,true);
     }
 }

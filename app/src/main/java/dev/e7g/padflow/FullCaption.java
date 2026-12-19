@@ -114,6 +114,7 @@ final class FullCaption {
                         if (current!=null && current.id==info.taskId) publish(null);
                         if (backing!=null && backing.id==info.taskId) anchor(null);
                         else if (backing!=null && removed) backing.scheduleEdge(0);
+                        if (removed && backing==null && !p.hasThrowable()) recoverBacking(p.thisObject);
                         return;
                     }
                     boolean focused=getBooleanField(info,"isFocused");
@@ -148,6 +149,42 @@ final class FullCaption {
                 } catch (Throwable failure) { publish(null); anchor(null); ShellEntry.report(failure); }
             }
         };
+    }
+
+    // A trampoline can vanish after the underlying task already reported
+    // visible-but-unfocused. No second focus event follows if a pane owns it.
+    // Resolve once after the callbacks drain, never during movement or IME.
+    private boolean recovering;
+    private void recoverBacking(Object listener) {
+        if (recovering) return;
+        recovering=new Handler(Looper.myLooper()).postDelayed(()->{
+            recovering=false;
+            if (backing!=null || current!=null || windows.size()==0) return;
+            try {
+                int user=(int)callStaticMethod(UserHandle.class,"myUserId");
+                boolean focused=false;
+                for (int i=0;i<windows.size();i++)
+                    if (windows.valueAt(i).focusedAbove(user)) { focused=true; break; }
+                if (!focused) return;
+                SparseArray<?> tasks=(SparseArray<?>)getObjectField(listener,"mTasks");
+                Object organizer=getObjectField(listener,"mShellTaskOrganizer");
+                Object decor=((Optional<?>)getObjectField(listener,"mWindowDecorViewModelOptional")).orElse(null);
+                if (decor==null) return;
+                RunningTaskInfo candidate=null;
+                SurfaceControl leash=null;
+                for (int i=0;i<tasks.size();i++) {
+                    RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",tasks.keyAt(i));
+                    if (!available(info)) continue;
+                    if (candidate!=null || getBooleanField(info,"isFocused") ||
+                            PICKER.equals(info.topActivity.getPackageName())) return;
+                    candidate=info;
+                    leash=(SurfaceControl)getObjectField(tasks.valueAt(i),"mLeash");
+                }
+                if (candidate==null || leash==null || !leash.isValid()) return;
+                Context ctx=(Context)callMethod(getObjectField(decor,"mDisplayController"),"getDisplayContext",0);
+                if (ctx!=null && unlocked(ctx)) anchor(new Session(ctx,candidate,leash,decor,organizer));
+            } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+        },120);
     }
 
     private static boolean available(RunningTaskInfo info) {
@@ -389,6 +426,11 @@ final class FullCaption {
                 sidebar=null;
                 int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
                 arrivals.offer(picker,shell,ctx,uid,getIntField(source,"userId"));
+                try {
+                    long[] hint=TaskWindow.sideLanding(windows,getIntField(source,"userId"),
+                            ctx.getDisplay().getRotation(),area.width(),area.height(),d);
+                    if (hint!=null) picker.putExtra(SideLanding.HINT,hint);
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                 SplitTarget target=current==this && getBooleanField(source,"isFocused") ?
                         CaptionSplit.fromBar(decor,source) : null;
                 if (target!=null) {

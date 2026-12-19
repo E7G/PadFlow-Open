@@ -46,7 +46,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             return;
         }
         if (!UI.equals(p.packageName)) return;
-        try { NotificationWindow.install(p.classLoader); }
+        try { NotificationWindow.install(p.classLoader,handoff); }
         catch (Throwable missing) { report(missing); }
         try {
             caption=new FullCaption(bars,bubbleEdge,slots,windows);

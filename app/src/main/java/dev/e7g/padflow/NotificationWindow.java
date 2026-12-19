@@ -22,8 +22,8 @@ import static de.robv.android.xposed.XposedHelpers.*;
 
 /** Explicit actions only. Never read extras, replace normal clicks or dismiss the item. */
 final class NotificationWindow {
-    static void install(ClassLoader loader) {
-        try { new HeadsUpPull().install(loader); }
+    static void install(ClassLoader loader,ShellHandoff handoff) {
+        try { new HeadsUpPull(handoff).install(loader); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         String row="com.android.systemui.statusbar.notification.row.";
         hook(findClass(row+"NotificationInfo",loader));
@@ -94,7 +94,7 @@ final class NotificationWindow {
                 if (!v.isShown() || v.getDisplay()==null || v.getDisplay().getDisplayId()!=0 ||
                         !action.equals(target(panel))) return;
                 v.setEnabled(false);
-                send(v,action,v.getHeight());
+                send(v,action,v.getHeight(),null);
             } catch (Throwable unavailable) {
                 v.setEnabled(true);
                 Toast.makeText(ctx,"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
@@ -103,12 +103,17 @@ final class NotificationWindow {
     }
 
     @android.annotation.SuppressLint("WrongConstant") // SystemUI's hidden statusbar service
-    static void send(View source,PendingIntent action,int height) throws PendingIntent.CanceledException {
+    static void send(View source,PendingIntent action,int height,long[] hint) throws PendingIntent.CanceledException {
         Context ctx=source.getContext();
         Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
         float d=ctx.getResources().getDisplayMetrics().density;
         int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
         int x=area.centerX()-w/2,y=area.centerY()-h/2;
+        if (hint!=null && source.getDisplay()!=null) {
+            android.view.WindowInsets insets=source.getRootWindowInsets();
+            x=SideLanding.select(hint,android.os.SystemClock.elapsedRealtime(),source.getDisplay().getRotation(),
+                    area.width(),area.height(),w,h,x,insets==null || insets.isVisible(android.view.WindowInsets.Type.ime()));
+        }
         Bundle options=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
                 .setLaunchBounds(new Rect(x,y,x+w,y+h))
                 .setPendingIntentBackgroundActivityStartMode(

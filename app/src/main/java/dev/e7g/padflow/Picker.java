@@ -74,6 +74,7 @@ public class Picker extends Activity {
     }
     private Messenger split;
     private Messenger arrivals;
+    private long[] landingHint;
     private static int measured;
     private int sender=-1;
     private boolean horizontal;
@@ -84,6 +85,7 @@ public class Picker extends Activity {
         if (side) {
             if ("com.android.systemui".equals(getLaunchedFromPackage())) {
                 arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
+                landingHint=getIntent().getLongArrayExtra(SideLanding.HINT);
                 sender=getLaunchedFromUid();
                 split=getIntent().getParcelableExtra(SidePair.REPLY,Messenger.class);
                 horizontal=getIntent().getBooleanExtra(SidePair.AXIS,false);
@@ -381,7 +383,11 @@ public class Picker extends Activity {
             row.getRootView().getLocationOnScreen(origin);
             visible.offset(origin[0],origin[1]);
             if (!visible.contains(iconRect)) return false;
-            target.offsetTo(area.centerX()-target.width()/2,area.centerY()-target.height()/2);
+            WindowInsets insets=row.getRootWindowInsets();
+            int left=SideLanding.select(landingHint,android.os.SystemClock.elapsedRealtime(),
+                    rotation,area.width(),area.height(),target.width(),target.height(),
+                    area.centerX()-target.width()/2,insets==null || insets.isVisible(WindowInsets.Type.ime()));
+            target.offsetTo(left,area.centerY()-target.height()/2);
             SideTap first=pose(0);
             if (!usable.contains(target) || first==null) return false;
             show(row);
