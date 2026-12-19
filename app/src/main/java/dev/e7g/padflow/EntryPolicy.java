@@ -30,13 +30,16 @@ final class EntryPolicy {
     // stronger vertical intent. Never use this to override a tracked reversal.
     static boolean releaseOnly(float dx,float dy,int slop,float d,long ms) {
         if (ms<16 || ms>80 || slop<=0 || !(d>0) || !Float.isFinite(dx+dy+d)) return false;
-        float travel=dy-slop;
-        return dy>2*Math.abs(dx) && travel>30*d && travel>ms;
+        // Slop guards the distance, not the velocity. The clock starts at
+        // DOWN, so use the displacement over that same interval (px/ms).
+        return dy>2*Math.abs(dx) && dy-slop>30*d && dy>ms;
     }
 
-    static boolean pullLaunch(float travel,float velocity,float d,boolean landscape) {
-        if (!(d>0 && Float.isFinite(travel+velocity+d))) return false;
-        return travel>pullLimit(landscape,d) || (travel>15*d && velocity>1000);
+    static boolean pullLaunch(float travel,float velocity,float d,boolean landscape,int width,int height) {
+        if (!(d>0 && Float.isFinite(travel+velocity+d)) || width<=0 || height<=0) return false;
+        float limit=pullLimit(landscape,d);
+        if (travel>limit) return true;
+        return velocity>1000 && bannerGrowth(bannerShift(travel,limit,width,height))>15*d;
     }
 
     static float pullOffset(float travel,float limit) {
@@ -51,11 +54,15 @@ final class EntryPolicy {
     }
 
     // The screen span (not the trigger threshold) controls row resistance.
-    // Both edges move; the lower edge travels twice as far as the top.
+    // The top moves by half the resisted displacement. The card also
+    // grows by the full displacement, measured from that moving top.
     static float bannerShift(float travel,float limit,int width,int height) {
         if (!(limit>0 && Float.isFinite(limit+travel)) || width<=0 || height<=0) return 0;
         return .5f*pullOffset(Math.min(travel,limit),height);
     }
+
+    static float bannerGrowth(float shift) { return 2*shift; }
+    static float bannerBottom(float shift) { return shift+bannerGrowth(shift); }
 
     static float bannerProgress(float travel,float limit) {
         return limit>0 && Float.isFinite(travel+limit) ? Math.max(0,Math.min(1,travel/limit)) : 0;

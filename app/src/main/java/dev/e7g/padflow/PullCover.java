@@ -86,7 +86,7 @@ final class PullCover extends View {
     void returning() { returning=true; }
 
     void track(float shift,float alpha) {
-        box.set(origin.left,origin.top+shift,origin.right,origin.bottom+2*shift);
+        box.set(origin.left,origin.top+shift,origin.right,origin.bottom+EntryPolicy.bannerBottom(shift));
         opacity=alpha;
         invalidate();
     }

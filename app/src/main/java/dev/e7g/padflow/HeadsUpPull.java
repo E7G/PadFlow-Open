@@ -25,11 +25,31 @@ import static de.robv.android.xposed.XposedHelpers.*;
 final class HeadsUpPull {
     private Pull active,settling;
     private PullCover flying;
-    private int samples;
+    private int samples,streams;
 
     private final ShellHandoff handoff;
 
     HeadsUpPull(ShellHandoff handoff) { this.handoff=handoff; }
+
+    // Resolve the host members once, not in the first DOWN dispatch. No
+    // instance, notification, action, icon or lock state is cached here.
+    private static void prepareMembers(Class<?> helper,ClassLoader loader) {
+        String ns="com.android.systemui.statusbar.notification.";
+        try {
+            Class<?> row=findField(helper,"mPickedChild").getType();
+            findField(helper,"mHeadsUpManager");
+            for (String name:new String[]{"mIsHeadsUp","mShowingPublic","mIsSummaryWithChildren",
+                    "mActualHeight","mKey","mEntryAdapter"}) findField(row,name);
+            findMethodBestMatch(row,"isPinned",new Class<?>[0]);
+            findMethodBestMatch(row,"areGutsExposed",new Class<?>[0]);
+            Class<?> manager=findClass(ns+"headsup.HeadsUpManagerImpl",loader);
+            Class<?> entry=findMethodBestMatch(manager,"getHeadsUpEntry",new Class<?>[]{String.class})
+                    .getReturnType();
+            findField(entry,"mPostTime");
+            findMethodBestMatch(findClass(ns+"collection.NotificationEntryAdapter",loader),
+                    "getSbn",new Class<?>[0]);
+        } catch (Throwable unavailable) { /* normal per-instance lookup on other builds */ }
+    }
 
     void install(ClassLoader loader) {
         // The two-column layout can mount the stack outside NotificationPanelView.
@@ -37,6 +57,7 @@ final class HeadsUpPull {
         Class<?> helper=findClass("com.android.systemui.statusbar.notification.headsup.HeadsUpTouchHelper",loader);
         findField(helper,"mPickedChild");
         findField(helper,"mTouchingHeadsUpView");
+        prepareMembers(helper,loader);
         findAndHookMethod(panel,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 MotionEvent e=(MotionEvent)p.args[0];
@@ -118,6 +139,8 @@ final class HeadsUpPull {
         final Runnable timeout=()->{ if (settling==this) stopReturn(); };
         final PendingIntent action;
         final long down;
+        final long readyMs;
+        long firstMoveMs=-1,releaseMs=-1;
         final float x,y,d;
         final int slop,height,rotation;
         final boolean landscape;
@@ -145,11 +168,14 @@ final class HeadsUpPull {
             // One asynchronous geometry lookup for a qualified DOWN. It
             // cannot move a task and carries no pending intent or row.
             hint=handoff.predictPull(rotation,panel.getWidth(),panel.getHeight(),d);
+            readyMs=SystemClock.uptimeMillis()-down;
         }
 
         boolean handle(XC_MethodHook.MethodHookParam p,MotionEvent e) throws Throwable {
             int a=e.getActionMasked();
             boolean up=a==MotionEvent.ACTION_UP;
+            if (a==MotionEvent.ACTION_MOVE && firstMoveMs<0) firstMoveMs=e.getEventTime()-down;
+            if (up) releaseMs=e.getEventTime()-down;
             if (a==MotionEvent.ACTION_CANCEL || !safe(e) || !row.isAttachedToWindow() ||
                     row.getDisplay()==null || row.getDisplay().getRotation()!=rotation) {
                 run(); return owned;
@@ -181,14 +207,15 @@ final class HeadsUpPull {
             }
             float travel=dy-slop;
             if (up) speed.computeCurrentVelocity(1000);
-            boolean commit=releaseOnly || EntryPolicy.pullLaunch(travel,up ? speed.getYVelocity() : 0,d,landscape);
+            boolean commit=releaseOnly || EntryPolicy.pullLaunch(travel,up ? speed.getYVelocity() : 0,
+                    d,landscape,panel.getWidth(),panel.getHeight());
             if (up || commit || Math.abs(dx)>Math.max(2*slop,dy)) {
                 finished=true;
                 boolean sent=false;
                 try {
                     if (commit && dy>Math.abs(dx) && current()) {
                         follow(travel);
-                        int reveal=Math.round(height*renderedScale+shift);
+                        int reveal=Math.round(height*renderedScale+EntryPolicy.bannerGrowth(shift));
                         NotificationWindow.Launch launch=NotificationWindow.prepare(row,reveal,
                                 hint==null ? null : hint.landing);
                         if (cover!=null && displaced && ValueAnimator.areAnimatorsEnabled()) {
@@ -245,7 +272,8 @@ final class HeadsUpPull {
                     render(EntryPolicy.rowScale(travel,limit,height));
                 }
             }
-            offset=blocked ? EntryPolicy.pullOffset(travel,limit) : (renderedScale-1)*height+2*shift;
+            offset=blocked ? EntryPolicy.pullOffset(travel,limit) :
+                    (renderedScale-1)*height+EntryPolicy.bannerBottom(shift);
             badge.setTranslationY(offset);
             badge.setAlpha(.65f+.35f*Math.max(0,Math.min(1,travel/limit)));
         }
@@ -377,7 +405,7 @@ final class HeadsUpPull {
             left-=xy[0]; top-=xy[1];
             int width=row.getWidth();
             if (xy[0]==0 && xy[1]==0 && left>=width/2 && left+width-width/2<=panel.getWidth() &&
-                    top>=height && top+EntryPolicy.pullLimit(landscape,d)<=panel.getHeight() &&
+                    top>=height && top+EntryPolicy.bannerBottom(.5f*EntryPolicy.pullLimit(landscape,d))<=panel.getHeight() &&
                     width>=height && panel.isHardwareAccelerated() && ValueAnimator.areAnimatorsEnabled()) {
                 try {
                     cover=new PullCover(panel,left-width/2,top-height,width,height,rotation,releaseOnly);
@@ -413,6 +441,11 @@ final class HeadsUpPull {
             panel.removeCallbacks(this);
             speed.recycle();
             if (settling!=this) removeBadge();
+            if (streams<8) {
+                streams++;
+                android.util.Log.d("PadFlowPull","stream readyMs="+readyMs+" firstMoveMs="+firstMoveMs+
+                        " releaseMs="+releaseMs+" owned="+owned);
+            }
         }
     }
 }

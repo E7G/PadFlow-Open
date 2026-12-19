@@ -9,9 +9,41 @@ public class EntryPolicyTest {
         assertTrue(EntryPolicy.releaseOnly(35,71,14,1.75f,56));
         assertFalse(EntryPolicy.releaseOnly(36,71,14,1.75f,42));
         assertFalse(EntryPolicy.releaseOnly(-36,71,14,1.75f,42));
-        assertFalse(EntryPolicy.releaseOnly(0,71,14,1.75f,57));
+        assertFalse(EntryPolicy.releaseOnly(0,71,14,1.75f,71));
         assertFalse(EntryPolicy.releaseOnly(0,66,14,1.75f,42));
         assertFalse(EntryPolicy.releaseOnly(0,-71,14,1.75f,42));
+    }
+
+    @Test public void firstFlingMeasuresTheWholeDownToUpInterval() {
+        // No MOVE outside slop: 71 px in 68 ms. The 14 px dead zone
+        // must not turn 1044 px/s into 838 px/s.
+        for (int ms=16;ms<=80;ms++)
+            assertEquals(ms<71,EntryPolicy.releaseOnly(0,71,14,1.75f,ms));
+        assertFalse(EntryPolicy.releaseOnly(0,71,19,1.75f,68));
+        assertFalse(EntryPolicy.releaseOnly(36,71,14,1.75f,68));
+    }
+
+    @Test public void cardGrowsFromTheTranslatedTopAndReturnsWithoutDrifting() {
+        for(int h:new int[]{1200,1920}) {
+            float prev=Float.MAX_VALUE;
+            for (int i=105;i>=0;i--) {
+                float shift=EntryPolicy.bannerShift(i,105,1920,h);
+                float bottom=EntryPolicy.bannerBottom(shift);
+                assertEquals(EntryPolicy.pullOffset(i,h),bottom-shift,.001f);
+                assertEquals(EntryPolicy.bannerGrowth(shift),bottom-shift,.001f);
+                assertTrue(bottom<=prev && bottom<=1.5f*i+.001f);
+                prev=bottom;
+            }
+            assertEquals(0,prev,0);
+        }
+    }
+
+    @Test public void flingThresholdUsesResistedHeightRatherThanFingerTravel() {
+        assertFalse(EntryPolicy.pullLaunch(26.6f,1100,1.75f,true,1920,1200));
+        assertTrue(EntryPolicy.pullLaunch(27,1100,1.75f,true,1920,1200));
+        assertFalse(EntryPolicy.pullLaunch(27,1000,1.75f,true,1920,1200));
+        assertFalse(EntryPolicy.pullLaunch(88,0,1.75f,true,1920,0));
+        assertTrue(EntryPolicy.pullLaunch(88,0,1.75f,true,1920,1200));
     }
 
     @Test public void releaseFallbackCannotPromoteTapsStaleOrInvalidSamples() {
@@ -157,15 +189,15 @@ public class EntryPolicyTest {
     }
     @Test public void shortFlingAndLongPullHaveSeparateThresholds() {
         for(float d:new float[]{1,1.75f,2.75f}) {
-            assertFalse(EntryPolicy.pullLaunch(50*d,0,d,true));
-            assertTrue(EntryPolicy.pullLaunch(51*d,0,d,true));
-            assertFalse(EntryPolicy.pullLaunch(51*d,0,d,false));
-            assertTrue(EntryPolicy.pullLaunch(61*d,0,d,false));
-            assertFalse(EntryPolicy.pullLaunch(15*d,1800,d,false));
-            assertFalse(EntryPolicy.pullLaunch(16*d,1000,d,true));
-            assertFalse(EntryPolicy.pullLaunch(16*d,-1700,d,true));
-            assertTrue(EntryPolicy.pullLaunch(16*d,1001,d,false));
-            assertFalse(EntryPolicy.pullLaunch(Float.NaN,1001,d,true));
+            assertFalse(EntryPolicy.pullLaunch(50*d,0,d,true,1920,1200));
+            assertTrue(EntryPolicy.pullLaunch(51*d,0,d,true,1920,1200));
+            assertFalse(EntryPolicy.pullLaunch(51*d,0,d,false,1200,1920));
+            assertTrue(EntryPolicy.pullLaunch(61*d,0,d,false,1200,1920));
+            assertFalse(EntryPolicy.pullLaunch(15*d,1800,d,false,1200,1920));
+            assertFalse(EntryPolicy.pullLaunch(16*d,1000,d,true,1920,1200));
+            assertFalse(EntryPolicy.pullLaunch(16*d,-1700,d,true,1920,1200));
+            assertTrue(EntryPolicy.pullLaunch(16*d,1001,d,false,1200,1920));
+            assertFalse(EntryPolicy.pullLaunch(Float.NaN,1001,d,true,1920,1200));
         }
     }
     @Test public void pullFeedbackResistsThenStopsAtOneThird() {
