@@ -19,6 +19,7 @@ import java.util.concurrent.ForkJoinPool;
  * or notification content. The launch is never delayed for this effect. */
 @android.annotation.SuppressLint("ViewConstructor")
 final class PullCover extends View {
+    static final String PROMPT="下拉打开小窗";
     interface Source { void frame(float phase); }
     private static int samples;
     private final ViewGroup host;
@@ -38,6 +39,9 @@ final class PullCover extends View {
     private Runnable finished;
     private boolean closed;
     private int draws,icons,expansion;
+    private int prompts;
+    private float promptTop,promptAlpha;
+    private final Paint label=new Paint(Paint.ANTI_ALIAS_FLAG);
     private long last,gap,firstFlightGap,flightGap;
 
     PullCover(ViewGroup host,int left,int top,int width,int height,int rotation,boolean releaseOnly) {
@@ -54,6 +58,36 @@ final class PullCover extends View {
         measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));
         layout(0,0,w,h);
+    }
+
+    void prompt(float offset,float alpha) {
+        float top=origin.bottom+offset;
+        if (promptTop==top && promptAlpha==alpha) return;
+        promptTop=top;
+        promptAlpha=alpha;
+        // track() normally invalidates already. Reversal to zero can
+        // update the indicator even when there is no card to draw.
+        if (!isDirty()) invalidate();
+    }
+
+    // No separate TextView layout or detach on the launch frame. For
+    // release-only flings this method never even resolves the font.
+    private void drawPrompt(Canvas c) {
+        if (promptAlpha<=0 || flight!=null || releaseOnly) return;
+        if (prompts++==0) {
+            float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                    13,getResources().getDisplayMetrics());
+            label.setTextAlign(Paint.Align.CENTER);
+            label.setTextSize(size);
+            label.setTextSize(EntryPolicy.promptSize(size,label.measureText(PROMPT),90*d));
+        }
+        float cx=origin.centerX(),cy=promptTop+16*d;
+        brush.setColor(0xff275ebc);
+        brush.setAlpha(Math.round(239*promptAlpha));
+        c.drawRoundRect(cx-52*d,promptTop,cx+52*d,promptTop+32*d,16*d,16*d,brush);
+        label.setColor(Color.WHITE);
+        label.setAlpha(Math.round(255*promptAlpha));
+        c.drawText(PROMPT,cx,cy-(label.ascent()+label.descent())*.5f,label);
     }
 
     void show(String creator) {
@@ -146,11 +180,13 @@ final class PullCover extends View {
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
                 " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
                 " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
-                " joined="+(reveal!=null && reveal.joined));
+                " joined="+(reveal!=null && reveal.joined)+" prompts="+prompts);
     }
 
     @Override protected void onDraw(Canvas c) {
-        if (closed || opacity<=0 || box.isEmpty()) return;
+        if (closed) return;
+        drawPrompt(c);
+        if (opacity<=0 || box.isEmpty()) return;
         long now=SystemClock.uptimeMillis();
         if (draws++>0) {
             gap=Math.max(gap,now-last);

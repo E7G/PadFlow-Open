@@ -188,6 +188,7 @@ final class HeadsUpPull {
         boolean owned,finished;
         final ShellHandoff.PullHint hint;
         TextView badge;
+        float promptOffset,promptAlpha;
         PullCover cover;
         float shift,progress;
         Matrix stretch;
@@ -317,8 +318,17 @@ final class HeadsUpPull {
             }
             offset=blocked ? EntryPolicy.pullOffset(travel,limit) :
                     (renderedScale-1)*height+EntryPolicy.bannerBottom(shift);
-            badge.setTranslationY(offset);
-            badge.setAlpha(.65f+.35f*Math.max(0,Math.min(1,travel/limit)));
+            prompt(offset,EntryPolicy.promptAlpha(travel,limit));
+        }
+
+        void prompt(float offset,float alpha) {
+            promptOffset=offset;
+            promptAlpha=alpha;
+            if (cover!=null) cover.prompt(offset,alpha);
+            else if (badge!=null) {
+                badge.setTranslationY(offset);
+                badge.setAlpha(alpha);
+            }
         }
 
         void moveCover(float distance,float alpha) {
@@ -440,7 +450,7 @@ final class HeadsUpPull {
         // matrix until it settles, or until SystemUI or a new DOWN takes over.
         void startReturn() {
             if (cover!=null) cover.returning();
-            float start=badge.getTranslationY(),alpha=badge.getAlpha();
+            float start=promptOffset,alpha=promptAlpha;
             float from=shift,opacity=progress;
             settling=this;
             rebound=ValueAnimator.ofFloat(0,1);
@@ -463,8 +473,7 @@ final class HeadsUpPull {
                     float offset=start*remaining;
                     if (cover!=null) moveCover(from*remaining,opacity*remaining);
                     else render(1+offset/height);
-                    badge.setTranslationY(offset);
-                    badge.setAlpha(alpha*remaining);
+                    prompt(offset,alpha*remaining);
                 } catch (Throwable failure) { stopReturn(); ShellEntry.report(failure); }
             });
             rebound.addListener(new AnimatorListenerAdapter(){
@@ -505,11 +514,12 @@ final class HeadsUpPull {
                 try {
                     cover=new PullCover(panel,left-width/2,top-height,width,height,rotation,releaseOnly);
                     cover.show(action.getCreatorPackage());
+                    return; // the same drawing owns the tracking prompt
                 } catch (RuntimeException unavailable) { clearCover(); }
             }
             int w=Math.round(104*d),h=Math.round(32*d);
             badge=new TextView(panel.getContext());
-            badge.setText("下拉打开小窗");
+            badge.setText(PullCover.PROMPT);
             badge.setTextSize(13);
             badge.setTextColor(0xffffffff);
             badge.setGravity(Gravity.CENTER);

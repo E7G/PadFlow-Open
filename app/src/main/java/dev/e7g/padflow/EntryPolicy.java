@@ -102,6 +102,17 @@ final class EntryPolicy {
     static float bannerGrowth(float shift) { return 2*shift; }
     static float bannerBottom(float shift) { return shift+bannerGrowth(shift); }
 
+    // The return fades the whole indicator, including its minimum opacity.
+    static float promptAlpha(float travel,float limit) {
+        return .65f+.35f*bannerProgress(travel,limit);
+    }
+
+    static float promptSize(float preferred,float measured,float available) {
+        if (!(preferred>0 && measured>0 && available>0 && Float.isFinite(preferred+measured+available)))
+            return 0;
+        return preferred*Math.min(1,available/measured);
+    }
+
     static float bannerProgress(float travel,float limit) {
         return limit>0 && Float.isFinite(travel+limit) ? Math.max(0,Math.min(1,travel/limit)) : 0;
     }

@@ -4,6 +4,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void promptFitsWithoutEnlargingSmallFonts() {
+        for (float d:new float[]{1,1.75f,2,3}) {
+            assertEquals(13*d,EntryPolicy.promptSize(13*d,78*d,90*d),.001);
+            assertEquals(15*d,EntryPolicy.promptSize(26*d,156*d,90*d),.001);
+        }
+        assertEquals(0,EntryPolicy.promptSize(26,0,90),0);
+        assertEquals(0,EntryPolicy.promptSize(26,Float.NaN,90),0);
+    }
+
+    @Test public void promptTracksBothDirectionsAndFadesWithTheBottomEdge() {
+        for (float limit:new float[]{87.5f,105}) {
+            assertEquals(.65f,EntryPolicy.promptAlpha(-1,limit),0);
+            assertEquals(.825f,EntryPolicy.promptAlpha(limit/2,limit),.001);
+            assertEquals(1,EntryPolicy.promptAlpha(limit+1,limit),0);
+            float alpha=EntryPolicy.promptAlpha(55,limit);
+            float shift=EntryPolicy.bannerShift(55,limit,1920,1200);
+            for (int i=0;i<=30;i++) {
+                float remaining=EntryPolicy.pullReturn(i/30f);
+                assertEquals(EntryPolicy.bannerBottom(shift)*remaining,
+                        EntryPolicy.bannerBottom(shift*remaining),.001);
+                assertTrue(alpha*remaining>=0 && alpha*remaining<=alpha);
+                if (i==30) assertEquals(0,alpha*remaining,0);
+            }
+        }
+    }
+
     @Test public void travelAndIconNeverWaitForTheOpacityHandoff() {
         for (int ack=0;ack<=330;ack++) {
             EntryPolicy.Reveal clock=new EntryPolicy.Reveal();
