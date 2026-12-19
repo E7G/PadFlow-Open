@@ -188,8 +188,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                 "android.window.DisplayAreaInfo","android.window.WindowContainerTransaction",
                 new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                if (p.hasThrowable() || (int)p.args[0]!=0 || !handoff.available() ||
-                        slots.keyboardTop()!=Integer.MAX_VALUE) return;
+                if (p.hasThrowable() || (int)p.args[0]!=0 || !handoff.available()) return;
                 int from=(int)p.args[1],to=(int)p.args[2];
                 if (from<0 || from>3 || to<0 || to>3 || ((from^to)&1)==0) return;
                 try {

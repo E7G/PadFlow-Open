@@ -393,6 +393,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             } else {
                 // Even a normal task can already have the corrected bounds in
                 // WM while the transition leash restores its pre-rotation pose.
+                if (viewport.adjusted) imeCrop=-1;
                 request();
             }
         } catch (Throwable e) { fail(e); }
@@ -799,8 +800,29 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         recover();
     }
 
+    void rotationStarted(int to) {
+        if (m.mode==Motion.Mode.NORMAL || !idle() || rotation!=to || m.slotRotation!=to ||
+                m.departing() || barTransition!=null || offsetX!=0 || offsetY!=0 ||
+                !getBooleanField(currentInfo,"isVisible") || locked() || !liveBounds(lastFocused)) return;
+        request();
+    }
+
+    private void finishKeyboardRotation(Object change,SurfaceControl.Transaction finish) {
+        if (!viewport.adjusted || finish==null || change==null || !lastFocused ||
+                reopening || offsetX!=0 || offsetY!=0 || barTransition!=null ||
+                !viewport.finishRotation(m,(int)callMethod(change,"getStartRotation"),
+                        (int)callMethod(change,"getEndRotation"),slots.keyboardTop()) ||
+                !bounds.equals(callMethod(change,"getEndAbsBounds"))) return;
+        int displayRotation=context.getDisplay().getRotation();
+        if (rotation!=displayRotation || !liveBounds(true)) return;
+        // Shell restores the native position and crop here. Repainting on
+        // the next vsync alone exposes the full task for a frame.
+        finish.setCrop(task,new Rect(0,0,bounds.width(),viewport.height))
+                .setPosition(task,m.x,viewport.y);
+    }
+
     void transitionFinished(RunningTaskInfo info,boolean aborted,SurfaceControl.Transaction finish,
-                            CornerTicket ticket) {
+                            CornerTicket ticket,Object change) {
         if (closed || handler.getLooper()!=Looper.myLooper() || !token.equals(getObjectField(info,"token")))
             return;
         if (aborted) {
@@ -826,7 +848,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 }
                 if (finish!=null && !locked()) TaskCurve.apply(finish,task,m.bufferRadius(false));
                 if ((m.fit.active() || viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE) &&
-                        !locked()) request();
+                        !locked()) {
+                    // Shell's finish may restore the full task crop even when
+                    // the new IME top was already delivered before this callback.
+                    if (viewport.adjusted) imeCrop=-1;
+                    request();
+                    finishKeyboardRotation(change,finish);
+                }
                 return;
             }
             if (!lifted || finish==null) { animateCorner(side); return; }
@@ -1056,9 +1084,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean placementCandidate(boolean rotating) {
-        return idle() && !viewport.adjusted && !landing.pending() &&
+        return idle() && !landing.pending() &&
                 (menu==null || (rotating && !menu.trackingPress())) &&
-                m.atHome() && offsetX==0 && offsetY==0 &&
+                (rotating ? viewport.rotationReady(m) : !viewport.adjusted && m.atHome()) &&
+                offsetX==0 && offsetY==0 &&
                 getBooleanField(currentInfo,"isVisible") && !(boolean)callMethod(currentInfo,"hasParentTask");
     }
 

@@ -44,6 +44,24 @@ final class ShellHandoff {
     boolean onShellThread() { return thread!=null && thread==Looper.myLooper(); }
     boolean available() { return onShellThread() && windows.size()!=0; }
 
+    // DefaultTransitionHandler has submitted the start state, possibly
+    // replacing an already projected task with its native WM rectangle.
+    // Restore compact geometry underneath the display's rotation cover,
+    // not only when the finish observer runs. Never hold the transition.
+    void rotationStarted(Object info) {
+        if ((int)callMethod(info,"getType")!=6 || (int)callMethod(info,"getRootCount")!=1) return;
+        List<?> changes=(List<?>)callMethod(info,"getChanges");
+        for (int i=0;i<changes.size();i++) {
+            Object c=changes.get(i);
+            if (!(boolean)callMethod(c,"hasFlags",32) || (int)callMethod(c,"getEndDisplayId")!=0 ||
+                    (int)callMethod(c,"getMode")!=6) continue;
+            int from=(int)callMethod(c,"getStartRotation"),to=(int)callMethod(c,"getEndRotation");
+            if (from<0 || from>3 || to<0 || to>3 || ((from^to)&1)==0) return;
+            for (int j=windows.size()-1;j>=0;j--) windows.valueAt(j).rotationStarted(to);
+            return;
+        }
+    }
+
     TaskWindow awaitingBarMini(Object binder) {
         for (int i=0;i<windows.size();i++) {
             TaskWindow w=windows.valueAt(i);
@@ -210,7 +228,7 @@ final class ShellHandoff {
             }
             int mode=(int)callMethod(change,"getMode");
             if (!aborted && mode!=1 && mode!=3 && mode!=6) continue;
-            if (w!=null) w.transitionFinished(task,aborted,tx,ticket);
+            if (w!=null) w.transitionFinished(task,aborted,tx,ticket,mode==6 ? change : null);
             // The observer is called before finishTransition. The organizer
             // can still have the *old* focus or be missing the new task.
             if (!aborted && seen==null && (mode==1 || mode==3) && ShellEntry.eligible(task)) {

@@ -14,6 +14,63 @@ public class LiveRotationTest {
         m.sync(a.left(),a.top(),a.right(),a.bottom(),w,h,x,y,a.width(),a.height());
     }
 
+    @Test public void keyboardCropDoesNotReplaceTheRotationAnchor() {
+        ImeViewport view=new ImeViewport();
+        for (int first:new int[]{622,1100,Integer.MAX_VALUE})
+            for (int second:new int[]{1230,1555,Integer.MAX_VALUE}) {
+                turn.reset();
+                sync(L,95,156,718,888);
+                view.resolve(m,first,true,false,false);
+                if (first==622) { assertEquals(49,view.y,0); assertEquals(553,view.height); }
+                assertTrue(view.rotationReady(m));
+                LiveRotation.Home portrait=turn.plan(m,1,P);
+                assertEquals(new LiveRotation.Home(P,57,623,718,888),portrait);
+                sync(P,portrait.x(),portrait.y(),718,888);
+                view.resolve(m,second,true,false,false);
+                assertTrue(view.rotationReady(m));
+                assertEquals(new LiveRotation.Home(L,95,156,718,888),turn.plan(m,0,L));
+            }
+    }
+
+    @Test public void keyboardGrabEvenAtHomeMustNotJoinRotation() {
+        ImeViewport view=new ImeViewport();
+        for (Motion.Grip grip:new Motion.Grip[]{Motion.Grip.MOVE,Motion.Grip.LEFT,Motion.Grip.RIGHT}) {
+            sync(L,95,49,718,888);
+            view.resolve(m,622,true,false,false);
+            assertTrue(view.rotationReady(m));
+            view.grab(m,grip);
+            assertFalse(view.rotationReady(m));
+            view.clearGrab();
+        }
+    }
+
+    @Test public void rotationWithKeyboardKeepsProjectedPairEligibleButNotAnActiveSlide() {
+        ImeViewport view=new ImeViewport();
+        sync(L,240,180,1130,1400);
+        view.resolve(m,622,true,false,false);
+        assertTrue(view.adjusted && m.fit.active() && view.rotationReady(m));
+        assertNotNull(turn.preview(m,1,P,true));
+        assertTrue(m.slideTo(200,60,10));
+        assertFalse(view.rotationReady(m));
+    }
+
+    @Test public void finishOnlyReusesCurrentPassiveCropForMatchingQuarterTurn() {
+        ImeViewport v=new ImeViewport();
+        sync(L,95,156,718,888);
+        v.resolve(m,622,true,false,false);
+        assertTrue(v.finishRotation(m,0,1,622));
+        assertFalse(v.finishRotation(m,1,0,622));
+        assertFalse(v.finishRotation(m,3,1,622));
+        assertFalse(v.finishRotation(m,-1,1,622));
+        assertFalse(v.finishRotation(m,0,1,Integer.MAX_VALUE));
+        assertFalse(v.finishRotation(m,0,1,550));
+        v.grab(m,Motion.Grip.MOVE);
+        assertFalse(v.finishRotation(m,0,1,622));
+        v.clearGrab();
+        v.resolve(m,622,false,false,false);
+        assertFalse(v.finishRotation(m,0,1,622));
+    }
+
     @Test public void tallPortraitGoesToSameTravelNotOffscreen() {
         sync(P,241,443,718,1033);
         assertEquals(new LiveRotation.Home(L,601,60,718,1033),turn.plan(m,0,L));

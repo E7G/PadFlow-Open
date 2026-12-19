@@ -86,6 +86,9 @@ final class BarBridge {
             }
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (owner.onShellThread()) scope=null;
+                if (!owner.available() || p.hasThrowable() || !Boolean.TRUE.equals(p.getResult())) return;
+                try { owner.rotationStarted(p.args[1]); }
+                catch (Throwable failure) { ShellEntry.report(failure); }
             }
         });
     }

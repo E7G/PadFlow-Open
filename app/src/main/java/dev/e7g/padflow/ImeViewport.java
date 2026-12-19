@@ -24,6 +24,17 @@ final class ImeViewport {
 
     boolean resizing() { return resize; }
 
+    // A passive IME crop is not a user edit. Rotation uses the full
+    // task and its native origin, never this viewport's temporary y/height.
+    boolean rotationReady(Motion m) { return held==0 && !resize && m.atHome(); }
+
+    boolean finishRotation(Motion m,int from,int to,int keyboardTop) {
+        return adjusted && keyboardTop!=Integer.MAX_VALUE && keyboardTop>m.top &&
+                from>=0 && from<4 && to>=0 && to<4 && ((from^to)&1)!=0 &&
+                m.slotRotation==to && rotationReady(m) && m.scale==1 && sy==1 &&
+                height>0 && height<=m.h && y>=m.top && y+height<=Math.max(200,keyboardTop-20);
+    }
+
     void resolve(Motion m,int imeTop,boolean focused,boolean touching,boolean committing) {
         y=m.y;
         sy=m.scale;
