@@ -4,6 +4,52 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void handoffCannotReplayOrOutliveConfirmation() {
+        EntryPolicy.Dispatch approved=new EntryPolicy.Dispatch(5);
+        assertTrue(approved.take(85));
+        assertFalse(approved.take(85));
+        EntryPolicy.Dispatch canceled=new EntryPolicy.Dispatch(5);
+        canceled.cancel();
+        assertFalse(canceled.take(6));
+        EntryPolicy.Dispatch late=new EntryPolicy.Dispatch(5);
+        assertFalse(late.take(86));
+        assertFalse(late.take(6));
+        assertFalse(new EntryPolicy.Dispatch(10).take(9));
+    }
+    @Test public void bannerEdgesUseHalfScreenFrictionNotHalfThresholdFriction() {
+        float previous=-1;
+        for (int i=0;i<=88;i++) {
+            float shift=EntryPolicy.bannerShift(i,87.5f,1920,1200);
+            assertTrue(shift>=previous);
+            float r=Math.min(i,87.5f)/1200;
+            assertEquals(600*(r-r*r+r*r*r/3),shift,.001f);
+            previous=shift;
+        }
+        assertEquals(previous,EntryPolicy.bannerShift(120,87.5f,1920,1200),0);
+        assertTrue(EntryPolicy.bannerShift(85,105,1200,1920)>EntryPolicy.bannerShift(85,105,1920,1200));
+        assertEquals(0,EntryPolicy.bannerShift(-10,90,1920,1200),0);
+        assertEquals(0,EntryPolicy.bannerShift(25,90,0,1200),0);
+        assertEquals(0,EntryPolicy.bannerShift(Float.NaN,90,1920,1200),0);
+    }
+
+    @Test public void iconAppearsAfterFifthAndFlingRemainsContinuous() {
+        assertEquals(0,EntryPolicy.bannerIcon(EntryPolicy.bannerProgress(19,100)),0);
+        assertEquals(.2f,EntryPolicy.bannerIcon(EntryPolicy.bannerProgress(20,100)),0);
+        assertEquals(1,EntryPolicy.bannerIcon(EntryPolicy.bannerProgress(121,100)),0);
+        assertEquals(0,EntryPolicy.bannerProgress(Float.NaN,90),0);
+        for (float start:new float[]{.26f,.5f,1}) {
+            assertEquals(start,EntryPolicy.coverAlpha(start,0),.0001f);
+            assertEquals(1,EntryPolicy.coverAlpha(start,.4f),0);
+            assertEquals(0,EntryPolicy.coverAlpha(start,1),.0001f);
+            float last=start;
+            for (int i=1;i<=100;i++) {
+                float a=EntryPolicy.coverAlpha(start,i/100f);
+                assertTrue(a>=0 && a<=1);
+                assertTrue(i<=40 ? a>=last-.00001f : a<=last);
+                last=a;
+            }
+        }
+    }
     @Test public void reboundUsesTheVisibleStretchWithoutJumpOrOvershoot() {
         for (int frames:new int[]{11,16,22,26}) {
             float last=1;

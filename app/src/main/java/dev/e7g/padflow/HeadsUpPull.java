@@ -24,6 +24,7 @@ import static de.robv.android.xposed.XposedHelpers.*;
  * Leave taps, horizontal dismissal and ordinary shade scrolling with SystemUI. */
 final class HeadsUpPull {
     private Pull active,settling;
+    private PullCover flying;
     private int samples;
 
     private final ShellHandoff handoff;
@@ -39,7 +40,10 @@ final class HeadsUpPull {
         findAndHookMethod(panel,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 MotionEvent e=(MotionEvent)p.args[0];
-                if (settling!=null && e.getActionMasked()==MotionEvent.ACTION_DOWN) settling.stopReturn();
+                if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                    if (flying!=null) flying.close();
+                    if (settling!=null) settling.stopReturn();
+                }
                 Pull a=active;
                 if (a==null || a.panel!=p.thisObject) return;
                 try {
@@ -121,6 +125,8 @@ final class HeadsUpPull {
         boolean owned,finished;
         ShellHandoff.PullHint hint;
         TextView badge;
+        PullCover cover;
+        float shift,progress;
         Matrix stretch;
         boolean displaced,blocked;
         float renderedScale=1;
@@ -178,10 +184,31 @@ final class HeadsUpPull {
                 try {
                     if (commit && dy>Math.abs(dx) && current()) {
                         follow(travel);
-                        int reveal=Math.round(height*renderedScale);
-                        NotificationWindow.send(row,action,reveal,hint==null ? null : hint.landing);
-                        sent=true;
-                        endBanner();
+                        int reveal=Math.round(height*renderedScale+shift);
+                        NotificationWindow.Launch launch=NotificationWindow.prepare(row,reveal,
+                                hint==null ? null : hint.landing);
+                        if (cover!=null && displaced && ValueAnimator.areAnimatorsEnabled()) {
+                            PullCover next=cover;
+                            EntryPolicy.Dispatch gate=new EntryPolicy.Dispatch(SystemClock.elapsedRealtime());
+                            sent=launch.submit(row.getContext(),action,gate,delivered->{
+                                if (flying!=next) return;
+                                if (delivered) endBanner();
+                                else next.close();
+                            });
+                            if (sent) {
+                                cover=null;
+                                flying=next;
+                                try { next.launch(launch.destination(),()->{
+                                    gate.cancel();
+                                    if (flying==next) flying=null;
+                                }); }
+                                catch (RuntimeException unavailable) { next.close(); }
+                            }
+                        } else {
+                            launch.send(row.getContext(),action);
+                            sent=true;
+                            endBanner();
+                        }
                     }
                 } catch (PendingIntent.CanceledException ignored) { /* withdrawn */ }
                 finally {
@@ -193,7 +220,7 @@ final class HeadsUpPull {
             return true;
         }
 
-        // Render the existing row only. Never change its layout, pivot, hit
+        // Never change the existing row's layout, pivot, hit
         // region or system-owned scale/translation properties. Yield if the
         // host already owns (or takes over) the transient animation matrix.
         void follow(float travel) {
@@ -202,16 +229,40 @@ final class HeadsUpPull {
             if (!blocked) {
                 Matrix live=row.getAnimationMatrix();
                 if ((displaced ? !stretch.equals(live) : live!=null) ||
-                        row.getAnimation()!=null || adapter!=getObjectField(row,"mEntryAdapter")) {
+                        row.getAnimation()!=null || adapter!=getObjectField(row,"mEntryAdapter") ||
+                        (cover!=null && (!cover.valid() || posted!=getLongField(entry,"mPostTime")))) {
                     resetStretch();
+                    clearCover();
                     blocked=true;
+                } else if (cover!=null) {
+                    moveCover(EntryPolicy.bannerShift(travel,limit,panel.getWidth(),panel.getHeight()),
+                            EntryPolicy.bannerProgress(travel,limit));
                 } else {
                     render(EntryPolicy.rowScale(travel,limit,height));
                 }
             }
-            offset=blocked ? EntryPolicy.pullOffset(travel,limit) : (renderedScale-1)*height;
+            offset=blocked ? EntryPolicy.pullOffset(travel,limit) : (renderedScale-1)*height+2*shift;
             badge.setTranslationY(offset);
             badge.setAlpha(.65f+.35f*Math.max(0,Math.min(1,travel/limit)));
+        }
+
+        void moveCover(float distance,float alpha) {
+            if (shift==distance && progress==alpha) return;
+            if (distance<=0) resetStretch();
+            else {
+                if (stretch==null) stretch=new Matrix();
+                stretch.setTranslate(0,distance);
+                row.setAnimationMatrix(stretch);
+                displaced=true;
+            }
+            shift=distance; progress=alpha;
+            cover.track(distance,alpha);
+        }
+
+        void clearCover() {
+            if (cover!=null) cover.close();
+            cover=null;
+            shift=progress=0;
         }
 
         // At the resistance cap, don't invalidate the row again for identical samples.
@@ -262,6 +313,7 @@ final class HeadsUpPull {
         // matrix until it settles, or until SystemUI or a new DOWN takes over.
         void startReturn() {
             float start=badge.getTranslationY(),alpha=badge.getAlpha();
+            float from=shift,opacity=progress;
             settling=this;
             rebound=ValueAnimator.ofFloat(0,1);
             rebound.setDuration(180);
@@ -273,7 +325,7 @@ final class HeadsUpPull {
                     if (!row.isShown() || row.getDisplay()==null || row.getDisplay().getRotation()!=rotation ||
                             row.getAnimation()!=null || !stretch.equals(row.getAnimationMatrix()) ||
                             adapter!=getObjectField(row,"mEntryAdapter") || !getBooleanField(row,"mIsHeadsUp") ||
-                            posted!=getLongField(entry,"mPostTime")) {
+                            posted!=getLongField(entry,"mPostTime") || (cover!=null && !cover.valid())) {
                         stopReturn(); return;
                     }
                     float remaining=EntryPolicy.pullReturn(a.getAnimatedFraction());
@@ -281,7 +333,8 @@ final class HeadsUpPull {
                     if (ticks++>0) maxGap=Math.max(maxGap,now-lastTick);
                     lastTick=now;
                     float offset=start*remaining;
-                    render(1+offset/height);
+                    if (cover!=null) moveCover(from*remaining,opacity*remaining);
+                    else render(1+offset/height);
                     badge.setTranslationY(offset);
                     badge.setAlpha(alpha*remaining);
                 } catch (Throwable failure) { stopReturn(); ShellEntry.report(failure); }
@@ -317,6 +370,15 @@ final class HeadsUpPull {
             int left=xy[0]+row.getWidth()/2,top=xy[1]+height;
             panel.getLocationOnScreen(xy);
             left-=xy[0]; top-=xy[1];
+            int width=row.getWidth();
+            if (xy[0]==0 && xy[1]==0 && left>=width/2 && left+width-width/2<=panel.getWidth() &&
+                    top>=height && top+EntryPolicy.pullLimit(landscape,d)<=panel.getHeight() &&
+                    width>=height && panel.isHardwareAccelerated() && ValueAnimator.areAnimatorsEnabled()) {
+                try {
+                    cover=new PullCover(panel,left-width/2,top-height,width,height,rotation);
+                    cover.show(action.getCreatorPackage());
+                } catch (RuntimeException unavailable) { clearCover(); }
+            }
             int w=Math.round(104*d),h=Math.round(32*d);
             badge=new TextView(panel.getContext());
             badge.setText("下拉打开小窗");
@@ -335,6 +397,7 @@ final class HeadsUpPull {
 
         void removeBadge() {
             resetStretch();
+            clearCover();
             if (badge!=null) panel.getOverlay().remove(badge);
             badge=null;
         }

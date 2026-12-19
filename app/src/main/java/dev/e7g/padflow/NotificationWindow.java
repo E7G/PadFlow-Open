@@ -9,6 +9,13 @@ import android.content.Context;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import android.service.notification.StatusBarNotification;
 import android.view.Gravity;
 import android.view.View;
@@ -22,6 +29,10 @@ import static de.robv.android.xposed.XposedHelpers.*;
 
 /** Explicit actions only. Never read extras, replace normal clicks or dismiss the item. */
 final class NotificationWindow {
+    // Do not queue a gesture behind another app launch, or block shade drawing
+    // on the synchronous PendingIntent IPC. No retry or alternate intent.
+    private static final ThreadPoolExecutor sender=new ThreadPoolExecutor(0,1,10,TimeUnit.SECONDS,
+            new SynchronousQueue<>(),r->new Thread(r,"PadFlowPull"));
     static void install(ClassLoader loader,ShellHandoff handoff) {
         try { new HeadsUpPull(handoff).install(loader); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
@@ -94,7 +105,7 @@ final class NotificationWindow {
                 if (!v.isShown() || v.getDisplay()==null || v.getDisplay().getDisplayId()!=0 ||
                         !action.equals(target(panel))) return;
                 v.setEnabled(false);
-                send(v,action,v.getHeight(),null);
+                prepare(v,v.getHeight(),null).send(v.getContext(),action);
             } catch (Throwable unavailable) {
                 v.setEnabled(true);
                 Toast.makeText(ctx,"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
@@ -102,8 +113,48 @@ final class NotificationWindow {
         });
     }
 
-    @android.annotation.SuppressLint("WrongConstant") // SystemUI's hidden statusbar service
-    static void send(View source,PendingIntent action,int height,SideBridge.Pull pull) throws PendingIntent.CanceledException {
+    record Launch(Rect destination,Bundle options,SideBridge.Pull pull) {
+        @android.annotation.SuppressLint("WrongConstant") // SystemUI's hidden statusbar service
+        void send(Context ctx,PendingIntent action) throws PendingIntent.CanceledException {
+            try { action.send(ctx,0,null,null,null,null,options); }
+            catch (PendingIntent.CanceledException | RuntimeException failure) {
+                if (pull!=null) pull.cancel();
+                throw failure;
+            }
+            try { callMethod(ctx.getSystemService("statusbar"),"collapsePanels"); }
+            catch (Throwable ignored) { /* never invite a duplicate */ }
+        }
+
+        // Pinned row only. The shade was already collapsed, so never close
+        // a panel the user may have opened while waiting for delivery.
+        boolean submit(Context ctx,PendingIntent action,EntryPolicy.Dispatch gate,Consumer<Boolean> result) {
+            Handler main=new Handler(Looper.getMainLooper());
+            try {
+                sender.execute(()->{
+                    boolean sent=false;
+                    try {
+                        KeyguardManager keys=ctx.getSystemService(KeyguardManager.class);
+                        ActivityManager am=ctx.getSystemService(ActivityManager.class);
+                        if (keys!=null && am!=null && !keys.isDeviceLocked() && !keys.isKeyguardLocked() &&
+                                am.getLockTaskModeState()==ActivityManager.LOCK_TASK_MODE_NONE &&
+                                gate.take(SystemClock.elapsedRealtime())) {
+                            action.send(ctx,0,null,null,null,null,options);
+                            sent=true;
+                        }
+                    } catch (PendingIntent.CanceledException | RuntimeException ignored) { /* withdrawn */ }
+                    if (!sent && pull!=null) pull.cancel();
+                    boolean delivered=sent;
+                    main.post(()->result.accept(delivered));
+                });
+                return true;
+            } catch (RuntimeException busy) {
+                if (pull!=null) pull.cancel();
+                return false;
+            }
+        }
+    }
+
+    static Launch prepare(View source,int height,SideBridge.Pull pull) {
         Context ctx=source.getContext();
         Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
         float d=ctx.getResources().getDisplayMetrics().density;
@@ -115,18 +166,13 @@ final class NotificationWindow {
             x=SideLanding.select(pull.hint,android.os.SystemClock.elapsedRealtime(),source.getDisplay().getRotation(),
                     area.width(),area.height(),w,h,x,insets==null || insets.isVisible(android.view.WindowInsets.Type.ime()));
         }
+        Rect destination=new Rect(x,y,x+w,y+h);
         Bundle options=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
-                .setLaunchBounds(new Rect(x,y,x+w,y+h))
+                .setLaunchBounds(destination)
                 .setPendingIntentBackgroundActivityStartMode(
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle();
         options.putInt("android.activity.windowingMode",5);
         if (pull!=null && x!=center) pull.watch(options,source.getDisplay(),x,y,w,h);
-        try { action.send(ctx,0,null,null,null,null,options); }
-        catch (PendingIntent.CanceledException | RuntimeException failure) {
-            if (pull!=null) pull.cancel();
-            throw failure;
-        }
-        try { callMethod(ctx.getSystemService("statusbar"),"collapsePanels"); }
-        catch (Throwable ignored) { /* already sent; don't invite a duplicate */ }
+        return new Launch(destination,options,pull);
     }
 }

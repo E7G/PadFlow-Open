@@ -1,0 +1,169 @@
+package dev.e7g.padflow;
+
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.ForkJoinPool;
+
+/** A drawing in the existing shade. No window, input surface, row snapshot
+ * or notification content. The launch is never delayed for this effect. */
+@android.annotation.SuppressLint("ViewConstructor")
+final class PullCover extends View {
+    private static int samples;
+    private final ViewGroup host;
+    private final int rotation;
+    private final float d;
+    private final int fill;
+    private final RectF origin,box=new RectF(),glyph=new RectF();
+    private final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Runnable timeout=this::close;
+    private Bitmap icon;
+    private float opacity;
+    private ValueAnimator flight;
+    private Runnable finished;
+    private boolean closed;
+    private int draws,icons,expansion;
+    private long last,gap,firstFlightGap,flightGap;
+
+    PullCover(ViewGroup host,int left,int top,int width,int height,int rotation) {
+        super(host.getContext());
+        this.host=host;
+        this.rotation=rotation;
+        d=getResources().getDisplayMetrics().density;
+        fill=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                ==Configuration.UI_MODE_NIGHT_YES ? 0xff272931 : 0xfff6f7fc;
+        origin=new RectF(left,top,left+width,top+height);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int w=host.getWidth(),h=host.getHeight();
+        measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h,MeasureSpec.EXACTLY));
+        layout(0,0,w,h);
+    }
+
+    void show(String creator) {
+        host.getOverlay().add(this);
+        // Resolve the creator's installed application icon, never a URI,
+        // largeIcon, avatar or custom RemoteViews supplied in a notification.
+        WeakReference<PullCover> owner=new WeakReference<>(this);
+        PackageManager pm=getContext().getPackageManager();
+        int size=Math.max(1,Math.min(192,Math.round(48*d)));
+        Handler ui=main;
+        try {
+            ForkJoinPool.commonPool().execute(()->{
+                try {
+                    Drawable image=pm.getApplicationIcon(creator).mutate();
+                    Bitmap result=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
+                    image.setBounds(0,0,size,size);
+                    image.draw(new Canvas(result));
+                    ui.post(()->{
+                        PullCover view=owner.get();
+                        if (view==null || view.closed || view.flight!=null) return;
+                        view.icon=result;
+                        view.invalidate();
+                    });
+                } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { /* glyph */ }
+            });
+        } catch (RuntimeException ignored) { /* no executor: keep the glyph */ }
+    }
+
+    void track(float shift,float alpha) {
+        box.set(origin.left,origin.top+shift,origin.right,origin.bottom+2*shift);
+        opacity=alpha;
+        invalidate();
+    }
+
+    boolean valid() {
+        return !closed && host.isShown() && host.getDisplay()!=null &&
+                host.getDisplay().getRotation()==rotation && host.getWidth()==getWidth() &&
+                host.getHeight()==getHeight() && host.getWindowVisibility()==VISIBLE;
+    }
+
+    void launch(Rect end,Runnable done) {
+        finished=done;
+        if (!valid() || box.isEmpty() || end.isEmpty() || end.left<0 || end.top<0 ||
+                end.right>getWidth() || end.bottom>getHeight() ||
+                !main.postDelayed(timeout,360)) { close(); return; }
+        RectF from=new RectF(box);
+        float start=opacity;
+        flight=ValueAnimator.ofFloat(0,1);
+        flight.setDuration(244);
+        flight.setInterpolator(null);
+        flight.addUpdateListener(a->{
+            if (!valid()) { close(); return; }
+            float t=a.getAnimatedFraction();
+            float p=1-EntryPolicy.pullReturn(t);
+            box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
+                    from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
+            opacity=EntryPolicy.coverAlpha(start,t);
+            invalidate();
+        });
+        flight.addListener(new AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(Animator animation) { close(); }
+        });
+        flight.start();
+    }
+
+    void close() {
+        if (closed) return;
+        closed=true;
+        main.removeCallbacks(timeout);
+        if (flight!=null) {
+            flight.removeAllListeners();
+            flight.removeAllUpdateListeners();
+            flight.cancel();
+        }
+        host.getOverlay().remove(this);
+        icon=null;
+        if (finished!=null) finished.run();
+        if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
+                " icons="+icons+" flight="+expansion+" maxGapMs="+gap+
+                " joinMs="+firstFlightGap+" flightGapMs="+flightGap);
+    }
+
+    @Override protected void onDraw(Canvas c) {
+        if (closed || opacity<=0 || box.isEmpty()) return;
+        long now=SystemClock.uptimeMillis();
+        if (draws++>0) {
+            gap=Math.max(gap,now-last);
+            if (flight!=null) {
+                if (expansion==0) firstFlightGap=now-last;
+                else flightGap=Math.max(flightGap,now-last);
+            }
+        }
+        last=now;
+        if (flight!=null) expansion++;
+        float radius=Math.min(22*d,box.height()*.5f);
+        brush.setColor(fill);
+        brush.setAlpha(Math.round(255*opacity));
+        c.drawRoundRect(box,radius,radius,brush);
+        float alpha=EntryPolicy.bannerIcon(opacity);
+        if (alpha<=0) return;
+        float r=Math.min(24*d,Math.min(box.width(),box.height())*.35f);
+        float x=box.centerX(),y=box.centerY();
+        glyph.set(x-r,y-r,x+r,y+r);
+        brush.setColor(Color.WHITE);
+        brush.setAlpha(Math.round(255*alpha));
+        if (icon!=null) {
+            icons++;
+            c.drawBitmap(icon,null,glyph,brush);
+        } else {
+            brush.setColor(0xff386bda);
+            brush.setAlpha(Math.round(255*alpha));
+            c.drawRoundRect(glyph,r*.45f,r*.45f,brush);
+            brush.setColor(Color.WHITE);
+            brush.setAlpha(Math.round(255*alpha));
+            c.drawRoundRect(x-r*.58f,y-r*.45f,x+r*.58f,y+r*.45f,3*d,3*d,brush);
+        }
+    }
+}
