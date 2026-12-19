@@ -15,6 +15,78 @@ public class SideLandingTest {
         return m;
     }
 
+    private SideLanding.Beat firstBeat() {
+        SideLanding.Beat b=new SideLanding.Beat();
+        b.begin(98000000);
+        b.applied(100_000_000L);
+        return b;
+    }
+
+    @Test public void regularAndConfirmedPulsesNeverWait() {
+        SideLanding.Beat b=firstBeat();
+        assertEquals(0,b.plan(1,115000000,116000000,132000000,160000000));
+        b=firstBeat();
+        assertFalse(b.acknowledge(1,103000000));
+        assertEquals(0,b.plan(1,105000000,106000000,122000000,150000000));
+        assertEquals(0,b.holds);
+    }
+
+    @Test public void bunchedPulseResumesAtMostOnceOnMatchingCommit() {
+        SideLanding.Beat b=firstBeat();
+        assertEquals(8,b.plan(7,105000000,106000000,122000000,150000000));
+        assertEquals(0,b.plan(8,105000000,107000000,122000000,150000000));
+        assertFalse(b.acknowledge(2,108000000));
+        assertTrue(b.acknowledge(1,109000000));
+        assertEquals(7,b.take(109000000));
+        assertEquals(-1,b.take(110000000));
+        assertEquals(0,b.timeout);
+        assertFalse(b.acknowledge(1,111000000));
+    }
+
+    @Test public void timeoutCancellationAndMissedBudgetDoNotReplay() {
+        SideLanding.Beat b=firstBeat();
+        assertEquals(3,b.plan(7,105000000,106000000,113000000,150000000));
+        assertEquals(7,b.take(109000000));
+        assertEquals(1,b.timeout);
+        assertEquals(2,b.begin(105000000));
+        b.applied(110000000);
+        assertTrue(b.plan(8,114000000,115000000,133000000,161000000)>0);
+        assertFalse(b.acknowledge(1,116000000));
+        assertEquals(16000,b.ackUs);
+        assertTrue(b.held());
+        b.cancel();
+        assertEquals(-1,b.take(117000000));
+        assertEquals(3,b.begin(114000000));
+        assertFalse(b.watch());
+        b.applied(120000000);
+        assertTrue(b.plan(9,126000000,127000000,144000000,170000000)>0);
+        assertEquals(-1,b.take(145000000));
+        assertEquals(1,b.stale);
+        assertEquals(0,firstBeat().plan(10,105000000,106000000,109000000,150000000));
+        assertEquals(0,firstBeat().plan(-1,105000000,106000000,122000000,150000000));
+    }
+
+    @Test public void missedVsyncAndNormalSubmissionGapCanStillMerge() {
+        SideLanding.Beat b=firstBeat();
+        b.begin(84000000);
+        b.applied(100000000);
+        assertEquals(8,b.plan(7,117000000,118000000,135000000,164000000));
+        assertEquals(1,b.misses);
+        assertEquals(-1,b.take(126000000));
+        assertEquals(1,b.skipped);
+        assertEquals(0,b.plan(8,133000000,134000000,151000000,181000000));
+        assertFalse(b.acknowledge(2,135000000));
+    }
+
+    @Test public void aLatePulseCanStillUseItsOwnFrameAfterConfirmation() {
+        SideLanding.Beat b=firstBeat();
+        assertEquals(7,b.plan(7,131000000,133000000,147000000,179000000));
+        assertTrue(b.acknowledge(1,135000000));
+        assertEquals(7,b.take(135000000));
+        assertEquals(0,b.skipped);
+        assertEquals(0,firstBeat().plan(9,98000000,101000000,117000000,147000000));
+    }
+
     @Test public void firstPulseIsIndependentOfBinderPhase() {
         for (int ms=-2;ms<=21;ms++) {
             Motion a=slide(60);

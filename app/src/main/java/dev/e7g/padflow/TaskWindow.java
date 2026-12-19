@@ -73,6 +73,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private static int linkedSamples;
     private int linkedDraws,linkedMoves;
     private long linkedLast,linkedGap;
+    private FirstStep firstStep;
     private SideLanding.Plan previewPlan;
     private Runnable releasePicker;
     private final Runnable previewTimeout=this::cancelPreview;
@@ -1258,16 +1259,19 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 peer.releasePicker!=null || !peer.matchesPreview(plan) || !peer.liveBounds(peer.lastFocused)) return false;
         int x=plan.destination(Math.round(peer.m.left),Math.round(peer.m.right),(int)(20*peer.m.density));
         if (x==plan.px() || !peer.handler.postDelayed(peer.previewTimeout,540)) return false;
+        peer.clearFirstStep();
         peer.linkedDraws=peer.linkedMoves=0;
         peer.linkedLast=peer.linkedGap=0;
         peer.previewToken=incoming;
         peer.previewPlan=plan;
-        if (!peer.m.slideLinked(x,plan.py(),System.nanoTime(),peer.context.getDisplay().getRefreshRate())) {
+        float rate=peer.context.getDisplay().getRefreshRate();
+        if (!peer.m.slideLinked(x,plan.py(),System.nanoTime(),rate)) {
             peer.clearPreview();
             return false;
         }
         if (pull && android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
             android.util.Log.d("PadFlowPlace","preview before focus transfer="+peer.lastFocused);
+        if (rate>=59 && rate<=61) peer.firstStep=peer.new FirstStep();
         peer.commit=true;
         peer.request();
         peer.releasePicker=release;
@@ -1330,6 +1334,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void cancelPreview() {
         if (previewToken==null) return;
+        clearFirstStep();
         clearPreview();
         releaseSidebar();
         if (!closed && header!=null && source==null && commit && pending.isEmpty()) {
@@ -1430,6 +1435,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void beginGrip(GripLayer view,Motion.Grip start) {
+        clearFirstStep();
         clearPreview();
         releaseSidebar();
         slide=null;
@@ -1731,7 +1737,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // The first and last pulses still establish all properties. On an
     // unchanged horizontal slide the two grips are children of the task;
     // moving their parent is sufficient. Never skip an IME/veil repair.
-    private boolean positionLinked(Choreographer.FrameData pulse) {
+    private boolean canPositionLinked() {
         if (!transformed || !commit || !m.animating() || source!=null || directTouch ||
                 drawn!=Motion.Mode.NORMAL || m.visualMode()!=drawn || m.fit.active() ||
                 m.scale!=1 || m.scaleX()!=1 || m.lift.factor!=1 || m.lift.rising() ||
@@ -1741,37 +1747,110 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 barTransition!=null || leadAlpha || landing.pending() || pullTarget.active() ||
                 !bubbleHit.empty() || veilAlarm!=0 || veil.visible() || veil.moving() ||
                 lastRadius!=m.bufferRadius(false)) return false;
-        long id=pulse.getPreferredFrameTimeline().getVsyncId();
-        if (id<0) return false;
-        frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
         return true;
+    }
+
+    private void clearFirstStep() {
+        if (firstStep!=null) {
+            firstStep.cancel();
+            firstStep=null;
+        }
+    }
+
+    // The shell thread never waits. The normal next pulse stays scheduled
+    // even if the compositor does not send a commit callback.
+    private final class FirstStep implements Runnable {
+        final SideLanding.Beat beat=new SideLanding.Beat();
+        void watch(long tick) {
+            if (!beat.watch()) return;
+            int step=beat.begin(tick);
+            try {
+                frame.addTransactionCommittedListener(handler::post,()->{
+                    if (firstStep==this && beat.acknowledge(step,System.nanoTime())) {
+                        handler.removeCallbacks(this);
+                        run();
+                    }
+                });
+            } catch (RuntimeException | LinkageError unavailable) { firstStep=null; }
+        }
+
+        boolean defer(Choreographer.FrameData pulse) {
+            if (beat.sequence==0) return false;
+            var timeline=pulse.getPreferredFrameTimeline();
+            long delay=beat.plan(timeline.getVsyncId(),pulse.getFrameTimeNanos(),System.nanoTime(),
+                    timeline.getDeadlineNanos(),timeline.getExpectedPresentationTimeNanos());
+            if (delay==0) return false;
+            if (handler.postDelayed(this,delay)) return true;
+            beat.cancel();
+            return false;
+        }
+
+        void cancel() {
+            beat.cancel();
+            handler.removeCallbacks(this);
+        }
+
+        @Override public void run() {
+            if (firstStep!=this) return;
+            long id=beat.take(System.nanoTime());
+            if (id<0 || closed || header==null || entry.active() || barPose!=null ||
+                    !pending.isEmpty() || !task.isValid() ||
+                    (previewToken==null && (slide==null || !slide.linked))) return;
+            try {
+                if (!canPositionLinked()) return;
+                m.stepLinked(beat.frame);
+                watch(beat.frame);
+                frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
+                appliedLinked(true);
+            } catch (Throwable failure) { fail(failure); }
+        }
+    }
+
+    private void appliedLinked(boolean moved) {
+        long now=System.nanoTime();
+        SideLanding.Beat b=firstStep==null ? null : firstStep.beat;
+        if (b!=null) b.applied(now);
+        if (linkedSamples<12 && linkedDraws>=0) {
+            if (linkedDraws++>0) linkedGap=Math.max(linkedGap,now-linkedLast);
+            linkedLast=now;
+            if (moved) linkedMoves++;
+            if (!m.animating()) {
+                linkedSamples++;
+                android.util.Log.d("PadFlowPlace","linked frames="+linkedDraws+
+                        " positions="+linkedMoves+" applyGapUs="+linkedGap/1000+
+                        (b==null ? "" : " firstAckUs="+b.ackUs+
+                        " minGapUs="+(b.minGapUs==Long.MAX_VALUE ? -1 : b.minGapUs)+
+                        " held="+b.holds+" timeout="+b.timeout+" stale="+b.stale+
+                        " overdue="+b.misses+" skipped="+b.skipped));
+                linkedDraws=-1;
+            }
+        }
+        if (!m.animating()) clearFirstStep();
     }
 
     @Override public void onVsync(Choreographer.FrameData pulse) {
         scheduled=false;
+        if (firstStep!=null && firstStep.beat.held()) firstStep.cancel();
         if (closed || header==null || entry.active() || barPose!=null || !pending.isEmpty()) return;
         try {
             if (!task.isValid()) { detach.run(); return; }
             if (source==null && m.followSlot() && m.slotRightEdge && caption!=null)
                 caption.keyboardFrame(frame);
             boolean linked=previewToken!=null || (slide!=null && slide.linked);
-            if (linked) m.stepLinked(pulse.getFrameTimeNanos());
-            else m.step(pulse.getFrameTimeNanos());
-            if (lateMove(pulse)) return;
-            boolean moved=linked && positionLinked(pulse);
-            if (!moved) paint(true,pulse);
-            if (linked && linkedSamples<8 && linkedDraws>=0) {
-                long now=System.nanoTime();
-                if (linkedDraws++>0) linkedGap=Math.max(linkedGap,now-linkedLast);
-                linkedLast=now;
-                if (moved) linkedMoves++;
-                if (!m.animating()) {
-                    linkedSamples++;
-                    android.util.Log.d("PadFlowPlace","linked frames="+linkedDraws+
-                            " positions="+linkedMoves+" applyGapUs="+linkedGap/1000);
-                    linkedDraws=-1;
+            if (linked) {
+                if (firstStep!=null && canPositionLinked() && firstStep.defer(pulse)) {
+                    request();
+                    return;
                 }
-            }
+                m.stepLinked(pulse.getFrameTimeNanos());
+            } else m.step(pulse.getFrameTimeNanos());
+            if (lateMove(pulse)) return;
+            if (linked && firstStep!=null) firstStep.watch(pulse.getFrameTimeNanos());
+            long id=linked ? pulse.getPreferredFrameTimeline().getVsyncId() : -1;
+            boolean moved=id>=0 && canPositionLinked();
+            if (moved) frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
+            else paint(true,pulse);
+            if (linked) appliedLinked(moved);
             if (m.animating()) request();
             else if (previewToken!=null) return; // wait for OPEN or timeout without polling
             else if (m.departing()) finish(Motion.Action.MINIMIZE);
@@ -1950,6 +2029,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void stopGesture() {
+        clearFirstStep();
         clearPreview();
         releaseSidebar();
         slide=null;
