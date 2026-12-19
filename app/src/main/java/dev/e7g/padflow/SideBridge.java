@@ -1,0 +1,99 @@
+package dev.e7g.padflow;
+
+import android.app.ActivityManager.RunningTaskInfo;
+import android.content.Intent;
+import android.content.Context;
+import android.graphics.Rect;
+import android.os.*;
+import android.view.Display;
+import android.view.SurfaceControl;
+import java.util.List;
+import de.robv.android.xposed.XC_MethodHook;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** Observe the start transaction for the exact launch cookie. No task data
+ * crosses back to Picker; a missing callback leaves its local timer intact. */
+final class SideBridge {
+    private boolean installed;
+    private Object opening;
+    private Pending pending;
+
+    void install(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionObserver",loader,
+                "onTransitionReady",IBinder.class,"android.window.TransitionInfo",
+                SurfaceControl.Transaction.class,SurfaceControl.Transaction.class,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Pending w=pending;
+                if (w==null || p.hasThrowable() || Looper.myLooper()!=w.shell.getLooper()) return;
+                try { w.observe(p.args[1],(SurfaceControl.Transaction)p.args[2]); }
+                catch (Throwable failure) { w.clear(); ShellEntry.report(failure); }
+            }
+        });
+        installed=true;
+    }
+
+    void offer(Intent picker,Handler shell,Context ctx,int uid,int user) {
+        if (!installed) return;
+        Display display=ctx.getDisplay();
+        if (pending!=null) pending.clear();
+        Object serial=opening=new Object();
+        SideArrival gate=new SideArrival(uid,display.getRotation(),user,SystemClock.elapsedRealtime());
+        Messenger channel=new Messenger(new Handler(shell.getLooper(),m->{
+            try {
+                if (opening!=serial || m.sendingUid!=uid || m.what!=SideArrival.WATCH ||
+                        m.replyTo==null || !(m.obj instanceof Rect rect) || rect.isEmpty()) return true;
+                IBinder cookie=m.getData().getBinder(SideArrival.COOKIE);
+                if (cookie!=null && gate.arm(m.sendingUid,display.getRotation(),SystemClock.elapsedRealtime())) {
+                    Pending w=new Pending(shell,display,gate,cookie,m.replyTo);
+                    pending=w;
+                    if (!shell.postDelayed(w,SideArrival.WAIT_MS)) w.clear();
+                    else SideRelay.send(ctx,cookie,rect,display.getRotation());
+                }
+            } catch (Throwable failure) { ShellEntry.report(failure); }
+            return true;
+        }));
+        picker.putExtra(SideArrival.BRIDGE,channel);
+    }
+
+    private final class Pending implements Runnable {
+        final Handler shell;
+        final Display display;
+        final SideArrival gate;
+        final IBinder cookie;
+        Messenger reply;
+        Pending(Handler shell,Display display,SideArrival gate,IBinder cookie,Messenger reply) {
+            this.shell=shell; this.display=display; this.gate=gate; this.cookie=cookie; this.reply=reply;
+        }
+
+        void observe(Object info,SurfaceControl.Transaction start) {
+            if (start==null || (int)callMethod(info,"getRootCount")!=1) return;
+            for (Object change:(List<?>)callMethod(info,"getChanges")) {
+                int mode=(int)callMethod(change,"getMode");
+                if ((mode!=1 && mode!=3) || (int)callMethod(change,"getEndDisplayId")!=0 ||
+                        !(callMethod(change,"getTaskInfo") instanceof RunningTaskInfo task) ||
+                        !ShellEntry.eligible(task)) continue;
+                if (!gate.match(mode,getIntField(task,"userId"),display.getRotation(),
+                        (boolean)callMethod(task,"containsLaunchCookie",cookie),SystemClock.elapsedRealtime()))
+                    continue;
+                start.addTransactionCommittedListener(shell::post,this::committed);
+                return;
+            }
+        }
+
+        void committed() {
+            if (pending!=this) return;
+            try {
+                if (gate.commit(display.getRotation(),SystemClock.elapsedRealtime()))
+                    reply.send(Message.obtain(null,SideArrival.COMMITTED));
+            } catch (RemoteException | RuntimeException ignored) { /* Picker already gone */ }
+            finally { clear(); }
+        }
+
+        @Override public void run() { clear(); }
+        void clear() {
+            if (pending==this) pending=null;
+            shell.removeCallbacks(this);
+            reply=null;
+        }
+    }
+}

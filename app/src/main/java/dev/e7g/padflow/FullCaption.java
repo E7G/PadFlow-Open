@@ -33,6 +33,7 @@ final class FullCaption {
     private volatile Session current; // written only on the Shell thread
     private final ShellBubbleEdge exclusions;
     private SidePair sidebar;
+    private final SideBridge arrivals=new SideBridge();
     private static final String PICKER="dev.e7g.padflow";
     private final EdgeSlots slots;
     private final SparseArray<TaskWindow> windows;
@@ -46,6 +47,8 @@ final class FullCaption {
     }
 
     void install(ClassLoader loader) {
+        try { arrivals.install(loader); }
+        catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         Class<?> listener=findClass("com.android.wm.shell.fullscreen.FullscreenTaskListener",loader);
         Class<?> bar=findClass("com.android.systemui.statusbar.phone.PhoneStatusBarView",loader);
         findField(listener,"mTasks");
@@ -384,10 +387,11 @@ final class FullCaption {
                 Intent picker=new Intent().setClassName(PICKER,PICKER+".Picker$Side")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
                 sidebar=null;
+                int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
+                arrivals.offer(picker,shell,ctx,uid,getIntField(source,"userId"));
                 SplitTarget target=current==this && getBooleanField(source,"isFocused") ?
                         CaptionSplit.fromBar(decor,source) : null;
                 if (target!=null) {
-                    int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
                     SidePair request=new SidePair(uid,ctx.getDisplay().getRotation(),target,
                             SystemClock.elapsedRealtime());
                     Messenger reply=new Messenger(new Handler(shell.getLooper(),message->{

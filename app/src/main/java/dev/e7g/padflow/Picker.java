@@ -57,6 +57,9 @@ public class Picker extends Activity {
         return (side && launchPending) || super.dispatchTouchEvent(event);
     }
     private Messenger split;
+    private Messenger arrivals;
+    private static int measured;
+    private int sender=-1;
     private boolean horizontal;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
     @android.annotation.SuppressLint("RtlHardcoded") // Match the physical right edge in both layouts.
@@ -64,6 +67,8 @@ public class Picker extends Activity {
         super.onCreate(state);
         if (side) {
             if ("com.android.systemui".equals(getLaunchedFromPackage())) {
+                arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
+                sender=getLaunchedFromUid();
                 split=getIntent().getParcelableExtra(SidePair.REPLY,Messenger.class);
                 horizontal=getIntent().getBooleanExtra(SidePair.AXIS,false);
             }
@@ -274,6 +279,9 @@ public class Picker extends Activity {
         final int[] origin=new int[2];
         PopupWindow popup;
         TextView hint;
+        boolean waiting,fading;
+        long submitted;
+        final Runnable fallback=()->fade(false);
 
         DropPreview() {
             var metrics=getWindowManager().getMaximumWindowMetrics();
@@ -338,23 +346,60 @@ public class Picker extends Activity {
             return true;
         }
 
-        // Keep the final rect through the launch request. Fade the existing
-        // non-touchable layer rather than building a second window on UP.
+        // The cookie has no callable interface. The separate one-shot reply
+        // can only fade this preview, never select an app or open a window.
+        void watch(Bundle options) {
+            if (arrivals==null || sender<0 || popup==null || !popup.isShowing() ||
+                    !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+            try {
+                var cookie=new android.os.Binder();
+                Message request=Message.obtain(null,SideArrival.WATCH);
+                request.obj=new Rect(target);
+                request.getData().putBinder(SideArrival.COOKIE,cookie);
+                request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),m->{
+                    if (m.sendingUid==sender && m.what==SideArrival.COMMITTED && handoff==this &&
+                            getDisplay()!=null && rotation==getDisplay().getRotation()) fade(true);
+                    return true;
+                }));
+                submitted=android.os.SystemClock.elapsedRealtime();
+                arrivals.send(request);
+                options.putBinder(SideArrival.COOKIE,cookie);
+                waiting=true;
+            } catch (android.os.RemoteException ignored) { /* local fade */ }
+        }
+
         void handOff() {
             if (popup==null || !popup.isShowing() || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 close(); finish(); return;
             }
             handoff=this;
-            mainHandler.postDelayed(handoffTimeout,320);
+            mainHandler.postDelayed(handoffTimeout,480);
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,0,0);
             // Preserve the measured icon position; don't relayout the popup on UP.
             hint.setTextColor(0);
             hint.setShadowLayer(0,0,0,0);
-            hint.animate().alpha(0).setDuration(150).withEndAction(()->{
+            if (waiting) mainHandler.postDelayed(fallback,Math.max(0,SideArrival.WAIT_MS-
+                    (android.os.SystemClock.elapsedRealtime()-submitted)));
+            else fade(false);
+        }
+
+        void fade(boolean committed) {
+            if (handoff!=this || fading) return;
+            fading=true;
+            mainHandler.removeCallbacks(fallback);
+            if (waiting && measured<8) {
+                measured++;
+                android.util.Log.d("PadFlowSide","commit="+committed+
+                        " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted));
+            }
+            getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
+            hint.animate().alpha(0).setDuration(committed ? 140 : 120).withEndAction(()->{
                 if (handoff==this) endHandoff();
             }).start();
         }
 
         void close() {
+            mainHandler.removeCallbacks(fallback);
             if (hint!=null) hint.animate().cancel();
             if (popup!=null) popup.dismiss();
             popup=null;
@@ -456,6 +501,7 @@ public class Picker extends Activity {
         options.putInt("android.activity.windowingMode",5);
         try {
             launchPending = true;
+            if (landing!=null) landing.watch(options);
             startActivity(Intent.makeMainActivity(app),options);
             if (side) {
                 if (landing==null) finish();

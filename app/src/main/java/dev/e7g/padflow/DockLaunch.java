@@ -1,12 +1,22 @@
 package dev.e7g.padflow;
 
-/** One recent launch, never a general rule for opening a freeform window. */
+/** One explicit recent or sidebar launch, never a general rule for opening a window. */
 final class DockLaunch {
     final int task,rotation;
     final int left,top,width,height;
     final long issued;
     final boolean expanding,fromCard;
     final float fromX,fromY,toX,toY,fromScale,toScale;
+
+    // Only for a matched sidebar drop. The preview already occupies the end rect.
+    DockLaunch(int task,int rotation,int x,int y,int w,int h,long now) {
+        this.task=task; this.rotation=rotation; issued=now;
+        left=x; top=y; width=w; height=h;
+        expanding=false; fromCard=false;
+        fromScale=toScale=1;
+        fromX=toX=x;
+        fromY=toY=y;
+    }
 
     DockLaunch(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,int rotation,long now) {
         this(task,side,sw,sh,d,x,y,w,h,rotation,now,null);

@@ -71,6 +71,9 @@ final class RemoteDock {
         Object unminimize=getStaticObjectField(findClass(
                 "com.android.launcher3.desktop.DesktopAppLaunchTransition$AppLaunchType",loader),"UNMINIMIZE");
         RemoteDock scope=new RemoteDock();
+        SideRelay side=new SideRelay();
+        try { side.install(loader); }
+        catch (Throwable failure) { ShellEntry.report(failure); }
         findAndHookMethod(anim,"createBoundsAnimator",DisplayMetrics.class,def,change,
                 SurfaceControl.Transaction.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -107,13 +110,21 @@ final class RemoteDock {
         findAndHookMethod(helper,"createLaunchAnimator",change,SurfaceControl.Transaction.class,
                 "kotlin.jvm.functions.Function1",boolean.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (Looper.myLooper()!=Looper.getMainLooper() || pending==null || scope.change!=null ||
+                if (Looper.myLooper()!=Looper.getMainLooper() || (pending==null && !side.waiting()) || scope.change!=null ||
                         (boolean)p.args[3]) return;
                 try {
                     Object item=p.args[0];
                     if (getObjectField(p.thisObject,"launchType")!=unminimize ||
-                            !(callMethod(item,"getTaskInfo") instanceof RunningTaskInfo info) ||
-                            pending.task!=info.taskId) return;
+                            !(callMethod(item,"getTaskInfo") instanceof RunningTaskInfo info)) return;
+                    if (side.waiting()) {
+                        DockLaunch landed=side.take((Context)getObjectField(p.thisObject,"context"),item,info);
+                        if (landed!=null) {
+                            scope.pose=landed;
+                            scope.change=item;
+                            return;
+                        }
+                    }
+                    if (pending==null || pending.task!=info.taskId) return;
                     DockLaunch a=pending;
                     if (!ShellEntry.eligible(info) || (boolean)callMethod(info,"hasParentTask") ||
                             getIntField(info,"userId")!=(int)callStaticMethod(UserHandle.class,"myUserId") ||
