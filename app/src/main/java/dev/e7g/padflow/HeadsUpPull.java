@@ -24,8 +24,9 @@ import static de.robv.android.xposed.XposedHelpers.*;
  * Leave taps, horizontal dismissal and ordinary shade scrolling with SystemUI. */
 final class HeadsUpPull {
     private Pull active,settling;
+    private Pull ending;
     private PullCover flying;
-    private int samples,streams;
+    private int samples,streams,exits;
 
     private final ShellHandoff handoff;
 
@@ -58,6 +59,8 @@ final class HeadsUpPull {
         findField(helper,"mPickedChild");
         findField(helper,"mTouchingHeadsUpView");
         prepareMembers(helper,loader);
+        try { installExit(loader); }
+        catch (Throwable unavailable) { /* keep the normal host exit */ }
         findAndHookMethod(panel,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 MotionEvent e=(MotionEvent)p.args[0];
@@ -107,6 +110,43 @@ final class HeadsUpPull {
                     active=new Pull((ViewGroup)parent,row,adapter,action,e,height,manager,entry);
                     if (!parent.postDelayed(active,2500)) active.run();
                 } catch (Throwable failure) { ShellEntry.report(failure); }
+            }
+        });
+    }
+
+    // Only the animation enqueue, not the removal, visibility or notification
+    // lifecycle. The host still handles pending appearances and expanded rows.
+    private void installExit(ClassLoader loader) {
+        String ns="com.android.systemui.statusbar.notification.";
+        Class<?> controller=findClass(ns+"stack.NotificationStackScrollLayoutController",loader);
+        Class<?> item=findClass(ns+"collection.NotificationEntry",loader);
+        Class<?> stack=findField(controller,"mView").getType();
+        findField(stack,"mHeadsUpGoingAwayAnimationsAllowed");
+        findField(stack,"mIsExpanded");
+        findField(stack,"mWillExpand");
+        findField(stack,"mHeadsUpChangeAnimations");
+        findField(item,"row");
+        var enqueue=findMethodExact(controller,"generateHeadsUpAnimation",item,boolean.class);
+        if (enqueue.getReturnType()!=void.class) return;
+        XposedBridge.hookMethod(enqueue,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Pull current=ending;
+                if (current==null || !Boolean.FALSE.equals(p.args[1]) ||
+                        android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) return;
+                try {
+                    Object view=getObjectField(p.thisObject,"mView");
+                    if (!(getObjectField(view,"mHeadsUpChangeAnimations") instanceof java.util.Map<?,?> queue))
+                        return;
+                    if (EntryPolicy.coverOwnsExit(false,p.args[0]==current.endingEntry,
+                            getObjectField(p.args[0],"row")==current.row,
+                            getObjectField(current.row,"mEntryAdapter")==current.adapter,
+                            !getBooleanField(view,"mIsExpanded") && !getBooleanField(view,"mWillExpand"),
+                            queue.containsKey(current.row),
+                            flying!=null && flying==current.endingCover && flying.valid())) {
+                        p.setResult(null);
+                        current.skippedExit=true;
+                    }
+                } catch (Throwable unavailable) { /* ownership not proven: run original */ }
             }
         });
     }
@@ -223,22 +263,23 @@ final class HeadsUpPull {
                             EntryPolicy.Dispatch gate=new EntryPolicy.Dispatch(SystemClock.elapsedRealtime());
                             sent=launch.submit(row.getContext(),action,gate,delivered->{
                                 if (flying!=next) return;
-                                if (delivered) endBanner();
+                                if (delivered) exit.confirm();
                                 else next.close();
                             });
                             if (sent) {
                                 cover=null;
                                 flying=next;
-                                try { next.launch(launch.destination(),()->{
+                                try { next.launch(launch.destination(),this::flightFrame,()->{
                                     gate.cancel();
                                     if (flying==next) flying=null;
+                                    restoreSource();
                                 }); }
                                 catch (RuntimeException unavailable) { next.close(); }
                             }
                         } else {
                             launch.send(row.getContext(),action);
                             sent=true;
-                            endBanner();
+                            endBanner(null);
                         }
                     }
                 } catch (PendingIntent.CanceledException ignored) { /* withdrawn */ }
@@ -327,9 +368,44 @@ final class HeadsUpPull {
                     action.equals(target(row,adapter));
         }
 
+        // Do not pop the original banner back to its old position under
+        // the travelling cover. A new DOWN closes the cover (and restores
+        // the row) before dispatch. Never write the host's normal alpha.
+        final EntryPolicy.Exit exit=new EntryPolicy.Exit();
+        boolean hidden,retired;
+
+        void restoreSource() {
+            if (hidden && row.getTransitionAlpha()==0) row.setTransitionAlpha(1);
+            hidden=false;
+        }
+
+        void flightFrame(float phase) {
+            if (retired) return;
+            PullCover next=flying;
+            if (next==null) return;
+            try {
+                if (!row.isAttachedToWindow() || !getBooleanField(row,"mIsHeadsUp") ||
+                        adapter!=getObjectField(row,"mEntryAdapter") || posted!=getLongField(entry,"mPostTime") ||
+                        row.getTransitionAlpha()!=(hidden ? 0 : 1) || row.getAnimation()!=null) {
+                    next.close();
+                } else if (exit.take(phase)) {
+                    retired=true;
+                    restoreSource();
+                    endBanner(next);
+                } else if (!hidden) {
+                    row.setTransitionAlpha(0);
+                    hidden=true;
+                }
+            } catch (Throwable unavailable) { next.close(); }
+        }
+
         // Only the transient heads-up entry, never the notification itself.
         // Unknown SystemUI builds keep their normal banner timeout.
-        void endBanner() {
+        Object endingEntry;
+        PullCover endingCover;
+        boolean skippedExit;
+
+        void endBanner(PullCover next) {
             try {
                 if (!manager.getClass().getName().equals(
                         "com.android.systemui.statusbar.notification.headsup.HeadsUpManagerImpl") ||
@@ -337,7 +413,24 @@ final class HeadsUpPull {
                 var end=manager.getClass().getDeclaredMethod("removeNotification",
                         String.class,String.class,boolean.class);
                 if (end.getReturnType()!=boolean.class) return;
-                end.invoke(manager,getObjectField(row,"mKey"),"PadFlow",true);
+                if (next!=null && ending==null && next==flying && next.valid()) {
+                    try {
+                        endingEntry=getObjectField(entry,"mEntry");
+                        endingCover=next;
+                        if (endingEntry!=null) ending=this;
+                    } catch (Throwable unavailable) { /* normal exit */ }
+                }
+                try {
+                    end.invoke(manager,getObjectField(row,"mKey"),"PadFlow",true);
+                } finally {
+                    if (ending==this) ending=null;
+                    endingEntry=null;
+                    endingCover=null;
+                }
+                if (exits<8) {
+                    exits++;
+                    android.util.Log.d("PadFlowPull","coverExit="+skippedExit);
+                }
             } catch (ReflectiveOperationException | RuntimeException ignored) { /* timeout */ }
         }
 

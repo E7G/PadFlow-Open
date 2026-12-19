@@ -4,6 +4,24 @@ package dev.e7g.padflow;
  * No application identity, views or callbacks travel with the geometry. */
 final class SideTap {
     static final int MS=280, FRAME_LIMIT=72;
+    // One queue slot per recycled row. A cache hit invalidates the pending
+    // miss, but its existing slot can still serve a newer miss before take().
+    static final class Load<T> {
+        private T next;
+        private boolean queued;
+        synchronized boolean bind(T miss) {
+            next=miss;
+            if (queued || miss==null) return false;
+            queued=true;
+            return true;
+        }
+        synchronized T take() {
+            T result=next;
+            next=null;
+            queued=false;
+            return result;
+        }
+    }
     // ListView confirms clicks after its pressed state. A frame or timer alone
     // must never be enough to turn a canceled or scrolling gesture into a launch.
     static final class Gate {

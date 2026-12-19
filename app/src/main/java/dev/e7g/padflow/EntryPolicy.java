@@ -2,6 +2,26 @@ package dev.e7g.padflow;
 
 /** No titles, message data, intents or device identifiers retained. */
 final class EntryPolicy {
+    // The shade is also the cover's host. Wait for both delivery and the
+    // tail of the fade; neither one is sufficient to end a banner alone.
+    static final class Exit {
+        private boolean delivered,done;
+        void confirm() { delivered=true; }
+        boolean take(float phase) {
+            if (done || !delivered || !(phase>=.78f && phase<=1)) return false;
+            done=true;
+            return true;
+        }
+    }
+
+    // Only the exit for the very same row, synchronously caused by a
+    // confirmed handoff. Do not change a stack-wide animation preference.
+    static boolean coverOwnsExit(boolean opening,boolean sameEntry,boolean sameRow,
+                                 boolean sameBinding,boolean collapsed,boolean pending,
+                                 boolean liveCover) {
+        return !opening && sameEntry && sameRow && sameBinding && collapsed && !pending && liveCover;
+    }
+
     // Time is measured from explicit release/threshold confirmation. A
     // canceled, superseded or stale handoff cannot become a delayed launch.
     static final class Dispatch {

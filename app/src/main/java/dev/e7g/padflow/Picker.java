@@ -187,7 +187,7 @@ public class Picker extends Activity {
                     public Entry getItem(int i){ return visible.get(i); }
                     public long getItemId(int i){ return i; }
                     public View getView(int i,View old,ViewGroup parent) {
-                        TextView row=old==null ? new TextView(Picker.this) : (TextView)old;
+                        TextView row=old==null ? (side ? new IconRow() : new TextView(Picker.this)) : (TextView)old;
                         Entry item=getItem(i);
                         row.setText(side && pins.contains(item.component.flattenToString()) ?
                                 "★  "+item.name : item.name);
@@ -197,7 +197,7 @@ public class Picker extends Activity {
                         row.setGravity(Gravity.CENTER_VERTICAL);
                         row.setMinHeight(dp(58));
                         row.setPadding(dp(8),0,0,0);
-                        if (side) icon(row,item.component);
+                        if (row instanceof IconRow iconRow) icon(iconRow,item.component);
                         return row;
                     }
                 };
@@ -265,24 +265,34 @@ public class Picker extends Activity {
         }
     }
 
-    private void icon(TextView row,ComponentName app) {
+    @android.annotation.SuppressLint({"ViewConstructor","AppCompatCustomView"})
+    private final class IconRow extends TextView {
+        final SideTap.Load<ComponentName> load=new SideTap.Load<>();
+        IconRow() { super(Picker.this); }
+    }
+
+    private void icon(IconRow row,ComponentName app) {
         if (app.equals(row.getTag()) || loader.isShutdown()) return;
         row.setTag(app);
         row.setCompoundDrawablePadding(dp(12));
         var cached=icons.get(app);
+        var load=row.load;
+        boolean schedule=load.bind(cached==null ? app : null);
         if (cached==null) {
             var blank=new android.graphics.drawable.ColorDrawable(0);
             blank.setBounds(0,0,dp(34),dp(34));
             row.setCompoundDrawablesRelative(blank,null,null,null);
+            if (!schedule) return;
             loader.execute(()->{
-                if (isDestroyed()) return;
+                ComponentName request=load.take();
+                if (request==null || isDestroyed()) return;
                 try {
-                    var icon=getPackageManager().getActivityIcon(app);
+                    var icon=getPackageManager().getActivityIcon(request);
                     runOnUiThread(()->{
-                        if (isDestroyed() || isFinishing()) return;
+                        if (isDestroyed() || isFinishing() || !request.equals(row.getTag())) return;
                         icon.setBounds(0,0,dp(34),dp(34));
-                        icons.put(app,icon);
-                        if (app.equals(row.getTag())) row.setCompoundDrawablesRelative(icon,null,null,null);
+                        icons.put(request,icon);
+                        row.setCompoundDrawablesRelative(icon,null,null,null);
                     });
                 } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
             });

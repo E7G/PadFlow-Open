@@ -4,6 +4,27 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void rapidRowReuseQueuesOnlyTheLatestIcon() {
+        SideTap.Load<Integer> load=new SideTap.Load<>();
+        for (int i=0;i<1000;i++) assertEquals(i==0,load.bind(i));
+        assertEquals(Integer.valueOf(999),load.take());
+        assertTrue(load.bind(1000));
+        assertEquals(Integer.valueOf(1000),load.take());
+    }
+
+    @Test public void cachedRowCancelsTheOldMissWithoutDroppingLaterRequests() {
+        SideTap.Load<String> a=new SideTap.Load<>(),b=new SideTap.Load<>();
+        assertFalse(a.bind(null));
+        assertTrue(a.bind("first"));
+        assertTrue(b.bind("second"));
+        assertFalse(a.bind(null));
+        assertFalse(b.bind(null));
+        assertFalse(b.bind("third"));
+        assertNull(a.take());
+        assertEquals("third",b.take());
+        assertTrue(a.bind("new"));
+    }
+
     @Test public void noWarmupOrTimeoutMayAuthorizeAnApp() {
         SideTap.Gate gate=new SideTap.Gate();
         assertFalse(gate.frame());

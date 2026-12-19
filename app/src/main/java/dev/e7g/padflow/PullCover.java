@@ -19,6 +19,7 @@ import java.util.concurrent.ForkJoinPool;
  * or notification content. The launch is never delayed for this effect. */
 @android.annotation.SuppressLint("ViewConstructor")
 final class PullCover extends View {
+    interface Source { void frame(float phase); }
     private static int samples;
     private final ViewGroup host;
     private final int rotation;
@@ -97,7 +98,7 @@ final class PullCover extends View {
                 host.getHeight()==getHeight() && host.getWindowVisibility()==VISIBLE;
     }
 
-    void launch(Rect end,Runnable done) {
+    void launch(Rect end,Source source,Runnable done) {
         finished=done;
         if (!valid() || box.isEmpty() || end.isEmpty() || end.left<0 || end.top<0 ||
                 end.right>getWidth() || end.bottom>getHeight() ||
@@ -115,6 +116,7 @@ final class PullCover extends View {
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
             opacity=EntryPolicy.coverAlpha(start,t);
+            source.frame(t);
             invalidate();
         });
         flight.addListener(new AnimatorListenerAdapter(){

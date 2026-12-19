@@ -4,6 +4,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void coverKeepsItsHostThroughExpansionAfterEarlyDelivery() {
+        EntryPolicy.Exit exit=new EntryPolicy.Exit();
+        exit.confirm();
+        assertFalse(exit.take(Float.NaN));
+        assertFalse(exit.take(0));
+        assertFalse(exit.take(.77f));
+        assertTrue(exit.take(.78f));
+        exit.confirm();
+        assertFalse(exit.take(1));
+    }
+
+    @Test public void coverCannotEndTheBannerWithoutDelivery() {
+        EntryPolicy.Exit exit=new EntryPolicy.Exit();
+        assertFalse(exit.take(.85f));
+        assertFalse(exit.take(1));
+        exit.confirm();
+        assertFalse(exit.take(1.01f));
+        assertTrue(exit.take(1));
+    }
+
+    @Test public void onlyTheCoveredSynchronousExitCanSkipItsSecondAnimation() {
+        for (int f=0;f<128;f++)
+            assertEquals("flags="+f,f==94,EntryPolicy.coverOwnsExit(
+                    (f&1)!=0,(f&2)!=0,(f&4)!=0,(f&8)!=0,(f&16)!=0,(f&32)!=0,(f&64)!=0));
+    }
+
     @Test public void upAsFirstDisplacedSampleNeedsAnUnambiguousFling() {
         assertTrue(EntryPolicy.releaseOnly(0,71,14,1.75f,42));
         assertTrue(EntryPolicy.releaseOnly(35,71,14,1.75f,56));
