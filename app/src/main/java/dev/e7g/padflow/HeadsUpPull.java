@@ -123,7 +123,7 @@ final class HeadsUpPull {
         final boolean landscape;
         final VelocityTracker speed=VelocityTracker.obtain();
         boolean owned,finished;
-        ShellHandoff.PullHint hint;
+        final ShellHandoff.PullHint hint;
         TextView badge;
         PullCover cover;
         float shift,progress;
@@ -142,6 +142,9 @@ final class HeadsUpPull {
             slop=ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
             down=e.getDownTime(); x=e.getRawX(); y=e.getRawY();
             speed.addMovement(e);
+            // One asynchronous geometry lookup for a qualified DOWN. It
+            // cannot move a task and carries no pending intent or row.
+            hint=handoff.predictPull(rotation,panel.getWidth(),panel.getHeight(),d);
         }
 
         boolean handle(XC_MethodHook.MethodHookParam p,MotionEvent e) throws Throwable {
@@ -157,9 +160,11 @@ final class HeadsUpPull {
             }
             speed.addMovement(e);
             float dx=e.getRawX()-x,dy=e.getRawY()-y;
+            boolean releaseOnly=false;
             if (!owned) {
                 int cue=EntryPolicy.pullDirection(dx,dy,slop);
-                if (a!=MotionEvent.ACTION_MOVE || cue<0 ||
+                releaseOnly=up && EntryPolicy.releaseOnly(dx,dy,slop,d,e.getEventTime()-down);
+                if ((!releaseOnly && a!=MotionEvent.ACTION_MOVE) || cue<0 ||
                         e.getEventTime()-down>=ViewConfiguration.getLongPressTimeout()) {
                     run(); return false;
                 }
@@ -172,12 +177,11 @@ final class HeadsUpPull {
                     XposedBridge.invokeOriginalMethod(p.method,p.thisObject,new Object[]{cancel});
                 } finally { cancel.recycle(); }
                 owned=true;
-                hint=handoff.predictPull(rotation,panel.getWidth(),panel.getHeight(),d);
-                showBadge();
+                showBadge(releaseOnly);
             }
             float travel=dy-slop;
             if (up) speed.computeCurrentVelocity(1000);
-            boolean commit=EntryPolicy.pullLaunch(travel,up ? speed.getYVelocity() : 0,d,landscape);
+            boolean commit=releaseOnly || EntryPolicy.pullLaunch(travel,up ? speed.getYVelocity() : 0,d,landscape);
             if (up || commit || Math.abs(dx)>Math.max(2*slop,dy)) {
                 finished=true;
                 boolean sent=false;
@@ -312,6 +316,7 @@ final class HeadsUpPull {
         // The input stream may already have ended. Only hold this row's own
         // matrix until it settles, or until SystemUI or a new DOWN takes over.
         void startReturn() {
+            if (cover!=null) cover.returning();
             float start=badge.getTranslationY(),alpha=badge.getAlpha();
             float from=shift,opacity=progress;
             settling=this;
@@ -364,7 +369,7 @@ final class HeadsUpPull {
             removeBadge();
         }
 
-        void showBadge() {
+        void showBadge(boolean releaseOnly) {
             int[] xy=new int[2];
             row.getLocationOnScreen(xy);
             int left=xy[0]+row.getWidth()/2,top=xy[1]+height;
@@ -375,7 +380,7 @@ final class HeadsUpPull {
                     top>=height && top+EntryPolicy.pullLimit(landscape,d)<=panel.getHeight() &&
                     width>=height && panel.isHardwareAccelerated() && ValueAnimator.areAnimatorsEnabled()) {
                 try {
-                    cover=new PullCover(panel,left-width/2,top-height,width,height,rotation);
+                    cover=new PullCover(panel,left-width/2,top-height,width,height,rotation,releaseOnly);
                     cover.show(action.getCreatorPackage());
                 } catch (RuntimeException unavailable) { clearCover(); }
             }

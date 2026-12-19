@@ -22,6 +22,7 @@ final class PullCover extends View {
     private static int samples;
     private final ViewGroup host;
     private final int rotation;
+    private final boolean releaseOnly;
     private final float d;
     private final int fill;
     private final RectF origin,box=new RectF(),glyph=new RectF();
@@ -29,17 +30,19 @@ final class PullCover extends View {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable timeout=this::close;
     private Bitmap icon;
-    private float opacity;
+    private float opacity,phase,arrival=-1;
+    private boolean glyphDrawn,returning;
     private ValueAnimator flight;
     private Runnable finished;
     private boolean closed;
     private int draws,icons,expansion;
     private long last,gap,firstFlightGap,flightGap;
 
-    PullCover(ViewGroup host,int left,int top,int width,int height,int rotation) {
+    PullCover(ViewGroup host,int left,int top,int width,int height,int rotation,boolean releaseOnly) {
         super(host.getContext());
         this.host=host;
         this.rotation=rotation;
+        this.releaseOnly=releaseOnly;
         d=getResources().getDisplayMetrics().density;
         fill=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 ==Configuration.UI_MODE_NIGHT_YES ? 0xff272931 : 0xfff6f7fc;
@@ -66,9 +69,12 @@ final class PullCover extends View {
                     Bitmap result=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
                     image.setBounds(0,0,size,size);
                     image.draw(new Canvas(result));
+                    result.prepareToDraw();
                     ui.post(()->{
                         PullCover view=owner.get();
-                        if (view==null || view.closed || view.flight!=null) return;
+                        if (view==null || view.returning || !view.valid() ||
+                                !EntryPolicy.acceptIcon(view.phase)) return;
+                        if (view.flight!=null && view.glyphDrawn) view.arrival=view.phase;
                         view.icon=result;
                         view.invalidate();
                     });
@@ -76,6 +82,8 @@ final class PullCover extends View {
             });
         } catch (RuntimeException ignored) { /* no executor: keep the glyph */ }
     }
+
+    void returning() { returning=true; }
 
     void track(float shift,float alpha) {
         box.set(origin.left,origin.top+shift,origin.right,origin.bottom+2*shift);
@@ -102,6 +110,7 @@ final class PullCover extends View {
         flight.addUpdateListener(a->{
             if (!valid()) { close(); return; }
             float t=a.getAnimatedFraction();
+            phase=t;
             float p=1-EntryPolicy.pullReturn(t);
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
@@ -127,8 +136,8 @@ final class PullCover extends View {
         icon=null;
         if (finished!=null) finished.run();
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
-                " icons="+icons+" flight="+expansion+" maxGapMs="+gap+
-                " joinMs="+firstFlightGap+" flightGapMs="+flightGap);
+                " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
+                " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly);
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -152,18 +161,22 @@ final class PullCover extends View {
         float r=Math.min(24*d,Math.min(box.width(),box.height())*.35f);
         float x=box.centerX(),y=box.centerY();
         glyph.set(x-r,y-r,x+r,y+r);
-        brush.setColor(Color.WHITE);
-        brush.setAlpha(Math.round(255*alpha));
-        if (icon!=null) {
-            icons++;
-            c.drawBitmap(icon,null,glyph,brush);
-        } else {
+        float mix=icon==null ? 0 : arrival<0 ? 1 : EntryPolicy.iconMix(arrival,phase);
+        if (mix<1) {
+            glyphDrawn=true;
+            int weight=Math.round(255*alpha*(1-mix));
             brush.setColor(0xff386bda);
-            brush.setAlpha(Math.round(255*alpha));
+            brush.setAlpha(weight);
             c.drawRoundRect(glyph,r*.45f,r*.45f,brush);
             brush.setColor(Color.WHITE);
-            brush.setAlpha(Math.round(255*alpha));
+            brush.setAlpha(weight);
             c.drawRoundRect(x-r*.58f,y-r*.45f,x+r*.58f,y+r*.45f,3*d,3*d,brush);
+        }
+        if (mix>0) {
+            icons++;
+            brush.setColor(Color.WHITE);
+            brush.setAlpha(Math.round(255*alpha*mix));
+            c.drawBitmap(icon,null,glyph,brush);
         }
     }
 }

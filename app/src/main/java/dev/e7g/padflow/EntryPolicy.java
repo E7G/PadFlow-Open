@@ -25,6 +25,15 @@ final class EntryPolicy {
 
     static float pullLimit(boolean landscape,float d) { return (landscape ? 50 : 60)*d; }
 
+    // UP may be the first sample outside slop. No reliable instantaneous
+    // velocity then: require twice the fling travel, a short time window and
+    // stronger vertical intent. Never use this to override a tracked reversal.
+    static boolean releaseOnly(float dx,float dy,int slop,float d,long ms) {
+        if (ms<16 || ms>80 || slop<=0 || !(d>0) || !Float.isFinite(dx+dy+d)) return false;
+        float travel=dy-slop;
+        return dy>2*Math.abs(dx) && travel>30*d && travel>ms;
+    }
+
     static boolean pullLaunch(float travel,float velocity,float d,boolean landscape) {
         if (!(d>0 && Float.isFinite(travel+velocity+d))) return false;
         return travel>pullLimit(landscape,d) || (travel>15*d && velocity>1000);
@@ -54,6 +63,23 @@ final class EntryPolicy {
 
     static float bannerIcon(float opacity) {
         return opacity>=.2f ? Math.min(1,opacity) : 0;
+    }
+
+    // Only accept a late icon while the cover is still becoming opaque.
+    // The blend shares its frame clock, including any system animation scale.
+    static boolean acceptIcon(float phase) {
+        return phase>=0 && phase<=.4f;
+    }
+
+    static float iconMix(float arrival,float phase) {
+        if (!acceptIcon(arrival) || !Float.isFinite(phase)) return 0;
+        return smooth((phase-arrival)*5);
+    }
+
+    private static float smooth(float t) {
+        if (t<=0) return 0;
+        if (t>=1) return 1;
+        return t*t*(3-2*t);
     }
 
     // Keep a fast fling continuous even when it is released before full coverage.
@@ -97,6 +123,13 @@ final class EntryPolicy {
 
     static boolean drop(float travel,int threshold,float x,float y) {
         return threshold>0 && travel>=threshold && x>=0 && y>=0 && Float.isFinite(travel+x+y);
+    }
+
+    // Visual only: leave the first quarter quiet, then grow to the exact
+    // launch rectangle. Reversing follows the same curve without a timer.
+    static float sideReveal(float travel,int threshold) {
+        if (threshold<=0 || !Float.isFinite(travel)) return 0;
+        return smooth((travel/threshold*4-1)/3);
     }
 
     static int position(float pointer,int length,int low,int high) {

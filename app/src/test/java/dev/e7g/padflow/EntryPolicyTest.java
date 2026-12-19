@@ -4,6 +4,80 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void upAsFirstDisplacedSampleNeedsAnUnambiguousFling() {
+        assertTrue(EntryPolicy.releaseOnly(0,71,14,1.75f,42));
+        assertTrue(EntryPolicy.releaseOnly(35,71,14,1.75f,56));
+        assertFalse(EntryPolicy.releaseOnly(36,71,14,1.75f,42));
+        assertFalse(EntryPolicy.releaseOnly(-36,71,14,1.75f,42));
+        assertFalse(EntryPolicy.releaseOnly(0,71,14,1.75f,57));
+        assertFalse(EntryPolicy.releaseOnly(0,66,14,1.75f,42));
+        assertFalse(EntryPolicy.releaseOnly(0,-71,14,1.75f,42));
+    }
+
+    @Test public void releaseFallbackCannotPromoteTapsStaleOrInvalidSamples() {
+        for(int ms=0;ms<500;ms++)
+            assertFalse(EntryPolicy.releaseOnly(1,14,14,1.75f,ms));
+        for(int ms:new int[]{-1,0,15,81,500})
+            assertFalse(EntryPolicy.releaseOnly(0,200,14,1.75f,ms));
+        assertFalse(EntryPolicy.releaseOnly(0,100,0,1.75f,42));
+        assertFalse(EntryPolicy.releaseOnly(0,100,14,0,42));
+        assertFalse(EntryPolicy.releaseOnly(Float.NaN,100,14,1.75f,42));
+        assertFalse(EntryPolicy.releaseOnly(0,Float.POSITIVE_INFINITY,14,1.75f,42));
+    }
+
+    @Test public void lateIconIsRejectedAfterTheSolidPartOfTheFlight() {
+        assertTrue(EntryPolicy.acceptIcon(0));
+        assertTrue(EntryPolicy.acceptIcon(.4f));
+        for (float invalid:new float[]{-.01f,.401f,1,Float.NaN,Float.POSITIVE_INFINITY}) {
+            assertFalse(EntryPolicy.acceptIcon(invalid));
+            assertEquals(0,EntryPolicy.iconMix(invalid,.6f),0);
+        }
+        assertEquals(0,EntryPolicy.iconMix(.2f,Float.NaN),0);
+    }
+
+    @Test public void lateIconFadesInOnceBeforeTheCoverDisappears() {
+        for (float arrival:new float[]{0,.125f,.25f,.4f}) {
+            assertEquals(0,EntryPolicy.iconMix(arrival,arrival),0);
+            assertEquals(.5f,EntryPolicy.iconMix(arrival,arrival+.1f),.00001f);
+            assertEquals(1,EntryPolicy.iconMix(arrival,.6f),.00001f);
+            float last=0;
+            for(int i=0;i<=244;i++) {
+                float f=EntryPolicy.iconMix(arrival,i/244f);
+                assertTrue(f>=last && f-last<.032f && f<=1);
+                last=f;
+            }
+        }
+    }
+
+    @Test public void sidebarGrowsBeforeDropButCannotLaunchEarly() {
+        for (int threshold:new int[]{64,112,176}) {
+            float prev=0;
+            for(int i=0;i<=threshold;i++) {
+                float f=EntryPolicy.sideReveal(i,threshold);
+                assertTrue(f>=prev && f<=1);
+                if (i<=threshold/4) assertEquals(0,f,0);
+                assertEquals(i==threshold,EntryPolicy.drop(i,threshold,400,420));
+                prev=f;
+            }
+            assertEquals(1,prev,0);
+            assertEquals(.5f,EntryPolicy.sideReveal(threshold*.625f,threshold),0);
+            assertEquals(1,EntryPolicy.sideReveal(2*threshold,threshold),0);
+        }
+    }
+
+    @Test public void sidebarReversesToZeroAndRejectsInvalidSamples() {
+        float prev=1;
+        for (int i=150;i>=0;i--) {
+            float f=EntryPolicy.sideReveal(i,112);
+            assertTrue(f<=prev && f>=0);
+            prev=f;
+        }
+        assertEquals(0,prev,0);
+        assertEquals(0,EntryPolicy.sideReveal(3,0),0);
+        assertEquals(0,EntryPolicy.sideReveal(Float.NaN,2),0);
+        assertEquals(0,EntryPolicy.sideReveal(Float.POSITIVE_INFINITY,2),0);
+    }
+
     @Test public void handoffCannotReplayOrOutliveConfirmation() {
         EntryPolicy.Dispatch approved=new EntryPolicy.Dispatch(5);
         assertTrue(approved.take(85));

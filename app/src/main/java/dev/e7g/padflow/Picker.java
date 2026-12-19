@@ -445,9 +445,13 @@ public class Picker extends Activity {
             emblem.setTranslationY(t+(target.height()*s-size)/2);
         }
 
-        boolean move(View source,float x,float y,boolean drop) {
-            if (target.isEmpty() || getDisplay().getRotation()!=rotation) drop=false;
-            if (!drop) {
+        boolean armed=true;
+        boolean move(View source,float x,float y,float travel,int threshold) {
+            boolean valid=!target.isEmpty() && getDisplay()!=null && getDisplay().getRotation()==rotation &&
+                    x>=0 && y>=0 && Float.isFinite(travel+x+y);
+            boolean drop=valid && EntryPolicy.drop(travel,threshold,x,y);
+            float progress=!valid ? 0 : drop ? 1 : EntryPolicy.sideReveal(travel,threshold);
+            if (progress<=0) {
                 if (hint!=null) hint.setVisibility(View.INVISIBLE);
                 return false;
             }
@@ -455,12 +459,25 @@ public class Picker extends Activity {
                     EntryPolicy.position(y,target.height(),usable.top,usable.bottom));
             if (hint==null) show(source);
             if (popup!=null) {
+                // Scale the same non-touchable preview around the finger,
+                // including near a clamped edge. At release both transforms
+                // are exactly those used by the launch and its fade.
+                if (armed!=drop) {
+                    armed=drop;
+                    hint.setTextColor(drop ? 0xffffffff : 0);
+                    hint.setShadowLayer(drop ? dp(3) : 0,0,dp(1),0xaa000000);
+                }
                 popup.getContentView().getLocationOnScreen(origin);
+                hint.setPivotX(Math.max(0,Math.min(target.width(),x-target.left)));
+                hint.setPivotY(Math.max(0,Math.min(target.height(),y-target.top)));
+                hint.setScaleX(progress);
+                hint.setScaleY(progress);
+                hint.setAlpha(progress);
                 hint.setTranslationX(target.left-origin[0]);
                 hint.setTranslationY(target.top-origin[1]);
                 hint.setVisibility(View.VISIBLE);
             }
-            return true;
+            return drop;
         }
 
         // The cookie has no callable interface. The separate one-shot reply
@@ -596,8 +613,7 @@ public class Picker extends Activity {
                 }
             }
             if (dragging) {
-                boolean drop=EntryPolicy.drop(dx,dp(64),e.getRawX(),e.getRawY());
-                drop=preview.move(row,e.getRawX(),e.getRawY(),drop);
+                boolean drop=preview.move(row,e.getRawX(),e.getRawY(),dx,dp(64));
                 row.setTranslationX(-Math.min(dp(42),Math.max(0,dx)*.4f));
                 row.setAlpha(drop ? .65f : 1);
                 if (action==MotionEvent.ACTION_UP) {
