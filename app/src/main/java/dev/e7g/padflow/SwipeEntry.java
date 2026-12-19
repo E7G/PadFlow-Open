@@ -1,0 +1,507 @@
+package dev.e7g.padflow;
+
+import android.graphics.*;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.SurfaceControl;
+import android.view.View;
+import android.widget.EdgeEffect;
+import android.widget.FrameLayout;
+import de.robv.android.xposed.XC_MethodHook;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** Optional continuation of Quickstep's own single-app swipe. Never consumes an
+ * input event, replaces an end target, or starts a task from a package name. */
+final class SwipeEntry {
+    private static final String Q="com.android.quickstep.";
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final SwipeLift lift=new SwipeLift();
+    final LiveCard heldCard=new LiveCard();
+    private final LiftSnapshot snapshot=new LiftSnapshot();
+    private final RectF mapped=new RectF();
+    private final Matrix save=new Matrix();
+    private final LiveClip mask=new LiveClip();
+    private final LiftOverlay hint=new LiftOverlay();
+    private final Runnable idle=this::clear, check=this::check, redraw=this::redraw;
+    private Object consumer,handler,gesture,simulator,recentsTarget;
+    private Object tile,writing;
+    private int cropWidth;
+    private Matrix tileMatrix;
+    private Rect tileCrop;
+    private View overview,root;
+    private FrameLayout card;
+    private OverviewEntry.Chip chip;
+    private Matrix matrix,modified;
+    private Rect crop;
+    private int task=-1,rotation;
+    private boolean finishing,dirty,posted,shown,wasFollowing,paused;
+    private long down,bindTime;
+    private LiftBarrier preparation;
+    private Object preparingController;
+    private boolean attempted;
+    private float lastX,lastY;
+    private boolean signalled;
+    private final Runnable dwell=this::signal;
+    private void signal() {
+        if (!shown || finishing) return;
+        boolean ready=lift.ready(SystemClock.uptimeMillis());
+        if (signalled==ready) return;
+        signalled=ready;
+        hint.point(lastX,lastY,lift,ready);
+        if (ready) {
+            releaseOverscroll();
+            OverviewEntry.stage(67108864,"corner ready");
+            root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        }
+    }
+
+    // RecentsView translates the whole grid with the edge effect while the
+    // live task is separately projected under the finger. Start only that
+    // spring's normal return during the hold. The pager still owns all input,
+    // its scroller, and the final page transition callback.
+    private void releaseOverscroll() {
+        try {
+            if (!valid() || consumer==null || handler==null ||
+                    getObjectField(consumer,"mInteractionHandler")!=handler ||
+                    getObjectField(handler,"mGestureState")!=gesture ||
+                    callMethod(gesture,"getEndTarget")!=null ||
+                    (boolean)callMethod(gesture,"isHandlingAtomicEvent") ||
+                    (boolean)callMethod(overview,"isSplitSelectionActive") ||
+                    OverviewEntry.isModal(overview) || callMethod(overview,"getRunningTaskView")!=card ||
+                    !OverviewEntry.sameTask(card,task) || !getBooleanField(overview,"mAllowOverScroll")) return;
+            if (!(getObjectField(overview,"mEdgeGlowLeft") instanceof EdgeEffect left) ||
+                    !(getObjectField(overview,"mEdgeGlowRight") instanceof EdgeEffect right) ||
+                    left.isFinished()==right.isFinished()) return;
+            int edge=lift.takeRecoil((int)callMethod(gesture,"getTopRunningTaskId"),
+                    SystemClock.uptimeMillis(),left.getDistance(),right.getDistance());
+            if (edge<0) return;
+            (edge==0?left:right).onRelease();
+            overview.postInvalidateOnAnimation();
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    void install(ClassLoader loader) {
+        Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
+        recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
+        try { alignSettle(swipe); }
+        catch (Throwable missing) { ShellEntry.report(missing); }
+        findAndHookMethod(Q+"GestureState",loader,"setEndTarget",Q+"GestureState$GestureEndTarget",
+                boolean.class,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.thisObject!=gesture || !finishing || Looper.myLooper()!=main.getLooper()) return;
+                boolean accepted=!p.hasThrowable() && p.args[0]==recentsTarget;
+                lift.destination(accepted);
+                if (!accepted) hint.end(false);
+            }
+        });
+        // The pause timeout can fire with a perfectly still finger. Do not
+        // wait for a second MOVE to display the two corner destinations.
+        findAndHookMethod(Q+"AbsSwipeUpHandler$2",loader,"onMotionPauseDetected",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (consumer==null || handler!=null || p.hasThrowable() ||
+                        Looper.myLooper()!=main.getLooper()) return;
+                try {
+                    Object owner=getObjectField(p.thisObject,"this$0");
+                    if (owner==getObjectField(consumer,"mInteractionHandler") &&
+                            getBooleanField(owner,"mHasMotionEverBeenPaused")) {
+                        paused=true;
+                        attach(owner);
+                    }
+                } catch (Throwable e) { fail(e); }
+            }
+        });
+        findAndHookMethod(Q+"AbsSwipeUpHandler$2",loader,"onMotionPauseChanged",boolean.class,
+                new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (handler==null || finishing || p.hasThrowable() ||
+                        Looper.myLooper()!=main.getLooper()) return;
+                try {
+                    if (handler!=getObjectField(p.thisObject,"this$0")) return;
+                    lift.pause((boolean)p.args[0]);
+                    signal();
+                } catch (Throwable e) { fail(e); }
+            }
+        });
+        findAndHookMethod(Q+"views.RecentsView",loader,"onTouchEvent",MotionEvent.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (((MotionEvent)p.args[0]).getActionMasked()==MotionEvent.ACTION_DOWN)
+                    interrupt((View)p.thisObject);
+            }
+        });
+        findAndHookMethod(swipe,"onGestureCancelled",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (handler==p.thisObject) clear();
+            }
+        });
+        findAndHookMethod(swipe,"onSettledOnEndTarget",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.thisObject!=handler) return;
+                try {
+                    if (p.hasThrowable() || !finishing || !valid() ||
+                            !lift.settle((int)callMethod(gesture,"getTopRunningTaskId"),
+                                    callMethod(gesture,"getEndTarget")==recentsTarget,SystemClock.uptimeMillis())) {
+                        clear(); return;
+                    }
+                    bindTime=SystemClock.uptimeMillis();
+                    // Wait for the host call stack to unwind, not for the
+                    // launcher's decorative control to finish fading in.
+                    main.post(check);
+                } catch (Throwable e) { fail(e); }
+            }
+        });
+        findAndHookMethod(Q+"util.TaskViewSimulator",loader,"getCurrentCornerRadius",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                // Buffer-space radius, only inside the matching live-tile write.
+                if (modified!=null && p.thisObject==writing && Looper.myLooper()==main.getLooper() &&
+                        !p.hasThrowable() && p.getResult() instanceof Float radius)
+                    p.setResult(lift.radiusInBuffer(radius,mapped.width(),cropWidth));
+            }
+        });
+        findAndHookMethod(Q+"util.TaskViewSimulator",loader,"onBuildTargetParams",
+                Q+"util.SurfaceTransaction$SurfaceProperties","android.view.RemoteAnimationTarget",
+                Q+"util.TransformParams",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (modified!=null || Looper.myLooper()!=main.getLooper()) return;
+                try {
+                    if (simulator==null) {
+                        heldCard.before(p.thisObject,p.args[1]);
+                        return;
+                    }
+                    if (lift.handingOff() && (chip.snapshot!=snapshot || !valid())) {
+                        clear(); return;
+                    }
+                    boolean original=p.thisObject==simulator;
+                    if ((!original && !lift.canBridge(task)) || getIntField(p.args[1],"taskId")!=task) return;
+                    if (!original && !ownsTile(p.thisObject)) return;
+                    Rect clip=original ? crop : tileCrop;
+                    Matrix transform=original ? matrix : tileMatrix;
+                    if (clip.isEmpty() || !transform.isAffine()) return;
+                    if (!(getObjectField(p.args[1],"leash") instanceof SurfaceControl live) ||
+                            !live.isValid()) { clear(); return; }
+                    mapped.set(clip);
+                    if (!transform.mapRect(mapped)) return;
+                    dirty=false;
+                    if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),
+                            SystemClock.uptimeMillis())) return;
+                    // The host copies this matrix into its own SurfaceTransaction.
+                    // Restore it immediately after that call, even on exceptions.
+                    save.set(transform);
+                    modified=transform;
+                    writing=p.thisObject;
+                    cropWidth=clip.width();
+                    mask.apply(clip,transform,mapped,lift.crop,1);
+                    transform.postScale(lift.scale,lift.scale,mapped.left,mapped.top);
+                    transform.postTranslate(lift.tx,lift.ty);
+                } catch (Throwable e) { restore(); fail(e); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper()) return;
+                heldCard.after(p.thisObject);
+                if (modified!=null && writing==p.thisObject) restore();
+            }
+        });
+        // Install the observer last. An incompatible ROM leaves normal overview intact.
+        findAndHookMethod(Q+"inputconsumers.OtherActivityInputConsumer",loader,"onMotionEvent",
+                MotionEvent.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper()) return;
+                try { observe(p.thisObject,(MotionEvent)p.args[0]); }
+                catch (Throwable e) { fail(e); }
+            }
+        });
+    }
+
+    private Object endScope;
+    private boolean reportedPage,reportedSettle;
+
+    private boolean sameRelease() {
+        return valid() && getObjectField(handler,"mGestureState")==gesture &&
+                callMethod(gesture,"getEndTarget")==recentsTarget &&
+                !(boolean)callMethod(gesture,"isHandlingAtomicEvent") &&
+                !(boolean)callMethod(overview,"isSplitSelectionActive") &&
+                !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
+                OverviewEntry.sameTask(card,task);
+    }
+
+    // Quickstep uses the same duration for the parallel end animation and
+    // its shift animator. Keep both on one clock and let the host start them.
+    private void alignSettle(Class<?> swipe) {
+        // Its scroller can outlive both animators. Only affect the synchronous
+        // snap selected by this particular RECENTS release, never later paging.
+        findAndHookMethod(swipe,"handleNormalGestureEnd",float.class,boolean.class,PointF.class,
+                boolean.class,boolean.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || !finishing || p.thisObject!=handler ||
+                        lift.corner<0 || endScope!=null) return;
+                endScope=p;
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (endScope==p) endScope=null;
+            }
+        });
+        findAndHookMethod(Q+"views.RecentsView",swipe.getClassLoader(),"snapToPage",
+                int.class,int.class,int.class,boolean.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || endScope==null ||
+                        p.thisObject!=overview || !finishing || !lift.canBridge(task)) return;
+                try {
+                    if (!sameRelease() || (int)p.args[0]<0) return;
+                    int original=(int)p.args[2];
+                    int duration=lift.alignPage((int)callMethod(gesture,"getTopRunningTaskId"),
+                            original,SystemClock.uptimeMillis(),android.animation.ValueAnimator.getDurationScale(),
+                            (boolean)p.args[3]);
+                    if (duration!=original) p.args[2]=duration;
+                    if (!reportedPage) {
+                        reportedPage=true;
+                        android.util.Log.d("PadFlowLift","page "+original+" -> "+duration);
+                    }
+                } catch (Throwable problem) { ShellEntry.report(problem); }
+            }
+        });
+        findAndHookMethod(swipe,"animateGestureEnd",float.class,float.class,long.class,
+                android.view.animation.Interpolator.class,recentsTarget.getClass(),PointF.class,
+                new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || p.thisObject!=handler || !finishing ||
+                        p.args[4]!=recentsTarget || !lift.canBridge(task)) return;
+                try {
+                    if (!sameRelease()) return;
+                    long original=(long)p.args[2];
+                    long duration=lift.alignSettle((int)callMethod(gesture,"getTopRunningTaskId"),
+                            original,SystemClock.uptimeMillis(),android.animation.ValueAnimator.getDurationScale());
+                    if (duration!=original) p.args[2]=duration;
+                    if (!reportedSettle) {
+                        reportedSettle=true;
+                        android.util.Log.d("PadFlowLift","settle "+original+" -> "+duration);
+                    }
+                } catch (Throwable problem) { ShellEntry.report(problem); }
+            }
+        });
+    }
+
+    // RecentsView owns a different simulator from the swipe handler. Its
+    // redrawLiveTile used to snap the app to the center for the last frame.
+    private boolean ownsTile(Object candidate) {
+        if (!valid()) return false;
+        Object[] handles=(Object[])callMethod(overview,"getRemoteTargetHandles");
+        if (handles==null || handles.length!=1 || handles[0]==null ||
+                callMethod(handles[0],"getTaskViewSimulator")!=candidate) return false;
+        if (tile==candidate) return true;
+        Object orientation=callMethod(candidate,"getOrientationState");
+        if (rotation!=(int)callMethod(orientation,"getDisplayRotation") ||
+                rotation!=(int)callMethod(orientation,"getRecentsActivityRotation")) return false;
+        tileMatrix=(Matrix)getObjectField(candidate,"mMatrix");
+        tileCrop=(Rect)getObjectField(candidate,"mTmpCropRect");
+        tile=candidate;
+        return true;
+    }
+
+    private void observe(Object owner,MotionEvent e) {
+        int a=e.getActionMasked();
+        if (a==MotionEvent.ACTION_DOWN) {
+            RemoteDock.clear();
+            heldCard.interrupt();
+            snapshot.reset();
+            clear();
+            if (OverviewEntry.singleTouch(e)) {
+                consumer=owner; down=e.getDownTime();
+                lastX=e.getRawX(); lastY=e.getRawY();
+                main.postDelayed(idle,8000);
+            }
+            return;
+        }
+        if (owner!=consumer) return;
+        if (e.getPointerCount()!=1 || e.getDownTime()!=down ||
+                (a!=MotionEvent.ACTION_MOVE && a!=MotionEvent.ACTION_UP)) { clear(); return; }
+        lastX=e.getRawX(); lastY=e.getRawY();
+        if (!paused) {
+            if (a==MotionEvent.ACTION_UP) clear();
+            return;
+        }
+        Object current=getObjectField(owner,"mInteractionHandler");
+        if (handler==null) {
+            if (a==MotionEvent.ACTION_UP) { clear(); return; }
+            if (current==null || !getBooleanField(current,"mHasMotionEverBeenPaused") ||
+                    !attach(current)) clear();
+            return;
+        }
+        if (current!=handler || !valid()) { clear(); return; }
+        boolean change=lift.move(lastX,lastY,e.getEventTime());
+        if (!lift.live()) { clear(); return; }
+        if (a==MotionEvent.ACTION_UP) {
+            lift.pause(getBooleanField(current,"mIsMotionPaused"));
+            lift.release(e.getEventTime());
+            finishing=true;
+            consumer=null;
+            hint.point(lastX,lastY,lift,lift.corner>=0);
+            hint.end(lift.corner>=0);
+            stopTracking();
+            main.removeCallbacks(idle);
+            main.postDelayed(idle,1550);
+            return;
+        }
+        if (change) {
+            signalled=false;
+            main.removeCallbacks(dwell);
+            if (lift.corner>=0) main.postAtTime(dwell,e.getEventTime()+90);
+        }
+        hint.point(lastX,lastY,lift,signalled);
+        if (lift.mix>0 || wasFollowing) {
+            wasFollowing=lift.mix>0;
+            dirty=true;
+            if (!posted) { posted=true; root.postOnAnimation(redraw); }
+        }
+    }
+
+    private boolean attach(Object current) {
+        if (getBooleanField(current,"mIsSwipeForSplit") ||
+                getBooleanField(current,"mContinuingLastGesture")) return false;
+        gesture=getObjectField(current,"mGestureState");
+        if ((boolean)callMethod(gesture,"isTrackpadGesture") || callMethod(gesture,"getEndTarget")!=null)
+            return false;
+        Object[] handles=(Object[])getObjectField(current,"mRemoteTargetHandles");
+        if (handles==null || handles.length!=1 || handles[0]==null) return false;
+        overview=(View)getObjectField(current,"mRecentsView");
+        if (overview==null || !overview.isAttachedToWindow() || overview.getDisplay().getDisplayId()!=0 ||
+                (boolean)callMethod(overview,"isSplitSelectionActive") || OverviewEntry.isModal(overview))
+            return false;
+        root=overview.getRootView();
+        task=(int)callMethod(gesture,"getTopRunningTaskId");
+        card=(FrameLayout)callMethod(overview,"getRunningTaskView");
+        chip=OverviewEntry.swipeChip(card,task);
+        if (chip==null) return false;
+        Object candidate=callMethod(handles[0],"getTaskViewSimulator");
+        Object state=callMethod(candidate,"getOrientationState");
+        rotation=root.getDisplay().getRotation();
+        if (rotation!=(int)callMethod(state,"getDisplayRotation") ||
+                rotation!=(int)callMethod(state,"getRecentsActivityRotation")) return false;
+        if (!lift.begin(task,root.getWidth(),root.getHeight(),
+                root.getResources().getDisplayMetrics().density,lastX,lastY)) return false;
+        lift.pause(getBooleanField(current,"mIsMotionPaused"));
+        matrix=(Matrix)getObjectField(candidate,"mMatrix");
+        crop=(Rect)getObjectField(candidate,"mTmpCropRect");
+        simulator=candidate;
+        handler=current;
+        hint.show(root,lift);
+        shown=true;
+        dirty=true; posted=true;
+        root.postOnAnimation(redraw);
+        return true;
+    }
+
+    private boolean valid() {
+        return root!=null && root.isAttachedToWindow() && root==overview.getRootView() &&
+                root.getWidth()==lift.width && root.getHeight()==lift.height &&
+                root.getDisplay().getRotation()==rotation && card.isAttachedToWindow() &&
+                chip.getParent()==card;
+    }
+
+    private void redraw() {
+        posted=false;
+        if (handler==null || finishing || !dirty) return;
+        try {
+            if (!valid()) { clear(); return; }
+            dirty=false;
+            // A horizontal move may not change Quickstep's vertical displacement.
+            // Only request a frame when the host didn't already submit the sample.
+            callMethod(handler,"applyScrollAndTransform");
+        } catch (Throwable e) { fail(e); }
+    }
+
+    private void prepare(long now) {
+        attempted=true;
+        if (!lift.canBridge(task) || !chip.canPrepare(task,overview) ||
+                callMethod(overview,"getRunningTaskView")!=card) return;
+        Object controller=getObjectField(overview,"mRecentsAnimationController");
+        if (controller==null) return;
+        snapshot.watch(chip,task,lift.corner);
+        if (chip.snapshot!=snapshot) return;
+        if (!snapshot.canPrepare()) { snapshot.reset(); return; }
+        preparingController=controller;
+        LiftBarrier receipt=new LiftBarrier(task,lift.corner,RemoteDock.generation(),now);
+        preparation=receipt;
+        // Start only the launcher's static switch. Wait for both its actual
+        // postFrameDrawn callback and gesture release, in either order.
+        callMethod(overview,"switchToScreenshot",(Runnable)()->{
+            receipt.run();
+            if (Looper.myLooper()!=main.getLooper() || preparation!=receipt) return;
+            root.removeCallbacks(check);
+            main.post(check);
+        });
+        // A synchronous completion was already observed by this check.
+        main.removeCallbacks(check);
+    }
+
+    private void check() {
+        if (handler==null || lift.handingOff()) return;
+        try {
+            long now=SystemClock.uptimeMillis();
+            if (!valid() || now-bindTime>550 || callMethod(gesture,"getEndTarget")!=recentsTarget ||
+                    (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
+                    callMethod(overview,"getTaskViewByTaskId",task)!=card ||
+                    !OverviewEntry.sameTask(card,task)) { clear(); return; }
+            boolean ready=chip.swipeReady(task);
+            if (!ready && !attempted) prepare(now);
+            if (preparation!=null) {
+                boolean owner=chip.snapshot==snapshot && callMethod(overview,"getRunningTaskView")==card &&
+                        getObjectField(overview,"mRecentsAnimationController")==preparingController;
+                LiftBarrier.State state=preparation.poll(task,lift.corner,RemoteDock.generation(),now,
+                        owner,ready && snapshot.aligned());
+                if (state==LiftBarrier.State.DROP) { clear(); return; }
+                ready=state==LiftBarrier.State.ACCEPT;
+            }
+            int destination=lift.take(task,ready,now);
+            if (destination>=0) {
+                OverviewEntry.Chip target=chip;
+                main.removeCallbacks(idle);
+                main.postDelayed(idle,560);
+                boolean prepared=preparation!=null;
+                if (!target.launchSwipe(task,destination,snapshot,prepared)) { clear(); return; }
+                preparation=null; preparingController=null;
+                if (target.snapshot!=snapshot) clear();
+            } else if (lift.live()) root.postOnAnimation(check);
+            else clear();
+        } catch (Throwable e) { fail(e); }
+    }
+
+    void interrupt(View touched) {
+        RemoteDock.clear();
+        heldCard.interrupt();
+        snapshot.reset();
+        if (root!=null && touched.getRootView()==root && finishing) clear();
+    }
+
+    private void restore() {
+        mask.restore();
+        if (modified!=null) { modified.set(save); modified=null; writing=null; }
+    }
+
+    private void stopTracking() {
+        main.removeCallbacks(dwell);
+        shown=false;
+        if (posted) { posted=false; root.removeCallbacks(redraw); }
+    }
+
+    private void clear() {
+        if (preparation!=null) snapshot.reset();
+        preparation=null; preparingController=null; attempted=false;
+        main.removeCallbacks(idle);
+        main.removeCallbacks(check);
+        if (root!=null) root.removeCallbacks(check);
+        stopTracking();
+        hint.remove();
+        restore();
+        lift.clear();
+        endScope=consumer=handler=gesture=simulator=tile=null;
+        tileMatrix=null; tileCrop=null;
+        root=overview=card=null;
+        chip=null; matrix=null; crop=null;
+        finishing=dirty=wasFollowing=paused=signalled=false;
+        task=-1;
+    }
+
+    private void fail(Throwable failure) { clear(); ShellEntry.report(failure); }
+}

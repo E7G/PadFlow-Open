@@ -1,0 +1,230 @@
+package dev.e7g.padflow;
+
+import android.animation.Animator;
+import android.animation.ValueAnimator;
+import android.app.ActivityManager.RunningTaskInfo;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.SparseArray;
+import android.util.SparseBooleanArray;
+import android.view.SurfaceControl;
+import java.util.List;
+import java.util.Map;
+import de.robv.android.xposed.XC_MethodHook;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** clover-only desktop animator and finish observer. No replacement transition
+ * handler; original listeners, crop, callbacks and transaction lifetime stay in Shell. */
+final class ShellHandoff {
+    private static final String ANIM="com.android.wm.shell.desktopmode.animation.EnterDesktopTaskAnimator$animate$";
+    private static final String END=ANIM+"lambda$1$$inlined$addListener$default$1";
+    private static final String UPDATE=ANIM+"1$2";
+    private static final String OFFSET="$endOffset$inlined";
+    private final SparseArray<TaskWindow> windows;
+    private final CornerTicket ticket;
+    private Looper thread;
+    private Handler afterFinish;
+
+    final ReopenBridge reopen;
+
+    ShellHandoff(SparseArray<TaskWindow> windows,CornerTicket ticket,EdgeSlots slots) {
+        this.windows=windows; this.ticket=ticket;
+        reopen=new ReopenBridge(this,windows,slots);
+    }
+
+    void bindThread() {
+        if (thread==null) {
+            thread=Looper.myLooper();
+            afterFinish=new Handler(thread);
+        }
+    }
+    boolean onShellThread() { return thread!=null && thread==Looper.myLooper(); }
+    boolean available() { return onShellThread() && windows.size()!=0; }
+
+    TaskWindow awaitingBarMini(Object binder) {
+        for (int i=0;i<windows.size();i++) {
+            TaskWindow w=windows.valueAt(i);
+            if (w.awaitingBarMini(binder)) return w;
+        }
+        return null;
+    }
+
+    void install(ClassLoader loader) {
+        try { reopen.install(loader); }
+        catch (Throwable missing) { ShellEntry.report(missing); }
+        // Only substitute the adapter's private translation. Leave the shared
+        // Change, launcher data, crop, initial transaction and timing to Shell.
+        try {
+            String base="com.android.wm.shell.";
+            findAndHookMethod(base+"transition.DefaultSurfaceAnimator",loader,"buildWindowAnimation",
+                    android.view.animation.Animation.class,"android.window.TransitionInfo$Change",
+                    SurfaceControl.class,java.util.function.Consumer.class,base+"shared.TransactionPool",
+                    base+"common.ShellExecutor",Point.class,float.class,Rect.class,
+                    base+"transition.TransitionAnimationHelper$RoundedContentPerDisplay",new XC_MethodHook(){
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!onShellThread()) return;
+                    try {
+                        Object c=p.args[1];
+                        if (c==null || p.args[2]!=callMethod(c,"getLeash")) return;
+                        RunningTaskInfo info=(RunningTaskInfo)callMethod(c,"getTaskInfo");
+                        if (info==null || !ShellEntry.eligible(info)) return;
+                        int mode=(int)callMethod(c,"getMode");
+                        if ((mode!=1 && mode!=3) || callMethod(c,"getParent")!=null ||
+                                (int)callMethod(c,"getStartRotation")!=(int)callMethod(c,"getEndRotation")) return;
+                        TaskWindow w=windows.get(info.taskId);
+                        Point pos=w==null ? null : w.launchPosition(info,(Rect)callMethod(c,"getEndAbsBounds"),
+                                (Point)p.args[6]);
+                        if (pos!=null) p.args[6]=pos;
+                        if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+                            android.util.Log.d("PadFlowPlace","adapter="+mode+" registered="+(w!=null)+
+                                    " remap="+(pos!=null));
+                    } catch (Throwable failure) { ShellEntry.report(failure); }
+                }
+            });
+        } catch (Throwable missing) { ShellEntry.report(missing); }
+        try { new BarBridge(this).install(loader); }
+        catch (Throwable missing) { ShellEntry.report(missing); }
+        try {
+            findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionObserver",loader,
+                    "onTransitionFinished",IBinder.class,boolean.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (!available() || p.hasThrowable()) return;
+                    try {
+                        Object transitions=getObjectField(p.thisObject,"mTransitions");
+                        Map<?,?> active=(Map<?,?>)getObjectField(transitions,"mKnownTransitions");
+                        Object record=active.get(p.args[0]);
+                        if (record==null) return;
+                        boolean aborted=(boolean)p.args[1];
+                        List<?> merged=(List<?>)getObjectField(record,"mMerged");
+                        if (merged==null || merged.isEmpty()) {
+                            finish(record,aborted,null);
+                        } else {
+                            // Shell merges start/finish transactions AFTER observer
+                            // callbacks. Repaint merged tasks next frame instead.
+                            SparseBooleanArray seen=new SparseBooleanArray();
+                            for (int i=merged.size()-1;i>=0;i--) finish(merged.get(i),aborted,seen);
+                            finish(record,aborted,seen);
+                        }
+                    } catch (Throwable failure) { ShellEntry.report(failure); }
+                }
+            });
+        } catch (Throwable missing) { ShellEntry.report(missing); }
+
+        // Resolve both listeners and their captures before enabling any frame edits.
+        Class<?> end=findClass(END,loader), update=findClass(UPDATE,loader);
+        for (String f:new String[]{OFFSET,"$taskId$inlined","$finishTransaction$inlined",
+                "$leash$inlined","$endBounds$inlined"}) findField(end,f);
+        for (String f:new String[]{"$taskId","$updateTransaction","$leash"}) findField(update,f);
+        findAndHookMethod(end,"onAnimationCancel",Animator.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!available()) return;
+                TaskWindow window=windows.get(getIntField(p.thisObject,"$taskId$inlined"));
+                if (window!=null) window.cancelEntry(p.args[0]);
+            }
+        });
+        findAndHookMethod(end,"onAnimationEnd",Animator.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!available() || !(p.args[0] instanceof ValueAnimator animator)) return;
+                TaskWindow w=windows.get(getIntField(p.thisObject,"$taskId$inlined"));
+                if (w==null || !w.entering(animator)) return;
+                try {
+                    SurfaceControl leash=(SurfaceControl)getObjectField(p.thisObject,"$leash$inlined");
+                    SurfaceControl.Transaction tx=(SurfaceControl.Transaction)
+                            getObjectField(p.thisObject,"$finishTransaction$inlined");
+                    Point offset=(Point)getObjectField(p.thisObject,OFFSET);
+                    Rect bounds=(Rect)getObjectField(p.thisObject,"$endBounds$inlined");
+                    if (!leash.isValid()) { w.abortEntry(); return; }
+                    EnterPose pose=w.finishEntry(animator,offset,bounds);
+                    if (pose==null) { tx.setScale(leash,1,1); return; }
+                    // Change only the listener's private capture while it writes
+                    // setPosition. Never modify the shared TransitionInfo.Point.
+                    p.setObjectExtra("pfOffset",offset);
+                    setObjectField(p.thisObject,OFFSET,new Point(pose.x,pose.y));
+                    tx.setScale(leash,pose.scale,pose.scale);
+                } catch (Throwable failure) {
+                    restoreOffset(p); w.abortEntry(); ShellEntry.report(failure);
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) { restoreOffset(p); }
+            private void restoreOffset(MethodHookParam p) {
+                Object original=p.getObjectExtra("pfOffset");
+                if (original!=null) setObjectField(p.thisObject,OFFSET,original);
+            }
+        });
+        findAndHookMethod(update,"onAnimationUpdate",ValueAnimator.class,new XC_MethodHook(){
+            // Callbacks are serial on the bound Shell looper. No holder per frame.
+            private Rect scratch;
+            private Object listener;
+            private int x,y;
+
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!available() || scratch!=null) return;
+                TaskWindow w=windows.get(getIntField(p.thisObject,"$taskId"));
+                if (w==null) return;
+                ValueAnimator animator=(ValueAnimator)p.args[0];
+                try {
+                    if (!(animator.getAnimatedValue() instanceof Rect r) || r.isEmpty()) return;
+                    SurfaceControl leash=(SurfaceControl)getObjectField(p.thisObject,"$leash");
+                    EnterPose pose=w.enterFrame(animator,leash,r,ticket);
+                    if (pose==null) return;
+                    SurfaceControl.Transaction tx=(SurfaceControl.Transaction)
+                            getObjectField(p.thisObject,"$updateTransaction");
+                    tx.setScale(leash,pose.scale,pose.scale);
+                    // ResizeVeil.relayout writes the parent position again from
+                    // this evaluated Rect. Preserve its size and restore on exit.
+                    x=r.left; y=r.top; scratch=r; listener=p.thisObject;
+                    r.offsetTo(pose.x,pose.y);
+                } catch (Throwable failure) {
+                    if (w.entering(animator)) w.abortEntry();
+                    ShellEntry.report(failure);
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (scratch!=null && listener==p.thisObject && thread==Looper.myLooper()) {
+                    scratch.offsetTo(x,y); scratch=null; listener=null;
+                }
+            }
+        });
+    }
+
+    private void finish(Object record,boolean parentAborted,SparseBooleanArray seen) {
+        Object info=getObjectField(record,"mInfo");
+        if (info==null) return;
+        boolean aborted=parentAborted || getBooleanField(record,"mAborted");
+        SurfaceControl.Transaction tx=seen==null && !aborted ?
+                (SurfaceControl.Transaction)getObjectField(record,"mFinishT") : null;
+        List<?> changes=(List<?>)callMethod(info,"getChanges");
+        for (int i=0;i<changes.size();i++) {
+            Object change=changes.get(i);
+            RunningTaskInfo task=(RunningTaskInfo)callMethod(change,"getTaskInfo");
+            if (task==null) continue;
+            int id=task.taskId;
+            TaskWindow w=windows.get(id);
+            if (w!=null && !w.afterBarTransition(record)) continue;
+            if (seen!=null) {
+                if (seen.get(task.taskId)) continue;
+                seen.put(task.taskId,true);
+            }
+            int mode=(int)callMethod(change,"getMode");
+            if (!aborted && mode!=1 && mode!=3 && mode!=6) continue;
+            if (w!=null) w.transitionFinished(task,aborted,tx,ticket);
+            // The observer is called before finishTransition. The organizer
+            // can still have the *old* focus or be missing the new task.
+            if (!aborted && seen==null && (mode==1 || mode==3) && ShellEntry.eligible(task)) {
+                Object expected=getObjectField(task,"token");
+                // Skip the registration grace period only for a ready OPEN
+                // pair. Focus itself may arrive later, in either callback order.
+                boolean early=mode==1 && w!=null && w.pairRegistered(windows);
+                afterFinish.postDelayed(()->{
+                    TaskWindow current=windows.get(id);
+                    if (current==null || (w!=null && w!=current)) return;
+                    try { current.afterOpen(expected,windows,mode==1,early); }
+                    catch (Throwable e) { ShellEntry.report(e); }
+                },early ? 0 : 64);
+            }
+        }
+    }
+}

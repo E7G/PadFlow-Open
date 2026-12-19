@@ -1,0 +1,394 @@
+package dev.e7g.padflow;
+
+import android.annotation.SuppressLint;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.SystemClock;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import java.util.List;
+
+import de.robv.android.xposed.XC_MethodHook;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** Launcher-only: resolve the original TaskContainer and launch the selected existing task. */
+final class OverviewEntry {
+    private static final String QUICK="com.android.quickstep.";
+    private static final String DESKTOP=QUICK+"DesktopShortcut";
+    private static final int ID=View.generateViewId();
+    private static java.lang.reflect.Method canEnter,onDisplay,shortcuts,modal;
+
+    // RecentsView.isModal is private. A best-match lookup starting at
+    // LauncherRecentsView deliberately skips private superclass methods.
+    static boolean isModal(Object view) {
+        try { return (boolean)modal.invoke(view); }
+        catch (ReflectiveOperationException e) { ShellEntry.report(e); return true; }
+    }
+    // With a live tile, recents_animation_input_consumer owns input focus
+    // even though Quickstep is resumed and dispatching to its grid. Check
+    // the real overview before taking a press and again before committing.
+    static boolean interactive(FrameLayout card,boolean finishing) {
+        if (!card.isAttachedToWindow() || !card.isShown() ||
+                card.getWindowVisibility()!=View.VISIBLE || card.getDisplay()==null ||
+                card.getDisplay().getDisplayId()!=0) return false;
+        if (card.hasWindowFocus()) return true;
+        Object recents=callMethod(card,"getRecentsView");
+        if (!(recents instanceof View grid) || !grid.isShown() ||
+                grid.getRootView()!=card.getRootView()) return false;
+        Object owner=callMethod(card,"getContainer");
+        if (!(owner instanceof android.app.Activity host) || host.isFinishing() ||
+                host.isDestroyed() || !host.getWindow().getDecorView().isShown()) return false;
+        boolean ok=OverviewGate.forwarded(
+                getBooleanField(recents,"mOverviewStateEnabled"),
+                (boolean)callMethod(owner,"isRecentsViewVisible"),
+                (boolean)callMethod(owner,"hasBeenResumed"),
+                getObjectField(recents,"mRecentsAnimationController")!=null,finishing);
+        if (ok) stage(33554432,"overview forwarded input");
+        return ok;
+    }
+
+    private static int noted;
+    static void stage(int bit,String label) {
+        if ((noted&bit)!=0) return;
+        noted|=bit;
+        de.robv.android.xposed.XposedBridge.log("PadFlow: recents "+label);
+    }
+
+    static void install(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> task=findClass(QUICK+"views.TaskView",loader);
+        modal=findClass(QUICK+"views.RecentsView",loader).getDeclaredMethod("isModal");
+        modal.setAccessible(true);
+        canEnter=findClass("com.android.wm.shell.shared.desktopmode.DesktopState",loader)
+                .getDeclaredMethod("canEnterDesktopMode");
+        onDisplay=canEnter.getDeclaringClass().getDeclaredMethod("isDesktopModeSupportedOnDisplay",android.view.Display.class);
+        onDisplay.setAccessible(true);
+        shortcuts=findClass(DESKTOP+"$Factory",loader).getDeclaredMethod("getShortcuts",
+                findClass(QUICK+"views.RecentsViewContainer",loader),findClass(QUICK+"views.TaskContainer",loader));
+        canEnter.setAccessible(true);
+        shortcuts.setAccessible(true);
+        SwipeEntry swipe=new SwipeEntry();
+        findAndHookMethod(task,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (((MotionEvent)p.args[0]).getActionMasked()==MotionEvent.ACTION_DOWN)
+                    swipe.interrupt((View)p.thisObject);
+                if (p.thisObject.getClass()!=task) return;
+                FrameLayout card=(FrameLayout)p.thisObject;
+                View child=card.findViewById(ID);
+                if (!(child instanceof Chip chip)) return;
+                try {
+                    if (chip.drag.intercept((MotionEvent)p.args[0])) p.setResult(true);
+                } catch (Throwable failure) {
+                    chip.reset();
+                    ShellEntry.report(failure);
+                }
+            }
+        });
+        findAndHookMethod(task,"onRecycle",new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (p.thisObject.getClass()!=task) return;
+                FrameLayout parent=(FrameLayout)p.thisObject;
+                View child=parent.findViewById(ID);
+                if (child instanceof Chip chip) {
+                    chip.reset();
+                    parent.removeView(chip);
+                }
+            }
+        });
+        findAndHookMethod(task,"onSettledProgressUpdated",float.class,new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.thisObject.getClass()!=task || p.hasThrowable()) return;
+                View child=((View)p.thisObject).findViewById(ID);
+                if (child instanceof Chip chip) chip.progress((float)p.args[0]);
+            }
+        });
+        findAndHookMethod(task,"onBind",QUICK+"util.RecentsOrientedState",QUICK+"TaskOverlayFactory",
+                new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || p.thisObject.getClass()!=task) return;
+                FrameLayout card=(FrameLayout)p.thisObject;
+                Chip chip=card.findViewById(ID);
+                if (chip!=null) chip.reset();
+                try {
+                    int id=single(card);
+                    if (id<0) return;
+                    if (chip==null) {
+                        chip=new Chip(card,swipe.heldCard);
+                        int margin=chip.dp(14);
+                        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(chip.dp(76),chip.dp(40),
+                                Gravity.BOTTOM|Gravity.END);
+                        lp.setMarginEnd(margin);
+                        lp.bottomMargin=margin;
+                        card.addView(chip,lp);
+                    }
+                    chip.bind(id);
+                } catch (Throwable e) { ShellEntry.report(e); }
+            }
+        });
+        swipe.install(loader);
+        try { RemoteDock.install(loader); }
+        catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    static boolean sameTask(FrameLayout card,int id) { return id>=0 && single(card)==id; }
+
+    static boolean singleTouch(MotionEvent e) {
+        if (e.getPointerCount()!=1) return false;
+        int tool=e.getToolType(0);
+        return tool==MotionEvent.TOOL_TYPE_FINGER ||
+                (tool==MotionEvent.TOOL_TYPE_UNKNOWN && e.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN));
+    }
+
+    static Chip swipeChip(FrameLayout card,int id) {
+        if (card==null || !card.isAttachedToWindow() || !sameTask(card,id)) return null;
+        View v=card.findViewById(ID);
+        if (!(v instanceof Chip chip) || shortcut(card)==null) return null;
+        chip.gate.support(true);
+        chip.display();
+        return chip;
+    }
+
+    private static int single(FrameLayout card) {
+        int[] ids=(int[])callMethod(card,"getTaskIds");
+        return ids.length==1 ? ids[0] : -1;
+    }
+
+    /** Do not build the entire menu, change a dockability flag, or cache a TaskContainer. */
+    private static View.OnClickListener shortcut(FrameLayout card) {
+        try { return resolve(card); }
+        catch (ReflectiveOperationException unavailable) { ShellEntry.report(unavailable); return null; }
+    }
+
+    private static View.OnClickListener resolve(FrameLayout card) throws ReflectiveOperationException {
+        Object overview=callMethod(card,"getRecentsView");
+        if (overview==null) { stage(1,"detached"); return null; }
+        List<?> tasks=(List<?>)callMethod(card,"getTaskContainers");
+        if (tasks.size()!=1) return null;
+        Object state=getObjectField(overview,"mDesktopState");
+        if (card.getDisplay()==null || card.getDisplay().getDisplayId()!=0) return null;
+        if (getObjectField(overview,"mDesktopRecentsTransitionController")==null ||
+                !(boolean)canEnter.invoke(state) || !(boolean)onDisplay.invoke(state,card.getDisplay())) {
+            stage(2,"freeform path");
+            return RecentFreeform.action(card,overview,tasks.get(0));
+        }
+        Object overlay=callMethod(card,"getTaskOverlayFactory");
+        List<?> factories=(List<?>)getObjectField(overlay,"mPerTaskShortcutFactories");
+        for (Object factory:factories) {
+            if (!factory.getClass().getName().equals(DESKTOP+"$Factory")) continue;
+            Object entries=shortcuts.invoke(factory,callMethod(card,"getContainer"),tasks.get(0));
+            if (entries instanceof List<?> list && list.size()==1 &&
+                    list.get(0) instanceof View.OnClickListener click &&
+                    click.getClass().getName().equals(DESKTOP)) {
+                stage(4,"desktop path");
+                return click;
+            }
+            stage(8,"desktop action unavailable");
+            return null;
+        }
+        stage(16,"no desktop factory");
+        return RecentFreeform.action(card,overview,tasks.get(0));
+    }
+
+    @SuppressLint({"ViewConstructor","AppCompatCustomView","SetTextI18n"})
+    static final class Chip extends TextView {
+        final FrameLayout card;
+        final TaskDrag drag;
+        final OverviewGate gate=new OverviewGate();
+        LiftSnapshot snapshot;
+        CardBridge bridge;
+        final Runnable check=this::refresh;
+        boolean probing;
+        Chip(FrameLayout owner,LiveCard held) {
+            super(owner.getContext());
+            card=owner;
+            drag=new TaskDrag(this,card,held);
+            setId(ID);
+            setSaveEnabled(false);
+            setVisibility(INVISIBLE);
+            setContentDescription("点按开小窗，也可长按任务卡片拖动");
+            setText("小窗");
+            setGravity(Gravity.CENTER);
+            setTextSize(TypedValue.COMPLEX_UNIT_SP,14);
+            setTextColor(Color.WHITE);
+            setElevation(dp(3));
+            GradientDrawable shape=new GradientDrawable();
+            shape.setColor(0xe1263449);
+            shape.setStroke(dp(1),0x48ffffff);
+            shape.setCornerRadius(dp(20));
+            setBackground(new RippleDrawable(ColorStateList.valueOf(0x45ffffff),shape,null));
+            setOnClickListener(v->launch(-1));
+        }
+
+        int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
+
+        void reset() {
+            if (bridge!=null) bridge.stop();
+            if (snapshot!=null) snapshot.reset();
+            drag.reset();
+            removeCallbacks(check);
+            gate.bind(-1);
+            probing=false;
+            setEnabled(false);
+            setVisibility(INVISIBLE);
+        }
+
+        void bind(int id) {
+            gate.bind(id);
+            progress(getFloatField(card,"settledProgress"));
+            if (isAttachedToWindow()) probe();
+        }
+
+        private void probe() {
+            if (!probing) { probing=true; post(check); }
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            probe();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (bridge!=null) bridge.stop();
+            if (snapshot!=null) snapshot.reset();
+            drag.reset();
+            removeCallbacks(check);
+            probing=false;
+            gate.support(false);
+            display();
+            super.onDetachedFromWindow();
+        }
+
+        @Override public void onWindowFocusChanged(boolean focus) {
+            super.onWindowFocusChanged(focus);
+            if (!focus && drag!=null) drag.reset();
+            if (focus && card!=null && isAttachedToWindow()) probe();
+        }
+
+        @Override protected void onVisibilityChanged(View changed,int visibility) {
+            super.onVisibilityChanged(changed,visibility);
+            if (changed!=this && visibility==VISIBLE && card!=null && isAttachedToWindow()) probe();
+        }
+
+        void progress(float value) {
+            gate.progress(value);
+            if (value>=.995f) stage(32,"settled");
+            display();
+        }
+
+        void display() {
+            float alpha=snapshot==null && bridge==null ? gate.alpha() : 0;
+            if (!gate.ready()) drag.reset();
+            // The button is a sibling of the clipped thumbnail. Make it
+            // transparent and inert until the drag releases its view pose.
+            setAlpha(drag.moving() ? 0 : alpha);
+            setEnabled(!drag.moving() && gate.ready());
+            setVisibility(alpha>0 ? VISIBLE : INVISIBLE);
+        }
+
+        @Override public String toString() {
+            return super.toString()+" flow="+(gate==null ? "new" : gate.diagnostic());
+        }
+
+        private void refresh() {
+            probing=false;
+            if (!isAttachedToWindow()) return;
+            try {
+                gate.progress(getFloatField(card,"settledProgress"));
+                gate.support(shortcut(card)!=null);
+                if (gate.ready()) stage(64,"button ready");
+            }
+            catch (Throwable failure) { gate.support(false); ShellEntry.report(failure); }
+            display();
+        }
+
+        boolean canHold(MotionEvent e) {
+            return gate.ready() && singleTouch(e) &&
+                    (boolean)callMethod(card,"isWithinThumbnailBounds",e);
+        }
+
+        private boolean busy() {
+            Object overview=callMethod(card,"getRecentsView");
+            return overview==null || (boolean)callMethod(card,"isBeingDismissed") ||
+                    (boolean)callMethod(overview,"isGestureActive") ||
+                    isModal(overview) ||
+                    (boolean)callMethod(overview,"isSplitSelectionActive");
+        }
+
+        boolean canDrag(LiveCard held,CardPreview pose) {
+            if (!isShown() || !gate.matches(single(card)) || !interactive(card,false)) {
+                stage(2097152,"hold inactive");
+                return false;
+            }
+            if (busy()) { stage(4194304,"overview busy"); return false; }
+            if (!(boolean)callMethod(card,"isRunningTask") || getBooleanField(card,"shouldShowScreenshot"))
+                return true;
+            boolean ready=held.bind(this,single(card),pose);
+            stage(ready ? 8388608 : 268435456,ready ? "live hold ready" : "live hold unavailable");
+            return ready;
+        }
+
+        boolean swipeReady(int task) {
+            return gate.boundTo(task) && !busy() && interactive(card,false);
+        }
+
+        // After Quickstep has settled it can still be winding down the live
+        // gesture. Only prepare the existing single-card fallback, not the
+        // workspace shortcut. Keep busy() as a hard gate on launching.
+        boolean canPrepare(int original,Object overview) {
+            return isAttachedToWindow() && snapshot==null && bridge==null && !drag.moving() &&
+                    gate.boundTo(original) && single(card)==original && interactive(card,false) &&
+                    callMethod(card,"getRecentsView")==overview &&
+                    (boolean)callMethod(overview,"isGestureActive") &&
+                    !(boolean)callMethod(overview,"isSplitSelectionActive") &&
+                    !isModal(overview) && !(boolean)callMethod(card,"isBeingDismissed") &&
+                    (boolean)callMethod(card,"isRunningTask") && !getBooleanField(card,"shouldShowScreenshot") &&
+                    shortcut(card) instanceof RecentFreeform;
+        }
+
+        boolean launchSwipe(int original,int corner,LiftSnapshot cover,boolean prepared) {
+            if (!isAttachedToWindow() || single(card)!=original || !swipeReady(original)) return false;
+            View.OnClickListener click=shortcut(card);
+            if (prepared && (snapshot!=cover || !(click instanceof RecentFreeform))) return false;
+            if (click==null || single(card)!=original ||
+                    !gate.acceptSwipe(original,corner,busy(),SystemClock.uptimeMillis())) return false;
+            if (prepared) {
+                ((RecentFreeform)click).launchCovered(corner);
+                return true;
+            }
+            cover.watch(this,original,corner);
+            if (click instanceof RecentFreeform fallback) fallback.lifted(corner);
+            else CornerRelay.send(getContext(),original,corner,true);
+            try { click.onClick(this); }
+            catch (RuntimeException | Error e) { cover.reset(); throw e; }
+            return true;
+        }
+
+        boolean launch(int corner) {
+            try {
+                if (!isAttachedToWindow() || !isShown() || !interactive(card,false)) return false;
+                int id=single(card);
+                if (!gate.accept(id,id>=0,busy(),SystemClock.uptimeMillis())) return false;
+                View.OnClickListener click=shortcut(card);
+                if (click!=null) {
+                    if (corner>=0) {
+                        if (click instanceof RecentFreeform fallback) fallback.lifted(corner);
+                        else CornerRelay.send(getContext(),id,corner,true);
+                    }
+                    click.onClick(this);
+                    return true;
+                }
+                gate.support(false);
+                display();
+            } catch (Throwable failure) {
+                reset();
+                ShellEntry.report(failure);
+            }
+            return false;
+        }
+    }
+}

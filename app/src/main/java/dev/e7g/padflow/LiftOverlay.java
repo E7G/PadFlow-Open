@@ -1,0 +1,115 @@
+package dev.e7g.padflow;
+
+import android.animation.ValueAnimator;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
+import android.view.View;
+
+/** One non-interactive strip in the launcher's existing view overlay. */
+final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateChangeListener {
+    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final LiftCue cue=new LiftCue();
+    private View root;
+    private int width,radius,rotation;
+    private boolean queued;
+
+    void show(View host,SwipeLift lift) {
+        remove();
+        width=lift.width; radius=lift.radius;
+        rotation=host.getDisplay().getRotation();
+        cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale());
+        root=host;
+        setBounds(0,0,width,radius+2);
+        host.addOnAttachStateChangeListener(this);
+        host.getOverlay().add(this);
+        run();
+    }
+
+    void point(float x,float y,SwipeLift lift,boolean ready) {
+        if (root!=null && cue.update(x,y,width,radius,lift.mix,lift.corner,ready))
+            invalidateSelf();
+    }
+
+    void end(boolean landed) {
+        if (root==null) return;
+        if (queued) root.removeCallbacks(this);
+        cue.end(SystemClock.uptimeMillis(),landed);
+        run();
+    }
+
+    @Override public void run() {
+        queued=false;
+        if (root==null) return;
+        if (!root.isAttachedToWindow() || root.getWidth()!=width ||
+                root.getDisplay()==null || root.getDisplay().getRotation()!=rotation) {
+            remove(); return;
+        }
+        long now=SystemClock.uptimeMillis();
+        queued=cue.frame(now);
+        if (cue.done()) { remove(); return; }
+        invalidateSelf();
+        if (queued) root.postOnAnimationDelayed(this,cue.delay(now));
+    }
+
+    void remove() {
+        View host=root;
+        if (host==null) return;
+        root=null;
+        if (queued) host.removeCallbacks(this);
+        queued=false;
+        host.removeOnAttachStateChangeListener(this);
+        host.getOverlay().remove(this);
+    }
+
+    @Override public void onViewDetachedFromWindow(View v) { if (v==root) remove(); }
+    @Override public void onViewAttachedToWindow(View v) {}
+
+    private void tint(int rgb,float opacity) {
+        p.setColor((Math.round(255*opacity*cue.alpha)<<24) | (rgb&0xffffff));
+    }
+
+    @Override public void draw(Canvas c) {
+        if (root==null || cue.alpha<=0) return;
+        float r=radius;
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for(int i=0;i<2;i++) {
+            float amount=i==0?cue.left:cue.right;
+            float edge=i==0?0:width;
+            boolean selected=cue.side==i && cue.phase>=LiftCue.HOLD;
+            int color=selected && cue.phase==LiftCue.READY ? 0x087764 : 0x183251;
+            float x=edge+(i==0?1:-1)*r*(.35f+.06f*amount),y=r*(.32f+.05f*amount);
+            p.setStyle(Paint.Style.FILL);
+            tint(color,.56f+amount*.36f);
+            c.drawCircle(edge,0,r,p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(r*.014f);
+            tint(0xdcecff,.44f+.5f*amount);
+            c.drawCircle(edge,0,r*.991f,p);
+            tint(Color.WHITE,.83f+.17f*amount);
+            p.setStrokeWidth(r*.018f);
+            c.drawRoundRect(x-r*.096f,y-r*.112f,x+r*.096f,y+r*.112f,r*.033f,r*.033f,p);
+            c.drawLine(x-r*.026f,y-r*.068f,x+r*.026f,y-r*.068f,p);
+            p.setStyle(Paint.Style.FILL);
+            p.setTextSize(r*.128f);
+            c.drawText("迷你窗",x,y+r*.294f,p);
+        }
+        // Keep the action readable when the task or finger covers the corner.
+        if (cue.phase==LiftCue.NONE) return;
+        float cx=width*.5f,cy=r*.62f;
+        float opacity=Math.max(cue.left,cue.right);
+        boolean ready=cue.phase==LiftCue.READY;
+        tint(ready?0x086758:0x152a45,.94f*opacity);
+        c.drawRoundRect(cx-r*.89f,cy-r*.193f,cx+r*.89f,cy+r*.193f,r*.193f,r*.193f,p);
+        String action=cue.landing()?(cue.side==0?"停靠左上角":"停靠右上角"):
+                ready?"松手停靠迷你窗":cue.phase==LiftCue.HOLD?"稍作停留":
+                cue.side==0?"拖至左上角":"拖至右上角";
+        tint(Color.WHITE,opacity);
+        p.setTextSize(r*.14f);
+        c.drawText(action,cx,cy-(p.ascent()+p.descent())*.5f,p);
+    }
+    @Override public void setAlpha(int alpha) {}
+    @Override public void setColorFilter(ColorFilter filter) {}
+    @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+}

@@ -1,0 +1,199 @@
+package dev.e7g.padflow;
+
+/** A continuation of a paused system swipe, never a recognizer for DOWN by itself. */
+final class SwipeLift {
+    static final int LANDING_MS=160;
+    private int id=-1;
+    int width,height,radius,corner=-1;
+    private long entered,upAt;
+    private boolean timed,paged,recoiling;
+    private float ox,oy,x,y,distance,holdSlop,anchorX,anchorY;
+    private boolean anchored,released,settled,recents,following,paused,taken;
+    private float density,coverage;
+    float mix,tx,ty,scale=1;
+    final DockCrop crop=new DockCrop();
+
+    boolean begin(int task,int w,int h,float density,float px,float py) {
+        clear();
+        if (task<0 || w<=0 || h<=0 || !Float.isFinite(density) || density<=0 ||
+                !Float.isFinite(px) || !Float.isFinite(py) || px<0 || px>=w ||
+                py<h*.32f || py>h*.92f) return false;
+        id=task; width=w; height=h;
+        this.density=density;
+        radius=Math.max(1,Math.round(Math.min(108*density,.16f*Math.min(w,h))));
+        holdSlop=Math.min(28*density,h*.045f);
+        distance=Math.min(96*density,h*.14f);
+        ox=x=px; oy=y=py;
+        return true;
+    }
+
+    void clear() {
+        id=corner=-1;
+        anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
+        scale=1;
+        coverage=mix=tx=ty=0;
+    }
+
+    boolean live() { return id>=0; }
+
+    boolean move(float px,float py,long time) {
+        if (!live() || released) return false;
+        if (!Float.isFinite(px) || !Float.isFinite(py) || px<0 || py<0 || px>=width || py>=height) {
+            clear(); return false;
+        }
+        x=px; y=py;
+        float up=oy-y;
+        // A sideways app switch or pulling back down must not move the live tile.
+        if (up < -holdSlop || (!following && up<holdSlop*.5f && Math.abs(x-ox)>width*.25f)) {
+            clear(); return false;
+        }
+        // A straight swipe in the central lane remains entirely Quickstep's.
+        // Enter gradually on diagonal travel or if already near the side.
+        float side=Math.min(x,width-x);
+        float lateral=Math.max(Math.abs(x-ox)-holdSlop,2*radius-side);
+        // A long diagonal with only a short vertical rise used to leave the
+        // tile hundreds of pixels behind the finger. Count lateral travel
+        // once upward intent is established; pure paging stays untouched.
+        float rise=(up-holdSlop*.5f)/holdSlop;
+        float travel=(up+Math.abs(x-ox)-holdSlop)/distance;
+        float intent=Math.min(rise,Math.min(travel,lateral/(radius*.7f)));
+        float t=Math.min(1,Math.max(0,following ? rise : intent));
+        // Once picked up, crossing the center to the other corner must
+        // not hand the tile back to the pager for a single frame.
+        if (t==1) following=true;
+        else if (t==0) following=false;
+        mix=t*t*(3-2*t);
+        int old=corner;
+        corner=up>=holdSlop*2 && side*side+y*y<=radius*radius ? (x<width*.5f?0:1) : -1;
+        if (old!=corner) { entered=time; recoiling=false; }
+        return old!=corner;
+    }
+
+    // Use the first real, already cropped task rectangle to locate the grip.
+    // Reproject it on each system animation frame, even if the pager also scrolls.
+    boolean project(int task,float left,float top,float w,float h,long now) {
+        if (task!=id || !live() || !(w>0 && h>0) ||
+                !Float.isFinite(left+top+w+h)) return false;
+        if (!anchored) {
+            anchorX=Math.max(.1f,Math.min(.9f,(ox-left)/w));
+            anchorY=Math.max(.1f,Math.min(.9f,(oy-top)/h));
+            anchored=true;
+        }
+        float strength=mix,landing=0;
+        if (released) {
+            float t=Math.min(1,Math.max(0,(now-upAt)/(float)LANDING_MS));
+            t=t*t*(3-2*t);
+            if (recents && corner>=0) landing=t;
+            else strength*=1-t;
+        }
+        coverage=strength+(1-strength)*landing;
+        if (coverage<=0) { scale=1; tx=ty=0; return false; }
+        float compact=LiftDock.scale(width,height,density,w,h);
+        float shrink=Math.max(0,Math.min(1,(oy-y-holdSlop)/Math.max(distance,oy-radius-holdSlop)));
+        shrink=shrink*shrink*(3-2*shrink);
+        float held=1+(compact-1)*shrink*mix;
+        float approach=DockCrop.approach(Math.min(x,width-x),y,radius)*mix;
+        crop.set(width,height,density,w,h,held,approach);
+        float leftGrip=LiftDock.grip(x,anchorX,crop.width,width);
+        float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
+        tx=(leftGrip-crop.pad-left)*strength;
+        ty=(topGrip-top)*strength;
+        scale=crop.zoom;
+        if (landing>0) {
+            crop.set(width,height,density,w,h,1,1);
+            scale+=(crop.zoom-scale)*landing;
+            tx+=(LiftDock.left(corner,width,density,crop.width)-crop.pad-left-tx)*landing;
+            ty+=(LiftDock.top(height,density)-top-ty)*landing;
+        } else if (released && strength<mix) {
+            float remaining=strength/mix;
+            scale=1+(scale-1)*remaining;
+            crop.inset*=remaining;
+            crop.trim*=remaining;
+        }
+        return scale>0 && Float.isFinite(scale+tx+ty);
+    }
+
+    float radiusInBuffer(float original,float mappedWidth,int cropWidth) {
+        float factor=scale*mappedWidth/cropWidth;
+        if (!live() || coverage<=0 || cropWidth<=0 || !Float.isFinite(factor) ||
+                factor<=.001f || !Float.isFinite(original)) return original;
+        float radius=Math.min(cropWidth*.25f,Math.round(12*density)/factor);
+        return original+(radius-original)*coverage;
+    }
+
+    // The first pause grants a preview, not permission to drop. Quickstep can
+    // resume paging while the finger is travelling towards the corner.
+    void pause(boolean current) { if (live() && !released) paused=current; }
+
+    boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=90; }
+
+    // Physical pager edges, not drop sides: a rightward pull stretches
+    // the left edge. Never release a second edge or an unrelated overscroll.
+    int takeRecoil(int task,long now,float left,float right) {
+        if (!live() || task!=id || released || recoiling || !following || !ready(now) ||
+                !Float.isFinite(left+right) || left<0 || right<0 || left>1 || right>1) return -1;
+        boolean toRight=corner==1;
+        if (toRight ? x-ox<=holdSlop || left==0 || right!=0 :
+                ox-x<=holdSlop || right==0 || left!=0) return -1;
+        recoiling=true;
+        return toRight ? 0 : 1;
+    }
+
+    void release(long time) {
+        if (!live() || released) return;
+        upAt=time;
+        released=true;
+        if (!ready(time) || !anchored) corner=-1;
+    }
+
+    // Target selection belongs entirely to the system. Revoking RECENTS
+    // cancels this drop, even if a later callback refers to the same task.
+    void destination(boolean overview) {
+        if (!released || !live()) return;
+        recents=overview;
+        if (!overview) corner=-1;
+    }
+
+    // Only shorten a known Quickstep settle. Never lengthen a fast release,
+    // touch the system animation scale, or bypass the page-finished callback.
+    private boolean alignable(int task,long duration,long now,float animatorScale) {
+        return canBridge(task) && !settled && !timed && now>=upAt && now-upAt<=80 &&
+                duration>LANDING_MS && duration<=350 && animatorScale==1f;
+    }
+
+    int alignPage(int task,int duration,long now,float animatorScale,boolean immediate) {
+        if (immediate || paged || !alignable(task,duration,now,animatorScale)) return duration;
+        paged=true;
+        return LANDING_MS;
+    }
+
+    long alignSettle(int task,long duration,long now,float animatorScale) {
+        if (!alignable(task,duration,now,animatorScale)) return duration;
+        timed=true;
+        return LANDING_MS;
+    }
+
+    boolean settle(int task,boolean recents,long now) {
+        if (settled) return false;
+        if (!recents || !live() || task!=id || !released || corner<0 ||
+                now<upAt || now-upAt>1300) { clear(); return false; }
+        settled=true;
+        this.recents=true;
+        return true;
+    }
+
+    int take(int task,boolean ready,long now) {
+        if (!settled || !live() || taken) return -1;
+        if (task!=id || now<upAt || now-upAt>1500) { clear(); return -1; }
+        if (!ready) return -1;
+        // Quickstep may submit one more live transform during switchToScreenshot.
+        // Keep only the projection alive until the matching cover detaches.
+        taken=true;
+        return corner;
+    }
+
+    boolean handingOff() { return taken; }
+    boolean canBridge(int task) {
+        return live() && task==id && released && recents && corner>=0;
+    }
+}

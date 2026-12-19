@@ -1,0 +1,22 @@
+plugins {
+    id 'com.android.application' version '8.9.3'
+}
+android {
+    namespace 'dev.e7g.padflow'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.e7g.padflow'
+        minSdk 36
+        targetSdk 36
+        versionCode 149
+        versionName '0.71.3'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    compileOnly 'de.robv.android.xposed:api:82'
+    testImplementation 'junit:junit:4.13.2'
+}

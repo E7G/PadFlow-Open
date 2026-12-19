@@ -1,0 +1,185 @@
+package dev.e7g.padflow;
+
+import android.app.ActivityOptions;
+import android.content.Context;
+import android.graphics.Matrix;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.os.SystemClock;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.UserHandle;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import java.util.List;
+import java.util.concurrent.Executor;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** clover exposes freeform tasks without a desktop workspace. Use the
+ * launcher's own task-id API only for an existing, selected regular task. */
+final class RecentFreeform implements View.OnClickListener {
+    private final FrameLayout card;
+    private final Object overview,container;
+    private final int task;
+    private long start;
+    private int side=-1;
+    private CardOrigin source;
+    private OverviewEntry.Chip originChip;
+
+    private CardOrigin origin() {
+        try {
+            View[] tiles=(View[])callMethod(card,"getSnapshotViews");
+            View root=card.getRootView();
+            if (tiles==null || tiles.length!=1 || tiles[0]==null ||
+                    tiles[0].getRootView()!=root || !tiles[0].isAttachedToWindow()) return null;
+            Matrix global=new Matrix();
+            tiles[0].transformMatrixToGlobal(global);
+            RectF box=new RectF(0,0,tiles[0].getWidth(),tiles[0].getHeight());
+            Rect visible=new Rect();
+            if (tiles[0].getClipBounds(visible) &&
+                    !box.intersect(visible.left,visible.top,visible.right,visible.bottom)) return null;
+            if (!global.isAffine() || !global.mapRect(box)) return null;
+            int[] xy=new int[2];
+            root.getLocationOnScreen(xy);
+            box.offset(-xy[0],-xy[1]);
+            return CardOrigin.capture(root.getWidth(),root.getHeight(),root.getDisplay().getRotation(),
+                    box.left,box.top,box.right,box.bottom);
+        } catch (Throwable unsupported) { ShellEntry.report(unsupported); return null; }
+    }
+
+    private long generation;
+    void lifted(int corner) {
+        side=corner;
+        generation=RemoteDock.generation();
+    }
+
+    static View.OnClickListener action(FrameLayout card,Object overview,Object container) {
+        if (!card.getContext().getPackageManager().hasSystemFeature("android.software.freeform_window_management")) {
+            OverviewEntry.stage(128,"feature missing");
+            return null;
+        }
+        int task=eligible(container);
+        if (task>=0) OverviewEntry.stage(256,"freeform eligible");
+        return task<0 ? null : new RecentFreeform(card,overview,container,task);
+    }
+    private static int eligible(Object container) {
+        Object item=callMethod(container,"getTask");
+        if (!getBooleanField(item,"isDockable") || getBooleanField(item,"isLocked")) {
+            OverviewEntry.stage(512,"locked or not dockable");
+            return -1;
+        }
+        Object key=getObjectField(item,"key");
+        int user=getIntField(key,"userId");
+        if (user<0 || user!=(int)callStaticMethod(UserHandle.class,"myUserId")) {
+            OverviewEntry.stage(1024,"other user");
+            return -1;
+        }
+        int display=getIntField(key,"displayId");
+        // A detached recent can have no assigned display. Never migrate
+        // a task assigned to another display or select a different user.
+        if (display==android.view.Display.INVALID_DISPLAY)
+            OverviewEntry.stage(16384,"unassigned display");
+        else if (display!=0) {
+            OverviewEntry.stage(32768,"other display");
+            return -1;
+        }
+        return getIntField(key,"id");
+    }
+    private RecentFreeform(FrameLayout card,Object overview,Object container,int task) {
+        this.card=card; this.overview=overview; this.container=container; this.task=task;
+    }
+    private boolean valid(boolean finishing) {
+        if ((side>=0 || source!=null) && generation!=RemoteDock.generation()) return false;
+        if (SystemClock.uptimeMillis()-start>1100 || !card.isAttachedToWindow() ||
+                !OverviewEntry.interactive(card,finishing) ||
+                callMethod(card,"getRecentsView")!=overview || !OverviewEntry.sameTask(card,task) ||
+                (boolean)callMethod(overview,"isSplitSelectionActive") ||
+                OverviewEntry.isModal(overview) || (boolean)callMethod(card,"isBeingDismissed")) return false;
+        List<?> tasks=(List<?>)callMethod(card,"getTaskContainers");
+        return tasks.size()==1 && tasks.get(0)==container && eligible(container)==task;
+    }
+    @Override public void onClick(View v) {
+        if (start!=0) return;
+        start=SystemClock.uptimeMillis();
+        if (valid(false)) {
+            if (side<0) generation=RemoteDock.generation();
+            // A paused swipe already has a LiftSnapshot at its final slot.
+            // Only a held TaskView still needs to fly from the finger.
+            if (side<0 || (v instanceof OverviewEntry.Chip item && item.drag.moving())) {
+                source=origin();
+                if (v instanceof OverviewEntry.Chip chip && chip.card==card) originChip=chip;
+            }
+            OverviewEntry.stage(2048,"begin switch");
+            callMethod(overview,"switchToScreenshot",(Runnable)this::finish);
+        }
+    }
+    void launchCovered(int corner) {
+        if (start!=0) return;
+        start=SystemClock.uptimeMillis();
+        lifted(corner);
+        OverviewEntry.stage(2048,"prepared switch");
+        finish();
+    }
+    private void finish() {
+        try {
+            if (valid(false)) {
+                OverviewEntry.stage(4096,"finish overview");
+                callMethod(overview,"finishRecentsAnimation",true,false,(Runnable)this::open);
+            }
+        } catch (Throwable error) { ShellEntry.report(error); }
+    }
+    private void open() {
+        try {
+            if (!valid(true)) return;
+            OverviewEntry.stage(8192,"request window");
+            View root=card.getRootView();
+            int width=root.getWidth(),height=root.getHeight();
+            if (width<=0 || height<=0) return;
+            float d=card.getResources().getDisplayMetrics().density;
+            int w=DockCrop.taskWidth(width,d),h=DockCrop.taskHeight(height,d);
+            int l=(width-w)/2,t=(height-h)/2;
+            ActivityOptions options=ActivityOptions.makeBasic().setLaunchBounds(new Rect(l,t,l+w,t+h));
+            options.setLaunchDisplayId(0);
+            callMethod(options,"setLaunchWindowingMode",5);
+            Class<?> wrapper=findClass("com.android.systemui.shared.system.ActivityManagerWrapper",
+                    card.getClass().getClassLoader());
+            Object manager=callStaticMethod(wrapper,"getInstance");
+            DockLaunch launch=RemoteDock.arm(task,side,width,height,d,l,t,w,h,
+                    card.getDisplay().getRotation(),source);
+            if (launch!=null) {
+                // A synchronous Binder call can stall the very frame that
+                // covers the live tile. Keep view and selection work on main.
+                Executor worker=(Executor)getStaticObjectField(findClass("com.android.launcher3.util.Executors",
+                        card.getClass().getClassLoader()),"UI_HELPER_EXECUTOR");
+                Handler main=new Handler(Looper.getMainLooper());
+                Context context=card.getContext();
+                worker.execute(()->submit(launch,manager,options,main,context));
+                RemoteDock.preview(launch,originChip,source);
+                return;
+            }
+            if (side>=0) CornerRelay.send(card.getContext(),task,side,true);
+            if (!(boolean)callMethod(manager,"startActivityFromRecents",task,options)) {
+                RemoteDock.clear();
+                Toast.makeText(card.getContext(),"系统未允许该任务以小窗打开",Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable error) { RemoteDock.clear(); ShellEntry.report(error); }
+    }
+
+    private void submit(DockLaunch launch,Object manager,ActivityOptions options,Handler main,Context context) {
+        if (!RemoteDock.current(launch)) return;
+        try {
+            if (launch.fresh(SystemClock.elapsedRealtime())) {
+                // Don't leave a landing hint for a cancelled or expired launch.
+                if (!launch.expanding) CornerRelay.send(context,launch.task,side,true);
+                if ((boolean)callMethod(manager,"startActivityFromRecents",launch.task,options)) return;
+            }
+        } catch (Throwable failure) { ShellEntry.report(failure); }
+        main.post(()->{
+            if (!RemoteDock.current(launch)) return;
+            RemoteDock.clear();
+            if (card.isAttachedToWindow() && OverviewEntry.sameTask(card,launch.task))
+                Toast.makeText(card.getContext(),"小窗未启动，请重试",Toast.LENGTH_SHORT).show();
+        });
+    }
+}

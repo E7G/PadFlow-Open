@@ -1,0 +1,36 @@
+# PadFlow
+
+Android 平板上的原生自由窗口实验，使用 Android 任务与 SurfaceControl 实现拖动、缩放和停靠。独立项目，非小米官方软件。当前验证目标为 MI PAD 4（clover）上的 Android 17 / API 37、Trebuchet 与系统界面。
+
+## 使用
+
+- 打开 PadFlow 点选支持调整大小的应用，或在桌面应用抽屉长按应用图标选择「小窗打开」。最近任务的单应用卡片可点「小窗」，也可长按缩略图拖到目标区域。
+- 拖动顶部三点移窗，点按三点打开窗口菜单。拖向角落可变为迷你窗；甩向侧边收纳，向内拉出恢复。迷你窗单击还原、双击全屏。
+- 按住左下或右下角调整大小。支持自由布局的应用可斜拉到 9:16、3:4、4:3，拉回即可取消吸附。底部中柄快速上甩关闭，下拉可预览全屏。
+- 桌面任务栏、分屏与手势入口取决于宿主 ROM。第三方桌面、不同版本的 SystemUI 和固定方向应用不保证兼容。未实现通知和侧栏直接开窗。
+
+## 环境与构建
+
+需要 JDK 17 或 21、Android SDK Platform 36 和可用的 Gradle 依赖源。首次构建通过 Gradle Wrapper 下载 Gradle 8.11.1 和相应依赖。Windows 使用 `gradlew.bat`。
+
+```sh
+git clone https://github.com/E7G/PadFlow-Open.git
+cd PadFlow-Open
+./gradlew :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+```
+
+产物在 `app/build/outputs/apk/release/`，默认未签名。开发调试可运行 `:app:assembleDebug`。自行签名，不要提交密钥。应用启动器最低 API 36；**小窗模块只在 API 37 的指定进程加载**。使用 LSPosed 时启用系统界面（`com.android.systemui`），桌面相关功能另启用 Trebuchet（`com.android.launcher3`），重新加载宿主后生效。不要同时启用其他接管同一窗口的小窗模块。宿主异常时停用本模块并重启。
+
+## 源码导航
+
+- `app/src/main/java/dev/e7g/padflow/`：`ShellEntry` 是模块入口，`Picker` 是应用选择器，`TaskWindow` 管理任务和触摸生命周期。
+- `Motion`、`ResizeGrid`、`VeilPose` 处理几何、回弹与遮罩；`EdgeSlots` 管理迷你窗与侧签。
+- `app/src/test/java/dev/e7g/padflow/`：纯 JVM 回归测试。通过单元测试不等于所有 ROM 均可正常运行。
+
+报告问题请附 ROM / API、屏幕方向、触发步骤、预期与实际结果。请勿上传含个人内容、设备标识、账号信息的日志或截图。
+
+## 许可证
+
+Copyright 2026 E7G
+
+PadFlow 的原创代码采用 [Apache License 2.0](LICENSE)。Gradle Wrapper 保留原许可与声明，见 [GRADLE-LICENSE.txt](GRADLE-LICENSE.txt) 和 [GRADLE-NOTICE.txt](GRADLE-NOTICE.txt)。Xposed API 仅作为编译依赖。

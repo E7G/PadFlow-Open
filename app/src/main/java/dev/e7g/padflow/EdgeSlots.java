@@ -1,0 +1,247 @@
+package dev.e7g.padflow;
+
+import java.util.ArrayList;
+
+/** Compact destinations on one display. Reserve on release, not on animation completion. */
+final class EdgeSlots {
+    private final ArrayList<Motion> occupied=new ArrayList<>();
+    private final MiniStack stack=new MiniStack();
+    // Separate from compact reservations: a newly restored normal window
+    // must already count while its surface is still growing.
+    private final ArrayList<Motion> visible=new ArrayList<>();
+    private final RestoreSpace restore=new RestoreSpace();
+    private final FittedPair pair=new FittedPair();
+    final OpenFocus openFocus=new OpenFocus();
+    final ReopenPlacement reopen=new ReopenPlacement();
+    private final VacantSpace vacant=new VacantSpace();
+
+    void show(Motion m,boolean focused) {
+        int i=visible.indexOf(m);
+        if (i>=0) {
+            if (!focused || i==visible.size()-1) return;
+            visible.remove(i);
+        }
+        visible.add(m);
+    }
+
+    void hide(Motion m) {
+        visible.remove(m);
+        forget(m);
+    }
+
+    Motion normalPeer(Motion m) {
+        for (int i=visible.size()-1;i>=0;i--) {
+            Motion other=visible.get(i);
+            if (other==m || other.mode!=Motion.Mode.NORMAL || !sameLayout(m,other) ||
+                    m.displayWidth!=other.displayWidth || m.displayHeight!=other.displayHeight) continue;
+            // Use the foremost eligible normal task only. Never displace
+            // another task, or cascade through unrelated windows.
+            return other;
+        }
+        return null;
+    }
+
+    boolean rotationOrder(Motion front,Motion middle,Motion back) {
+        return visible.size()==3 && visible.get(2)==front && visible.get(1)==middle &&
+                visible.get(0)==back && front.slotUser==middle.slotUser && front.slotUser==back.slotUser &&
+                sameLayout(front,middle) && sameLayout(front,back);
+    }
+
+    boolean avoidOnRestore(Motion m) {
+        Motion peer=normalPeer(m);
+        if (peer==null) return false;
+        boolean moved=peer.planAround(m,restore);
+        if (visible.size()>2 && imeTop==Integer.MAX_VALUE)
+            moved|=vacant.refine(visible,m,restore,Math.round(m.w*m.scale),Math.round(m.h*m.scale),false);
+        if (!moved || (restore.x==Math.round(m.x) && restore.y==Math.round(m.y))) return false;
+        m.x=restore.x; m.y=restore.y;
+        m.fit.clearClamp();
+        return true;
+    }
+
+    void refineInstance(Motion source,RestoreSpace space,int width,int height) {
+        if (visible.size()>1 && imeTop==Integer.MAX_VALUE)
+            vacant.refine(visible,source,space,width,height,true);
+    }
+
+    boolean avoidThird(Motion front,Motion middle,Motion back,long now) {
+        if (imeTop!=Integer.MAX_VALUE || !rotationOrder(front,middle,back) ||
+                front.slotRotation!=middle.slotRotation || front.slotRotation!=back.slotRotation ||
+                !front.atHome() || !middle.atHome() || !back.atHome()) return false;
+        return vacant.openThird(front,middle,back,restore) && front.slideTo(restore.x,restore.y,now);
+    }
+
+    boolean avoidNewWindow(Motion front,Motion peer,long now) {
+        if (peer==null || imeTop!=Integer.MAX_VALUE || !front.atHome() || !peer.atHome() ||
+                peer.slotUser!=front.slotUser || peer.slotRotation!=front.slotRotation ||
+                peer!=normalPeer(front)) return false;
+        if (front.fit.active() || peer.fit.active()) {
+            if (visible.size()!=2 || !visible.contains(front)) return false;
+            if (pair.separate(front,peer,now)) return true;
+        }
+        return front.planAround(peer,restore) && peer.slideTo(restore.x,restore.y,now);
+    }
+
+    private int imeTop=Integer.MAX_VALUE;
+
+    // A projected landscape pair may clamp to nearly the same origin in
+    // portrait. Only move the back window if its 76 x 24 dp handle is covered.
+    boolean revealOnRotation(Motion back) {
+        if (visible.size()!=2 || !visible.contains(back) || imeTop!=Integer.MAX_VALUE ||
+                back.mode!=Motion.Mode.NORMAL ||
+                back.animating() || back.scale!=1 || back.scaleX()!=1) return false;
+        if (!back.fit.returningToNative() && back.x==back.homeX && back.y==back.homeY) return false;
+        Motion front=normalPeer(back);
+        if (front==null || front.slotUser!=back.slotUser || front.slotRotation!=back.slotRotation ||
+                front.stableFront==null || !front.stableFront.getAsBoolean() ||
+                !front.atHome() || !covered(back,back.x,back.y,front)) return false;
+        if (!front.planAround(back,restore) || covered(back,restore.x,restore.y,front)) return false;
+        back.fit.rememberClamp(back);
+        back.x=restore.x; back.y=restore.y;
+        // Treat this as the original automatic clamp. Keep the landscape
+        // fraction until the user actually moves the task.
+        back.fit.expectClamp(restore.x,restore.y);
+        return true;
+    }
+
+    private static boolean covered(Motion back,float x,float y,Motion front) {
+        float center=x+back.w*.5f,half=Math.min(back.w,Math.round(76*back.density))*.5f;
+        return center+half>front.x && center-half<front.x+front.finalWidth() &&
+                y+Math.round(24*back.density)>front.y && y<front.y+front.finalHeight();
+    }
+
+    Runnable keyboardChanged;
+    int keyboardTop() { return imeTop; }
+    private boolean stacksDirty=true;
+
+    void forget(Motion m) {
+        if (occupied.remove(m)) {
+            stacksDirty=true;
+            if (imeTop!=Integer.MAX_VALUE) project(null);
+        }
+    }
+
+    void keyboard(int top) {
+        if (imeTop==top) return;
+        imeTop=top;
+        project(null);
+        if (keyboardChanged!=null) keyboardChanged.run();
+    }
+
+    float movableBottom(Motion m) {
+        if (imeTop==Integer.MAX_VALUE || imeTop<=m.top) return m.bottom;
+        // Shell reports display-space y, not a height to subtract from the
+        // stable frame. Give up padding in a nearly closed viewport.
+        float floor=imeTop-20f-(int)(7.5f*m.density);
+        return Math.min(m.bottom,Math.max(floor,m.top+(imeTop-m.top)*.5f));
+    }
+
+    // Membership changes at dock/hide/layout time, not on every IME sample.
+    // Cache indices (never task references) and a single height per stack.
+    private void rebuildStacks() {
+        for (int i=0;i<occupied.size();i++) {
+            Motion m=occupied.get(i);
+            m.slotBelow=-1;
+            m.stackHeight=m.h*m.slotScale;
+            for (int k=i-1;k>=0;k--) {
+                Motion lower=occupied.get(k);
+                if (lower.slotRightEdge!=m.slotRightEdge || !sameLayout(m,lower)) continue;
+                m.slotBelow=k;
+                m.stackHeight+=lower.stackHeight+spacing(m,lower);
+                break;
+            }
+        }
+        for (int i=occupied.size()-1;i>=0;i--) {
+            Motion m=occupied.get(i);
+            if (m.slotBelow>=0) occupied.get(m.slotBelow).stackHeight=m.stackHeight;
+        }
+        stacksDirty=false;
+    }
+
+    // Keep unoccluded reservations immutable. Work bottom-up, moving a
+    // neighbour only if its usual position no longer fits. No per-tick list.
+    private void project(Motion placing) {
+        if (stacksDirty && imeTop!=Integer.MAX_VALUE) rebuildStacks();
+        for (int i=0;i<occupied.size();i++) {
+            Motion m=occupied.get(i);
+            float x=m.slotLeft,y=m.slotTop,s=m.slotScale;
+            float floor=movableBottom(m);
+            if (floor<m.bottom) {
+                float ratio=Math.min(1,(floor-m.top)/m.stackHeight);
+                s*=ratio;
+                if (m.mode==Motion.Mode.TAB) x=m.bubble.x(m.left,m.right,m.slotRightEdge,m.h*s);
+                else if (m.slotRightEdge && ratio<1) x=m.slotRight-m.w*s;
+                if (m.slotBelow>=0) {
+                    Motion below=occupied.get(m.slotBelow);
+                    floor=Math.min(floor,below.projectedY-spacing(m,below)*ratio);
+                }
+                y=Math.max(m.top,Math.min(y,floor-m.h*s));
+            }
+            if (x==m.projectedX && y==m.projectedY && s==m.projectedScale) continue;
+            m.projectedX=x; m.projectedY=y; m.projectedScale=s;
+            if (m!=placing && m.projectionChanged!=null) m.projectionChanged.run();
+        }
+    }
+
+    static boolean sameLayout(Motion a,Motion b) {
+        return a.left==b.left && a.top==b.top && a.right==b.right && a.bottom==b.bottom &&
+                a.density==b.density;
+    }
+
+    private static float spacing(Motion a,Motion b) {
+        return a.mode==Motion.Mode.TAB || b.mode==Motion.Mode.TAB ? a.bubble.space : a.density*6;
+    }
+
+    boolean place(Motion m,boolean right,float requested,float minY,float maxY,float gap,boolean active) {
+        stacksDirty=true;
+        occupied.remove(m);
+        if (active && m.mode==Motion.Mode.MINI && imeTop==Integer.MAX_VALUE && !occupied.isEmpty())
+            stack.makeRoom(occupied,m,right,requested);
+        for (int side=0;side<2;side++,right=!right) {
+            boolean bubble=m.mode==Motion.Mode.TAB;
+            float height=m.h*m.scale, width=bubble ? height : m.w*m.scale;
+            float x=bubble ? m.bubble.x(m.left,m.right,right,height) :
+                    right ? m.right-width-gap : m.left+gap;
+            float best=Float.POSITIVE_INFINITY, result=0;
+            // The closest legal y is either the requested value or an obstacle edge.
+            for (int k=-1;k<occupied.size()*2;k++) {
+                float candidate=requested;
+                if (k>=0) {
+                    Motion other=occupied.get(k/2);
+                    if (!sameLayout(m,other)) continue;
+                    float spacing=spacing(m,other);
+                    candidate=k%2==0 ? other.slotTop-height-spacing : other.slotBottom+spacing;
+                }
+                if (candidate<minY || candidate>maxY || Math.abs(candidate-requested)>=best) continue;
+                boolean clear=true;
+                for (int i=0;i<occupied.size();i++) {
+                    Motion o=occupied.get(i);
+                    // During rotation each task receives its replacement bounds
+                    // separately. Do not collide with a stale portrait slot.
+                    if (!sameLayout(m,o)) continue;
+                    if (right!=o.slotRightEdge && (x+width<=o.slotLeft || x>=o.slotRight)) continue;
+                    float spacing=spacing(m,o);
+                    if (candidate+height+spacing>o.slotTop+.01f && candidate<o.slotBottom+spacing-.01f) {
+                        clear=false; break;
+                    }
+                }
+                if (clear) { best=Math.abs(candidate-requested); result=candidate; }
+            }
+            if (Float.isFinite(best)) {
+                m.slotLeft=m.x=x; m.slotRight=x+width;
+                m.slotTop=m.y=result; m.slotBottom=result+height;
+                m.slotScale=m.scale; m.slotRightEdge=right;
+                int i=0;
+                while (i<occupied.size() && occupied.get(i).slotTop>result) i++;
+                occupied.add(i,m);
+                if (imeTop!=Integer.MAX_VALUE) project(m);
+                else {
+                    m.projectedX=x; m.projectedY=result; m.projectedScale=m.scale;
+                }
+                return true;
+            }
+        }
+        if (imeTop!=Integer.MAX_VALUE) project(null);
+        return false;
+    }
+}

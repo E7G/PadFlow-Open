@@ -1,0 +1,338 @@
+package dev.e7g.padflow;
+
+import android.app.ActivityManager.RunningTaskInfo;
+import android.app.KeyguardManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.os.UserHandle;
+import android.util.SparseArray;
+import android.view.*;
+import android.widget.FrameLayout;
+import java.util.Optional;
+import de.robv.android.xposed.XC_MethodHook;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** The dots live INSIDE the existing status bar. No input monitor, no
+ * full-screen overlay. The menu belongs to one focused Shell task only. */
+final class FullCaption {
+    private final BarLaunch launches;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private Dots dots; // SystemUI main
+    private volatile Session current; // written only on the Shell thread
+    FullCaption(BarLaunch launches) { this.launches=launches; }
+
+    void install(ClassLoader loader) {
+        Class<?> listener=findClass("com.android.wm.shell.fullscreen.FullscreenTaskListener",loader);
+        Class<?> bar=findClass("com.android.systemui.statusbar.phone.PhoneStatusBarView",loader);
+        findField(listener,"mTasks");
+        findField(listener,"mShellTaskOrganizer");
+        findField(listener,"mWindowDecorViewModelOptional");
+        findAndHookMethod(listener,"onTaskVanished",RunningTaskInfo.class,watch(true));
+        findAndHookMethod(listener,"onTaskInfoChanged",RunningTaskInfo.class,watch(false));
+        findAndHookMethod(listener,"onTaskAppeared",RunningTaskInfo.class,SurfaceControl.class,watch(false));
+        findAndHookMethod(bar,"onFinishInflate",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || !(p.thisObject instanceof FrameLayout parent)) return;
+                try {
+                    if (parent.getContext().getDisplay().getDisplayId()!=0) return;
+                    Dots view=new Dots(parent.getContext());
+                    parent.addView(view,new FrameLayout.LayoutParams(Math.round(56*view.d),
+                            FrameLayout.LayoutParams.MATCH_PARENT,Gravity.CENTER));
+                } catch (Throwable failure) { ShellEntry.report(failure); }
+            }
+        });
+        try { installTint(loader); }
+        catch (Throwable failure) { ShellEntry.report(failure); }
+    }
+
+    // Reuse the bar's own icon policy, including region boundaries. Observe
+    // updates, do not replace callbacks or hold on to the bar after detach.
+    private void installTint(ClassLoader loader) {
+        String phone="com.android.systemui.statusbar.phone.";
+        Class<?> policy=findClass("com.android.systemui.plugins.DarkIconDispatcher",loader);
+        Class<?> impl=findClass(phone+"DarkIconDispatcherImpl",loader);
+        findField(impl,"mTintAreas");
+        findField(impl,"mIconTint");
+        findAndHookMethod(impl,"applyIconTint",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!p.hasThrowable() && Looper.myLooper()==main.getLooper() && dots!=null &&
+                        dots.dispatcher==p.thisObject) dots.tint();
+            }
+        });
+        findAndHookMethod(phone+"PhoneStatusBarViewController",loader,"onViewAttached",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || Looper.myLooper()!=main.getLooper()) return;
+                try {
+                    FrameLayout parent=(FrameLayout)getObjectField(p.thisObject,"mView");
+                    Object dispatcher=getObjectField(p.thisObject,"darkIconDispatcher");
+                    if (!impl.isInstance(dispatcher)) return;
+                    for (int i=0;i<parent.getChildCount();i++) {
+                        if (!(parent.getChildAt(i) instanceof Dots view)) continue;
+                        view.policy=policy;
+                        view.dispatcher=dispatcher;
+                        view.tint();
+                    }
+                } catch (Throwable failure) { ShellEntry.report(failure); }
+            }
+        });
+    }
+
+    private XC_MethodHook watch(boolean removed) {
+        return new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()==null) return;
+                RunningTaskInfo info=(RunningTaskInfo)p.args[0];
+                try {
+                    if (removed || p.hasThrowable() || !eligible(info)) {
+                        if (current!=null && current.id==info.taskId) publish(null);
+                        return;
+                    }
+                    Object listener=p.thisObject;
+                    Object state=((SparseArray<?>)getObjectField(listener,"mTasks")).get(info.taskId);
+                    Object decor=((Optional<?>)getObjectField(listener,"mWindowDecorViewModelOptional")).orElse(null);
+                    if (state==null || decor==null) { publish(null); return; }
+                    SurfaceControl leash=(SurfaceControl)getObjectField(state,"mLeash");
+                    if (current!=null && current.leash==leash && current.matches(info)) return;
+                    Context ctx=(Context)callMethod(getObjectField(decor,"mDisplayController"),"getDisplayContext",0);
+                    publish(ctx!=null && leash.isValid() ? new Session(ctx,info,leash,decor,
+                            getObjectField(listener,"mShellTaskOrganizer")) : null);
+                } catch (Throwable failure) { publish(null); ShellEntry.report(failure); }
+            }
+        };
+    }
+
+    private static boolean eligible(RunningTaskInfo info) {
+        return info!=null && info.taskId>=0 && info.topActivity!=null &&
+                getIntField(info,"displayId")==0 && getBooleanField(info,"isFocused") &&
+                getBooleanField(info,"isVisible") && (int)callMethod(info,"getActivityType")==1 &&
+                (int)callMethod(info,"getWindowingMode")==1 && !(boolean)callMethod(info,"hasParentTask") &&
+                getIntField(info,"userId")==(int)callStaticMethod(UserHandle.class,"myUserId") &&
+                getBooleanField(info,"supportsMultiWindow") && getBooleanField(info,"isResizeable");
+    }
+
+    private void publish(Session next) {
+        Session old=current;
+        if (next==old) return;
+        current=next;
+        if (old!=null) old.hide();
+        main.post(()->{ if (dots!=null) dots.refresh(); });
+    }
+
+    private static boolean unlocked(Context ctx) {
+        KeyguardManager km=ctx.getSystemService(KeyguardManager.class);
+        return km!=null && !km.isKeyguardLocked() && !km.isDeviceLocked();
+    }
+
+    @android.annotation.SuppressLint("ViewConstructor")
+    private final class Dots extends View {
+        final float d;
+        final int slop;
+        final BarPolicy press=new BarPolicy();
+        final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final int[] xy=new int[2];
+        Object dispatcher;
+        Class<?> policy;
+        boolean light=true;
+        long down=-1;
+        Dots(Context ctx) {
+            super(ctx);
+            d=getResources().getDisplayMetrics().density;
+            slop=ViewConfiguration.get(ctx).getScaledTouchSlop();
+            setVisibility(GONE);
+            setContentDescription("小窗与分屏");
+            setFilterTouchesWhenObscured(true);
+            setClickable(true);
+            setPointerIcon(PointerIcon.getSystemIcon(ctx,PointerIcon.TYPE_HAND));
+        }
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            dots=this;
+            refresh();
+        }
+        @Override protected void onDetachedFromWindow() {
+            dispatcher=null;
+            if (dots==this) { dots=null; dismiss(); }
+            super.onDetachedFromWindow();
+        }
+        @Override protected void onConfigurationChanged(Configuration configuration) {
+            super.onConfigurationChanged(configuration);
+            if (dots==this) dismiss();
+        }
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility!=VISIBLE && dots==this) dismiss();
+        }
+        private void dismiss() {
+            press.cancel();
+            setPressed(false);
+            Session s=current;
+            if (s!=null) s.shell.post(s::hide);
+        }
+        void refresh() {
+            press.cancel();
+            setPressed(false);
+            setVisibility(current==null ? GONE : VISIBLE);
+        }
+        @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom) {
+            super.onLayout(changed,left,top,right,bottom);
+            // PhoneStatusBarView has asymmetric icon padding. Gravity.CENTER
+            // centres its content, not the task. Shift both draw and hit box.
+            getLocationOnScreen(xy);
+            int offset=getRootView().getWidth()/2-xy[0]-getWidth()/2;
+            float next=getTranslationX()+offset;
+            if (Math.abs(next)<=20*d) setTranslationX(next);
+            tint();
+        }
+        void tint() {
+            if (dispatcher==null || getWidth()==0 || getVisibility()!=VISIBLE) return;
+            try {
+                int color=(int)callStaticMethod(policy,"getTint",
+                        getObjectField(dispatcher,"mTintAreas"),this,getIntField(dispatcher,"mIconTint"));
+                boolean next=android.graphics.Color.luminance(color)>.18f;
+                if (next!=light) { light=next; invalidate(); }
+            } catch (Throwable failure) {
+                dispatcher=null;
+                ShellEntry.report(failure);
+            }
+        }
+        private boolean fits() {
+            getLocationOnScreen(xy);
+            WindowInsets insets=getRootWindowInsets();
+            DisplayCutout cut=insets==null ? null : insets.getDisplayCutout();
+            return xy[1]==0 && BarPolicy.fits(getRootView().getWidth(),getHeight(),xy[0]+getWidth()/2,d,
+                    cut!=null && !cut.getBoundingRectTop().isEmpty());
+        }
+        @Override protected void onDraw(Canvas c) {
+            if (current==null || !fits()) return;
+            float x=getWidth()*.5f,y=getHeight()*.5f;
+            CaptionDots.draw(c,ink,x,y,d,light,true,isPressed() || isHovered(),true);
+        }
+        @Override protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            invalidate();
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int a=e.getActionMasked();
+            if (a==MotionEvent.ACTION_DOWN) {
+                if (current==null || !fits() ||
+                        !GripPointer.primary(e.isFromSource(InputDevice.SOURCE_MOUSE),e.getButtonState()))
+                    return false;
+                press.begin(current,e.getEventTime(),e.getX(),e.getY());
+                setPressed(true);
+            } else if (e.getPointerCount()!=1 || a==MotionEvent.ACTION_CANCEL ||
+                    !press.accepts(current,e.getEventTime(),e.getX(),e.getY(),slop)) {
+                press.cancel();
+                setPressed(false);
+            } else if (a==MotionEvent.ACTION_UP) {
+                press.cancel();
+                setPressed(false);
+                down=e.getDownTime();
+                try { performClick(); } finally { down=-1; }
+            }
+            return true;
+        }
+        @Override public boolean performClick() {
+            super.performClick();
+            Session s=current;
+            if (s==null || dots!=this || !isShown() || getWindowVisibility()!=VISIBLE ||
+                    !fits() || !unlocked(getContext())) return false;
+            int bar=getHeight(),width=getRootView().getWidth();
+            long tapped=down;
+            return s.shell.post(()->s.toggle(width,bar,tapped));
+        }
+    }
+
+    private static Rect bounds(RunningTaskInfo task) {
+        return (Rect)callMethod(getObjectField(getObjectField(task,"configuration"),
+                "windowConfiguration"),"getBounds");
+    }
+
+    private final class Session implements CaptionMenu.Owner {
+        final Handler shell=new Handler(Looper.myLooper());
+        final int id;
+        final ComponentName top;
+        int menuRotation;
+        final Object token,decor,organizer;
+        final SurfaceControl leash;
+        final Context ctx;
+        final Rect area;
+        final float d;
+        CaptionMenu menu;
+        long dismissed=-1;
+        Session(Context ctx,RunningTaskInfo info,SurfaceControl leash,Object decor,Object organizer) {
+            this.ctx=ctx; this.leash=leash; this.decor=decor; this.organizer=organizer;
+            id=info.taskId;
+            token=getObjectField(info,"token");
+            area=new Rect(bounds(info));
+            top=info.topActivity;
+            d=ctx.getResources().getDisplayMetrics().density;
+        }
+        boolean matches(RunningTaskInfo info) {
+            return id==info.taskId && token.equals(getObjectField(info,"token")) &&
+                    top.equals(info.topActivity) && area.equals(bounds(info));
+        }
+        RunningTaskInfo live() {
+            if (current!=this || !leash.isValid() || !unlocked(ctx) ||
+                    (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked")) return null;
+            RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
+            return eligible(info) && matches(info) ? info : null;
+        }
+        void toggle(int width,int bar,long tapped) {
+            try {
+                if (menu!=null) { hide(); return; }
+                if (tapped>=0 && tapped==dismissed) return;
+                RunningTaskInfo info=live();
+                if (info==null || area.left!=0 || area.top!=0 || width!=area.width()) return;
+                CaptionPlan p=CaptionPlan.fromBar(width,area.height(),d,bar,CaptionSplit.fromBar(decor,info));
+                if (p==null) return;
+                // Task info can carry the new bounds before Display has
+                // advanced. Bind the rotation at actual menu presentation.
+                menuRotation=ctx.getDisplay().getRotation();
+                menu=new CaptionMenu(ctx,this,d,p);
+                menu.show(leash,p,1);
+            } catch (Throwable failure) { hide(); ShellEntry.report(failure); }
+        }
+        void hide() {
+            CaptionMenu old=menu;
+            menu=null;
+            if (old!=null) old.release();
+        }
+        @Override public void releaseCaptionHost(SurfaceControlViewHost host) {
+            shell.post(()->{
+                try { host.release(); } catch (Throwable failure) { ShellEntry.report(failure); }
+            });
+        }
+        @Override public void dismissCaption(CaptionMenu panel,long down) {
+            if (menu==panel) { dismissed=down; hide(); }
+        }
+        @Override public void choose(CaptionMenu panel,CaptionPlan.Choice choice) {
+            if (panel!=menu) return;
+            hide();
+            try {
+                RunningTaskInfo info=live();
+                if (info==null || ctx.getDisplay().getRotation()!=menuRotation) return;
+                if (choice==CaptionPlan.Choice.FIRST || choice==CaptionPlan.Choice.LAST) {
+                    if (panel.split!=null && panel.split.matches(CaptionSplit.fromBar(decor,info)))
+                        CaptionSplit.launch(decor,info,panel.split,choice==CaptionPlan.Choice.FIRST);
+                    return;
+                }
+                if (choice!=CaptionPlan.Choice.SMALL && choice!=CaptionPlan.Choice.MINI) return;
+                int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
+                int x=(area.width()-w)/2,y=(area.height()-h)/2;
+                Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+                callMethod(wct,"setBounds",token,new Rect(x,y,x+w,y+h));
+                callMethod(wct,"setWindowingMode",token,5);
+                Object transition=callMethod(getObjectField(decor,"mTransitions"),"startTransition",6,wct,null);
+                launches.sent(id,getIntField(info,"userId"),token,transition,
+                        choice==CaptionPlan.Choice.MINI,SystemClock.elapsedRealtime());
+            } catch (Throwable failure) { ShellEntry.report(failure); }
+        }
+    }
+}

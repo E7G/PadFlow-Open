@@ -1,0 +1,1652 @@
+package dev.e7g.padflow;
+
+import android.animation.ValueAnimator;
+import android.app.ActivityManager.RunningTaskInfo;
+import android.content.pm.ActivityInfo;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.SparseArray;
+import android.view.*;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** Shell-thread confined. WCT writes only on a completed gesture, never during MOVE. */
+final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner {
+    private final Context context;
+    private final Object organizer;
+    private final Object decor,displays;
+    private RunningTaskInfo currentInfo;
+    private final SurfaceControl task;
+    private final Runnable detach;
+    private final SurfaceControl.Transaction frame=new SurfaceControl.Transaction();
+    private final Choreographer clock=Choreographer.getInstance();
+    private final Handler handler=new Handler(Looper.myLooper());
+    private final Motion m;
+    private final EdgeSlots slots;
+    private final ImeViewport viewport=new ImeViewport();
+    private final GripProjection grips=new GripProjection();
+    private final ResizeVeil veil=new ResizeVeil();
+    private long veilAlarm;
+    private final Runnable resumeVeil=()->{
+        veilAlarm=0;
+        if (veil.wakeAt()!=0) request();
+    };
+    private final PullTarget pullTarget=new PullTarget();
+    private final TitleDrop titleDrop=new TitleDrop();
+    private int imeCrop;
+    private final ShellBubbleEdge bubbleEdge;
+    private final BubbleHit bubbleHit=new BubbleHit();
+    private final int slop, maxVelocity;
+    private final Rect bounds=new Rect(), pending=new Rect(), localCrop=new Rect();
+    private Object token;
+    private int offsetX, offsetY, rotation=-1, lastZone=-1;
+    private GripLayer header, footer, source;
+    private CaptionMenu menu;
+    private boolean captionAfterDrop;
+    private boolean acceptResizePress;
+    private ResizePress resizePress;
+    private long dismissedDown=-1;
+    private Motion.Grip grip;
+    private Motion.Mode drawn;
+    private Object barTransition;
+    private BarPose barPose;
+    private final Runnable revealBarGrips=this::revealBarGrips;
+    private float lastRadius=-1;
+    private final ReleaseVelocity velocity=new ReleaseVelocity();
+    private final BarFeedback barFeedback=new BarFeedback();
+    private final Runnable settleBar=this::settleBar;
+    private boolean barWait;
+    private boolean tracking;
+    private final MoveLatch latch=new MoveLatch();
+    private final MoveSample samples=new MoveSample();
+    private final Runnable publishMove=this::publishMove;
+    private boolean directTouch;
+    private float downX,downY;
+    private boolean dragged,scheduled,commit,closed,transformed;
+    private boolean lastFocused,acceptLateHint=true;
+    private final long appearedAt=SystemClock.elapsedRealtime();
+    private boolean opening=true;
+    private final Object placementKey=new Object();
+    private final Rect stable=new Rect();
+    private final EnterPose entry=new EnterPose();
+    private final FullscreenBridge exitAnimation;
+    private final CloseBridge closeAnimation;
+    private CloseTrack lead;
+    private boolean leadAlpha;
+    private final Runnable entryTimeout=this::abortEntry;
+    private final Runnable timeout=this::recover;
+    private final Runnable reconcileRotation=this::settleRotation;
+    private final Runnable confirmRotation=this::confirmRotation;
+    private final LiveRotation liveRotation=new LiveRotation();
+    private final Runnable settleReopen=()->restoreHome(true);
+    private final Runnable afterReopen=()->restoreHome(false);
+    private boolean reopening;
+    private ReopenPlacement.Target reopenTarget;
+    private final Rect corrected=new Rect();
+    private final RecentLanding landing=new RecentLanding();
+    private final Runnable recentCorner=this::land;
+    private final MiniTap miniTap;
+    private final Runnable restoreMini=()-> {
+        if (allowSingleTap()) toggleCompact();
+    };
+    private boolean allowSingleTap() {
+        return miniTap.pending() && m.mode==Motion.Mode.MINI && source==null;
+    }
+
+    TaskWindow(Context context,Object organizer,Object decor,Object displays,SurfaceControl task,EdgeSlots slots,
+               MiniTap.Group taps,ShellBubbleEdge bubbleEdge,FullscreenBridge exitAnimation,
+               CloseBridge closeAnimation,Runnable detach) {
+        this.exitAnimation=exitAnimation;
+        this.closeAnimation=closeAnimation;
+        this.bubbleEdge=bubbleEdge;
+        this.context=context; this.organizer=organizer; this.task=task; this.detach=detach;
+        this.decor=decor; this.displays=displays;
+        this.slots=slots;
+        m=new Motion(context.getResources().getDisplayMetrics().density,slots);
+        m.stableFront=()->normalForPlacement(true);
+        m.projectionChanged=()->{
+            if (!closed && header!=null && source==null && !entry.active() &&
+                    pending.isEmpty() && !m.departing()) request();
+        };
+        ViewConfiguration config=ViewConfiguration.get(context);
+        miniTap=new MiniTap(taps,config.getScaledDoubleTapSlop());
+        m.canShift=()->idle() && barTransition==null && !landing.pending() && !miniTap.pending() &&
+                m.visualMode()==Motion.Mode.MINI && !m.departing() &&
+                getBooleanField(currentInfo,"isVisible") && !locked();
+        m.slotShifted=()->{
+            if (ValueAnimator.areAnimatorsEnabled()) m.resumeMini(System.nanoTime());
+            request();
+        };
+        slop=config.getScaledTouchSlop();
+        maxVelocity=config.getScaledMaximumFlingVelocity();
+    }
+
+    boolean update(RunningTaskInfo info) {
+        if (closed || !ShellEntry.eligible(info) || !task.isValid()) return false;
+        Object current=getObjectField(info,"token");
+        if (current==null || (token!=null && !current.equals(token))) return false;
+        token=current;
+        currentInfo=info;
+        boolean focused=getBooleanField(info,"isFocused");
+        boolean focusChanged=lastFocused!=focused;
+        lastFocused=focused;
+        if (!focused) pullTarget.release();
+        if (!focused && focusChanged) {
+            clearResizePress();
+            captionAfterDrop=false;
+            hideCaption();
+            if (source==header && header!=null && directTouch) {
+                titleDrop.clear();
+                directTouch=false;
+                header.hint(lastZone=Motion.FREE);
+            }
+            if (source==footer && grip==Motion.Grip.BAR && header!=null) {
+                clearBar();
+                request();
+            }
+        }
+        // Hidden tasks can have empty bounds while switching desktops.
+        if (!getBooleanField(info,"isVisible")) {
+            if (header!=null) {
+                boolean minimized=m.departing() && !pending.isEmpty();
+                liveRotation.reset();
+                stop(); resetTask(); releaseGrips();
+                if (minimized) m.hide();
+                else m.suspend();
+            }
+            return true;
+        }
+        Configuration cfg=(Configuration)getObjectField(info,"configuration");
+        Object window=getObjectField(cfg,"windowConfiguration");
+        Rect next=(Rect)callMethod(window,"getBounds");
+        Point pos=(Point)getObjectField(info,"positionInParent");
+        Object layout=callMethod(displays,"getDisplayLayout",0);
+        if (layout==null) return false;
+        int r=getIntField(layout,"mRotation");
+        if (next.isEmpty() || next.width()<180*m.density || next.height()<140*m.density) return false;
+        int ox=pos==null ? 0 : pos.x-next.left;
+        int oy=pos==null ? 0 : pos.y-next.top;
+        callMethod(layout,"getStableBoundsForDesktopMode",stable);
+        if (stable.isEmpty()) return false;
+        veil.bind(context,info,getIntField(info,"userId"),handler,task,this::veilReady);
+        boolean night=(cfg.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        if (header!=null) header.updateDots(info.taskDescription,night,focused);
+        if (focused && focusChanged && header!=null) slots.show(m,true);
+        if (header!=null && bounds.equals(next) && offsetX==ox && offsetY==oy && r==rotation &&
+                stable.left==m.left && stable.top==m.top && stable.right==m.right && stable.bottom==m.bottom) {
+            scheduleCorner(false);
+            if (focusChanged && idle() && (m.mode!=Motion.Mode.NORMAL || m.fit.active() ||
+                    viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE) && !locked()) request();
+            return true;
+        }
+        boolean firstVisible=header==null;
+        cancelReopen();
+        boolean wasTransformed=transformed;
+        boolean showAfterAck=captionAfterDrop && pending.equals(next) && r==rotation && focused;
+        // A freeform launch can leave a fixed crop on clover's task leash.
+        // WCT changes the app's frame but not that crop. Only take ownership
+        // on acknowledgement of our own size change, never during a Shell
+        // transition, an unrelated relayout, or a position-only commit.
+        boolean resizeAck=header!=null && r==rotation && !entry.active() &&
+                pending.equals(next) && (bounds.width()!=next.width() || bounds.height()!=next.height());
+        ResizePress held=resizeAck && focused && ox==0 && oy==0 ? resizePress : null;
+        if (rotation!=-1 && rotation!=r) cancelCorner();
+        veil.layoutChanged(resizeAck);
+        if (lead!=null) closeAnimation.cancel(info.taskId);
+        stopGesture();
+        bounds.set(next); offsetX=ox; offsetY=oy; rotation=r;
+        m.slotUser=getIntField(info,"userId");
+        m.slotRotation=r;
+        if (header==null) {
+            header=new GripLayer(context,this,false,task);
+            header.updateDots(info.taskDescription,night,focused);
+            footer=new GripLayer(context,this,true,task);
+        }
+        m.sync(stable.left,stable.top,stable.right,stable.bottom,
+                bounds.width(),bounds.height(),bounds.left,bounds.top,
+                getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
+        drawn=null;
+        if (resizeAck) {
+            localCrop.set(0,0,bounds.width(),bounds.height());
+            frame.setCrop(task,localCrop);
+        }
+        // Don't overwrite Shell's launch transition. Only reset a transform that we own.
+        paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active());
+        if (ox==0 && oy==0 && !(boolean)callMethod(info,"hasParentTask")) {
+            if (firstVisible && ReopenPlacement.outside(m)) {
+                // Hidden/detached tasks can miss the entire rotation. The
+                // transition observer can also run before listener registration.
+                reopening=handler.postDelayed(settleReopen,660);
+            } else slots.reopen.remember(info.taskId,token,m);
+        }
+        scheduleCorner(true);
+        if (held!=null && idle() && !locked() && m.mode==Motion.Mode.NORMAL &&
+                !viewport.adjusted && imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE) {
+            if (held.moved || held.grip!=Motion.Grip.MOVE) veil.interruptDraw();
+            beginGrip(held.grip==Motion.Grip.MOVE ? header : footer,held.grip);
+            downX=held.x;
+            downY=held.y;
+            dragged=held.moved;
+            tracking=grip==Motion.Grip.MOVE && !held.mouse;
+            if (tracking) velocity.sample(held.down,downX,downY);
+            if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+                android.util.Log.d("PadFlowPlace","resize contact resumed "+grip);
+        } else if (showAfterAck) captionClick();
+        return true;
+    }
+
+    private static boolean flexible(RunningTaskInfo info) {
+        try {
+            if (!getBooleanField(info,"isResizeable") || !getBooleanField(info,"supportsMultiWindow"))
+                return false;
+            ActivityInfo top=(ActivityInfo)getObjectField(info,"topActivityInfo");
+            if (top==null) return false;
+            switch (top.screenOrientation) {
+                case ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED:
+                case ActivityInfo.SCREEN_ORIENTATION_USER:
+                case ActivityInfo.SCREEN_ORIENTATION_FULL_USER:
+                case ActivityInfo.SCREEN_ORIENTATION_SENSOR:
+                case ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR:
+                    break;
+                default: return false;
+            }
+            Object compat=getObjectField(info,"appCompatTaskInfo");
+            return compat!=null && !(boolean)callMethod(compat,"isTopActivityLetterboxed") &&
+                    !(boolean)callMethod(compat,"isTopActivityInSizeCompat");
+        } catch (RuntimeException | LinkageError unsupported) {
+            return false;
+        }
+    }
+
+    private boolean rotationReady(Object owner,int from,Object wct,boolean front) {
+        if (owner!=displays || rotation!=from || reopening || barTransition!=null ||
+                lastFocused!=front || !placementCandidate(true) || locked()) return false;
+        if (((java.util.Map<?,?>)callMethod(wct,"getChanges")).containsKey(callMethod(token,"asBinder")))
+            return false;
+        return liveBounds(front);
+    }
+
+    private boolean liveBounds(boolean front) {
+        RunningTaskInfo live=liveTask(front);
+        return live!=null && bounds.equals(callMethod(getObjectField(getObjectField(live,"configuration"),
+                "windowConfiguration"),"getBounds"));
+    }
+
+    boolean rotateWithDisplay(Object owner,int from,int to,Object wct,SparseArray<TaskWindow> windows) {
+        if (!rotationReady(owner,from,wct,true)) return false;
+        Object layout=callMethod(displays,"getDisplayLayout",0);
+        if (layout==null || getIntField(layout,"mRotation")!=to) return false;
+        Rect area=new Rect();
+        callMethod(layout,"getStableBoundsForDesktopMode",area);
+        LiveRotation.Layout next=new LiveRotation.Layout(to,
+                getIntField(layout,"mWidth"),getIntField(layout,"mHeight"),
+                area.left,area.top,area.right,area.bottom);
+        Motion peer=slots.normalPeer(m);
+        if (peer==null) {
+            LiveRotation.Home move=liveRotation.plan(m,from,next);
+            if (move==null) return false;
+            appendRotation(wct,move);
+        } else {
+            if (peer.slotUser!=m.slotUser ||
+                    callMethod(wct,"getTaskFragmentOrganizer")!=null ||
+                    callMethod(wct,"getErrorCallbackToken")!=null) return false;
+            if (windows.size()==3) return rotateThree(owner,from,next,wct,windows,peer);
+            if (windows.size()!=2) return false;
+            TaskWindow back=windows.valueAt(windows.valueAt(0)==this ? 1 : 0);
+            if (back.m!=peer || slots.normalPeer(peer)!=m ||
+                    !back.rotationReady(owner,from,wct,false)) return false;
+            LiveRotation.Hop a=liveRotation.preview(m,from,next,true);
+            LiveRotation.Hop b=back.liveRotation.preview(peer,from,next,true);
+            RotationPair.Result pair=RotationPair.place(a,b,m.density);
+            if (pair==null) return false;
+            // Validate both tasks and assemble both changes before touching
+            // the host WCT. The visible sizes may be projected: move only.
+            Object changes=newInstance(wct.getClass());
+            appendRotation(changes,pair.front());
+            back.appendRotation(changes,pair.back());
+            callMethod(wct,"merge",changes,true);
+            liveRotation.remember(a.start(),pair.front());
+            back.liveRotation.remember(b.start(),pair.back());
+        }
+        if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+            android.util.Log.d("PadFlowPlace","rotate="+from+"->"+to+" pair="+(peer!=null)+" joined=true");
+        return true;
+    }
+
+    private boolean rotateThree(Object owner,int from,LiveRotation.Layout next,Object wct,
+                                SparseArray<TaskWindow> windows,Motion peer) {
+        TaskWindow middle=null,back=null;
+        for (int i=0;i<3;i++) {
+            TaskWindow w=windows.valueAt(i);
+            if (w.m==peer) middle=w;
+            else if (w!=this) back=w;
+        }
+        if (middle==null || back==null || !slots.rotationOrder(m,peer,back.m) ||
+                !middle.rotationReady(owner,from,wct,false) || !back.rotationReady(owner,from,wct,false))
+            return false;
+        LiveRotation.Hop a=liveRotation.preview(m,from,next,true);
+        LiveRotation.Hop b=middle.liveRotation.preview(peer,from,next,true);
+        LiveRotation.Hop c=back.liveRotation.preview(back.m,from,next,true);
+        RotationTriple.Result r=RotationTriple.place(a,b,c,m.density);
+        if (r==null) return false;
+        Object changes=newInstance(wct.getClass());
+        appendRotation(changes,r.front());
+        middle.appendRotation(changes,r.middle());
+        back.appendRotation(changes,r.back());
+        callMethod(wct,"merge",changes,true);
+        liveRotation.remember(a.start(),r.front());
+        middle.liveRotation.remember(b.start(),r.middle());
+        back.liveRotation.remember(c.start(),r.back());
+        if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+            android.util.Log.d("PadFlowPlace","rotate="+from+"->"+next.rotation()+" triple joined=true");
+        return true;
+    }
+
+    private void appendRotation(Object wct,LiveRotation.Home move) {
+        if (move.x()!=bounds.left || move.y()!=bounds.top) {
+            Rect end=new Rect(bounds);
+            end.offsetTo(move.x(),move.y());
+            callMethod(wct,"setBounds",token,end);
+        }
+    }
+
+    void displayChanged() {
+        if (closed || header==null || handler.getLooper()!=Looper.myLooper()) return;
+        hideCaption();
+        opening=false;
+        try {
+            cancelRotation();
+            if (!update(currentInfo)) { detach.run(); return; }
+            // A transition finish may overwrite the position after the layout
+            // callback. Coalesce rapid rotations and never interrupt a new drag.
+            // Let the front task acknowledge its own clamp before checking
+            // whether it hides the back task's grip.
+            if (header!=null) handler.postDelayed(reconcileRotation,
+                    !lastFocused && slots.normalPeer(m)!=null ? 660 : 520);
+        } catch (Throwable e) { fail(e); }
+    }
+
+    private void settleRotation() {
+        try {
+            if (!idle() || locked() || !getBooleanField(currentInfo,"isVisible")) return;
+            if (rotation!=getIntField(callMethod(displays,"getDisplayLayout",0),"mRotation")) return;
+            boolean checkGrip=normalForPlacement(false);
+            boolean moved=m.fitRestored();
+            boolean reveal=checkGrip && slots.revealOnRotation(m);
+            if (!lastFocused && slots.normalPeer(m)!=null)
+                android.util.Log.d("PadFlowRotation","back="+checkGrip+" clamp="+moved+
+                        " grip="+reveal+" anchor="+m.fit.returningToNative()+
+                        " front="+slots.normalPeer(m).atHome());
+            if (reveal) moved=true;
+            if (moved) {
+                corrected.set(Math.round(m.x),Math.round(m.y),Math.round(m.x+m.w),Math.round(m.y+m.h));
+                paint(true);
+                finish(Motion.Action.COMMIT);
+                handler.postDelayed(confirmRotation,200);
+            } else {
+                // Even a normal task can already have the corrected bounds in
+                // WM while the transition leash restores its pre-rotation pose.
+                request();
+            }
+        } catch (Throwable e) { fail(e); }
+    }
+
+    boolean freshForPreview(RunningTaskInfo info) {
+        return !closed && (opening || reopening) && source==null && menu==null &&
+                !commit && pending.isEmpty() && !m.animating() && !entry.active() &&
+                !landing.pending() && barTransition==null && m.mode==Motion.Mode.NORMAL &&
+                task.isValid() && !viewport.adjusted && info.taskId==currentInfo.taskId &&
+                token.equals(getObjectField(info,"token")) &&
+                getIntField(info,"userId")==getIntField(currentInfo,"userId");
+    }
+
+    Point launchPosition(RunningTaskInfo info,Rect end,Point offset) {
+        if (!reopening || !placementCandidate() || barTransition!=null || locked() ||
+                slots.keyboardTop()!=Integer.MAX_VALUE || info.taskId!=currentInfo.taskId ||
+                !token.equals(getObjectField(info,"token")) || !bounds.equals(end) ||
+                offset==null || end.left!=offset.x || end.top!=offset.y ||
+                getIntField(info,"userId")!=m.slotUser || slots.normalPeer(m)!=null) return null;
+        int displayRotation=context.getDisplay().getRotation();
+        if (displayRotation!=rotation) return null;
+        reopenTarget=slots.reopen.preview(info.taskId,token,m);
+        return reopenTarget==null ? null : new Point(reopenTarget.x(),reopenTarget.y());
+    }
+
+    private void cancelReopen() {
+        if (!reopening) return;
+        reopening=false;
+        reopenTarget=null;
+        handler.removeCallbacks(afterReopen);
+        handler.removeCallbacks(settleReopen);
+    }
+
+    // Only for an invalid freshly visible home, never for an ordinary refocus.
+    // Shell owns its finish transaction; commit the actual task on the next turn.
+    private void restoreHome(boolean fallback) {
+        if (!reopening) return;
+        if (fallback) cancelReopen();
+        try {
+            if (!normalForPlacement(true) || barTransition!=null || locked() ||
+                    slots.keyboardTop()!=Integer.MAX_VALUE || !ReopenPlacement.outside(m)) return;
+            RunningTaskInfo live=focusedTask();
+            int displayRotation=context.getDisplay().getRotation();
+            if (live==null || rotation!=displayRotation) return;
+            Object cfg=getObjectField(live,"configuration");
+            if (!bounds.equals(callMethod(getObjectField(cfg,"windowConfiguration"),"getBounds"))) return;
+            Object layout=callMethod(displays,"getDisplayLayout",0);
+            if (layout==null || rotation!=getIntField(layout,"mRotation")) return;
+            Rect work=new Rect();
+            callMethod(layout,"getStableBoundsForDesktopMode",work);
+            if (!work.equals(stable)) return;
+            cancelReopen();
+            if (!slots.reopen.correct(live.taskId,token,m)) return;
+            opening=false;
+            slots.avoidOnRestore(m);
+            paint(true);
+            finish(Motion.Action.COMMIT);
+        } catch (Throwable failure) {
+            cancelReopen();
+            ShellEntry.report(failure);
+            recover();
+        }
+    }
+
+    private void cancelRotation() {
+        cancelReopen();
+        handler.removeCallbacks(reconcileRotation);
+        handler.removeCallbacks(confirmRotation);
+        corrected.setEmpty();
+    }
+
+    private void confirmRotation() {
+        try {
+            boolean matches=corrected.equals(bounds);
+            corrected.setEmpty();
+            android.util.Log.d("PadFlowRotation","ack="+matches+" idle="+idle()+
+                    " relative="+(offsetX!=0 || offsetY!=0)+" pending="+!pending.isEmpty()+
+                    " synced="+(m.x==bounds.left && m.y==bounds.top));
+            if (matches && idle() && m.mode==Motion.Mode.NORMAL && !locked() &&
+                    m.x==bounds.left && m.y==bounds.top && getBooleanField(currentInfo,"isVisible"))
+                request();
+        } catch (Throwable e) { fail(e); }
+    }
+
+    void keyboardChanged() {
+        clearResizePress();
+        captionAfterDrop=false;
+        hideCaption();
+        if (!closed && header!=null && source==null && m.mode==Motion.Mode.NORMAL &&
+                (lastFocused || viewport.adjusted) && !entry.active() && pending.isEmpty()) request();
+    }
+
+    private boolean resizing() {
+        return source!=null && dragged && (grip==Motion.Grip.LEFT || grip==Motion.Grip.RIGHT);
+    }
+
+    private boolean fullPull() {
+        return source==footer && dragged && grip==Motion.Grip.BAR && barFeedback.full() &&
+                lastFocused && offsetX==0 && offsetY==0;
+    }
+
+    private void veilReady() {
+        if (!closed && header!=null && (drawn==Motion.Mode.TAB ||
+                fullPull() || (resizing() && m.changingAspect()))) request();
+    }
+
+    private void paint(boolean changeTask) {
+        paint(changeTask,null);
+    }
+
+    private void paint(boolean changeTask,Choreographer.FrameData pulse) {
+        paint(changeTask,pulse,false);
+    }
+
+    private void paint(boolean changeTask,Choreographer.FrameData pulse,boolean retireGrips) {
+        restoreLeadAlpha(frame);
+        Motion.Mode visual=m.visualMode();
+        boolean layout=drawn!=visual || (visual!=Motion.Mode.NORMAL && header.rightSide()!=m.dockedRight());
+        if (layout) {
+            // Size the hidden input host before the CHANGE. Otherwise the
+            // first visible mini frame still carries a 133x42 header buffer.
+            boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
+            header.layoutFor(m,frame,prepare ? Motion.Mode.MINI : visual);
+            footer.layoutFor(m,frame,visual);
+            if (barTransition!=null) {
+                // During a fullscreen CHANGE the child can already have
+                // freeform dimensions while its parent is still at (0,0).
+                header.hideUntilReady(frame);
+                footer.hideUntilReady(frame);
+            }
+            drawn=visual;
+        }
+        // Keep both input hosts and the ongoing pointer stream alive.
+        boolean hideBars=retireGrips || (barFeedback.mini() && source==footer && visual==Motion.Mode.NORMAL);
+        float opacity=hideBars ? 0 : m.tabOpacity();
+        if (visual==Motion.Mode.TAB) header.badge(currentInfo.taskDescription,veil.hasGlyph());
+        boolean before=viewport.adjusted;
+        viewport.resolve(m,slots.keyboardTop(),lastFocused && !entry.active(),source!=null,commit);
+        changeTask|=before || viewport.adjusted;
+        int crop=viewport.height<bounds.height() ? viewport.height : 0;
+        if (crop!=imeCrop || (layout && crop!=0)) {
+            localCrop.set(0,0,bounds.width(),viewport.height);
+            frame.setCrop(task,localCrop);
+            imeCrop=crop;
+        }
+        if (m.lift.rising()) m.lift.step(System.nanoTime());
+        float sx=m.scaleX()*m.lift.factor,sy=viewport.sy*m.lift.factor;
+        boolean bar=source==footer && grip==Motion.Grip.BAR && dragged;
+        boolean title=directTouch && dragged && grip==Motion.Grip.MOVE;
+        if ((bar || title) && lastFocused && visual==Motion.Mode.NORMAL && offsetX==0 && offsetY==0) {
+            int area=TitleDrop.target(lastZone) ? lastZone : Motion.FREE;
+            if (pullTarget.paint(frame,decor,task,m,viewport,area,
+                    pulse==null ? System.nanoTime() : pulse.getFrameTimeNanos())) request();
+        } else if (pullTarget.active()) pullTarget.release();
+        if (visual==Motion.Mode.NORMAL)
+            header.followResize(footer,grips,frame,m.w,sx,viewport.height,sy,layout);
+        boolean corner=resizing();
+        boolean mask=bar && visual==Motion.Mode.NORMAL && fullPull();
+        if (mask || visual==Motion.Mode.TAB || veil.visible() || (corner && m.changingAspect()))
+            veil.paint(frame,visual,opacity,corner && m.changingAspect(),mask,
+                    m.w,viewport.height,sx,viewport.sy,pulse==null?System.nanoTime():pulse.getFrameTimeNanos());
+        // Apply both grip changes in the same transaction as the actual
+        // icon alpha. No drawable means no mask and no hidden grips.
+        // Keep the actual release destination readable over a fully opaque
+        // resize veil. Never keep the three dots up while grips are retired.
+        boolean label=corner && source==footer && lastFocused && visual==Motion.Mode.NORMAL &&
+                CornerDrop.hasLabel(lastZone);
+        header.opacity(frame,veil.occluded() && !label ? 0 : opacity);
+        footer.opacity(frame,hideBars || veil.occluded() ? 0 : 1);
+        float radius=m.bufferRadius(corner)/m.lift.factor;
+        if (lastRadius!=radius || !changeTask) {
+            TaskCurve.apply(frame,task,radius);
+            lastRadius=radius;
+        }
+        if (changeTask) {
+            frame.setScale(task,sx,sy).setPosition(task,m.lift.left(m.x,m.w*m.scaleX())+offsetX,
+                    viewport.y+offsetY);
+            transformed=viewport.adjusted || m.lift.factor!=1 || m.scale!=1 || sx!=1 ||
+                    m.x!=bounds.left || m.y!=bounds.top;
+        }
+        // Only the callback owns this vsync. Never label immediate focus,
+        // cancellation or layout repairs with a previous frame's timeline.
+        if (pulse!=null) {
+            long id=pulse.getPreferredFrameTimeline().getVsyncId();
+            if (id>=0) frame.setFrameTimeline(id);
+        }
+        frame.apply();
+        if (corner && changeTask && !viewport.adjusted && imeCrop==0 && m.lift.factor==1)
+            m.submittedResize();
+        long wake=veil.wakeAt();
+        if (wake!=veilAlarm) {
+            if (veilAlarm!=0) handler.removeCallbacks(resumeVeil);
+            veilAlarm=wake;
+            if (wake!=0) handler.postDelayed(resumeVeil,
+                    Math.max(0,(wake-System.nanoTime()+999_999L)/1_000_000L));
+        }
+        if (veil.moving() || m.lift.rising()) request();
+        if ((visual==Motion.Mode.TAB || !bubbleHit.empty()) &&
+                bubbleHit.update(m,source==null && pending.isEmpty() && !closed && !entry.active()))
+            bubbleEdge.changed(bubbleHit);
+    }
+
+    private boolean locked() {
+        return (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked");
+    }
+
+    private void focus() {
+        if (getBooleanField(currentInfo,"isFocused")) return;
+        Class<?> reason=findClass("com.android.wm.shell.desktopmode.DesktopModeEventLogger$Companion$UnminimizeReason",
+                decor.getClass().getClassLoader());
+        callMethod(getObjectField(decor,"mDesktopTasksController"),"moveTaskToFront",
+                currentInfo,null,getStaticObjectField(reason,"UNKNOWN"));
+    }
+
+    void fromBar(BarLaunch.Request req) {
+        if (req==null) return;
+        acceptLateHint=false;
+        if (req.mini()) landing.offer(1,appearedAt);
+        if (handler.postDelayed(revealBarGrips,1000)) barTransition=req.transition();
+    }
+
+    boolean awaitingBarMini(Object binder) {
+        return barTransition!=null && barTransition.equals(binder) && landing.pending();
+    }
+
+    boolean matchesBarChange(RunningTaskInfo info,Rect start,Rect end,Point offset) {
+        return idle() && info.taskId==currentInfo.taskId &&
+                token.equals(getObjectField(info,"token")) && ShellEntry.eligible(info) &&
+                bounds.equals(end) && offsetX==0 && offsetY==0 && offset.equals(end.left,end.top) &&
+                start.left==0 && start.top==0 && start.right==m.displayWidth &&
+                start.bottom==m.displayHeight;
+    }
+
+    BarPose beginBarMini() {
+        if (!idle() || barTransition==null || m.mode!=Motion.Mode.NORMAL ||
+                m.fit.active() || viewport.adjusted || !ValueAnimator.areAnimatorsEnabled()) return null;
+        int side=claim();
+        if (side<0) return null;
+        barPose=BarPose.reserve(m,side);
+        if (barPose!=null) {
+            transformed=true;
+            // Start the watchdog at the real first frame, not task appearance.
+            if (handler.hasCallbacks(revealBarGrips)) {
+                handler.removeCallbacks(revealBarGrips);
+                handler.postDelayed(revealBarGrips,BarPose.watchdog(ValueAnimator.getDurationScale()));
+            }
+        }
+        return barPose;
+    }
+
+    private void endBarPose() {
+        if (barPose!=null) barPose.cancel();
+        barPose=null;
+    }
+
+    private void revealBarGrips() {
+        if (barTransition==null) return;
+        barTransition=null;
+        boolean reserved=barPose!=null;
+        endBarPose();
+        if (closed || header==null || !task.isValid()) return;
+        try {
+            drawn=null;
+            if (reserved) m.followSlot();
+            paint(reserved);
+            scheduleCorner(false);
+        } catch (Throwable failure) { fail(failure); }
+    }
+
+    boolean afterBarTransition(Object record) {
+        if (barTransition==null) return true;
+        if (!barTransition.equals(getObjectField(record,"mToken"))) return false;
+        // Observers run before the finish transaction. Unhide after it is submitted.
+        handler.removeCallbacks(revealBarGrips);
+        if (!handler.post(revealBarGrips)) revealBarGrips();
+        return true;
+    }
+
+    void acceptHint(CornerTicket ticket) {
+        if (!acceptLateHint || closed || !ticket.deliver(currentInfo.taskId,appearedAt,
+                SystemClock.elapsedRealtime(),landing)) return;
+        acceptLateHint=false;
+        scheduleCorner(false);
+    }
+
+    private void scheduleCorner(boolean geometryChanged) {
+        if (!landing.pending()) return;
+        handler.removeCallbacks(recentCorner);
+        long delay=landing.delay(SystemClock.elapsedRealtime(),header!=null,
+                getBooleanField(currentInfo,"isFocused"),geometryChanged);
+        // Record visibility but never run the 420 ms fallback spring on top
+        // of a fullscreen CHANGE. Finish or its watchdog releases the hold.
+        if (delay>=0 && barTransition==null) handler.postDelayed(recentCorner,delay);
+    }
+
+    private void land() {
+        try {
+            if (closed || header==null || !task.isValid() || !pending.isEmpty() ||
+                    source!=null || locked() || m.mode!=Motion.Mode.NORMAL || m.animating()) return;
+            int side=landing.take(SystemClock.elapsedRealtime(),getBooleanField(currentInfo,"isVisible"),
+                    getBooleanField(currentInfo,"isFocused"));
+            if (side>=0) animateCorner(side);
+        } catch (Throwable failure) { fail(failure); }
+    }
+
+    private void animateCorner(int side) {
+        m.begin();
+        m.end(Motion.Grip.MOVE,side==0?m.left:m.right,m.top,0,0,0,0,false,System.nanoTime());
+        if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
+        request();
+    }
+
+    private boolean idle() {
+        return handler.getLooper()==Looper.myLooper() && !closed && header!=null &&
+                source==null && !commit && pending.isEmpty() && !m.animating() &&
+                !entry.active() && task.isValid();
+    }
+
+    private int claim() {
+        long now=SystemClock.elapsedRealtime();
+        if (!landing.pending() || locked()) return -1;
+        int side=landing.takeForShell(now,getBooleanField(currentInfo,"isVisible"),lastFocused);
+        if (side>=0) handler.removeCallbacks(recentCorner);
+        return side;
+    }
+
+    EnterPose enterFrame(ValueAnimator animator,SurfaceControl leash,Rect rect,CornerTicket ticket) {
+        float f=animator.getAnimatedFraction();
+        if (!entry.active()) {
+            if (!EnterPose.canStart(f) || !idle() || m.mode!=Motion.Mode.NORMAL ||
+                    !leash.isValid() || !(boolean)callMethod(task,"isSameSurface",leash)) return null;
+            acceptHint(ticket);
+            boolean lifted=landing.lifted();
+            int side=claim();
+            if (side<0 || !entry.begin(animator,m,side,f,lifted)) return null;
+            // The system drives these frames. Do not race it with a local spring.
+            handler.postDelayed(entryTimeout,1800);
+            transformed=true;
+        }
+        return entry.sample(animator,f,rect.left,rect.top,rect.width(),rect.height()) ? entry : null;
+    }
+
+    boolean entering(Object animator) { return entry.owns(animator); }
+    void cancelEntry(Object animator) { entry.cancel(animator); }
+
+    EnterPose finishEntry(ValueAnimator animator,Point offset,Rect finalBounds) {
+        if (!entry.owns(animator)) return null;
+        if (closed || !bounds.equals(finalBounds) || locked() || !task.isValid() ||
+                !entry.finish(animator,animator.getAnimatedFraction(),offset.x,offset.y)) {
+            abortEntry();
+            return null;
+        }
+        handler.removeCallbacks(entryTimeout);
+        // Refresh the hit shield on the first frame after Shell's finish transaction.
+        request();
+        return entry;
+    }
+
+    void abortEntry() {
+        handler.removeCallbacks(entryTimeout);
+        entry.reset();
+        if (closed) return;
+        m.hide();
+        recover();
+    }
+
+    void transitionFinished(RunningTaskInfo info,boolean aborted,SurfaceControl.Transaction finish,
+                            CornerTicket ticket) {
+        if (closed || handler.getLooper()!=Looper.myLooper() || !token.equals(getObjectField(info,"token")))
+            return;
+        if (aborted) {
+            cancelReopen();
+            cancelCorner();
+            if (entry.active()) abortEntry();
+            if (barPose!=null) { endBarPose(); m.hide(); recover(); }
+            return;
+        }
+        if (!idle() || !ShellEntry.eligible(info) || !getBooleanField(info,"isVisible")) return;
+        if (m.mode==Motion.Mode.NORMAL) {
+            acceptHint(ticket);
+            boolean lifted=landing.lifted();
+            int side=claim();
+            if (side<0) {
+                if (reopening) {
+                    if (reopenTarget==null && normalForPlacement(true) && slots.normalPeer(m)==null &&
+                            slots.keyboardTop()==Integer.MAX_VALUE)
+                        reopenTarget=slots.reopen.preview(info.taskId,token,m);
+                    if (finish!=null && reopenTarget!=null && normalForPlacement(true) && !locked())
+                        finish.setPosition(task,reopenTarget.x(),reopenTarget.y());
+                    handler.post(afterReopen);
+                }
+                if (finish!=null && !locked()) TaskCurve.apply(finish,task,m.bufferRadius(false));
+                if ((m.fit.active() || viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE) &&
+                        !locked()) request();
+                return;
+            }
+            if (!lifted || finish==null) { animateCorner(side); return; }
+            // A lifted task has already shrunk in the launcher. Preserve its
+            // edge in Shell's own finish transaction instead of replaying
+            // a second animation from the ordinary centered bounds.
+            if (!m.reserveCorner(side)) return;
+            request();
+        }
+        // A focus/reorder transition can overwrite an unchanged compact task.
+        // Only append to a simple matching finish; Shell alone submits it.
+        if (locked()) return;
+        if (finish!=null) {
+            m.followSlot();
+            finish.setScale(task,m.scaleX(),m.scale).setPosition(task,m.x+offsetX,m.y+offsetY);
+            TaskCurve.apply(finish,task,m.bufferRadius(false));
+            transformed=true;
+        } else request();
+    }
+
+    // When both layouts already exist the only missing fact can be focus.
+    // Check again from the posted callback; never move a task in the observer.
+    boolean pairRegistered(SparseArray<TaskWindow> windows) {
+        if (!opening || windows.size()!=2 || !placementCandidate()) return false;
+        TaskWindow other=windows.valueAt(windows.valueAt(0)==this ? 1 : 0);
+        return slots.normalPeer(m)==other.m && compatible(other);
+    }
+
+    // Only a newly appeared task, not every focus change or user drag.
+    // Run after Shell applies its finish transaction and recheck both owners.
+    void afterOpen(Object expected,SparseArray<TaskWindow> windows,boolean newTask,boolean early) {
+        if (reopening && handler.getLooper()==Looper.myLooper() && token.equals(expected)) {
+            restoreHome(false);
+            return;
+        }
+        if (windows.size()>1 && android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+            android.util.Log.d("PadFlowPlace","fresh="+opening+" ready="+normalForPlacement(true)
+                    +" focus="+lastFocused+" peer="+(slots.normalPeer(m)!=null)
+                    +" candidate="+placementCandidate()+" new="+newTask+" early="+early);
+        if (!opening || closed || handler.getLooper()!=Looper.myLooper() ||
+                !token.equals(expected)) return;
+        opening=false;
+        long now=SystemClock.elapsedRealtime();
+        if (windows.size()<2 || !placementCandidate() || locked() || now-appearedAt>1200) return;
+        Motion peer=slots.normalPeer(m);
+        if (peer==null) return;
+        if (newTask && windows.size()==3 && lastFocused) {
+            TaskWindow middle=null,back=null;
+            for (int i=0;i<3;i++) {
+                TaskWindow w=windows.valueAt(i);
+                if (w.m==peer) middle=w;
+                else if (w!=this) back=w;
+            }
+            if (middle==null || back==null) return;
+            if (back.m.mode==Motion.Mode.NORMAL) {
+                if (!compatible(middle) || !compatible(back) || middle.lastFocused || back.lastFocused ||
+                        slots.keyboardTop()!=Integer.MAX_VALUE || !slots.rotationOrder(m,peer,back.m) ||
+                        m.displayWidth!=back.m.displayWidth || m.displayHeight!=back.m.displayHeight ||
+                        !liveBounds(true) ||
+                        !middle.liveBounds(false) || !back.liveBounds(false)) return;
+                if (slots.avoidThird(m,peer,back.m,System.nanoTime()))
+                    commitSlide(ValueAnimator.areAnimatorsEnabled());
+                return;
+            }
+        }
+        for (int i=0;i<windows.size();i++) {
+            TaskWindow other=windows.valueAt(i);
+            if (other.m!=peer) continue;
+            if (!compatible(other)) return;
+            if (lastFocused && !other.lastFocused) placePair(other);
+            else if (newTask && windows.size()==2 && slots.keyboardTop()==Integer.MAX_VALUE) {
+                slots.openFocus.await(placementKey,other.placementKey,appearedAt,now,
+                        lastFocused,other.lastFocused);
+                if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+                    android.util.Log.d("PadFlowPlace","awaitFocus="+slots.openFocus.waiting());
+            }
+            return;
+        }
+    }
+
+    private boolean compatible(TaskWindow other) {
+        return other.placementCandidate() && rotation==other.rotation &&
+                getIntField(currentInfo,"userId")==getIntField(other.currentInfo,"userId");
+    }
+
+    boolean awaitingFocus() { return slots.openFocus.isFront(placementKey); }
+
+    void focusUpdated(TaskWindow other) {
+        if (!slots.openFocus.take(placementKey,other.placementKey,SystemClock.elapsedRealtime(),
+                lastFocused,other.lastFocused)) return;
+        if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+            android.util.Log.d("PadFlowPlace","focusArrived="+(placementCandidate() && compatible(other)));
+        // The pair may have moved, hidden, or been reconfigured since OPEN.
+        // Consume even a failed match: a later tap must never move old tasks.
+        if (placementCandidate() && compatible(other) && !locked()) placePair(other);
+    }
+
+    private void placePair(TaskWindow other) {
+        if (!slots.avoidNewWindow(m,other.m,System.nanoTime())) return;
+        boolean animate=ValueAnimator.areAnimatorsEnabled();
+        other.commitSlide(animate);
+        commitSlide(animate);
+    }
+
+    private void commitSlide(boolean animate) {
+        if (!m.animating()) return;
+        commit=true;
+        if (!animate) m.step(Long.MAX_VALUE);
+        request();
+    }
+
+    private boolean normalForPlacement(boolean focused) {
+        return lastFocused==focused && placementCandidate();
+    }
+
+    private boolean placementCandidate() {
+        return placementCandidate(false);
+    }
+
+    private boolean placementCandidate(boolean rotating) {
+        return idle() && !viewport.adjusted && !landing.pending() &&
+                (menu==null || (rotating && !menu.trackingPress())) &&
+                m.atHome() && offsetX==0 && offsetY==0 &&
+                getBooleanField(currentInfo,"isVisible") && !(boolean)callMethod(currentInfo,"hasParentTask");
+    }
+
+    private void cancelCorner() {
+        slots.openFocus.cancel();
+        opening=false;
+        acceptLateHint=false;
+        if (landing.pending()) handler.removeCallbacks(recentCorner);
+        landing.cancel();
+    }
+
+    @Override public void releaseCaptionHost(SurfaceControlViewHost host) {
+        handler.post(()->{
+            try { host.release(); }
+            catch (Throwable e) { ShellEntry.report(e); }
+        });
+    }
+
+    @Override public void dismissCaption(CaptionMenu panel,long down) {
+        if (panel!=menu) return;
+        dismissedDown=down;
+        hideCaption();
+    }
+
+    private void hideCaption() {
+        if (menu==null) return;
+        CaptionMenu old=menu;
+        menu=null;
+        old.release();
+    }
+
+    boolean captionClick() {
+        if (menu!=null) { hideCaption(); return true; }
+        if (m.visualMode()!=Motion.Mode.NORMAL) return toggleCompact();
+        try {
+            if (!idle() || locked() || !getBooleanField(currentInfo,"isVisible")) return false;
+            // A tap can interrupt a resize or a return. Don't anchor controls
+            // to an uncommitted transient buffer transform.
+            if (m.finishCaughtDrop(System.nanoTime(),ValueAnimator.areAnimatorsEnabled())) {
+                captionAfterDrop=true;
+                if (m.animating()) {
+                    commit=true;
+                    request();
+                } else {
+                    paint(true);
+                    finish(Motion.Action.COMMIT);
+                }
+                return true;
+            }
+            m.cancel();
+            veil.captionOpened();
+            viewport.clearGrab();
+            paint(true);
+            CaptionPlan p=CaptionPlan.fit(m.w*m.scaleX(),viewport.height*viewport.sy,m.density,
+                    CaptionSplit.preview(decor,organizer,currentInfo),
+                    CaptionInstance.preview(context,decor,currentInfo));
+            if (p==null) return false;
+            menu=new CaptionMenu(context,this,m.density,p);
+            menu.show(task,p,m.fit.zoom);
+            return true;
+        } catch (Throwable e) {
+            hideCaption();
+            ShellEntry.report(e);
+            return false;
+        }
+    }
+
+    private RunningTaskInfo focusedTask() { return liveTask(true); }
+
+    private RunningTaskInfo liveTask(boolean focused) {
+        RunningTaskInfo live=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",currentInfo.taskId);
+        return live!=null && live.taskId==currentInfo.taskId && ShellEntry.eligible(live) &&
+                token.equals(getObjectField(live,"token")) && getBooleanField(live,"isVisible") &&
+                getBooleanField(live,"isFocused")==focused && !(boolean)callMethod(live,"hasParentTask") &&
+                getIntField(live,"userId")==getIntField(currentInfo,"userId") ? live : null;
+    }
+
+    private void launchSplit(RunningTaskInfo live,SplitTarget destination,boolean first) {
+        stop();
+        resetTask();
+        pending.set(bounds);
+        handler.postDelayed(timeout,1100);
+        CaptionSplit.launch(decor,live,destination,first);
+    }
+
+    @Override public void choose(CaptionMenu panel,CaptionPlan.Choice choice) {
+        if (panel!=menu) return;
+        hideCaption();
+        try {
+            if (!idle() || locked() || !lastFocused || m.visualMode()!=Motion.Mode.NORMAL) return;
+            RunningTaskInfo live=focusedTask();
+            if (live==null) return;
+            switch (choice) {
+                case FULL -> finish(Motion.Action.FULL);
+                case MINI -> toggleCompact();
+                case FIRST, LAST -> {
+                    if (panel.split==null || !panel.split.matches(CaptionSplit.preview(decor,organizer,live)))
+                        return;
+                    launchSplit(live,panel.split,choice==CaptionPlan.Choice.FIRST);
+                }
+                case NEW -> CaptionInstance.launch(context,decor,live,panel.instance,m);
+                case CLOSE -> finish(Motion.Action.CLOSE);
+            }
+        } catch (Throwable e) { ShellEntry.report(e); recover(); }
+    }
+
+    private boolean toggleCompact() {
+        if (closed || entry.active() || header==null || source!=null || !pending.isEmpty()) return false;
+        cancelCorner();
+        cancelTap();
+        try {
+            if (locked()) return false;
+            m.begin();
+            commit=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,System.nanoTime())==Motion.Action.COMMIT;
+            if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
+            request();
+            return true;
+        } catch (Throwable failure) { fail(failure); return false; }
+    }
+
+    private void clearResizePress() {
+        acceptResizePress=false;
+        resizePress=null;
+    }
+
+    // Wait for WM to choose the new coordinate space. Only an uninterrupted
+    // header tap can finish here; a held finger resumes on the actual layout.
+    private void holdResizePress(GripLayer view,Motion.Grip start,MotionEvent e) {
+        if (!acceptResizePress) return;
+        int action=e.getActionMasked();
+        if (action==MotionEvent.ACTION_DOWN) captionAfterDrop=false;
+        if (e.getPointerCount()!=1 || (view!=header && view!=footer) ||
+                action==MotionEvent.ACTION_CANCEL || !lastFocused) {
+            clearResizePress();
+        } else if (action==MotionEvent.ACTION_DOWN) {
+            if (resizePress!=null || locked() || e.getDownTime()==dismissedDown) {
+                clearResizePress();
+                return;
+            }
+            resizePress=ResizePress.start(start,view==header,e.getRawX(),e.getRawY(),
+                    e.getDownTime(),e.isFromSource(InputDevice.SOURCE_MOUSE));
+        } else if (resizePress!=null) {
+            if ((action!=MotionEvent.ACTION_MOVE && action!=MotionEvent.ACTION_UP) ||
+                    !resizePress.track(view==header,e.getDownTime(),e.getRawX(),e.getRawY(),slop)) {
+                clearResizePress();
+            } else if (action==MotionEvent.ACTION_UP) {
+                captionAfterDrop=resizePress.tap();
+                resizePress=null;
+                if (captionAfterDrop && android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+                    android.util.Log.d("PadFlowPlace","resize tap before layout");
+            }
+        }
+    }
+
+    private void beginGrip(GripLayer view,Motion.Grip start) {
+        source=view; grip=start;
+        // A different Activity can take over an unchanged task rect.
+        // Resolve constraints once per corner grab, not on MOVE.
+        if (grip==Motion.Grip.LEFT || grip==Motion.Grip.RIGHT) {
+            if (view==footer) footer.pressCorner(grip);
+            m.limits(getIntField(currentInfo,"minWidth"),getIntField(currentInfo,"minHeight"),
+                    getIntField(currentInfo,"defaultMinSize"),flexible(currentInfo));
+        }
+        viewport.grab(m,grip);
+        if (grip==Motion.Grip.MOVE)
+            m.beginMove(commit && !viewport.adjusted && imeCrop==0 &&
+                    slots.keyboardTop()==Integer.MAX_VALUE);
+        else if (grip==Motion.Grip.BAR) m.beginBar(commit);
+        else m.begin();
+        commit=dragged=false;
+    }
+
+    /** Advance the gesture; only a completed tap on the header is a click. */
+    boolean isTap(GripLayer view, Motion.Grip startGrip, MotionEvent e) {
+        if (closed || entry.active() || header==null) return false;
+        try {
+            if (!pending.isEmpty()) {
+                holdResizePress(view,startGrip,e);
+                return false;
+            }
+            int a=e.getActionMasked();
+            if (a==MotionEvent.ACTION_DOWN) {
+                captionAfterDrop=false;
+                if (menu!=null) dismissCaption(menu,e.getDownTime());
+                cancelRotation();
+                cancelCorner();
+                if (locked()) return false;
+                if (source!=null) { recover(); return false; }
+                // A menu tap isn't a new resize. Let the old buffer stay
+                // covered until its actual commit, even on a slow redraw.
+                if (startGrip!=Motion.Grip.MOVE) veil.interruptDraw();
+                focus();
+                if (m.animating() && startGrip!=Motion.Grip.MOVE &&
+                        (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
+                                (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
+                    recover();
+                if (closed || header==null) return false;
+                handler.removeCallbacks(restoreMini);
+                if (m.visualMode()==Motion.Mode.MINI)
+                    miniTap.down(e.getEventTime(),e.getDownTime(),e.getRawX(),e.getRawY());
+                else miniTap.interrupt();
+                beginGrip(view,startGrip);
+                downX=e.getRawX(); downY=e.getRawY();
+                if (!Float.isFinite(downX) || !Float.isFinite(downY)) { recover(); return false; }
+                if (grip==Motion.Grip.BAR) barFeedback.begin(e.getEventTime(),downX,downY);
+                tracking=(grip==Motion.Grip.MOVE || grip==Motion.Grip.BAR) &&
+                        !e.isFromSource(InputDevice.SOURCE_MOUSE);
+                boolean finger=tracking && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+                        e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER;
+                directTouch=finger && simpleMove();
+                if (directTouch) titleDrop.begin(m.displayWidth,m.displayHeight,m.density,
+                        e.getEventTime(),downX,downY);
+                // A batched, extrapolated MOVE can overshoot a fast BAR lift
+                // and look like a reversal at UP. Request raw delivery instead
+                // of weakening the close threshold or ignoring a real reversal.
+                // Only top-grip translation uses the delayed frame latch.
+                if (directTouch || (finger && grip==Motion.Grip.BAR))
+                    view.requestUnbufferedDispatch(e);
+                if (tracking) velocity.sample(e.getEventTime(),downX,downY);
+                return false;
+            }
+            if (source==null) return false;
+            if (source!=view || a==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1) {
+                recover(); return false;
+            }
+            float x=e.getRawX(), y=e.getRawY();
+            if (!Float.isFinite(x) || !Float.isFinite(y)) { recover(); return false; }
+            float dx=x-downX, dy=y-downY;
+            if (!dragged && dx*dx+dy*dy>slop*slop) {
+                dragged=true;
+                if (grip==Motion.Grip.MOVE) veil.interruptDraw();
+                if (a==MotionEvent.ACTION_MOVE && simpleMove() && ValueAnimator.areAnimatorsEnabled())
+                    m.lift.start(System.nanoTime());
+            }
+            // UP often repeats the last MOVE. Don't turn a high-speed toss
+            // into a one-frame full-size preview at zero sample velocity.
+            if (dragged && !(a==MotionEvent.ACTION_UP && m.mode==Motion.Mode.TAB)) {
+                miniTap.clear();
+                m.drag(grip,dx,dy);
+                int hint;
+                if (grip==Motion.Grip.MOVE && m.mode==Motion.Mode.TAB) {
+                    boolean fast=tracking && velocity.fastBubble(e.getEventTime(),x,y);
+                    hint=m.previewTab(x,y,fast) ? 7 : -1;
+                } else if (grip==Motion.Grip.MOVE) {
+                    hint=m.zone(x,y);
+                    if (directTouch && simpleMove()) {
+                        if (a==MotionEvent.ACTION_MOVE && hint==Motion.FREE && titleDrop.needsRoute(x,y))
+                            titleDrop.route(CaptionSplit.preview(decor,organizer,currentInfo));
+                        hint=titleDrop.update(x,y,e.getEventTime(),hint,a==MotionEvent.ACTION_UP);
+                    }
+                }
+                else if (grip==Motion.Grip.BAR) hint=m.barHint(dx,dy,downY);
+                else hint=m.resizeHint(grip,x,y,dx,dy);
+                boolean corner=grip==Motion.Grip.LEFT || grip==Motion.Grip.RIGHT;
+                boolean bar=grip==Motion.Grip.BAR;
+                boolean tick;
+                if (bar) {
+                    tick=a==MotionEvent.ACTION_MOVE && lastFocused &&
+                            barFeedback.move(e.getEventTime(),x,y,hint);
+                    if (a==MotionEvent.ACTION_MOVE) checkBarDeadline();
+                    // No "mini" label on a fast pass through the threshold.
+                    // The quiet preview is signalled by the grips withdrawing.
+                    if (hint==CornerDrop.SWITCH) hint=Motion.FREE;
+                } else tick=corner ? m.resizeTick(lastZone,hint) : hint>=0 && hint!=lastZone;
+                if (tick)
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                if ((corner || bar) && view!=header) header.hint(hint);
+                view.hint(hint);
+                lastZone=hint;
+            }
+            if (a==MotionEvent.ACTION_MOVE) {
+                if (tracking) velocity.sample(e.getEventTime(),x,y);
+                if (directTouch && dragged) {
+                    samples.add(e.getEventTimeNanos(),m.x,m.y);
+                    latch.input();
+                }
+                if (dragged) request();
+            } else if (a==MotionEvent.ACTION_UP) {
+                if (!dragged && viewport.resizing()) { recover(); return false; }
+                if (!dragged && (grip==Motion.Grip.MOVE || m.mode==Motion.Mode.MINI)) {
+                    recycle();
+                    if (m.mode==Motion.Mode.NORMAL && e.getDownTime()==dismissedDown) {
+                        recover();
+                        return false;
+                    }
+                    if (m.mode==Motion.Mode.MINI) {
+                        if (miniTap.up(e.getEventTime(),x,y)) {
+                            finish(Motion.Action.FULL);
+                        } else if (miniTap.pending() && miniTap.deadline()<=SystemClock.uptimeMillis()) {
+                            toggleCompact();
+                        } else {
+                            if (miniTap.pending()) handler.postAtTime(restoreMini,miniTap.deadline());
+                            if (ValueAnimator.areAnimatorsEnabled()) m.resumeMini(System.nanoTime());
+                            request();
+                        }
+                        return false;
+                    }
+                    return true;
+                }
+                if (tracking && dragged) velocity.release(e.getEventTime(),x,y,maxVelocity,slop,
+                        grip==Motion.Grip.MOVE && m.mode==Motion.Mode.MINI);
+                if (directTouch && dragged && TitleDrop.target(lastZone) && simpleMove() &&
+                        !m.pinsOnRelease(x,y,velocity.vx,velocity.vy)) {
+                    RunningTaskInfo live=focusedTask();
+                    int displayRotation=context.getDisplay().getRotation();
+                    if (live==null || locked() || !task.isValid() || rotation!=displayRotation) {
+                        recover(); return false;
+                    }
+                    if (lastZone==CornerDrop.FULL) finish(Motion.Action.FULL);
+                    else {
+                        SplitTarget next=titleDrop.destination();
+                        if (next==null || !next.matches(CaptionSplit.preview(decor,organizer,live))) {
+                            recover(); return false;
+                        }
+                        try { launchSplit(live,next,TitleDrop.first(lastZone)); }
+                        catch (Throwable unavailable) { ShellEntry.report(unavailable); recover(); }
+                    }
+                    return false;
+                }
+                if (directTouch && dragged && latch.armed() && simpleMove() && task.isValid()) {
+                    // The handler would otherwise discard this timeline on
+                    // recycle and leave a two-vsync gap before the return.
+                    handler.removeCallbacks(publishMove);
+                    long id=latch.takeRelease(System.nanoTime());
+                    if (id>=0) {
+                        frame.setFrameTimeline(id);
+                        paint(true);
+                    }
+                }
+                long released=System.nanoTime();
+                Motion.Action action=m.end(grip,x,y,dx,dy,velocity.vx,velocity.vy,!dragged,released);
+                if (dragged && action==Motion.Action.COMMIT &&
+                        (grip==Motion.Grip.LEFT || grip==Motion.Grip.RIGHT))
+                    veil.released(released);
+                if (grip==Motion.Grip.BAR && action==Motion.Action.FULL &&
+                        lastFocused && !barFeedback.full())
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                if (dragged && view==footer && e.isFromSource(InputDevice.SOURCE_MOUSE))
+                    view.mouseReleased(x,y);
+                // A fullscreen UP can transfer the painted target before
+                // stop() recycles the gesture. CANCEL never reaches here.
+                if (action!=Motion.Action.FULL) recycle();
+                if (action==Motion.Action.CLOSE || action==Motion.Action.FULL) {
+                    finish(action,action==Motion.Action.CLOSE && grip==Motion.Grip.BAR);
+                } else {
+                    commit=action==Motion.Action.COMMIT;
+                    if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
+                    request();
+                }
+            }
+        } catch (Throwable failure) { fail(failure); }
+        return false;
+    }
+
+    private void checkBarDeadline() {
+        long due=barFeedback.deadline();
+        if (due>=0 && !barWait) barWait=handler.postAtTime(settleBar,due);
+        else if (due<0 && barWait) {
+            handler.removeCallbacks(settleBar);
+            barWait=false;
+        }
+    }
+
+    private void settleBar() {
+        barWait=false;
+        if (closed || header==null || source!=footer || grip!=Motion.Grip.BAR ||
+                !dragged || !lastFocused || !pending.isEmpty() || !task.isValid()) return;
+        try {
+            if (barFeedback.settle(SystemClock.uptimeMillis())) {
+                if (locked()) { recover(); return; }
+                footer.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                request();
+            } else checkBarDeadline();
+        } catch (Throwable e) { fail(e); }
+    }
+
+    private void clearBar() {
+        if (barWait) handler.removeCallbacks(settleBar);
+        barWait=false;
+        barFeedback.clear();
+    }
+
+    private void request() {
+        if (!scheduled) { scheduled=true; clock.postVsyncCallback(this); }
+    }
+
+    private boolean simpleMove() {
+        return !veil.visible() && source==header && header!=null && grip==Motion.Grip.MOVE &&
+                drawn==Motion.Mode.NORMAL && m.translationOnly() &&
+                (!m.fit.active() || transformed) &&
+                offsetX==0 && offsetY==0 && imeCrop==0 && !viewport.adjusted &&
+                slots.keyboardTop()==Integer.MAX_VALUE && lastFocused && !commit;
+    }
+
+    private boolean lateMove(Choreographer.FrameData pulse) {
+        if (!directTouch) return false;
+        if (latch.armed()) handler.removeCallbacks(publishMove);
+        if (dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
+                simpleMove() && (!m.lift.rising() || latch.dirty())) {
+            Choreographer.FrameTimeline target=pulse.getPreferredFrameTimeline();
+            long delay=latch.plan(target.getVsyncId(),pulse.getFrameTimeNanos(),System.nanoTime(),
+                    target.getDeadlineNanos(),target.getExpectedPresentationTimeNanos(),MoveLatch.WAIT_NS);
+            if (delay>0 && handler.postDelayed(publishMove,delay)) return true;
+        }
+        latch.reset();
+        samples.reset();
+        return false;
+    }
+
+    // Re-read the current geometry, never queue coordinates. Input arriving
+    // before this callback can still update the very same display frame.
+    private void publishMove() {
+        if (!latch.armed()) return;
+        long id=latch.take(System.nanoTime());
+        if (closed || header==null || !directTouch || source==null ||
+                entry.active() || !pending.isEmpty()) return;
+        try {
+            if (id<0) {
+                if (latch.dirty()) request();
+                return;
+            }
+            if (!simpleMove() || TitleDrop.target(lastZone) || pullTarget.withdrawing()) { request(); return; }
+            if (!task.isValid()) { detach.run(); return; }
+            long back=samples.sample(latch.sampleTime(),m.x,m.y,m.density);
+            if (back>0) {
+                latch.input();
+                request();
+            }
+            // The same transaction carries the lift and grip correction.
+            // Once fully raised, steady movement is position-only again.
+            if (m.lift.rising()) {
+                m.lift.step(System.nanoTime());
+                float zoom=m.scale*m.lift.factor;
+                frame.setScale(task,zoom,zoom);
+                header.followResize(footer,grips,frame,m.w,zoom,(int)m.h,zoom,false);
+                float radius=m.bufferRadius(false)/m.lift.factor;
+                if (lastRadius!=radius) {
+                    TaskCurve.apply(frame,task,radius);
+                    lastRadius=radius;
+                }
+                if (m.lift.rising()) request();
+            }
+            frame.setPosition(task,m.lift.left(samples.x,m.w*m.scale),samples.y).setFrameTimeline(id);
+            // Even at its native origin a fitted task still owns a matrix;
+            // resetTask must clear it on detach or handoff.
+            transformed=m.lift.factor!=1 || m.fit.active() || samples.x!=bounds.left || samples.y!=bounds.top;
+            frame.apply();
+        } catch (Throwable failure) { fail(failure); }
+    }
+
+    @Override public void onVsync(Choreographer.FrameData pulse) {
+        scheduled=false;
+        if (closed || header==null || entry.active() || barPose!=null || !pending.isEmpty()) return;
+        try {
+            if (!task.isValid()) { detach.run(); return; }
+            if (source==null) m.followSlot();
+            m.step(pulse.getFrameTimeNanos());
+            if (lateMove(pulse)) return;
+            paint(true,pulse);
+            if (m.animating()) request();
+            else if (m.departing()) finish(Motion.Action.MINIMIZE);
+            else if (commit) finish(Motion.Action.COMMIT);
+        } catch (Throwable failure) { fail(failure); }
+    }
+
+    private WindowExit exitRoute(Motion.Action action) {
+        RunningTaskInfo live=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",currentInfo.taskId);
+        if (live==null || !ShellEntry.eligible(live) || live.taskId!=currentInfo.taskId ||
+                !token.equals(getObjectField(live,"token"))) return WindowExit.CANCEL;
+        int user=getIntField(live,"userId");
+        Object controller=getObjectField(decor,"mDesktopTasksController");
+        Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",user);
+        Object desk=callMethod(repo,"getDeskIdForTask",live.taskId);
+        Object pinned=getObjectField(decor,"mPinnedLayerController");
+        return WindowExit.route(action,user==getIntField(currentInfo,"userId"),
+                lastFocused && getBooleanField(live,"isFocused"),getBooleanField(live,"isVisible"),
+                desk!=null,(boolean)callMethod(live,"hasParentTask"),
+                pinned!=null && (boolean)callMethod(pinned,"isPinned",live.taskId));
+    }
+
+    private void exit(WindowExit route,Motion.Action action) {
+        Object controller=getObjectField(decor,"mDesktopTasksController");
+        if (route==WindowExit.DESKTOP) {
+            if (action==Motion.Action.CLOSE) callMethod(decor,"closeTask",currentInfo,Boolean.FALSE);
+            else {
+                Class<?> reason=findClass("com.android.wm.shell.desktopmode.DesktopModeEventLogger$Companion$MinimizeReason",
+                        decor.getClass().getClassLoader());
+                callMethod(controller,"minimizeTask",currentInfo,getStaticObjectField(reason,"MINIMIZE_BUTTON"));
+            }
+            return;
+        }
+        // Mirror the clover freeform caption: one WCT, submitted once to Shell.
+        Object starter=getObjectField(controller,"freeformTaskTransitionStarter");
+        if (starter==null) { recover(); return; }
+        Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+        if (route==WindowExit.SEND_BACK && action==Motion.Action.MINIMIZE) {
+            callMethod(wct,"reorder",token,false);
+            callMethod(starter,"startMinimizedModeTransition",currentInfo.taskId,wct,false);
+        } else if (route==WindowExit.CLOSE && action==Motion.Action.CLOSE) {
+            callMethod(wct,"removeTask",token);
+            callMethod(starter,"startRemoveTransition",wct);
+        } else recover();
+    }
+
+    private void finish(Motion.Action action) {
+        finish(action,false);
+    }
+
+    private void finish(Motion.Action action,boolean upward) {
+        commit=false;
+        if (locked()) { recover(); return; }
+        if (action==Motion.Action.MINIMIZE || action==Motion.Action.CLOSE) {
+            // Do not expand the task for a frame just before hiding it.
+            // The original compact reservation survives a rejection/timeout.
+            if (action==Motion.Action.MINIMIZE && !m.canMinimize(lastFocused,
+                    getBooleanField(currentInfo,"isVisible"),token.equals(getObjectField(currentInfo,"token")))) {
+                recover(); return;
+            }
+            try {
+                WindowExit route=exitRoute(action);
+                if (route==WindowExit.CANCEL) { recover(); return; }
+                stop();
+                if (action==Motion.Action.CLOSE) {
+                    if (upward && offsetX==0 && offsetY==0 && !viewport.adjusted && imeCrop==0 &&
+                            ValueAnimator.areAnimatorsEnabled() && !(boolean)callMethod(currentInfo,"hasParentTask"))
+                        lead=closeAnimation.offer(handler,currentInfo,token,bounds,m);
+                    if (lead!=null) {
+                        paint(true);
+                        closeAnimation.startLead(lead,decor,task);
+                    }
+                    else resetTask();
+                }
+                pending.set(bounds);
+                handler.postDelayed(timeout,750);
+                exit(route,action);
+            } catch (Throwable unavailable) {
+                ShellEntry.report(unavailable);
+                recover();
+            }
+            return;
+        }
+        if (action==Motion.Action.COMMIT) {
+            Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            int l=Math.round(m.x), t=Math.round(m.y);
+            if (m.keepBuffer()) pending.set(l,t,l+bounds.width(),t+bounds.height());
+            else pending.set(l,t,l+Math.round(m.w*m.scaleX()),t+Math.round(m.h*m.scale));
+            if (bounds.equals(pending)) {
+                // No bounds change means there will be no acknowledgement.
+                boolean show=captionAfterDrop && lastFocused;
+                recover();
+                if (show && !closed) captionClick();
+                return;
+            }
+            // A focus tap, opening a menu or cancelling a drag must not
+            // forget the original pair. Invalidate on an actual bounds edit.
+            liveRotation.reset();
+            callMethod(wct,"setBounds",token,pending);
+            handler.postDelayed(timeout,750);
+            boolean resize=(pending.width()!=bounds.width() || pending.height()!=bounds.height()) &&
+                    offsetX==0 && offsetY==0 && !viewport.adjusted && imeCrop==0 &&
+                    !(boolean)callMethod(currentInfo,"hasParentTask");
+            acceptResizePress=resize && lastFocused && source==null && m.mode==Motion.Mode.NORMAL &&
+                    slots.keyboardTop()==Integer.MAX_VALUE;
+            try (SurfaceControl.Transaction draw=resize ? veil.watch(handler,this::request) : null) {
+                if (draw!=null) {
+                    try { callMethod(wct,"setBoundsChangeTransaction",token,draw); }
+                    catch (RuntimeException | LinkageError unsupported) { veil.interruptDraw(); }
+                }
+                callMethod(organizer,"applyTransaction",wct);
+            }
+        } else if (action==Motion.Action.FULL) {
+            boolean handoff=offsetX==0 && offsetY==0 && lastFocused &&
+                    getBooleanField(currentInfo,"isVisible") && !(boolean)callMethod(currentInfo,"hasParentTask") &&
+                    exitAnimation.offer(handler,currentInfo,token,m);
+            if (handoff && lastZone==CornerDrop.FULL && ((source==footer && grip==Motion.Grip.BAR)
+                    || (source==header && grip==Motion.Grip.MOVE)))
+                exitAnimation.retire(pullTarget,decor);
+            // stop() removes the cover. Don't flash the grips again during
+            // the gap before Shell takes the freeform leash. Recovery or a
+            // new layout paints normally; no sticky flag crosses the exit.
+            boolean retireGrips=handoff && veil.occluded();
+            stop();
+            if (handoff) paint(true,null,retireGrips);
+            else resetTask();
+            pending.set(bounds);
+            handler.postDelayed(timeout,750);
+            // Use the same transition and lock-task checks as Shell's caption buttons.
+            Class<?> type=findClass("com.android.wm.shell.shared.desktopmode.DesktopModeTransitionSource",
+                    decor.getClass().getClassLoader());
+            callMethod(getObjectField(decor,"mDesktopTasksController"),"moveToFullscreen",
+                    currentInfo.taskId,getStaticObjectField(type,"TASK_DRAG"),null);
+        }
+    }
+
+    private void recycle() {
+        clearBar();
+        titleDrop.clear();
+        if (pullTarget.active()) pullTarget.release();
+        if (latch.armed()) handler.removeCallbacks(publishMove);
+        latch.reset();
+        samples.reset();
+        directTouch=false;
+        velocity.clear(); tracking=false; source=null; lastZone=-1;
+        if (header!=null) header.hint(-1);
+        if (footer!=null) {
+            footer.pressCorner(null);
+            footer.hint(-1);
+        }
+    }
+
+    private void cancelTap() {
+        miniTap.clear();
+        handler.removeCallbacks(restoreMini);
+    }
+
+    private void stop() {
+        veil.cancel();
+        cancelRotation();
+        cancelCorner();
+        stopGesture();
+    }
+
+    private void stopGesture() {
+        clearResizePress();
+        if (veilAlarm!=0) handler.removeCallbacks(resumeVeil);
+        veilAlarm=0;
+        endBarPose();
+        captionAfterDrop=false;
+        hideCaption();
+        viewport.clearGrab();
+        if (entry.active()) {
+            handler.removeCallbacks(entryTimeout);
+            entry.reset();
+            m.hide();
+        }
+        cancelTap();
+        handler.removeCallbacks(timeout);
+        if (scheduled) clock.removeVsyncCallback(this);
+        scheduled=false; commit=false;
+        if (lead!=null) {
+            closeAnimation.stopLead(lead);
+            if (lead.remaining()<CloseTrack.MS) leadAlpha=transformed=true;
+            lead=null;
+        }
+        pending.setEmpty();
+        recycle();
+    }
+
+    private void recover() {
+        if (closed || header==null) return;
+        exitAnimation.cancel(currentInfo.taskId);
+        closeAnimation.cancel(currentInfo.taskId);
+        try {
+            stop(); m.cancel();
+            if (getBooleanField(currentInfo,"isVisible")) slots.show(m,lastFocused);
+            paint(true);
+        }
+        catch (Throwable e) { fail(e); }
+    }
+
+    private void fail(Throwable e) {
+        ShellEntry.report(e);
+        detach.run();
+    }
+
+    private void restoreLeadAlpha(SurfaceControl.Transaction tx) {
+        if (!leadAlpha) return;
+        tx.setAlpha(task,1);
+        leadAlpha=false;
+    }
+
+    private void resetTask() {
+        if ((transformed || lastRadius>=0 || leadAlpha) && task.isValid()) {
+            try (SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+                restoreLeadAlpha(t);
+                if (transformed) t.setScale(task,1,1).setPosition(task,bounds.left+offsetX,bounds.top+offsetY);
+                if (imeCrop!=0) {
+                    localCrop.set(0,0,bounds.width(),bounds.height());
+                    t.setCrop(task,localCrop);
+                    imeCrop=0;
+                }
+                TaskCurve.apply(t,task,0);
+                t.apply();
+            }
+        }
+        lastRadius=-1;
+        transformed=false;
+    }
+
+    private void releaseGrips() {
+        veil.release();
+        if (bubbleHit.clear()) bubbleEdge.changed(bubbleHit);
+        if (header!=null) header.release();
+        if (footer!=null) footer.release();
+        header=null; footer=null; drawn=null;
+    }
+
+    // ShellTaskOrganizer also sends onTaskVanished when only the task
+    // listener changes. Never restore the old freeform offset over a full
+    // screen relaunch on the same leash.
+    private void releaseTransform(RunningTaskInfo next) {
+        // Even an untouched normal window can retain Shell's launch crop
+        // after an aborted TO_FRONT. transformed only tracks our own motion.
+        if (!task.isValid()) return;
+        if (next==null || (boolean)callMethod(next,"isFreeform")) {
+            resetTask();
+            return;
+        }
+        if (leadAlpha) {
+            try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
+                restoreLeadAlpha(tx);
+                tx.apply();
+            }
+        }
+        if (token==null || currentInfo==null || next.taskId!=currentInfo.taskId ||
+                !token.equals(getObjectField(next,"token")) ||
+                getIntField(next,"userId")!=getIntField(currentInfo,"userId") ||
+                getIntField(next,"displayId")!=0 || (int)callMethod(next,"getWindowingMode")!=1 ||
+                (boolean)callMethod(next,"hasParentTask") ||
+                (int)callMethod(next,"getActivityType")!=1) return;
+        Configuration cfg=(Configuration)getObjectField(next,"configuration");
+        Rect full=(Rect)callMethod(getObjectField(cfg,"windowConfiguration"),"getBounds");
+        Point pos=(Point)getObjectField(next,"positionInParent");
+        if (full.isEmpty() || full.left!=0 || full.top!=0 || (pos!=null && (pos.x!=0 || pos.y!=0))) return;
+        try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
+            TaskCurve.apply(tx,task,0);
+            tx.setScale(task,1,1).setPosition(task,0,0).setCrop(task,full).apply();
+        }
+        transformed=false;
+    }
+
+    void close(RunningTaskInfo next) {
+        if (closed) return;
+        closed=true;
+        handler.removeCallbacks(revealBarGrips);
+        barTransition=null;
+        m.hide();
+        stop();
+        try { releaseTransform(next); } catch (Throwable failure) { ShellEntry.report(failure); }
+        releaseGrips();
+        frame.close(); // task belongs to Shell; never release it
+    }
+}

@@ -1,0 +1,58 @@
+package dev.e7g.padflow;
+
+/** A one-use ticket for one preferred timeline. No FrameData escapes its callback. */
+final class MoveLatch {
+    static final long WAIT_NS=10_000_000L;
+    static final long MAX_WAIT_NS=12_000_000L;
+    private static final long RESERVE_NS=5_000_000L;
+    private static final long MIN_WAIT_NS=4_000_000L;
+    private long id=-1,deadline,sampleTime;
+    private boolean updated;
+
+    void input() { updated=true; }
+    boolean armed() { return id>=0; }
+    long sampleTime() { return sampleTime; }
+
+    // Only for the clover 60Hz path with ample time before the deadline.
+    // Leave room for dispatch and never try to use the previous timeline.
+    long plan(long token,long frame,long now,long limit,long presentation,long wait) {
+        id=-1;
+        if (token<0 || frame<0 || now<frame || now-frame>7_000_000L ||
+                limit<=now || presentation<=limit || presentation-now<28_000_000L ||
+                presentation-now>60_000_000L || wait<MIN_WAIT_NS) return 0;
+        long until=Math.min(limit-now-RESERVE_NS,Math.min(MAX_WAIT_NS,wait)-(now-frame));
+        if (until<MIN_WAIT_NS) return 0;
+        id=token;
+        deadline=limit;
+        // Aim just behind the freshest unbuffered 120 Hz input, not the
+        // (variable) wall time at which the handler happens to run.
+        sampleTime=frame+Math.min(MAX_WAIT_NS,wait)-9_000_000L;
+        return until/1_000_000L;
+    }
+
+    long take(long now) {
+        long token=id;
+        id=-1;
+        if (!updated || token<0 || now>=deadline) return -1;
+        updated=false;
+        return token;
+    }
+
+    boolean dirty() { return updated; }
+
+    // UP can arrive between the vsync callback and its delayed dispatch.
+    // Use that one frame for the real release point, never a stale sample.
+    long takeRelease(long now) {
+        if (!armed() || now<0 || deadline-now<2_000_000L) {
+            reset();
+            return -1;
+        }
+        input();
+        return take(now);
+    }
+
+    void reset() {
+        id=-1;
+        updated=false;
+    }
+}

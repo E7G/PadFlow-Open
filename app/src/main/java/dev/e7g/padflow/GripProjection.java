@@ -1,0 +1,34 @@
+package dev.e7g.padflow;
+
+/** Child transforms in task-buffer coordinates. The horizontal span of the
+ * footer belongs to the task; the top grip and both heights are physical px.
+ * One cached projection per task. Translation of the parent needs no writes. */
+final class GripProjection {
+    static final int TOP=1, BOTTOM=2;
+    float topX,topScale,bottomY,bottomScale,vertical;
+    private float lastX,lastY,lastWidth;
+    private int lastBottom,headWidth,headHeight,footWidth,footHeight;
+
+    int update(float width,int bottom,float sx,float sy,int hw,int hh,int fw,int fh,boolean reset) {
+        if (!(width>0 && Float.isFinite(width) && bottom>0 && sx>0 && sy>0 &&
+                Float.isFinite(sx) && Float.isFinite(sy)) || hw<=0 || hh<=0 || fw<=0 || fh<=0)
+            return 0;
+        if (!reset && lastX==sx && lastY==sy && lastWidth==width && lastBottom==bottom &&
+                hw==headWidth && hh==headHeight && fw==footWidth && fh==footHeight) return 0;
+        lastX=sx; lastY=sy; lastWidth=width; lastBottom=bottom;
+        headWidth=hw; headHeight=hh; footWidth=fw; footHeight=fh;
+
+        // Never overlap the controls or extend a touch surface past the
+        // parent when entering from a compact task or a cropped viewport.
+        float tx=Math.min(1/sx,width/hw);
+        float fy=Math.min(1/sy,bottom/((float)hh+fh));
+        float bx=width/fw;
+        float x=Math.max(0,(width-hw*tx)*.5f);
+        float y=Math.max(0,bottom-fh*fy);
+        int dirty=0;
+        if (reset || tx!=topScale || x!=topX || fy!=vertical) dirty|=TOP;
+        if (reset || bx!=bottomScale || y!=bottomY || fy!=vertical) dirty|=BOTTOM;
+        topX=x; topScale=tx; bottomY=y; bottomScale=bx; vertical=fy;
+        return dirty;
+    }
+}

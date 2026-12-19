@@ -1,0 +1,171 @@
+package dev.e7g.padflow;
+
+import android.graphics.Matrix;
+import android.graphics.RectF;
+import android.view.View;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** Align the launcher's own static card during its required screenshot switch.
+ * No bitmap access. Do not change a live tile or override another animation. */
+final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable {
+    private final Matrix global=new Matrix(),inverse=new Matrix();
+    private final RectF bounds=new RectF();
+    private final DockCrop crop=new DockCrop();
+    private final TileClip clip=new TileClip(),frame=new TileClip();
+    private Object screenshotMode;
+    private boolean checkedMode;
+    private final float[] point=new float[2];
+    private final int[] origin=new int[2];
+    private OverviewEntry.Chip chip;
+    private FrameLayout card;
+    private View thumb,root;
+    private ViewTreeObserver observer;
+    private int id,side,rotation,width,height;
+    private boolean owns;
+    private float sx,sy,tx,ty,outSx,outSy,outTx,outTy;
+
+    void watch(OverviewEntry.Chip item,int task,int corner) {
+        reset();
+        try {
+            FrameLayout target=item.card;
+            View[] views=(View[])callMethod(target,"getSnapshotViews");
+            if (views==null || views.length!=1 || views[0]==null || !target.isAttachedToWindow()) return;
+            card=target; thumb=views[0]; chip=item; id=task; side=corner;
+            root=card.getRootView();
+            width=root.getWidth(); height=root.getHeight();
+            rotation=root.getDisplay().getRotation();
+            observer=root.getViewTreeObserver();
+            observer.addOnPreDrawListener(this);
+            if (!root.postDelayed(this,550)) { reset(); return; }
+            chip.snapshot=this;
+            chip.display();
+        } catch (Throwable e) { reset(); ShellEntry.report(e); }
+    }
+
+    @Override public void run() { reset(); }
+
+    boolean canPrepare() {
+        return card!=null && card.getClipBounds()==null && thumb.getClipBounds()==null &&
+                !modelShowsScreenshot() && screenshotMode!=null;
+    }
+
+    boolean aligned() {
+        return owns && frame.intact() && clip.intact() && card.getScaleX()==outSx &&
+                card.getScaleY()==outSy && card.getTranslationX()==outTx && card.getTranslationY()==outTy;
+    }
+
+    @Override public boolean onPreDraw() {
+        if (card==null) return true;
+        try {
+            if (!card.isAttachedToWindow() || !root.isAttachedToWindow() ||
+                    chip.getParent()!=card || card.getRootView()!=root ||
+                    root.getWidth()!=width || root.getHeight()!=height ||
+                    root.getDisplay().getRotation()!=rotation ||
+                    card.getAnimationMatrix()!=null || card.getRotation()!=0 ||
+                    card.getRotationX()!=0 || card.getRotationY()!=0 ||
+                    !OverviewEntry.sameTask(card,id) || (boolean)callMethod(card,"isBeingDismissed")) {
+                reset(); return true;
+            }
+            if ((boolean)callMethod(card,"isRunningTask") && !getBooleanField(card,"shouldShowScreenshot")
+                    && !modelShowsScreenshot()) {
+                if (owns) reset(); else frame.reset();
+                return true;
+            }
+            if (owns) {
+                if (!aligned()) reset();
+            } else if ((boolean)callMethod(callMethod(card,"getRecentsView"),"isGestureActive")) {
+                // Quickstep still owns the grid transforms. The actual live
+                // task is already projected at the corner in a separate layer.
+                if (!frame.hide(card)) reset();
+            } else {
+                if (!frame.intact()) { reset(); return true; }
+                frame.reset();
+                if (thumb.isShown() && thumb.getRootView()==root &&
+                        thumb.getWidth()>0 && thumb.getHeight()>0) align();
+            }
+        } catch (Throwable e) { reset(); ShellEntry.report(e); }
+        return true;
+    }
+
+    // clover switches the helper's StateFlow before drawing the replacement.
+    // The legacy TaskView flag can lag until finishRecentsAnimation completes.
+    private boolean modelShowsScreenshot() {
+        try {
+            Object overview=callMethod(card,"getRecentsView");
+            if (overview==null || callMethod(overview,"getRunningTaskView")!=card) return false;
+            if (!checkedMode) {
+                checkedMode=true;
+                Object helper=getObjectField(overview,"mHelper");
+                Object model=getObjectField(helper,"recentsViewModel");
+                Object data=getObjectField(model,"recentsViewData");
+                screenshotMode=callMethod(data,"getRunningTaskShowScreenshot");
+            }
+            return screenshotMode!=null && Boolean.TRUE.equals(callMethod(screenshotMode,"getValue"));
+        } catch (Throwable unsupported) {
+            screenshotMode=null;
+            return false; // other launchers: wait for TaskView
+        }
+    }
+
+    private void align() {
+        if (!(card.getParent() instanceof View parent)) return;
+        View ancestor=thumb;
+        while (ancestor!=card) {
+            if (!(ancestor.getParent() instanceof View next)) { reset(); return; }
+            ancestor=next;
+        }
+        global.reset();
+        thumb.transformMatrixToGlobal(global);
+        bounds.set(0,0,thumb.getWidth(),thumb.getHeight());
+        if (!global.isAffine() || !global.mapRect(bounds) || bounds.isEmpty()) return;
+        root.getLocationOnScreen(origin);
+        bounds.offset(-origin[0],-origin[1]);
+        global.reset();
+        card.transformMatrixToGlobal(global);
+        point[0]=card.getPivotX(); point[1]=card.getPivotY();
+        global.mapPoints(point);
+        float d=root.getResources().getDisplayMetrics().density;
+        crop.set(width,height,d,bounds.width(),bounds.height(),1,1);
+        float zoom=crop.zoom;
+        float x=LiftDock.left(side,width,d,crop.width)-crop.pad;
+        point[0]=LiftDock.shift(bounds.left,point[0]-origin[0],x,zoom);
+        point[1]=LiftDock.shift(bounds.top,point[1]-origin[1],LiftDock.top(height,d),zoom);
+        global.reset(); parent.transformMatrixToGlobal(global);
+        if (!global.isAffine() || !global.invert(inverse)) return;
+        inverse.mapVectors(point);
+        sx=card.getScaleX(); sy=card.getScaleY();
+        tx=card.getTranslationX(); ty=card.getTranslationY();
+        outSx=sx*zoom; outSy=sy*zoom;
+        outTx=tx+point[0]; outTy=ty+point[1];
+        if (outSx<=0 || outSy<=0 || !Float.isFinite(outTx+outTy+outSx+outSy)) return;
+        if (!clip.apply(thumb,crop,1)) { reset(); return; }
+        // Clip the icon row and backing as well as the thumbnail. Their local
+        // origins need not coincide, particularly on tablets with a header.
+        global.reset();
+        thumb.transformMatrixToGlobal(global);
+        card.transformMatrixToLocal(global);
+        if (!frame.enclose(card,thumb,global,bounds)) { reset(); return; }
+        owns=true;
+        card.setScaleX(outSx); card.setScaleY(outSy);
+        card.setTranslationX(outTx); card.setTranslationY(outTy);
+    }
+
+    void reset() {
+        if (card==null) return;
+        if (observer!=null && observer.isAlive()) observer.removeOnPreDrawListener(this);
+        if (root!=null) root.removeCallbacks(this);
+        screenshotMode=null; checkedMode=false;
+        frame.reset(); clip.reset();
+        if (owns) {
+            owns=false;
+            if (card.getScaleX()==outSx) card.setScaleX(sx);
+            if (card.getScaleY()==outSy) card.setScaleY(sy);
+            if (card.getTranslationX()==outTx) card.setTranslationX(tx);
+            if (card.getTranslationY()==outTy) card.setTranslationY(ty);
+        }
+        if (chip.snapshot==this) { chip.snapshot=null; chip.display(); }
+        chip=null; card=null; thumb=root=null; observer=null;
+    }
+}

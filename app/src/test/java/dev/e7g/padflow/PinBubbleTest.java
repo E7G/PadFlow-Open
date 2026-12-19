@@ -1,0 +1,218 @@
+package dev.e7g.padflow;
+
+import java.util.Random;
+import org.junit.Test;
+import static org.junit.Assert.*;
+import static dev.e7g.padflow.Motion.Action.*;
+import static dev.e7g.padflow.Motion.Grip.MOVE;
+import static dev.e7g.padflow.Motion.Mode.*;
+import static dev.e7g.padflow.MotionTest.*;
+
+public class PinBubbleTest {
+    private static Motion pin(boolean right) {
+        Motion m=pad();
+        m.end(MOVE,right?1190:10,800,0,0,0,0,false,0);
+        settle(m);
+        return m;
+    }
+
+    private static void checkBadge(Motion m,boolean right) {
+        assertEquals(TAB,m.mode);
+        assertEquals(right,m.dockedRight());
+        assertEquals(m.h*m.scale,m.w*m.scaleX(),.002);
+        float shown=right ? m.right-m.x : m.x+m.w*m.scaleX()-m.left;
+        assertEquals(m.h*m.scale*m.bubble.shown/m.bubble.size,shown,.002);
+        assertEquals(1,m.tabOpacity(),0);
+        assertTrue(m.y>=m.top-.01f && m.y+m.h*m.scale<=m.bottom+.01f);
+    }
+
+    @Test public void fullSquareUsesPixelsFromResourcesAtEachDensity() {
+        for (boolean right:new boolean[]{false,true}) for (float d:new float[]{1,1.25f,1.75f,2.625f}) {
+            Motion m=new Motion(d);
+            m.sync(0,0,1920,1200,1320,385,250,270);
+            m.begin(); m.end(MOVE,right?1910:10,600,0,0,0,0,false,0);
+            settle(m); checkBadge(m,right);
+            assertEquals(Math.round(64*d),m.w*m.scaleX(),.002);
+            assertEquals(Math.round(24*d),right ? 1920-m.x : m.x+m.w*m.scaleX(),.002);
+        }
+    }
+    @Test public void statusAndNavigationInsetsAreNotSubtractedTwice() {
+        Motion m=pin(true);
+        m.sync(0,48,1200,1840,600,900,250,270,1200,1920);
+        m.begin(); m.drag(MOVE,0,-1100);
+        m.end(MOVE,1190,0,0,-1100,0,0,false,0); settle(m);
+        assertEquals(61,m.y,.01);
+        m.begin(); m.drag(MOVE,0,1880);
+        m.end(MOVE,1190,1910,0,1880,0,0,false,0); settle(m);
+        assertEquals(1840,m.y+m.h*m.scale,.01);
+        m.sync(0,100,1200,1920,600,900,250,270,1200,1920);
+        assertEquals(1920-61,m.y+m.h*m.scale,.01);
+    }
+    @Test public void restoreTapReturnsToOriginalRectangle() {
+        Motion m=pin(false); tap(m);
+        assertEquals(NORMAL,m.mode); at(m,250,270,1);
+        assertEquals(1,m.scaleX(),0);
+    }
+    @Test public void inwardDropUsesVelocityAndTaskSize() {
+        Motion m=pin(false); m.begin(); m.drag(MOVE,450,100);
+        assertTrue(m.previewTab(470,900,false));
+        assertEquals(COMMIT,m.end(MOVE,470,900,450,100,1680,-840,false,0));
+        settle(m); at(m,270,344,1);
+        assertEquals(1,m.scaleX(),0);
+    }
+    @Test public void previewUsesBothEdgesAndReturnsToTheSameGrip() {
+        Motion m=pin(false); m.begin();
+        m.drag(MOVE,390,50);
+        assertTrue(m.previewTab(410,850,false));
+        at(m,110,344,1);
+        assertEquals(0,m.tabOpacity(),0);
+        assertEquals(TAB,m.mode);
+        assertEquals(-70,m.slotLeft,.01);
+        m.drag(MOVE,0,0);
+        assertFalse(m.previewTab(20,800,false));
+        checkBadge(m,false);
+        assertEquals(744,m.y,.01);
+        m.drag(MOVE,1160,0);
+        assertFalse(m.previewTab(1180,800,false));
+        m.end(MOVE,1180,800,1160,0,0,0,false,0);
+        settle(m); checkBadge(m,true);
+    }
+    @Test public void slowVerticalMoveDoesNotRecenterToFinger() {
+        Motion m=pin(true);
+        float y=m.y;
+        m.begin(); m.drag(MOVE,0,80);
+        m.end(MOVE,1180,y+90,0,80,0,0,false,0);
+        settle(m); checkBadge(m,true);
+        assertEquals(y+80,m.y,.002);
+    }
+    @Test public void fastTossCarriesBubbleAcrossInsteadOfOpeningIt() {
+        Motion m=pin(false); m.begin(); m.drag(MOVE,680,-100);
+        assertFalse(m.previewTab(700,700,true));
+        assertEquals(1,m.tabOpacity(),0);
+        m.end(MOVE,700,700,680,-100,7560,840,false,0);
+        settle(m); checkBadge(m,true);
+        assertEquals(694,m.y,.01);
+    }
+    @Test public void fastAndSlowBandsAndBoundaryAreInPhysicalPixels() {
+        PinBubble b=new PinBubble(1.75f);
+        assertFalse(b.preview(255,1200,112));
+        assertTrue(b.preview(256,1200,112));
+        assertTrue(b.preview(944,1200,112));
+        assertFalse(b.preview(945,1200,112));
+        b.release(230,600,165,550,112,0,999,1200,1920);
+        assertTrue(b.edge);
+        b.release(230,600,165,550,112,0,1000,1200,1920);
+        assertFalse(b.edge);
+        b.release(156,600,90,550,112,0,-1000,1200,1920);
+        assertFalse(b.edge);
+        b.release(155,600,90,550,112,0,-1000,1200,1920);
+        assertTrue(b.edge);
+    }
+    @Test public void outsideReleaseAndInvalidVelocity() {
+        PinBubble b=new PinBubble(1.75f);
+        b.release(450,0,410,-401,112,0,0,1200,1920);
+        assertTrue(b.edge);
+        b.release(450,0,410,-400,112,Float.NaN,Float.POSITIVE_INFINITY,1200,1920);
+        assertFalse(b.edge);
+        assertEquals(450,b.centerX,0); assertEquals(0,b.centerY,0);
+        b.release(450,1920,410,1921,112,0,0,1200,1920);
+        assertTrue(b.edge);
+    }
+    @Test public void miniPullStaysMiniAndCanLandOnOtherSide() {
+        Motion m=pad(); tap(m);
+        m.begin(); m.end(MOVE,0,800,0,0,0,0,false,0);
+        settle(m); checkBadge(m,false);
+        m.begin(); m.drag(MOVE,750,70);
+        assertTrue(m.previewTab(770,870,false));
+        assertEquals(NONE,m.end(MOVE,770,870,750,70,0,0,false,0));
+        settle(m); assertEquals(MINI,m.mode); assertTrue(m.dockedRight());
+        assertEquals(870,m.y+m.h*m.scale*.5f,.002);
+        assertEquals(m.scale,m.scaleX(),0);
+    }
+    @Test public void interruptRestoreBeforeBadgeIsGone() {
+        Motion m=pin(false);
+        m.begin(); m.end(MOVE,0,0,0,0,0,0,true,0);
+        m.step(13_000_000);
+        assertEquals(TAB,m.visualMode());
+        float sx=m.scaleX(),alpha=m.tabOpacity();
+        m.begin(); m.drag(MOVE,0,40);
+        assertEquals(sx,m.scaleX(),.001);
+        assertEquals(alpha,m.tabOpacity(),0);
+        m.cancel(); checkBadge(m,false);
+    }
+    @Test public void rotationDuringPreviewRebindsAndCancelsIt() {
+        Motion m=pin(true); m.begin(); m.drag(MOVE,-640,80);
+        assertTrue(m.previewTab(540,880,false));
+        m.suspend();
+        m.sync(0,48,1920,1130,1100,480,280,120,1920,1200);
+        checkBadge(m,true); assertFalse(m.animating());
+        tap(m); at(m,280,120,1);
+    }
+    @Test public void visibleApplicationIsNeverStretchedDuringEitherTransition() {
+        for (int width:new int[]{320,600,1110}) for (boolean right:new boolean[]{false,true}) {
+            Motion m=pad();
+            m.sync(0,48,1200,1840,width,1400,40,150);
+            for (int k=0;k<2;k++) {
+                m.begin(); m.end(MOVE,right?1190:10,800,0,0,0,0,k==1,0);
+                for (int i=0;i<270;i++) {
+                    m.step(i*1_000_000L);
+                    if (m.scaleX()!=m.scale) {
+                        assertEquals(TAB,m.visualMode());
+                        assertEquals(1,m.tabOpacity(),0);
+                    }
+                    assertTrue(m.x<1200 && m.x+m.scaleX()*width>0);
+                }
+            }
+            at(m,40,150,1);
+        }
+    }
+    @Test public void bubbleSpacingAndReleasingNeighborWithKeyboard() {
+        EdgeSlots slots=new EdgeSlots();
+        Motion[] group=new Motion[7];
+        for(int i=0;i<group.length;i++) {
+            Motion m=group[i]=new Motion(1.75f,slots);
+            m.sync(0,48,1200,1840,400+i*100,1100-i*100,40,80);
+            m.begin(); m.end(MOVE,1190,800,0,0,0,0,false,0);
+            settle(m); checkBadge(m,true);
+            for(int k=0;k<i;k++) assertTrue(Math.abs(m.y-group[k].y)>=122.99);
+        }
+        slots.keyboard(430);
+        float before=group[2].projectedScale;
+        tap(group[1]);
+        for(Motion m:group) if (m.mode==TAB) {
+            m.followSlot(); checkBadge(m,true);
+            assertTrue(m.y+m.h*m.scale<=397.01);
+        }
+        assertTrue(group[2].scale>before);
+        slots.keyboard(Integer.MAX_VALUE);
+        group[2].followSlot(); checkBadge(group[2],true);
+        assertEquals(112,group[2].h*group[2].scale,.002);
+    }
+    @Test public void previewSpeedOnlyUsesFreshSamples() {
+        ReleaseVelocity v=new ReleaseVelocity();
+        v.sample(101,5,10);
+        assertFalse(v.fastBubble(109,5,22));
+        assertTrue(v.fastBubble(109,5,23));
+        assertTrue(v.fastBubble(109,14,19));
+        assertFalse(v.fastBubble(200,500,800));
+        v.clear(); assertFalse(v.fastBubble(102,80,90));
+    }
+    @Test public void randomizedPinPullAndCancelAcrossAspects() {
+        Random random=new Random(450);
+        Motion m=pad();
+        for(int i=0;i<20000;i++) {
+            m.hide();
+            m.sync(0,48,1200,1840,320+random.nextInt(810),260+random.nextInt(1360),40,70);
+            boolean right=random.nextBoolean();
+            m.begin(); m.end(MOVE,right?1190:10,840,0,0,0,0,false,0);
+            settle(m); checkBadge(m,right);
+            m.begin();
+            int x=random.nextInt(1201),y=random.nextInt(1921);
+            m.drag(MOVE,x-(right?1180:20),y-840);
+            m.previewTab(x,y,random.nextBoolean());
+            assertTrue(m.scale>0 && m.scaleX()>0 && Float.isFinite(m.x+m.y));
+            if(m.tabOpacity()<1) assertEquals(m.scale,m.scaleX(),.00001);
+            m.cancel(); checkBadge(m,right);
+        }
+    }
+}

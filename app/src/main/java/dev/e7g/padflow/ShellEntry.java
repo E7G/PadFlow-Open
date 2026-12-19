@@ -1,0 +1,213 @@
+package dev.e7g.padflow;
+
+import android.app.ActivityManager.RunningTaskInfo;
+import android.app.AndroidAppHelper;
+import android.content.Context;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.SparseArray;
+import android.view.SurfaceControl;
+import de.robv.android.xposed.IXposedHookLoadPackage;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
+import static de.robv.android.xposed.XposedHelpers.*;
+
+/** Observe Shell's freeform lifecycle without replacing its organizer or its callbacks. */
+public final class ShellEntry implements IXposedHookLoadPackage {
+    private final SparseArray<TaskWindow> windows=new SparseArray<>();
+    private final EdgeSlots slots=new EdgeSlots();
+    private final MiniTap.Group miniTaps=new MiniTap.Group();
+    private final ShellIme ime=new ShellIme(slots,this::displayChanged);
+    private final ShellBubbleEdge bubbleEdge=new ShellBubbleEdge();
+    private final CornerRelay relay=new CornerRelay();
+    private final BarLaunch bars=new BarLaunch();
+    private final ShellHandoff handoff=new ShellHandoff(windows,relay.ticket,slots);
+    private final FullscreenBridge exitAnimation=new FullscreenBridge();
+    private final CloseBridge closeAnimation=new CloseBridge();
+    private static final String UI="com.android.systemui";
+    private static final String HOME="com.android.launcher3";
+    private static final String LISTENER="com.android.wm.shell.freeform.FreeformTaskListener";
+
+    @Override public void handleLoadPackage(LoadPackageParam p) {
+        if (Build.VERSION.SDK_INT!=37 || !p.packageName.equals(p.processName)) return;
+        if (HOME.equals(p.packageName)) {
+            try { DockDrop.installHome(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            try { new IconPopup().install(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            try { OverviewEntry.install(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            try { CaptionSplit.install(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            return;
+        }
+        if (!UI.equals(p.packageName)) return;
+        try { new FullCaption(bars).install(p.classLoader); }
+        catch (Throwable missing) { report(missing); }
+        try { new DockDrop().installShell(p.classLoader); }
+        catch (Throwable missing) { report(missing); }
+        try {
+            Class<?> listener=findClass(LISTENER,p.classLoader);
+            // Install the cleanup hook first. A partial install must never create an orphan.
+            findAndHookMethod(listener,"onTaskVanished",RunningTaskInfo.class,new XC_MethodHook(){
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    RunningTaskInfo info=(RunningTaskInfo)p.args[0];
+                    TaskWindow w=windows.get(info.taskId);
+                    if (w!=null) {
+                        windows.remove(info.taskId);
+                        w.close(info);
+                    }
+                }
+            });
+            findAndHookMethod(listener,"onTaskInfoChanged",RunningTaskInfo.class,new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.hasThrowable()) return;
+                    RunningTaskInfo info=(RunningTaskInfo)p.args[0];
+                    TaskWindow w=windows.get(info.taskId);
+                    if (w==null) return;
+                    try {
+                        if (!w.update(info)) drop(info.taskId);
+                        else if (slots.openFocus.waiting()) resumePlacement();
+                    } catch (Throwable failure) {
+                        drop(info.taskId); report(failure);
+                    }
+                }
+            });
+            findAndHookMethod(listener,"onTaskAppeared",RunningTaskInfo.class,SurfaceControl.class,
+                new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.hasThrowable() || Looper.myLooper()==null) return;
+                        handoff.bindThread();
+                        slots.openFocus.cancel();
+                        ime.bindThread();
+                        RunningTaskInfo info=(RunningTaskInfo)p.args[0];
+                        final int id=info.taskId;
+                        drop(id);
+                        try {
+                            SurfaceControl leash=(SurfaceControl)p.args[1];
+                            if (!leash.isValid() || !eligible(info)) return;
+                            Object decor=getObjectField(p.thisObject,"mWindowDecorationViewModel");
+                            handoff.reopen.bind(decor);
+                            Object displays=getObjectField(decor,"mDisplayController");
+                            Context ctx=(Context)callMethod(displays,"getDisplayContext",0);
+                            Object organizer=getObjectField(p.thisObject,"mShellTaskOrganizer");
+                            if (ctx==null || organizer==null) return;
+                            exitAnimation.cancel(id);
+                            closeAnimation.cancel(id);
+                            TaskWindow w=new TaskWindow(ctx,organizer,decor,displays,leash,slots,miniTaps,
+                                    bubbleEdge,exitAnimation,closeAnimation,()->drop(id));
+                            windows.put(id,w);
+                            w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
+                                    android.os.SystemClock.elapsedRealtime()));
+                            if (!w.update(info)) drop(id);
+                            else w.acceptHint(relay.ticket);
+                        } catch (Throwable failure) {
+                            drop(id); report(failure);
+                        }
+                    }
+                });
+            XposedBridge.log("PadFlow: native task listener ready");
+            try { bubbleEdge.install(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            slots.keyboardChanged=this::keyboardChanged;
+            try { ime.install(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            try { installLiveRotation(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            findAndHookMethod("com.android.wm.shell.sysui.ShellInit",p.classLoader,"init",new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (!p.hasThrowable()) new Handler(Looper.getMainLooper()).post(()->{
+                        try { relay.install(AndroidAppHelper.currentApplication()); }
+                        catch (Throwable failure) { report(failure); }
+                    });
+                }
+            });
+            exitAnimation.install(p.classLoader);
+            closeAnimation.install(p.classLoader);
+            handoff.install(p.classLoader);
+        } catch (Throwable missing) { report(missing); }
+    }
+
+    static boolean eligible(RunningTaskInfo info) {
+        return info.taskId>=0 && getIntField(info,"displayId")==0
+                && (boolean)callMethod(info,"isFreeform")
+                && (int)callMethod(info,"getActivityType")==1;
+    }
+
+    private void resumePlacement() {
+        if (windows.size()!=2) { slots.openFocus.cancel(); return; }
+        TaskWindow a=windows.valueAt(0),b=windows.valueAt(1);
+        try {
+            if (a.awaitingFocus()) a.focusUpdated(b);
+            else b.focusUpdated(a);
+        } catch (Throwable failure) {
+            slots.openFocus.cancel();
+            report(failure);
+        }
+    }
+
+    private void keyboardChanged() {
+        slots.openFocus.cancel();
+        for (int i=windows.size()-1;i>=0;i--) windows.valueAt(i).keyboardChanged();
+    }
+
+    // Append to the display change only AFTER all native listeners. This is
+    // still before WM consumes the transaction. Never apply it ourselves.
+    private void installLiveRotation(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.common.DisplayChangeController",loader,
+                "dispatchOnDisplayChange",int.class,int.class,int.class,
+                "android.window.DisplayAreaInfo","android.window.WindowContainerTransaction",
+                new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || (int)p.args[0]!=0 || !handoff.available() ||
+                        slots.keyboardTop()!=Integer.MAX_VALUE) return;
+                int from=(int)p.args[1],to=(int)p.args[2];
+                if (from<0 || from>3 || to<0 || to>3 || ((from^to)&1)==0) return;
+                try {
+                    Object displays=getObjectField(p.thisObject,"mDisplayController");
+                    Object wct=p.args[4];
+                    if (wct==null || !((java.util.List<?>)callMethod(wct,"getHierarchyOps")).isEmpty()) return;
+                    for (int i=0;i<windows.size();i++) {
+                        if (windows.valueAt(i).rotateWithDisplay(displays,from,to,wct,windows)) break;
+                    }
+                } catch (Throwable failure) { report(failure); }
+            }
+        });
+    }
+
+    private void displayChanged() {
+        slots.openFocus.cancel();
+        // A display rotation can leave a freeform task's own bounds unchanged.
+        // Reproject all surviving tasks, not only the one holding focus.
+        for (int i=windows.size()-1;i>=0;i--) {
+            TaskWindow w=windows.valueAt(i);
+            w.displayChanged();
+        }
+    }
+
+    private void drop(int id) {
+        TaskWindow w=windows.get(id);
+        windows.remove(id);
+        if (w!=null) w.close(null);
+    }
+
+    // clover's WM animation looper stays responsive during synchronous WCT submission.
+    static Handler animationHandler(Object decor) {
+        Object controller=getObjectField(decor,"mDesktopTasksController");
+        Object mixed=getObjectField(controller,"desktopMixedTransitionHandler");
+        Object close=getObjectField(mixed,"closeDesktopTaskTransitionHandler");
+        return (Handler)getObjectField(close,"animHandler");
+    }
+
+    static void report(Throwable failure) {
+        String where="";
+        for (StackTraceElement item:failure.getStackTrace()) {
+            if (!item.getClassName().startsWith("dev.e7g.padflow.")) continue;
+            where=" "+item.getFileName()+":"+item.getLineNumber()+" "+item.getMethodName();
+            break;
+        }
+        XposedBridge.log("PadFlow: native fallback ("+failure.getClass().getSimpleName()+")"+where);
+    }
+}

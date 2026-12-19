@@ -1,0 +1,62 @@
+package dev.e7g.padflow;
+
+/** One recent launch, never a general rule for opening a freeform window. */
+final class DockLaunch {
+    final int task,rotation;
+    final int left,top,width,height;
+    final long issued;
+    final boolean expanding,fromCard;
+    final float fromX,fromY,toX,toY,fromScale,toScale;
+
+    DockLaunch(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,int rotation,long now) {
+        this(task,side,sw,sh,d,x,y,w,h,rotation,now,null);
+    }
+
+    static DockLaunch plan(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,
+                           int rotation,long now,CardOrigin source) {
+        if (task<0 || w<=0 || h<=0 || sw<w || sh<h || x<0 || y<0 || x>sw-w || y>sh-h ||
+                !Float.isFinite(d) || d<=0 || rotation<0 || rotation>3) return null;
+        if (side < -1 || side>1) return null;
+        if (source==null || !source.matches(sw,sh,rotation) || source.fit(w,h)<.05f) {
+            if (side==-1) return null;
+            source=null;
+        }
+        return new DockLaunch(task,side,sw,sh,d,x,y,w,h,rotation,now,source);
+    }
+
+    private DockLaunch(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,
+                       int rotation,long now,CardOrigin source) {
+        this.task=task; this.rotation=rotation; issued=now;
+        left=x; top=y; width=w; height=h;
+        expanding=side==-1;
+        fromCard=source!=null;
+        toScale=expanding ? 1 : Math.min(.78f,LiftDock.scale(sw,sh,d,w,h));
+        toX=expanding ? x : LiftDock.left(side,sw,d,w*toScale);
+        toY=expanding ? y : LiftDock.top(sh,d);
+        if (fromCard) {
+            fromScale=source.fit(w,h);
+            fromX=source.centerX-w*fromScale*.5f;
+            fromY=source.top;
+        } else {
+            // Swipe's static cover already settled at the corner.
+            fromScale=toScale;
+            fromX=toX;
+            fromY=toY;
+        }
+    }
+
+    boolean matches(int id,int currentRotation,int x,int y,int w,int h,long now) {
+        return task==id && rotation==currentRotation && issued<=now && now-issued<=900 &&
+                left==x && top==y && width==w && height==h;
+    }
+
+    boolean fresh(long now) { return now>=issued && now-issued<=80; }
+
+    // A swipe already landed on the live surface. The launcher still needs
+    // the alpha animator and the matching frame transactions, not another
+    // 200 ms of identical positions after the crossfade ends.
+    long boundsDuration(long original,long alpha) {
+        return !expanding && !fromCard && fromX==toX && fromY==toY && fromScale==toScale &&
+                original==300 && alpha==100 ? alpha : original;
+    }
+}

@@ -1,0 +1,65 @@
+package dev.e7g.padflow;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class DockLaunchTest {
+    private final DockLaunch right=new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,1,1000);
+
+    @Test public void stationaryGeometryEndsWithItsOwnFadeOnly() {
+        assertEquals(100,right.boundsDuration(300,100));
+        assertEquals(300,right.boundsDuration(300,0));
+        assertEquals(300,right.boundsDuration(300,120));
+        assertEquals(200,right.boundsDuration(200,100));
+        assertEquals(80,right.boundsDuration(80,100));
+    }
+
+    @Test public void aDraggedCardRetainsTheWholeSpringEvenForACorner() {
+        CardOrigin source=CardOrigin.capture(1920,1200,1,760,320,1110,830);
+        for(int side=-1;side<=1;side++){
+            DockLaunch a=DockLaunch.plan(73,side,1920,1200,1.75f,601,156,718,888,1,1000,source);
+            assertNotNull(a);
+            assertTrue(a.fromCard);
+            assertEquals(300,a.boundsDuration(300,100));
+        }
+    }
+
+    @Test public void workerCannotStartLateButRemoteAnimationMayFollow() {
+        assertFalse(right.fresh(999));
+        assertTrue(right.fresh(1030));
+        assertFalse(right.fresh(1090));
+        assertTrue(right.matches(73,1,601,156,718,888,1090));
+    }
+
+    @Test public void rejectsStaleAndDifferentTargets() {
+        assertTrue(right.matches(73,1,601,156,718,888,1450));
+        assertFalse(right.matches(73,1,601,156,718,888,999));
+        assertFalse(right.matches(73,1,601,156,718,888,1901));
+        assertFalse(right.matches(77,1,601,156,718,888,1450));
+        assertFalse(right.matches(73,3,601,156,718,888,1450));
+        assertFalse(right.matches(73,1,602,156,718,888,1450));
+        assertFalse(right.matches(73,1,601,156,717,888,1450));
+    }
+    @Test public void sameEdgeOnEveryRemoteFrame() {
+        for (int i=0;i<=100;i++) {
+            float t=i/100f;
+            float x=right.fromX*(1-t)+right.toX*t;
+            float s=right.fromScale*(1-t)+right.toScale*t;
+            assertEquals(1899,x+s*718,.01);
+            assertTrue(x>1650 && s<.33f);
+        }
+    }
+    @Test public void landingAgreesWithShellSlotInBothOrientations() {
+        for (int side=0;side<2;side++) for (boolean portrait:new boolean[]{false,true}) {
+            int sw=portrait?1200:1920,sh=portrait?1920:1200,h=portrait?1033:888;
+            int x=(sw-718)/2,y=(sh-h)/2;
+            DockLaunch a=new DockLaunch(73,side,sw,sh,1.75f,x,y,718,h,portrait?0:1,1000);
+            Motion m=new Motion(1.75f,new EdgeSlots());
+            m.sync(0,49,sw,sh-98,718,h,x,y,sw,sh);
+            assertTrue(m.reserveCorner(side));
+            assertEquals(m.projectedX,a.toX,.01);
+            assertEquals(m.projectedY,a.toY,.01);
+            assertEquals(m.projectedScale,a.toScale,.0001);
+        }
+    }
+}

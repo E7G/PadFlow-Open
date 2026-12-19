@@ -1,0 +1,81 @@
+package dev.e7g.padflow;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class OpenFocusTest {
+    private final OpenFocus gate=new OpenFocus();
+    private final Object a=new Object(),b=new Object();
+
+    @Test public void coldPickerFirstLosesOldFocusThenAcquiresNewFocus() {
+        gate.await(a,b,0,390,false,true);
+        assertTrue(gate.isFront(a));
+        assertFalse(gate.take(a,b,400,false,false));
+        assertTrue(gate.take(a,b,554,true,false));
+        assertFalse(gate.take(a,b,555,true,false));
+    }
+
+    @Test public void eitherOrderButNeverReverseFocusOnATap() {
+        gate.await(a,b,10,330,false,true);
+        assertFalse(gate.take(a,b,400,true,true));
+        assertTrue(gate.take(a,b,420,true,false));
+        gate.await(a,b,10,330,true,true);
+        assertFalse(gate.take(a,b,340,false,false));
+        assertFalse(gate.take(a,b,350,true,false));
+        gate.await(a,b,10,330,false,false);
+        assertFalse(gate.take(a,b,340,false,true));
+        assertFalse(gate.take(a,b,350,true,false));
+    }
+
+    @Test public void duplicatesNeverExtendEitherDeadline() {
+        gate.await(a,b,100,300,false,true);
+        assertFalse(gate.take(a,b,790,false,true));
+        assertFalse(gate.take(a,b,801,true,false));
+        assertFalse(gate.waiting());
+        gate.await(a,b,100,1160,false,true);
+        assertFalse(gate.take(a,b,1301,true,false));
+        gate.await(a,b,100,800,false,true);
+        assertTrue(gate.take(a,b,1300,true,false));
+    }
+
+    @Test public void expiredOrWarmOpenIsNeverArmed() {
+        gate.await(a,b,0,1200,false,true);
+        assertFalse(gate.waiting());
+        gate.await(a,b,0,300,true,false);
+        assertFalse(gate.waiting());
+        gate.await(a,a,0,300,false,false);
+        assertFalse(gate.waiting());
+    }
+
+    @Test public void windowReplacementAndCancellationInvalidateBothSides() {
+        gate.await(a,b,0,200,false,true);
+        assertFalse(gate.take(a,new Object(),250,true,false));
+        assertFalse(gate.take(a,b,260,true,false));
+        gate.await(a,b,0,200,false,true);
+        assertFalse(gate.take(new Object(),b,250,true,false));
+        assertFalse(gate.waiting());
+        gate.await(a,b,0,200,false,true);
+        gate.cancel();
+        assertFalse(gate.take(a,b,230,true,false));
+    }
+
+    @Test public void delayedFocusCanPlaceTheRealProjectedPairExactlyOnce() {
+        EdgeSlots slots=new EdgeSlots();
+        Motion front=new Motion(1.75f,slots),peer=new Motion(1.75f,slots);
+        peer.sync(0,49,1920,1102,718,888,601,156,1920,1200);
+        front.sync(0,49,1920,1102,633,1057,644,96,1920,1200);
+        slots.show(peer,true);
+        slots.show(front,false);
+        slots.openFocus.await(a,b,10,390,false,true);
+        assertFalse(slots.openFocus.take(a,b,402,false,false));
+        assertFalse(front.animating() || peer.animating());
+        slots.show(front,true);
+        assertTrue(slots.openFocus.take(a,b,555,true,false));
+        assertTrue(slots.avoidNewWindow(front,peer,555000000L));
+        front.step(Long.MAX_VALUE); peer.step(Long.MAX_VALUE);
+        assertEquals(536,front.x,.01);
+        assertEquals(1202,peer.x,.01);
+        assertEquals(35,peer.x-front.x-Math.round(front.finalWidth()),.01);
+        assertFalse(slots.openFocus.take(a,b,600,true,false));
+    }
+}
