@@ -22,6 +22,25 @@ final class DockPose {
         return (float)Math.min(1,1-rest);
     }
 
+    // A neighbouring window has to clear the launch area in time but
+    // does not have a finger to follow. Spread the velocity peak over
+    // the early travel; rejoin the untouched spring at 70 ms. Integrate
+    // the ramp, cruise and braking segments once, not per display tick.
+    private static final double RAMP=.009, BRAKE=.060, JOIN=.070;
+    private static final double JOIN_SPEED=MOVE_W*MOVE_W/MOVE_FREQ*
+            Math.exp(-MOVE_DECAY*JOIN)*Math.sin(MOVE_FREQ*JOIN);
+    private static final double CRUISE=(2*approach(JOIN)-JOIN_SPEED*(JOIN-BRAKE))/
+            (BRAKE+JOIN-RAMP);
+    private static final double DECEL=(CRUISE-JOIN_SPEED)/(JOIN-BRAKE);
+
+    static float linkedPosition(double seconds) {
+        if (seconds<=0) return 0;
+        if (seconds>=JOIN) return approach(seconds);
+        if (seconds<RAMP) return (float)(.5*CRUISE*seconds*seconds/RAMP);
+        double braking=Math.max(0,seconds-BRAKE);
+        return (float)(CRUISE*(seconds-.5*RAMP)-.5*DECEL*braking*braking);
+    }
+
     void begin(long now,float durationScale) {
         start=last=now;
         seconds=durationScale>0 && Float.isFinite(durationScale)

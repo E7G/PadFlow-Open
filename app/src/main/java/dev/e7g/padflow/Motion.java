@@ -828,7 +828,7 @@ final class Motion {
             landAnimation();
             return;
         }
-        float f=DockPose.approach(linkedElapsed*1e-9);
+        float f=DockPose.linkedPosition(linkedElapsed*1e-9);
         if (f>=1) { landAnimation(); return; }
         x=startX+(targetX-startX)*f;
         y=startY+(targetY-startY)*f;

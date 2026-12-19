@@ -70,6 +70,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean dragged,scheduled,commit,closed,transformed;
     private SlideBatch slide;
     private Object previewToken;
+    private static int linkedSamples;
+    private int linkedDraws,linkedMoves;
+    private long linkedLast,linkedGap;
     private SideLanding.Plan previewPlan;
     private Runnable releasePicker;
     private final Runnable previewTimeout=this::cancelPreview;
@@ -1255,6 +1258,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 peer.releasePicker!=null || !peer.matchesPreview(plan) || !peer.liveBounds(peer.lastFocused)) return false;
         int x=plan.destination(Math.round(peer.m.left),Math.round(peer.m.right),(int)(20*peer.m.density));
         if (x==plan.px() || !peer.handler.postDelayed(peer.previewTimeout,540)) return false;
+        peer.linkedDraws=peer.linkedMoves=0;
+        peer.linkedLast=peer.linkedGap=0;
         peer.previewToken=incoming;
         peer.previewPlan=plan;
         if (!peer.m.slideLinked(x,plan.py(),System.nanoTime(),peer.context.getDisplay().getRefreshRate())) {
@@ -1723,6 +1728,25 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable failure) { fail(failure); }
     }
 
+    // The first and last pulses still establish all properties. On an
+    // unchanged horizontal slide the two grips are children of the task;
+    // moving their parent is sufficient. Never skip an IME/veil repair.
+    private boolean positionLinked(Choreographer.FrameData pulse) {
+        if (!transformed || !commit || !m.animating() || source!=null || directTouch ||
+                drawn!=Motion.Mode.NORMAL || m.visualMode()!=drawn || m.fit.active() ||
+                m.scale!=1 || m.scaleX()!=1 || m.lift.factor!=1 || m.lift.rising() ||
+                m.w!=bounds.width() || m.h!=bounds.height() || m.y!=bounds.top ||
+                viewport.y!=m.y || viewport.sy!=1 || viewport.height!=m.h || viewport.adjusted ||
+                offsetX!=0 || offsetY!=0 || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE ||
+                barTransition!=null || leadAlpha || landing.pending() || pullTarget.active() ||
+                !bubbleHit.empty() || veilAlarm!=0 || veil.visible() || veil.moving() ||
+                lastRadius!=m.bufferRadius(false)) return false;
+        long id=pulse.getPreferredFrameTimeline().getVsyncId();
+        if (id<0) return false;
+        frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
+        return true;
+    }
+
     @Override public void onVsync(Choreographer.FrameData pulse) {
         scheduled=false;
         if (closed || header==null || entry.active() || barPose!=null || !pending.isEmpty()) return;
@@ -1730,10 +1754,24 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (!task.isValid()) { detach.run(); return; }
             if (source==null && m.followSlot() && m.slotRightEdge && caption!=null)
                 caption.keyboardFrame(frame);
-            if (previewToken!=null || (slide!=null && slide.linked)) m.stepLinked(pulse.getFrameTimeNanos());
+            boolean linked=previewToken!=null || (slide!=null && slide.linked);
+            if (linked) m.stepLinked(pulse.getFrameTimeNanos());
             else m.step(pulse.getFrameTimeNanos());
             if (lateMove(pulse)) return;
-            paint(true,pulse);
+            boolean moved=linked && positionLinked(pulse);
+            if (!moved) paint(true,pulse);
+            if (linked && linkedSamples<8 && linkedDraws>=0) {
+                long now=System.nanoTime();
+                if (linkedDraws++>0) linkedGap=Math.max(linkedGap,now-linkedLast);
+                linkedLast=now;
+                if (moved) linkedMoves++;
+                if (!m.animating()) {
+                    linkedSamples++;
+                    android.util.Log.d("PadFlowPlace","linked frames="+linkedDraws+
+                            " positions="+linkedMoves+" applyGapUs="+linkedGap/1000);
+                    linkedDraws=-1;
+                }
+            }
             if (m.animating()) request();
             else if (previewToken!=null) return; // wait for OPEN or timeout without polling
             else if (m.departing()) finish(Motion.Action.MINIMIZE);
