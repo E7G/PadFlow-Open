@@ -34,6 +34,7 @@ final class PullCover extends View {
     private float opacity,phase,arrival=-1;
     private boolean glyphDrawn,returning;
     private ValueAnimator flight;
+    private EntryPolicy.Reveal reveal;
     private Runnable finished;
     private boolean closed;
     private int draws,icons,expansion;
@@ -98,7 +99,7 @@ final class PullCover extends View {
                 host.getHeight()==getHeight() && host.getWindowVisibility()==VISIBLE;
     }
 
-    void launch(Rect end,Source source,Runnable done) {
+    void launch(Rect end,SideArrival.Target target,Source source,Runnable done) {
         finished=done;
         if (!valid() || box.isEmpty() || end.isEmpty() || end.left<0 || end.top<0 ||
                 end.right>getWidth() || end.bottom>getHeight() ||
@@ -106,18 +107,23 @@ final class PullCover extends View {
         RectF from=new RectF(box);
         float start=opacity;
         flight=ValueAnimator.ofFloat(0,1);
-        flight.setDuration(244);
+        // Scaled animations keep their original clock and watchdog.
+        if (target!=null && ValueAnimator.getDurationScale()==1) reveal=new EntryPolicy.Reveal();
+        int duration=reveal==null ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.LIMIT+EntryPolicy.Reveal.FADE;
+        flight.setDuration(duration);
         flight.setInterpolator(null);
         flight.addUpdateListener(a->{
             if (!valid()) { close(); return; }
-            float t=a.getAnimatedFraction();
-            phase=t;
-            float p=1-EntryPolicy.pullReturn(t);
+            float elapsed=a.getAnimatedFraction()*duration;
+            phase=Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL);
+            float p=1-EntryPolicy.pullReturn(phase);
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
-            opacity=EntryPolicy.coverAlpha(start,t);
-            source.frame(t);
-            invalidate();
+            float fade=reveal==null ? phase : reveal.phase(elapsed,target.committed);
+            opacity=EntryPolicy.coverAlpha(start,fade);
+            source.frame(fade);
+            if (fade>=1) close();
+            else invalidate();
         });
         flight.addListener(new AnimatorListenerAdapter(){
             @Override public void onAnimationEnd(Animator animation) { close(); }
@@ -139,7 +145,8 @@ final class PullCover extends View {
         if (finished!=null) finished.run();
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
                 " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
-                " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly);
+                " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
+                " joined="+(reveal!=null && reveal.joined));
     }
 
     @Override protected void onDraw(Canvas c) {

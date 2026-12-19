@@ -8,6 +8,29 @@ final class SideArrival {
     static final long WAIT_MS=240;
     static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;
+
+    // One-way signal from Shell to the shade. The target is geometry only;
+    // it cannot start or move a task. A centered launch has no peer plan.
+    static final class Target {
+        final int rotation,user,x,y,w,h;
+        volatile boolean committed;
+        Target(int rotation,int user,int x,int y,int w,int h) {
+            this.rotation=rotation; this.user=user;
+            this.x=x; this.y=y; this.w=w; this.h=h;
+        }
+        boolean exact(int start,int end,int left,int top,int width,int height) {
+            return start==rotation && end==rotation && x==left && y==top && w==width && h==height;
+        }
+        SideArrival observe(int orientation,long sent,long now,SideLanding.Plan plan) {
+            if (rotation<0 || rotation>3 || orientation!=rotation || user<0 || sent<0 ||
+                    x<0 || y<0 || w<=0 || h<=0 || now<sent || now-sent>PULL_WAIT_MS) return null;
+            if (plan!=null) return plan.user()==user ? pull(plan,rotation,x,y,w,h,sent,now) : null;
+            SideArrival gate=new SideArrival(-1,rotation,user,sent);
+            gate.pull=true;
+            gate.selected=sent;
+            return gate;
+        }
+    }
     // The popup always fades immediately. Only teardown of the transparent
     // activity may wait for the linked task layout, never past Picker's timeout.
     static final class Exit {

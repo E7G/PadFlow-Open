@@ -256,9 +256,10 @@ final class HeadsUpPull {
                     if (commit && dy>Math.abs(dx) && current()) {
                         follow(travel);
                         int reveal=Math.round(height*renderedScale+EntryPolicy.bannerGrowth(shift));
+                        boolean animate=cover!=null && displaced && ValueAnimator.areAnimatorsEnabled();
                         NotificationWindow.Launch launch=NotificationWindow.prepare(row,reveal,
-                                hint==null ? null : hint.landing);
-                        if (cover!=null && displaced && ValueAnimator.areAnimatorsEnabled()) {
+                                hint==null ? null : hint.landing,animate);
+                        if (animate) {
                             PullCover next=cover;
                             EntryPolicy.Dispatch gate=new EntryPolicy.Dispatch(SystemClock.elapsedRealtime());
                             sent=launch.submit(row.getContext(),action,gate,delivered->{
@@ -269,7 +270,8 @@ final class HeadsUpPull {
                             if (sent) {
                                 cover=null;
                                 flying=next;
-                                try { next.launch(launch.destination(),this::flightFrame,()->{
+                                SideArrival.Target target=launch.pull()==null ? null : launch.pull().target;
+                                try { next.launch(launch.destination(),target,this::flightFrame,()->{
                                     gate.cancel();
                                     if (flying==next) flying=null;
                                     restoreSource();

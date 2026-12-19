@@ -155,6 +155,10 @@ final class NotificationWindow {
     }
 
     static Launch prepare(View source,int height,SideBridge.Pull pull) {
+        return prepare(source,height,pull,false);
+    }
+
+    static Launch prepare(View source,int height,SideBridge.Pull pull,boolean covered) {
         Context ctx=source.getContext();
         Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
         float d=ctx.getResources().getDisplayMetrics().density;
@@ -172,7 +176,8 @@ final class NotificationWindow {
                 .setPendingIntentBackgroundActivityStartMode(
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle();
         options.putInt("android.activity.windowingMode",5);
-        if (pull!=null && x!=center) pull.watch(options,source.getDisplay(),x,y,w,h);
+        if (pull!=null && (covered || x!=center))
+            pull.watch(options,source.getDisplay(),x,y,w,h,covered ? ctx.getApplicationContext() : null);
         return new Launch(destination,options,pull);
     }
 }

@@ -41,31 +41,41 @@ final class SideBridge {
     final class Pull {
         private final Handler shell;
         private final SideLanding.Plan plan;
+        private final int rotation,user;
         final long[] hint;
         private IBinder marker;
+        SideArrival.Target target;
 
-        Pull(Handler shell,SideLanding.Plan plan) {
-            this.shell=shell; this.plan=plan; hint=plan.hint();
+        Pull(Handler shell,SideLanding.Plan plan,int rotation,int user) {
+            this.shell=shell; this.plan=plan; hint=plan==null ? null : plan.hint();
+            this.rotation=rotation; this.user=user;
         }
 
-        void watch(Bundle options,Display display,int x,int y,int w,int h) {
+        void watch(Bundle options,Display display,int x,int y,int w,int h,Context relay) {
             if (marker!=null || display==null || display.getDisplayId()!=0 ||
-                    !plan.target(x,y,w,h) || x>=plan.px()+plan.pw() || x+w<=plan.px()) return;
+                    display.getRotation()!=rotation || (plan!=null && !plan.target(x,y,w,h))) return;
+            boolean overlap=plan!=null && x<plan.px()+plan.pw() && x+w>plan.px();
+            if (relay==null && !overlap) return;
+            SideArrival.Target expected=new SideArrival.Target(rotation,user,x,y,w,h);
             long sent=SystemClock.elapsedRealtime();
             IBinder cookie=new Binder();
             if (!shell.post(()->{
                 try {
                     if (!installed || pending!=null) return;
                     long now=SystemClock.elapsedRealtime();
-                    SideArrival gate=SideArrival.pull(plan,display.getRotation(),x,y,w,h,sent,now);
+                    SideArrival gate=expected.observe(display.getRotation(),sent,now,plan);
                     if (gate==null) return;
                     Pending next=new Pending(shell,display,gate,cookie,null);
-                    next.plan=plan;
+                    next.plan=overlap ? plan : null;
+                    next.target=expected;
                     pending=next;
                     if (!shell.postDelayed(next,SideArrival.PULL_WAIT_MS-(now-sent))) next.clear();
+                    else if (relay!=null && now-sent<=SideArrival.WAIT_MS)
+                        SideRelay.send(relay,cookie,new Rect(x,y,x+w,y+h),rotation,null,-1);
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             })) return;
             marker=cookie;
+            target=expected;
             options.putBinder(SideArrival.COOKIE,cookie);
         }
 
@@ -110,6 +120,7 @@ final class SideBridge {
         final SideArrival gate;
         final IBinder cookie;
         SideLanding.Plan plan;
+        SideArrival.Target target;
         Object incoming;
         Messenger reply;
         Pending(Handler shell,Display display,SideArrival gate,IBinder cookie,Messenger reply) {
@@ -126,14 +137,18 @@ final class SideBridge {
                 if (!gate.match(mode,getIntField(task,"userId"),display.getRotation(),
                         (boolean)callMethod(task,"containsLaunchCookie",cookie),SystemClock.elapsedRealtime()))
                     continue;
-                start.addTransactionCommittedListener(shell::post,this::committed);
-                if (mode==1 && plan!=null && callMethod(change,"getParent")==null &&
-                        !(boolean)callMethod(task,"hasParentTask") &&
-                        (int)callMethod(change,"getStartRotation")==(int)callMethod(change,"getEndRotation")) {
+                if (mode==1 && (plan!=null || target!=null)) {
                     Rect end=(Rect)callMethod(change,"getEndAbsBounds");
-                    if (plan.target(end.left,end.top,end.width(),end.height()))
+                    int from=(int)callMethod(change,"getStartRotation"),to=(int)callMethod(change,"getEndRotation");
+                    boolean root=callMethod(change,"getParent")==null && !(boolean)callMethod(task,"hasParentTask");
+                    if (target!=null && (!root || !target.exact(from,to,end.left,end.top,end.width(),end.height()))) {
+                        clear();
+                        return;
+                    }
+                    if (root && from==to && plan!=null && plan.target(end.left,end.top,end.width(),end.height()))
                         incoming=getObjectField(task,"token");
                 }
+                start.addTransactionCommittedListener(shell::post,this::committed);
                 return;
             }
         }
@@ -147,6 +162,7 @@ final class SideBridge {
             if (pending!=this) return;
             try {
                 if (!gate.commit(display.getRotation(),SystemClock.elapsedRealtime())) return;
+                if (target!=null) target.committed=true;
                 Messenger picker=reply;
                 boolean linked=false;
                 if (incoming!=null) {

@@ -2,6 +2,24 @@ package dev.e7g.padflow;
 
 /** No titles, message data, intents or device identifiers retained. */
 final class EntryPolicy {
+    // Travel is never paused. Only the outgoing opacity clock can wait
+    // for the exact opening transaction, not for an app's first buffer.
+    static final class Reveal {
+        static final int TRAVEL=244, FADE=100, LIMIT=216;
+        private float start=-1;
+        boolean joined;
+
+        float phase(float elapsed,boolean committed) {
+            float ms=Math.max(0,elapsed);
+            if (start<0 && (committed || ms>=LIMIT)) {
+                joined=committed && ms<=LIMIT;
+                start=Math.max(TRAVEL-FADE,Math.min(ms,LIMIT));
+            }
+            if (start<0 || ms<=start) return Math.min(.4f,ms/TRAVEL);
+            return .4f+.6f*Math.min(1,(ms-start)/FADE);
+        }
+    }
+
     // The shade is also the cover's host. Wait for both delivery and the
     // tail of the fade; neither one is sufficient to end a banner alone.
     static final class Exit {

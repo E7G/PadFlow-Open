@@ -4,6 +4,31 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void centeredPortraitCoverRequiresExactOpeningAndNoPeer() {
+        SideArrival.Target t=new SideArrival.Target(0,0,241,444,718,1033);
+        assertFalse(t.committed);
+        assertNull(t.observe(1,200,206,null));
+        assertNull(t.observe(0,200,561,null));
+        SideArrival gate=t.observe(0,200,206,null);
+        assertNotNull(gate);
+        assertFalse(gate.match(3,0,0,true,210));
+        assertFalse(gate.match(1,1,0,true,210));
+        assertFalse(gate.match(1,0,0,false,210));
+        assertTrue(gate.match(1,0,0,true,220));
+        assertTrue(t.exact(0,0,241,444,718,1033));
+        assertFalse(t.exact(1,0,241,444,718,1033));
+        assertFalse(t.exact(0,1,241,444,718,1033));
+        assertFalse(t.exact(0,0,241,443,718,1033));
+        assertFalse(t.exact(0,0,241,444,718,1032));
+        assertTrue(gate.commit(0,275));
+    }
+
+    @Test public void peerPlanMustStillBelongToThisUserAndThisTarget() {
+        assertNull(new SideArrival.Target(1,1,1159,156,718,888).observe(1,200,201,plan));
+        assertNull(new SideArrival.Target(1,0,601,156,718,888).observe(1,200,201,plan));
+        assertNotNull(new SideArrival.Target(1,0,1159,156,718,888).observe(1,200,201,plan));
+    }
+
     private final SideArrival gate=new SideArrival(10,1,0,100);
     private final SideLanding.Plan plan=new SideLanding.Plan(100,1,1920,1200,718,888,1159,
             new Object(),0,601,156,718,888);

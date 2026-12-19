@@ -4,6 +4,33 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void travelAndIconNeverWaitForTheOpacityHandoff() {
+        for (int ack=0;ack<=330;ack++) {
+            EntryPolicy.Reveal clock=new EntryPolicy.Reveal();
+            float previous=0;
+            int fade=Math.max(144,Math.min(216,ack));
+            for (int ms=0;ms<=320;ms++) {
+                float t=clock.phase(ms,ms>=ack);
+                assertTrue(t>=previous && t<=1);
+                if (ms<=97) assertEquals(ms/244f,t,.0001f);
+                if (ms>=98 && ms<=fade) assertEquals(1,EntryPolicy.coverAlpha(.1f,t),.0001f);
+                if (ms==fade+50) assertEquals(.5f,EntryPolicy.coverAlpha(.1f,t),.0001f);
+                assertEquals(ms>=fade+100,t==1);
+                previous=t;
+            }
+            assertEquals(ack<=216,clock.joined);
+        }
+    }
+
+    @Test public void missingAndLateTransactionsCannotRestartTheFade() {
+        EntryPolicy.Reveal r=new EntryPolicy.Reveal();
+        assertEquals(.4f,r.phase(160,false),0);
+        assertEquals(.46f,r.phase(226,false),.0001f);
+        assertEquals(.7f,r.phase(266,true),.0001f);
+        assertEquals(1,r.phase(316,true),0);
+        assertFalse(r.joined);
+    }
+
     @Test public void coverKeepsItsHostThroughExpansionAfterEarlyDelivery() {
         EntryPolicy.Exit exit=new EntryPolicy.Exit();
         exit.confirm();

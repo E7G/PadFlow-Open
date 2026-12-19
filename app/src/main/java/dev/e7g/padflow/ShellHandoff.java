@@ -51,14 +51,14 @@ final class ShellHandoff {
     static final class PullHint { volatile SideBridge.Pull landing; }
     PullHint predictPull(int rotation,int width,int height,float density) {
         Handler shell=afterFinish;
-        if (shell==null || width<=height) return null;
+        if (shell==null) return null;
         PullHint reply=new PullHint();
         shell.post(()->{
             try {
-                if (!available()) return;
                 int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
-                SideLanding.Plan plan=TaskWindow.sideLanding(windows,user,rotation,width,height,density);
-                if (plan!=null) reply.landing=arrivals.new Pull(shell,plan);
+                SideLanding.Plan plan=width>height && available() ?
+                        TaskWindow.sideLanding(windows,user,rotation,width,height,density) : null;
+                reply.landing=arrivals.new Pull(shell,plan,rotation,user);
             } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         });
         return reply;
