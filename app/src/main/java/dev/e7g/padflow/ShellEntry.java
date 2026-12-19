@@ -139,11 +139,14 @@ public final class ShellEntry implements IXposedHookLoadPackage {
     }
 
     private void resumePlacement() {
-        if (windows.size()!=2) { slots.openFocus.cancel(); return; }
-        TaskWindow a=windows.valueAt(0),b=windows.valueAt(1);
         try {
-            if (a.awaitingFocus()) a.focusUpdated(b);
-            else b.focusUpdated(a);
+            for (int i=0;i<windows.size();i++) {
+                TaskWindow front=windows.valueAt(i);
+                if (!front.awaitingFocus()) continue;
+                front.focusUpdated(windows);
+                return;
+            }
+            slots.openFocus.cancel();
         } catch (Throwable failure) {
             slots.openFocus.cancel();
             report(failure);

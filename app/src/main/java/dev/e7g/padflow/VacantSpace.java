@@ -49,29 +49,29 @@ final class VacantSpace {
         return nearest(result,left,top,right,bottom);
     }
 
-    // A cold OPEN should not push an already arranged pair across the desk.
-    // Prefer free space, otherwise avoid both headers, not just the last peer.
-    boolean openThird(Motion front,Motion a,Motion b,RestoreSpace result) {
+    private final OpenPack pack=new OpenPack();
+
+    // First move only the new task. Try coordinated translation only if it
+    // would eliminate all overlap. In a crowded layout protect old grips.
+    boolean openGroup(ArrayList<Motion> visible,Motion front,RestoreSpace result,long now) {
         int w=Math.round(front.finalWidth()),h=Math.round(front.finalHeight());
         int left=Math.round(front.left+front.fit.inset),right=Math.round(front.right-front.fit.inset)-w;
         int top=Math.round(front.top),bottom=Math.round(front.bottom)-h;
         result.x=Math.round(front.x); result.y=Math.round(front.y);
         if (w<=0 || h<=0 || result.x<left || result.x>right || result.y<top || result.y>bottom)
             return false;
-        count=2;
-        block(0,a,w,h,-1);
-        block(1,b,w,h,-1);
-        if (nearest(result,left,top,right,bottom)) return true;
-        block(0,a,w,h,0);
-        block(1,b,w,h,0);
+        count=visible.size()-1;
+        for (int i=0;i<count;i++) block(i,visible.get(i),w,h,-1);
+        if (clear(result.x,result.y)) return false;
+        if (nearest(result,left,top,right,bottom)) return front.slideTo(result.x,result.y,now);
+        if (pack.fit(visible,now)) return true;
+        for (int i=0;i<count;i++) block(i,visible.get(i),w,h,0);
         if (clear(result.x,result.y)) return false;
         int gap=Math.round(20*front.density);
-        block(0,a,w,h,gap);
-        block(1,b,w,h,gap);
-        if (nearest(result,left,top,right,bottom)) return true;
-        block(0,a,w,h,0);
-        block(1,b,w,h,0);
-        return nearest(result,left,top,right,bottom);
+        for (int i=0;i<count;i++) block(i,visible.get(i),w,h,gap);
+        if (nearest(result,left,top,right,bottom)) return front.slideTo(result.x,result.y,now);
+        for (int i=0;i<count;i++) block(i,visible.get(i),w,h,0);
+        return nearest(result,left,top,right,bottom) && front.slideTo(result.x,result.y,now);
     }
 
     private void block(int i,Motion m,int w,int h,int gap) {

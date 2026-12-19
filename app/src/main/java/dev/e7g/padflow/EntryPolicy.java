@@ -22,6 +22,11 @@ final class EntryPolicy {
         float r=1-Math.max(0,Math.min(1,travel/limit));
         return limit*(1-r*r*r)/3;
     }
+
+    // Keep the top anchored and avoid distorting very short rows.
+    static float rowScale(float travel,float limit,int height) {
+        return height<=0 ? 1 : 1+Math.min(.12f,pullOffset(travel,limit)/height);
+    }
     static boolean notification(boolean sameUser,int uid,int creator,boolean activity,
                                 boolean fullscreen,boolean summary,boolean unlocked) {
         return sameUser && uid>=0 && uid==creator && activity &&
@@ -45,5 +50,9 @@ final class EntryPolicy {
 
     static int position(float pointer,int length,int low,int high) {
         return Math.max(low,Math.min(high-length,Math.round(pointer-length*.5f)));
+    }
+
+    static int span(int requested,int low,int high) {
+        return Math.max(0,Math.min(requested,high-low));
     }
 }

@@ -216,8 +216,8 @@ final class ShellHandoff {
             if (!aborted && seen==null && (mode==1 || mode==3) && ShellEntry.eligible(task)) {
                 Object expected=getObjectField(task,"token");
                 // Skip the registration grace period only for a ready OPEN
-                // pair. Focus itself may arrive later, in either callback order.
-                boolean early=mode==1 && w!=null && w.pairRegistered(windows);
+                // group. Focus itself may arrive later, in either callback order.
+                boolean early=mode==1 && w!=null && w.placementRegistered(windows);
                 afterFinish.postDelayed(()->{
                     TaskWindow current=windows.get(id);
                     if (current==null || (w!=null && w!=current)) return;

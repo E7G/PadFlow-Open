@@ -66,6 +66,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean directTouch;
     private float downX,downY;
     private boolean dragged,scheduled,commit,closed,transformed;
+    private SlideBatch slide;
     private boolean lastFocused,acceptLateHint=true;
     private final long appearedAt=SystemClock.elapsedRealtime();
     private boolean opening=true;
@@ -804,12 +805,23 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } else request();
     }
 
-    // When both layouts already exist the only missing fact can be focus.
+    // When all layouts already exist the only missing fact can be focus.
     // Check again from the posted callback; never move a task in the observer.
-    boolean pairRegistered(SparseArray<TaskWindow> windows) {
-        if (!opening || windows.size()!=2 || !placementCandidate()) return false;
-        TaskWindow other=windows.valueAt(windows.valueAt(0)==this ? 1 : 0);
-        return slots.normalPeer(m)==other.m && compatible(other);
+    boolean placementRegistered(SparseArray<TaskWindow> windows) {
+        if (!opening || windows.size()<2 || !placementCandidate()) return false;
+        windows=visibleForOpen(windows);
+        int count=windows.size();
+        if (count<2 || count>4 || slots.keyboardTop()!=Integer.MAX_VALUE || !normalGroup(windows))
+            return false;
+        Motion peer=slots.normalPeer(m);
+        boolean found=false;
+        for (int i=0;i<count;i++) {
+            TaskWindow w=windows.valueAt(i);
+            if (w==this) continue;
+            if (!compatible(w)) return false;
+            if (w.m==peer) found=true;
+        }
+        return found;
     }
 
     // Only a newly appeared task, not every focus change or user drag.
@@ -828,26 +840,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         opening=false;
         long now=SystemClock.elapsedRealtime();
         if (windows.size()<2 || !placementCandidate() || locked() || now-appearedAt>1200) return;
+        windows=visibleForOpen(windows);
         Motion peer=slots.normalPeer(m);
         if (peer==null) return;
-        if (newTask && windows.size()==3 && lastFocused) {
-            TaskWindow middle=null,back=null;
-            for (int i=0;i<3;i++) {
-                TaskWindow w=windows.valueAt(i);
-                if (w.m==peer) middle=w;
-                else if (w!=this) back=w;
-            }
-            if (middle==null || back==null) return;
-            if (back.m.mode==Motion.Mode.NORMAL) {
-                if (!compatible(middle) || !compatible(back) || middle.lastFocused || back.lastFocused ||
-                        slots.keyboardTop()!=Integer.MAX_VALUE || !slots.rotationOrder(m,peer,back.m) ||
-                        m.displayWidth!=back.m.displayWidth || m.displayHeight!=back.m.displayHeight ||
-                        !liveBounds(true) ||
-                        !middle.liveBounds(false) || !back.liveBounds(false)) return;
-                if (slots.avoidThird(m,peer,back.m,System.nanoTime()))
-                    commitSlide(ValueAnimator.areAnimatorsEnabled());
-                return;
-            }
+        if (windows.size()>=3 && normalGroup(windows)) {
+            if (newTask) placeGroup(windows,false);
+            return;
         }
         for (int i=0;i<windows.size();i++) {
             TaskWindow other=windows.valueAt(i);
@@ -864,6 +862,64 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
+    // An old desktop can keep suspended tasks registered. They have no grip
+    // or visible slot and must not count against the active layout.
+    private static SparseArray<TaskWindow> visibleForOpen(SparseArray<TaskWindow> all) {
+        SparseArray<TaskWindow> visible=null;
+        for (int i=0;i<all.size();i++) {
+            if (all.valueAt(i).header!=null) continue;
+            if (visible==null) visible=all.clone();
+            visible.delete(all.keyAt(i));
+        }
+        return visible==null ? all : visible;
+    }
+
+    private static boolean normalGroup(SparseArray<TaskWindow> windows) {
+        for (int i=0;i<windows.size();i++)
+            if (windows.valueAt(i).m.mode!=Motion.Mode.NORMAL) return false;
+        return true;
+    }
+
+    private void placeGroup(SparseArray<TaskWindow> windows,boolean retry) {
+        int count=windows.size();
+        if (count>4 || slots.keyboardTop()!=Integer.MAX_VALUE || !placementCandidate() || locked()) {
+            slots.openFocus.cancel();
+            return;
+        }
+        Motion peer=slots.normalPeer(m);
+        TaskWindow previous=null,older=null,oldest=null;
+        for (int i=0;i<count;i++) {
+            TaskWindow w=windows.valueAt(i);
+            if (w==this) continue;
+            if (!compatible(w) || (w.lastFocused && w.m!=peer)) {
+                slots.openFocus.cancel();
+                return;
+            }
+            if (w.m==peer) previous=w;
+            else if (older==null) older=w;
+            else oldest=w;
+        }
+        if (previous==null || older==null) { slots.openFocus.cancel(); return; }
+        Object last=oldest==null ? null : oldest.placementKey;
+        long now=SystemClock.elapsedRealtime();
+        if (retry) {
+            if (!slots.openFocus.take(placementKey,previous.placementKey,older.placementKey,last,
+                    now,lastFocused,previous.lastFocused)) return;
+        } else if (!lastFocused || previous.lastFocused) {
+            slots.openFocus.await(placementKey,previous.placementKey,older.placementKey,last,
+                    appearedAt,now,lastFocused,previous.lastFocused);
+            return;
+        }
+        for (int i=0;i<count;i++)
+            if (!windows.valueAt(i).liveBounds(windows.valueAt(i)==this)) return;
+        boolean moved=count==3 ? slots.avoidThird(m,peer,older.m,System.nanoTime())
+                : slots.avoidGroup(m,count,System.nanoTime());
+        if (!moved) return;
+        boolean animate=ValueAnimator.areAnimatorsEnabled();
+        SlideBatch batch=new SlideBatch();
+        for (int i=0;i<count;i++) windows.valueAt(i).commitSlide(animate,batch);
+    }
+
     private boolean compatible(TaskWindow other) {
         return other.placementCandidate() && rotation==other.rotation &&
                 getIntField(currentInfo,"userId")==getIntField(other.currentInfo,"userId");
@@ -871,7 +927,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     boolean awaitingFocus() { return slots.openFocus.isFront(placementKey); }
 
-    void focusUpdated(TaskWindow other) {
+    void focusUpdated(SparseArray<TaskWindow> all) {
+        SparseArray<TaskWindow> windows=visibleForOpen(all);
+        if (windows.size()>=3 && normalGroup(windows)) { placeGroup(windows,true); return; }
+        if (windows.size()!=2) { slots.openFocus.cancel(); return; }
+        TaskWindow other=windows.valueAt(windows.valueAt(0)==this ? 1 : 0);
         if (!slots.openFocus.take(placementKey,other.placementKey,SystemClock.elapsedRealtime(),
                 lastFocused,other.lastFocused)) return;
         if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
@@ -884,15 +944,65 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void placePair(TaskWindow other) {
         if (!slots.avoidNewWindow(m,other.m,System.nanoTime())) return;
         boolean animate=ValueAnimator.areAnimatorsEnabled();
-        other.commitSlide(animate);
-        commitSlide(animate);
+        SlideBatch batch=new SlideBatch();
+        other.commitSlide(animate,batch);
+        commitSlide(animate,batch);
     }
 
-    private void commitSlide(boolean animate) {
+    private void commitSlide(boolean animate,SlideBatch batch) {
         if (!m.animating()) return;
+        slide=batch;
         commit=true;
         if (!animate) m.step(Long.MAX_VALUE);
         request();
+    }
+
+    // Let every leash paint its last frame before the first synchronous WM
+    // call. Only collect finished slides; never wait for an interrupted peer.
+    private static final class SlideBatch implements Runnable {
+        private final TaskWindow[] ready=new TaskWindow[4];
+        private int size;
+
+        void queue(TaskWindow w) {
+            for (int i=0;i<size;i++) if (ready[i]==w) return;
+            if (size==0 && !w.handler.post(this)) { w.finish(Motion.Action.COMMIT); return; }
+            ready[size++]=w;
+        }
+
+        @Override public void run() {
+            Object tx=null,owner=null;
+            int used=0;
+            TaskWindow current=null;
+            try {
+                for (int i=0;i<size;i++) {
+                    TaskWindow w=ready[i];
+                    if (w.slide!=this) continue;
+                    if (!w.commit || w.closed || w.header==null || w.source!=null ||
+                            !w.pending.isEmpty() || w.m.animating()) { w.slide=null; continue; }
+                    current=w;
+                    if (!w.m.translationOnly() || (owner!=null && owner!=w.organizer)) {
+                        w.finish(Motion.Action.COMMIT);
+                        current=null;
+                        continue;
+                    }
+                    if (tx==null) {
+                        tx=newInstance(findClass("android.window.WindowContainerTransaction",null));
+                        owner=w.organizer;
+                    }
+                    w.finish(Motion.Action.COMMIT,false,tx);
+                    if (!w.pending.isEmpty()) ready[used++]=w;
+                    current=null;
+                }
+                if (used>0) callMethod(owner,"applyTransaction",tx);
+            } catch (Throwable failure) {
+                ShellEntry.report(failure);
+                if (current!=null) current.recover();
+                for (int i=0;i<used;i++) ready[i].recover();
+                for (int i=used;i<size;i++) if (ready[i].slide==this) ready[i].recover();
+            } finally {
+                while (size>0) ready[--size]=null;
+            }
+        }
     }
 
     private boolean normalForPlacement(boolean focused) {
@@ -1062,6 +1172,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void beginGrip(GripLayer view,Motion.Grip start) {
+        slide=null;
         source=view; grip=start;
         // A different Activity can take over an unchanged task rect.
         // Resolve constraints once per corner grab, not on MOVE.
@@ -1368,6 +1479,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             paint(true,pulse);
             if (m.animating()) request();
             else if (m.departing()) finish(Motion.Action.MINIMIZE);
+            else if (commit && slide!=null) slide.queue(this);
             else if (commit) finish(Motion.Action.COMMIT);
         } catch (Throwable failure) { fail(failure); }
     }
@@ -1416,6 +1528,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void finish(Motion.Action action,boolean upward) {
+        finish(action,upward,null);
+    }
+
+    private void finish(Motion.Action action,boolean upward,Object batch) {
+        slide=null;
         commit=false;
         if (locked()) { recover(); return; }
         if (action==Motion.Action.MINIMIZE || action==Motion.Action.CLOSE) {
@@ -1449,7 +1566,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             return;
         }
         if (action==Motion.Action.COMMIT) {
-            Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            Object wct=batch!=null ? batch : newInstance(findClass("android.window.WindowContainerTransaction",null));
             int l=Math.round(m.x), t=Math.round(m.y);
             if (m.keepBuffer()) pending.set(l,t,l+bounds.width(),t+bounds.height());
             else pending.set(l,t,l+Math.round(m.w*m.scaleX()),t+Math.round(m.h*m.scale));
@@ -1470,6 +1587,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     !(boolean)callMethod(currentInfo,"hasParentTask");
             acceptResizePress=resize && lastFocused && source==null && m.mode==Motion.Mode.NORMAL &&
                     slots.keyboardTop()==Integer.MAX_VALUE;
+            if (batch!=null) return;
             try (SurfaceControl.Transaction draw=resize ? veil.watch(handler,this::request) : null) {
                 if (draw!=null) {
                     try { callMethod(wct,"setBoundsChangeTransaction",token,draw); }
@@ -1530,6 +1648,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void stopGesture() {
+        slide=null;
         clearResizePress();
         if (veilAlarm!=0) handler.removeCallbacks(resumeVeil);
         veilAlarm=0;

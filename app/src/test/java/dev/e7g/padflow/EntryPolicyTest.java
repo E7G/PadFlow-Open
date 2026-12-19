@@ -35,6 +35,25 @@ public class EntryPolicyTest {
         assertEquals(30,previous,.001f);
         assertEquals(0,EntryPolicy.pullOffset(-10,90),0);
     }
+    @Test public void bannerKeepsItsTopAndBoundsLiveStretch() {
+        assertEquals(1,EntryPolicy.rowScale(-10,88,150),0);
+        assertEquals(1,EntryPolicy.rowScale(Float.NaN,88,150),0);
+        assertEquals(1,EntryPolicy.rowScale(100,88,0),0);
+        assertEquals(1.12f,EntryPolicy.rowScale(120,88,80),.0001f);
+        assertEquals(1.1f,EntryPolicy.rowScale(90,90,300),.0001f);
+    }
+    @Test public void previewAndLaunchShareSafeSpanAndPosition() {
+        assertEquals(0,EntryPolicy.span(718,610,600));
+        assertEquals(590,EntryPolicy.span(718,10,600));
+        assertEquals(718,EntryPolicy.span(718,0,1920));
+        for (int i=0;i<1920;i++) {
+            int span=EntryPolicy.span(888,49,1102);
+            int y=EntryPolicy.position(i,span,49,1102);
+            assertTrue(y>=49 && y+span<=1102);
+        }
+        assertEquals(201,EntryPolicy.position(560,718,0,1920));
+        assertEquals(171,EntryPolicy.position(615,888,49,1102));
+    }
     @Test public void sidebarPullCanWithdrawAndNeverLandsBeyondInsets() {
         assertTrue(EntryPolicy.drop(112,112,480,610));
         assertFalse(EntryPolicy.drop(111,112,480,610));

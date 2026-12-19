@@ -180,7 +180,7 @@ public class Picker extends Activity {
                 search.setOnQueryTextListener(filter);
                 filter.onQueryTextChange(search.getQuery().toString());
                 list.setOnItemClickListener((l,v,i,id)->{
-                    if (i>=0 && i<visible.size()) launch(visible.get(i).component,v,-1,-1);
+                    if (i>=0 && i<visible.size()) launch(visible.get(i).component,v,null);
                 });
                 if (side) list.setOnItemLongClickListener((l,v,i,id)->{
                     if (i<0 || i>=visible.size()) return false;
@@ -250,6 +250,74 @@ public class Picker extends Activity {
         } else row.setCompoundDrawablesRelative(cached,null,null,null);
     }
 
+    // One attached, non-interactive preview per drag. No overlay permission,
+    // new layout or WindowManager calls on each MOVE.
+    private final class DropPreview {
+        final Rect area,usable,target;
+        final int rotation;
+        final int[] origin=new int[2];
+        PopupWindow popup;
+        TextView hint;
+
+        DropPreview() {
+            var metrics=getWindowManager().getMaximumWindowMetrics();
+            rotation=getDisplay().getRotation();
+            area=new Rect(metrics.getBounds());
+            usable=new Rect(area);
+            usable.inset(metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()));
+            float d=getResources().getDisplayMetrics().density;
+            target=new Rect(0,0,EntryPolicy.span(DockCrop.taskWidth(area.width(),d),usable.left,usable.right),
+                    EntryPolicy.span(DockCrop.taskHeight(area.height(),d),usable.top,usable.bottom));
+        }
+
+        @android.annotation.SuppressLint("RtlHardcoded")
+        void show(View source) {
+            FrameLayout root=new FrameLayout(Picker.this);
+            root.setClipChildren(false);
+            hint=new TextView(Picker.this);
+            hint.setGravity(Gravity.CENTER);
+            hint.setText("松手打开小窗");
+            hint.setTextSize(17);
+            hint.setTextColor(0xffffffff);
+            hint.setShadowLayer(dp(3),0,dp(1),0xaa000000);
+            android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();
+            shape.setColor(0x604671ad);
+            shape.setStroke(dp(2),0xeeafcef9);
+            shape.setCornerRadius(dp(22));
+            hint.setBackground(shape);
+            root.addView(hint,new FrameLayout.LayoutParams(target.width(),target.height(),Gravity.TOP|Gravity.LEFT));
+            popup=new PopupWindow(root,area.width(),area.height(),false);
+            popup.setTouchable(false);
+            popup.setTouchModal(false);
+            popup.setClippingEnabled(false);
+            popup.setIsLaidOutInScreen(true);
+            popup.setAnimationStyle(0);
+            try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,0,0); }
+            catch (android.view.WindowManager.BadTokenException gone) { popup=null; }
+        }
+
+        boolean move(View source,float x,float y,boolean drop) {
+            if (target.isEmpty() || getDisplay().getRotation()!=rotation) drop=false;
+            if (!drop) {
+                if (hint!=null) hint.setVisibility(View.INVISIBLE);
+                return false;
+            }
+            target.offsetTo(EntryPolicy.position(x,target.width(),usable.left,usable.right),
+                    EntryPolicy.position(y,target.height(),usable.top,usable.bottom));
+            if (hint==null) show(source);
+            if (popup!=null) {
+                popup.getContentView().getLocationOnScreen(origin);
+                hint.setTranslationX(target.left-origin[0]);
+                hint.setTranslationY(target.top-origin[1]);
+                hint.setVisibility(View.VISIBLE);
+            }
+            return true;
+        }
+
+        void close() { if (popup!=null) popup.dismiss(); }
+    }
+
     @android.annotation.SuppressLint("ViewConstructor")
     private final class SideList extends ListView {
         private final int slop=ViewConfiguration.get(Picker.this).getScaledTouchSlop();
@@ -257,11 +325,19 @@ public class Picker extends Activity {
         private Entry item;
         private float x,y;
         private boolean dragging;
+        private DropPreview preview;
         SideList() { super(Picker.this); setFilterTouchesWhenObscured(true); }
 
         private void clearDrag() {
+            if (preview!=null) preview.close();
+            preview=null;
             if (row!=null) { row.setTranslationX(0); row.setAlpha(1); }
             dragging=false; row=null; item=null;
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            clearDrag();
+            super.onDetachedFromWindow();
         }
 
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
@@ -275,7 +351,7 @@ public class Picker extends Activity {
                     row=getChildAt(pos-getFirstVisiblePosition());
                 }
             }
-            if (action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1 ||
+            if (action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1 || !onFilterTouchEventForSecurity(e) ||
                     (row!=null && !item.component.equals(row.getTag()))) clearDrag();
             float dx=x-e.getRawX(),dy=Math.abs(y-e.getRawY());
             if (row!=null && !dragging && action==MotionEvent.ACTION_MOVE) {
@@ -286,18 +362,21 @@ public class Picker extends Activity {
                     cancel.setAction(MotionEvent.ACTION_CANCEL);
                     super.dispatchTouchEvent(cancel);
                     cancel.recycle();
+                    preview=new DropPreview();
                     dragging=true;
                 }
             }
             if (dragging) {
                 boolean drop=EntryPolicy.drop(dx,dp(64),e.getRawX(),e.getRawY());
+                drop=preview.move(row,e.getRawX(),e.getRawY(),drop);
                 row.setTranslationX(-Math.min(dp(42),Math.max(0,dx)*.4f));
                 row.setAlpha(drop ? .65f : 1);
                 if (action==MotionEvent.ACTION_UP) {
                     View source=row;
                     ComponentName app=item.component;
+                    Rect target=drop ? new Rect(preview.target) : null;
                     clearDrag();
-                    if (drop) launch(app,source,e.getRawX(),e.getRawY());
+                    if (drop) launch(app,source,target);
                 }
                 return true;
             }
@@ -306,21 +385,24 @@ public class Picker extends Activity {
         }
     }
 
-    private void launch(ComponentName app,View row,float dropX,float dropY) {
+    private void launch(ComponentName app,View row,Rect target) {
         if (launchPending) return;
-        Rect area=new Rect(getWindowManager().getMaximumWindowMetrics().getBounds());
-        int w=Math.min(dp(410), Math.round(area.width()*.72f));
-        int h=Math.min(dp(590), Math.round(area.height()*.74f));
-        int x=area.centerX()-w/2, y=area.centerY()-h/2;
-        if (side && dropX>=0 && dropY>=0) {
-            Insets insets=getWindowManager().getMaximumWindowMetrics().getWindowInsets()
-                    .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-            x=EntryPolicy.position(dropX,w,area.left+insets.left,area.right-insets.right);
-            y=EntryPolicy.position(dropY,h,area.top+insets.top,area.bottom-insets.bottom);
+        ActivityOptions animation;
+        if (target==null) {
+            Rect area=getWindowManager().getMaximumWindowMetrics().getBounds();
+            float d=getResources().getDisplayMetrics().density;
+            int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
+            int x=area.centerX()-w/2,y=area.centerY()-h/2;
+            target=new Rect(x,y,x+w,y+h);
+            animation=side ? ActivityOptions.makeClipRevealAnimation(row,0,0,
+                    row.getWidth(),row.getHeight()) : ActivityOptions.makeBasic();
+        } else {
+            int[] xy=new int[2];
+            row.getLocationOnScreen(xy);
+            animation=ActivityOptions.makeClipRevealAnimation(row,target.left-xy[0],target.top-xy[1],
+                    target.width(),target.height());
         }
-        ActivityOptions animation=side ? ActivityOptions.makeClipRevealAnimation(row,0,0,
-                row.getWidth(),row.getHeight()) : ActivityOptions.makeBasic();
-        Bundle options=animation.setLaunchBounds(new Rect(x,y,x+w,y+h)).toBundle();
+        Bundle options=animation.setLaunchBounds(target).toBundle();
         // The system remains the authority: non-resizable apps may open fullscreen.
         options.putInt("android.activity.windowingMode",5);
         try {

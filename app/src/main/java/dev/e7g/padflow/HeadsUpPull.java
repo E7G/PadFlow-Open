@@ -1,6 +1,7 @@
 package dev.e7g.padflow;
 
 import android.app.PendingIntent;
+import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
@@ -117,6 +118,8 @@ final class HeadsUpPull {
         final VelocityTracker speed=VelocityTracker.obtain();
         boolean owned,finished;
         TextView badge;
+        Matrix stretch;
+        boolean displaced,blocked;
 
         Pull(ViewGroup panel,View row,Object adapter,PendingIntent action,MotionEvent e,int height) {
             this.panel=panel; this.row=row; this.adapter=adapter; this.action=action;
@@ -165,20 +168,54 @@ final class HeadsUpPull {
             boolean commit=EntryPolicy.pullLaunch(travel,up ? speed.getYVelocity() : 0,d,landscape);
             if (up || commit || Math.abs(dx)>Math.max(2*slop,dy)) {
                 finished=true;
-                removeBadge();
                 try {
                     if (commit && dy>Math.abs(dx) && current()) {
-                        NotificationWindow.send(row,action,height);
+                        follow(travel);
+                        int reveal=displaced ? Math.round(height*EntryPolicy.rowScale(travel,
+                                EntryPolicy.pullLimit(landscape,d),height)) : height;
+                        NotificationWindow.send(row,action,reveal);
                         once(64);
                     }
                 } catch (PendingIntent.CanceledException ignored) { /* withdrawn */ }
-                finally { if (up) run(); }
-            } else {
-                float limit=EntryPolicy.pullLimit(landscape,d);
-                badge.setTranslationY(EntryPolicy.pullOffset(travel,limit));
-                badge.setAlpha(.65f+.35f*Math.max(0,Math.min(1,travel/limit)));
-            }
+                finally { removeBadge(); if (up) run(); }
+            } else follow(travel);
             return true;
+        }
+
+        // Render the existing row only. Never change its layout, pivot, hit
+        // region or system-owned scale/translation properties. Yield if the
+        // host already owns (or takes over) the transient animation matrix.
+        void follow(float travel) {
+            float limit=EntryPolicy.pullLimit(landscape,d);
+            float offset=EntryPolicy.pullOffset(travel,limit);
+            if (!blocked) {
+                Matrix live=row.getAnimationMatrix();
+                if ((displaced ? !stretch.equals(live) : live!=null) ||
+                        row.getAnimation()!=null || adapter!=getObjectField(row,"mEntryAdapter")) {
+                    resetStretch();
+                    blocked=true;
+                } else {
+                    float scale=EntryPolicy.rowScale(travel,limit,height);
+                    if (scale>1) {
+                        if (stretch==null) stretch=new Matrix();
+                        stretch.setScale(1,scale);
+                        row.setAnimationMatrix(stretch);
+                        displaced=true;
+                        offset=(scale-1)*height;
+                        once(128);
+                    } else resetStretch();
+                }
+            }
+            badge.setTranslationY(offset);
+            badge.setAlpha(.65f+.35f*Math.max(0,Math.min(1,travel/limit)));
+        }
+
+        void resetStretch() {
+            if (displaced && stretch.equals(row.getAnimationMatrix())) {
+                row.setAnimationMatrix(null);
+                once(256);
+            }
+            displaced=false;
         }
 
         boolean current() {
@@ -209,6 +246,7 @@ final class HeadsUpPull {
         }
 
         void removeBadge() {
+            resetStretch();
             if (badge!=null) panel.getOverlay().remove(badge);
             badge=null;
         }

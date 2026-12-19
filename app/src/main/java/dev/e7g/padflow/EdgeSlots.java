@@ -68,7 +68,19 @@ final class EdgeSlots {
         if (imeTop!=Integer.MAX_VALUE || !rotationOrder(front,middle,back) ||
                 front.slotRotation!=middle.slotRotation || front.slotRotation!=back.slotRotation ||
                 !front.atHome() || !middle.atHome() || !back.atHome()) return false;
-        return vacant.openThird(front,middle,back,restore) && front.slideTo(restore.x,restore.y,now);
+        return avoidGroup(front,3,now);
+    }
+
+    boolean avoidGroup(Motion front,int count,long now) {
+        if (count<3 || count>4 || imeTop!=Integer.MAX_VALUE || visible.size()!=count ||
+                visible.get(count-1)!=front) return false;
+        for (int i=0;i<count;i++) {
+            Motion w=visible.get(i);
+            if (!w.atHome() || w.mode!=Motion.Mode.NORMAL || !sameLayout(w,front) ||
+                    w.slotUser!=front.slotUser || w.slotRotation!=front.slotRotation ||
+                    w.displayWidth!=front.displayWidth || w.displayHeight!=front.displayHeight) return false;
+        }
+        return vacant.openGroup(visible,front,restore,now);
     }
 
     boolean avoidNewWindow(Motion front,Motion peer,long now) {
@@ -79,7 +91,15 @@ final class EdgeSlots {
             if (visible.size()!=2 || !visible.contains(front)) return false;
             if (pair.separate(front,peer,now)) return true;
         }
-        return front.planAround(peer,restore) && peer.slideTo(restore.x,restore.y,now);
+        boolean shifted=front.planAround(peer,restore);
+        // A centred launch can leave two strips narrower than the old task
+        // even though both bodies fit together. Don't displace the new task
+        // if moving its peer alone would already suffice.
+        if (visible.size()==2 && visible.contains(front) && !front.fit.active() && !peer.fit.active() &&
+                restore.x<front.x+front.finalWidth() && restore.x+peer.finalWidth()>front.x &&
+                restore.y<front.y+front.finalHeight() && restore.y+peer.finalHeight()>front.y &&
+                pair.separate(front,peer,now)) return true;
+        return shifted && peer.slideTo(restore.x,restore.y,now);
     }
 
     private int imeTop=Integer.MAX_VALUE;
