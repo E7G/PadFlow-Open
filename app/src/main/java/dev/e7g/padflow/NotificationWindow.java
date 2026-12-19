@@ -20,10 +20,11 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import static de.robv.android.xposed.XposedHelpers.*;
 
-/** Explicit action on the expanded system controls, not on a notification's RemoteViews.
- * Never read extras, retain a notification, replace normal clicks or dismiss the item. */
+/** Explicit actions only. Never read extras, replace normal clicks or dismiss the item. */
 final class NotificationWindow {
     static void install(ClassLoader loader) {
+        try { new HeadsUpPull().install(loader); }
+        catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         String row="com.android.systemui.statusbar.notification.row.";
         hook(findClass(row+"NotificationInfo",loader));
         Class<?> conversation=findClassIfExists(row+"NotificationConversationInfo",loader);
@@ -41,11 +42,14 @@ final class NotificationWindow {
     }
 
     private static PendingIntent target(LinearLayout panel) {
-        Context ctx=panel.getContext();
+        return target(panel.getContext(),getObjectField(panel,"mSbn"));
+    }
+
+    static PendingIntent target(Context ctx,Object current) {
         KeyguardManager keys=ctx.getSystemService(KeyguardManager.class);
         ActivityManager am=ctx.getSystemService(ActivityManager.class);
         if (keys==null || am==null || am.getLockTaskModeState()!=ActivityManager.LOCK_TASK_MODE_NONE ||
-                !(getObjectField(panel,"mSbn") instanceof StatusBarNotification item)) return null;
+                !(current instanceof StatusBarNotification item)) return null;
         Notification notice=item.getNotification();
         PendingIntent action=notice.contentIntent;
         if (action==null || !item.getPackageName().equals(action.getCreatorPackage())) return null;
@@ -55,7 +59,7 @@ final class NotificationWindow {
                 !keys.isKeyguardLocked() && !keys.isDeviceLocked()) ? action : null;
     }
 
-    @android.annotation.SuppressLint({"DiscouragedApi","WrongConstant"}) // SystemUI's hidden statusbar service
+    @android.annotation.SuppressLint("DiscouragedApi")
     private static void bind(LinearLayout panel) {
         Context ctx=panel.getContext();
         int id=ctx.getResources().getIdentifier("info","id","com.android.systemui");
@@ -89,23 +93,29 @@ final class NotificationWindow {
             try {
                 if (!v.isShown() || v.getDisplay()==null || v.getDisplay().getDisplayId()!=0 ||
                         !action.equals(target(panel))) return;
-                Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
-                float d=ctx.getResources().getDisplayMetrics().density;
-                int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
-                int x=area.centerX()-w/2,y=area.centerY()-h/2;
-                Bundle options=ActivityOptions.makeClipRevealAnimation(v,0,0,v.getWidth(),v.getHeight())
-                        .setLaunchBounds(new Rect(x,y,x+w,y+h))
-                        .setPendingIntentBackgroundActivityStartMode(
-                                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle();
-                options.putInt("android.activity.windowingMode",5);
                 v.setEnabled(false);
-                action.send(ctx,0,null,null,null,null,options);
-                try { callMethod(ctx.getSystemService("statusbar"),"collapsePanels"); }
-                catch (Throwable ignored) { /* already sent; don't invite a duplicate */ }
+                send(v,action,v.getHeight());
             } catch (Throwable unavailable) {
                 v.setEnabled(true);
                 Toast.makeText(ctx,"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    @android.annotation.SuppressLint("WrongConstant") // SystemUI's hidden statusbar service
+    static void send(View source,PendingIntent action,int height) throws PendingIntent.CanceledException {
+        Context ctx=source.getContext();
+        Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
+        float d=ctx.getResources().getDisplayMetrics().density;
+        int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
+        int x=area.centerX()-w/2,y=area.centerY()-h/2;
+        Bundle options=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
+                .setLaunchBounds(new Rect(x,y,x+w,y+h))
+                .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle();
+        options.putInt("android.activity.windowingMode",5);
+        action.send(ctx,0,null,null,null,null,options);
+        try { callMethod(ctx.getSystemService("statusbar"),"collapsePanels"); }
+        catch (Throwable ignored) { /* already sent; don't invite a duplicate */ }
     }
 }

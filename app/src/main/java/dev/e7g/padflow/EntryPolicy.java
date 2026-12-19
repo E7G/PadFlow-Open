@@ -2,6 +2,26 @@ package dev.e7g.padflow;
 
 /** No titles, message data, intents or device identifiers retained. */
 final class EntryPolicy {
+    // Distances are physical pixels after slop. Keep the short fling threshold
+    // separate from the slow pull, and never promote a reversal to a fling.
+    static int pullDirection(float dx,float dy,int slop) {
+        if (!Float.isFinite(dx+dy) || slop<=0) return -1;
+        if (Math.max(Math.abs(dx),Math.abs(dy))<=slop) return 0;
+        return dy>Math.abs(dx) ? 1 : -1;
+    }
+
+    static float pullLimit(boolean landscape,float d) { return (landscape ? 50 : 60)*d; }
+
+    static boolean pullLaunch(float travel,float velocity,float d,boolean landscape) {
+        if (!(d>0 && Float.isFinite(travel+velocity+d))) return false;
+        return travel>pullLimit(landscape,d) || (travel>15*d && velocity>1000);
+    }
+
+    static float pullOffset(float travel,float limit) {
+        if (!(limit>0 && Float.isFinite(travel+limit))) return 0;
+        float r=1-Math.max(0,Math.min(1,travel/limit));
+        return limit*(1-r*r*r)/3;
+    }
     static boolean notification(boolean sameUser,int uid,int creator,boolean activity,
                                 boolean fullscreen,boolean summary,boolean unlocked) {
         return sameUser && uid>=0 && uid==creator && activity &&

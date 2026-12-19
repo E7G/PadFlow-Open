@@ -4,6 +4,37 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void pullDownDoesNotTakeOrdinaryTapsOrHorizontalDismissal() {
+        assertEquals(0,EntryPolicy.pullDirection(10,14,14));
+        assertEquals(-1,EntryPolicy.pullDirection(-18,16,14));
+        assertEquals(-1,EntryPolicy.pullDirection(10,-21,14));
+        assertEquals(-1,EntryPolicy.pullDirection(31,31,14));
+        assertEquals(1,EntryPolicy.pullDirection(16,31,14));
+        assertEquals(-1,EntryPolicy.pullDirection(Float.NaN,15,14));
+    }
+    @Test public void shortFlingAndLongPullHaveSeparateThresholds() {
+        for(float d:new float[]{1,1.75f,2.75f}) {
+            assertFalse(EntryPolicy.pullLaunch(50*d,0,d,true));
+            assertTrue(EntryPolicy.pullLaunch(51*d,0,d,true));
+            assertFalse(EntryPolicy.pullLaunch(51*d,0,d,false));
+            assertTrue(EntryPolicy.pullLaunch(61*d,0,d,false));
+            assertFalse(EntryPolicy.pullLaunch(15*d,1800,d,false));
+            assertFalse(EntryPolicy.pullLaunch(16*d,1000,d,true));
+            assertFalse(EntryPolicy.pullLaunch(16*d,-1700,d,true));
+            assertTrue(EntryPolicy.pullLaunch(16*d,1001,d,false));
+            assertFalse(EntryPolicy.pullLaunch(Float.NaN,1001,d,true));
+        }
+    }
+    @Test public void pullFeedbackResistsThenStopsAtOneThird() {
+        float previous=0,delta=1;
+        for(int i=1;i<=160;i++){
+            float now=EntryPolicy.pullOffset(i,90);
+            assertTrue(now>=previous && now-previous<=delta+.0001f);
+            delta=now-previous; previous=now;
+        }
+        assertEquals(30,previous,.001f);
+        assertEquals(0,EntryPolicy.pullOffset(-10,90),0);
+    }
     @Test public void sidebarPullCanWithdrawAndNeverLandsBeyondInsets() {
         assertTrue(EntryPolicy.drop(112,112,480,610));
         assertFalse(EntryPolicy.drop(111,112,480,610));
