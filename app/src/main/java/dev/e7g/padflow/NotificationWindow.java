@@ -103,15 +103,16 @@ final class NotificationWindow {
     }
 
     @android.annotation.SuppressLint("WrongConstant") // SystemUI's hidden statusbar service
-    static void send(View source,PendingIntent action,int height,long[] hint) throws PendingIntent.CanceledException {
+    static void send(View source,PendingIntent action,int height,SideBridge.Pull pull) throws PendingIntent.CanceledException {
         Context ctx=source.getContext();
         Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
         float d=ctx.getResources().getDisplayMetrics().density;
         int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
         int x=area.centerX()-w/2,y=area.centerY()-h/2;
-        if (hint!=null && source.getDisplay()!=null) {
+        int center=x;
+        if (pull!=null && source.getDisplay()!=null) {
             android.view.WindowInsets insets=source.getRootWindowInsets();
-            x=SideLanding.select(hint,android.os.SystemClock.elapsedRealtime(),source.getDisplay().getRotation(),
+            x=SideLanding.select(pull.hint,android.os.SystemClock.elapsedRealtime(),source.getDisplay().getRotation(),
                     area.width(),area.height(),w,h,x,insets==null || insets.isVisible(android.view.WindowInsets.Type.ime()));
         }
         Bundle options=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
@@ -119,7 +120,12 @@ final class NotificationWindow {
                 .setPendingIntentBackgroundActivityStartMode(
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle();
         options.putInt("android.activity.windowingMode",5);
-        action.send(ctx,0,null,null,null,null,options);
+        if (pull!=null && x!=center) pull.watch(options,source.getDisplay(),x,y,w,h);
+        try { action.send(ctx,0,null,null,null,null,options); }
+        catch (PendingIntent.CanceledException | RuntimeException failure) {
+            if (pull!=null) pull.cancel();
+            throw failure;
+        }
         try { callMethod(ctx.getSystemService("statusbar"),"collapsePanels"); }
         catch (Throwable ignored) { /* already sent; don't invite a duplicate */ }
     }

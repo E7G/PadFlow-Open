@@ -36,6 +36,47 @@ final class SideBridge {
         installed=true;
     }
 
+    // Constructed on Shell, armed by the shade only after a confirmed pull.
+    // The Binder has no interface. It identifies one native launch, not an app.
+    final class Pull {
+        private final Handler shell;
+        private final SideLanding.Plan plan;
+        final long[] hint;
+        private IBinder marker;
+
+        Pull(Handler shell,SideLanding.Plan plan) {
+            this.shell=shell; this.plan=plan; hint=plan.hint();
+        }
+
+        void watch(Bundle options,Display display,int x,int y,int w,int h) {
+            if (marker!=null || display==null || display.getDisplayId()!=0 ||
+                    !plan.target(x,y,w,h) || x>=plan.px()+plan.pw() || x+w<=plan.px()) return;
+            long sent=SystemClock.elapsedRealtime();
+            IBinder cookie=new Binder();
+            if (!shell.post(()->{
+                try {
+                    if (!installed || pending!=null) return;
+                    long now=SystemClock.elapsedRealtime();
+                    SideArrival gate=SideArrival.pull(plan,display.getRotation(),x,y,w,h,sent,now);
+                    if (gate==null) return;
+                    Pending next=new Pending(shell,display,gate,cookie,null);
+                    next.plan=plan;
+                    pending=next;
+                    if (!shell.postDelayed(next,SideArrival.PULL_WAIT_MS-(now-sent))) next.clear();
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            })) return;
+            marker=cookie;
+            options.putBinder(SideArrival.COOKIE,cookie);
+        }
+
+        void cancel() {
+            IBinder cookie=marker;
+            if (cookie!=null) shell.post(()->{
+                if (pending!=null && pending.cookie==cookie) pending.clear();
+            });
+        }
+    }
+
     void offer(Intent picker,Handler shell,Context ctx,int uid,int user,SideLanding.Plan plan) {
         if (!installed) return;
         Display display=ctx.getDisplay();
@@ -97,15 +138,25 @@ final class SideBridge {
             }
         }
 
+        private static void release(Messenger picker) {
+            try { picker.send(Message.obtain(null,SideArrival.RELEASE)); }
+            catch (RemoteException | RuntimeException ignored) { /* Picker already gone */ }
+        }
+
         void committed() {
             if (pending!=this) return;
             try {
                 if (!gate.commit(display.getRotation(),SystemClock.elapsedRealtime())) return;
-                reply.send(Message.obtain(null,SideArrival.COMMITTED));
+                Messenger picker=reply;
+                boolean linked=false;
                 if (incoming!=null) {
-                    try { TaskWindow.previewSlide(windows,plan,incoming); }
+                    try {
+                        linked=TaskWindow.previewSlide(windows,plan,incoming,
+                                picker==null ? null : ()->release(picker));
+                    }
                     catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                 }
+                if (picker!=null) picker.send(Message.obtain(null,linked ? SideArrival.LINKED : SideArrival.COMMITTED));
             } catch (RemoteException | RuntimeException ignored) { /* Picker already gone */ }
             finally { clear(); }
         }

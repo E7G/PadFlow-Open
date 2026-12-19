@@ -49,7 +49,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         try { NotificationWindow.install(p.classLoader,handoff); }
         catch (Throwable missing) { report(missing); }
         try {
-            caption=new FullCaption(bars,bubbleEdge,slots,windows);
+            caption=new FullCaption(bars,bubbleEdge,slots,windows,handoff.arrivals);
             caption.install(p.classLoader);
         }
         catch (Throwable missing) { report(missing); }

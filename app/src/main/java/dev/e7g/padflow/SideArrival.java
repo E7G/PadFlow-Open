@@ -1,20 +1,48 @@
 package dev.e7g.padflow;
 
-/** One sidebar selection. This only acknowledges a start, never requests one. */
+/** One explicit selection. This only acknowledges a start, never requests one. */
 final class SideArrival {
     static final String BRIDGE="dev.e7g.padflow.side.arrival";
     static final String COOKIE="android.activity.launchCookie";
-    static final int WATCH=1, COMMITTED=2;
+    static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4;
     static final long WAIT_MS=240;
+    static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;
+    // The popup always fades immediately. Only teardown of the transparent
+    // activity may wait for the linked task layout, never past Picker's timeout.
+    static final class Exit {
+        private boolean linked,hidden,released,ended;
+
+        void link() { if (!hidden) linked=true; }
+        boolean faded() { hidden=true; return ready(); }
+        boolean release() { released=true; return ready(); }
+        private boolean ready() {
+            if (ended || !hidden || (linked && !released)) return false;
+            ended=true;
+            return true;
+        }
+    }
     private final int uid,rotation,user;
     private final long opened;
     private long selected=-1;
     private boolean matched,done;
+    private boolean pull;
     private long matchedAt;
 
     SideArrival(int uid,int rotation,int user,long now) {
         this.uid=uid; this.rotation=rotation; this.user=user; opened=now;
+    }
+
+    // In-process only. No Messenger and no authority to start an activity.
+    static SideArrival pull(SideLanding.Plan plan,int rotation,int x,int y,int width,int height,
+                            long sent,long now) {
+        if (plan==null || sent<plan.time() || !plan.valid(rotation,now) ||
+                now<sent || now-sent>PULL_WAIT_MS || !plan.target(x,y,width,height))
+            return null;
+        SideArrival gate=new SideArrival(-1,rotation,plan.user(),sent);
+        gate.pull=true;
+        gate.selected=sent;
+        return gate;
     }
 
     boolean arm(int sender,int orientation,long now) {
@@ -25,11 +53,12 @@ final class SideArrival {
     }
 
     private boolean live(int orientation,long now) {
-        return !done && selected>=0 && orientation==rotation && now>=selected && now-selected<=WAIT_MS;
+        return !done && selected>=0 && orientation==rotation && now>=selected &&
+                now-selected<=(pull ? PULL_WAIT_MS : WAIT_MS);
     }
 
     boolean match(int mode,int taskUser,int orientation,boolean cookie,long now) {
-        if (!cookie || matched || (mode!=1 && mode!=3) || taskUser!=user || !live(orientation,now))
+        if (!cookie || matched || (mode!=1 && (pull || mode!=3)) || taskUser!=user || !live(orientation,now))
             return false;
         matched=true;
         matchedAt=now;

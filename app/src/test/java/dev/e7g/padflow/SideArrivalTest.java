@@ -5,6 +5,63 @@ import static org.junit.Assert.*;
 
 public class SideArrivalTest {
     private final SideArrival gate=new SideArrival(10,1,0,100);
+    private final SideLanding.Plan plan=new SideLanding.Plan(100,1,1920,1200,718,888,1159,
+            new Object(),0,601,156,718,888);
+
+    @Test public void linkedExitJoinsBothOrdersOnlyOnce() {
+        SideArrival.Exit slow=new SideArrival.Exit();
+        slow.link();
+        assertFalse(slow.faded());
+        assertTrue(slow.release());
+        assertFalse(slow.release());
+        assertFalse(slow.faded());
+        SideArrival.Exit fast=new SideArrival.Exit();
+        fast.link();
+        assertFalse(fast.release());
+        assertTrue(fast.faded());
+        assertFalse(fast.release());
+    }
+
+    @Test public void plainFadeDoesNotWaitForAnUnrelatedReply() {
+        SideArrival.Exit plain=new SideArrival.Exit();
+        assertTrue(plain.faded());
+        plain.link();
+        assertFalse(plain.release());
+        assertFalse(plain.faded());
+    }
+
+    @Test public void pullsOnlyObserveTheExactFreshOpenOnce() {
+        SideArrival pull=SideArrival.pull(plan,1,1159,156,718,888,300,312);
+        assertNotNull(pull);
+        assertFalse(pull.arm(10,1,312));
+        assertFalse(pull.match(3,0,1,true,320));
+        assertFalse(pull.match(1,0,3,true,320));
+        assertFalse(pull.match(1,1,1,true,320));
+        assertFalse(pull.match(1,0,1,false,320));
+        assertTrue(pull.match(1,0,1,true,320));
+        assertTrue(pull.commit(1,345));
+        assertFalse(pull.commit(1,346));
+    }
+
+    @Test public void pullCannotUseChangedRectOrLateShellPrediction() {
+        assertNull(SideArrival.pull(plan,1,601,156,718,888,300,310));
+        assertNull(SideArrival.pull(plan,1,1159,156,719,888,300,310));
+        assertNull(SideArrival.pull(plan,3,1159,156,718,888,300,310));
+        assertNull(SideArrival.pull(plan,1,1159,156,718,888,300,299));
+        assertNull(SideArrival.pull(plan,1,1159,156,718,888,300,661));
+        assertNull(SideArrival.pull(plan,1,1159,156,718,888,99,320));
+        assertNull(SideArrival.pull(plan,1,1159,156,718,888,8100,8101));
+        SideArrival pull=SideArrival.pull(plan,1,1159,156,718,888,300,530);
+        assertTrue(pull.match(1,0,1,true,536));
+        assertFalse(pull.commit(1,661));
+    }
+    @Test public void slowPullHasItsOwnBoundedWindow() {
+        SideArrival pull=SideArrival.pull(plan,1,1159,156,718,888,300,590);
+        assertTrue(pull.match(1,0,1,true,630));
+        assertTrue(pull.commit(1,660));
+        assertTrue(gate.arm(10,1,300));
+        assertFalse(gate.match(1,0,1,true,590));
+    }
     @Test public void oneSelectionPerOpening() {
         assertFalse(gate.arm(11,1,100));
         assertFalse(gate.arm(10,3,100));

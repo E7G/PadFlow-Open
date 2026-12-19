@@ -29,10 +29,12 @@ final class ShellHandoff {
     private volatile Handler afterFinish;
 
     final ReopenBridge reopen;
+    final SideBridge arrivals;
 
     ShellHandoff(SparseArray<TaskWindow> windows,CornerTicket ticket,EdgeSlots slots) {
         this.windows=windows; this.ticket=ticket;
         reopen=new ReopenBridge(this,windows,slots);
+        arrivals=new SideBridge(windows);
     }
 
     void bindThread() {
@@ -45,8 +47,8 @@ final class ShellHandoff {
     boolean available() { return onShellThread() && windows.size()!=0; }
 
     // Never wait on the organizer from the notification input thread. Only
-    // geometry crosses threads, not a view, notification or PendingIntent.
-    static final class PullHint { volatile long[] landing; }
+    // geometry and a one-shot observer cross threads, not notification data.
+    static final class PullHint { volatile SideBridge.Pull landing; }
     PullHint predictPull(int rotation,int width,int height,float density) {
         Handler shell=afterFinish;
         if (shell==null || width<=height) return null;
@@ -56,7 +58,7 @@ final class ShellHandoff {
                 if (!available()) return;
                 int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
                 SideLanding.Plan plan=TaskWindow.sideLanding(windows,user,rotation,width,height,density);
-                if (plan!=null) reply.landing=plan.hint();
+                if (plan!=null) reply.landing=arrivals.new Pull(shell,plan);
             } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         });
         return reply;

@@ -71,6 +71,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private SlideBatch slide;
     private Object previewToken;
     private SideLanding.Plan previewPlan;
+    private Runnable releasePicker;
     private final Runnable previewTimeout=this::cancelPreview;
     private long slideSent=-1;
     private final Rect slideFrom=new Rect(),slideTo=new Rect();
@@ -1234,26 +1235,35 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Start only the old task's visual motion when the exact new OPEN has
     // committed its first transaction. No bounds change until afterOpen.
-    static void previewSlide(SparseArray<TaskWindow> all,SideLanding.Plan plan,Object incoming) {
-        if (!ValueAnimator.areAnimatorsEnabled()) return;
+    static boolean previewSlide(SparseArray<TaskWindow> all,SideLanding.Plan plan,Object incoming,Runnable release) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return false;
+        boolean pull=release==null;
         TaskWindow peer=null;
         for (int i=0;i<all.size();i++) {
             TaskWindow w=all.valueAt(i);
             if (w.header==null || incoming.equals(w.token)) continue;
-            if (peer!=null) return;
+            if (peer!=null) return false;
             peer=w;
         }
-        if (peer==null || peer.lastFocused || !peer.placementCandidate() || peer.locked() ||
+        // Opening the sidebar already took focus. A heads-up row does not:
+        // Shell may still report the old focus until the OPEN finishes.
+        // Only preview a consistent live pose; confirmPreview still requires
+        // the actual focus transfer before any WM bounds write.
+        if (peer==null || (peer.lastFocused && !pull) || !peer.placementCandidate() || peer.locked() ||
                 peer.m.fit.active() || peer.m.displayWidth!=plan.sw() || peer.m.displayHeight!=plan.sh() ||
                 peer.barTransition!=null || peer.slots.keyboardTop()!=Integer.MAX_VALUE ||
-                !peer.matchesPreview(plan) || !peer.liveBounds(false)) return;
+                peer.releasePicker!=null || !peer.matchesPreview(plan) || !peer.liveBounds(peer.lastFocused)) return false;
         int x=plan.destination(Math.round(peer.m.left),Math.round(peer.m.right),(int)(20*peer.m.density));
-        if (x==plan.px() || !peer.handler.postDelayed(peer.previewTimeout,540)) return;
+        if (x==plan.px() || !peer.handler.postDelayed(peer.previewTimeout,540)) return false;
         peer.previewToken=incoming;
         peer.previewPlan=plan;
-        if (!peer.m.slideTo(x,plan.py(),System.nanoTime())) { peer.clearPreview(); return; }
+        if (!peer.m.slideTo(x,plan.py(),System.nanoTime())) { peer.clearPreview(); return false; }
+        if (pull && android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+            android.util.Log.d("PadFlowPlace","preview before focus transfer="+peer.lastFocused);
         peer.commit=true;
         peer.request();
+        peer.releasePicker=release;
+        return true;
     }
 
     private boolean matchesPreview(SideLanding.Plan plan) {
@@ -1286,6 +1296,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         previewPlan=null;
     }
 
+    // Keep this across confirmPreview until update() sees the WM layout.
+    // An interruption releases Picker too, without committing a stale target.
+    private void releaseSidebar() {
+        Runnable callback=releasePicker;
+        releasePicker=null;
+        if (callback!=null) callback.run();
+    }
+
     void abortPreview(Object incoming) {
         if (previewToken!=null && previewToken.equals(incoming)) cancelPreview();
     }
@@ -1294,10 +1312,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // last submitted pose in the same finish transaction, not a later frame.
     void preservePreview(Object incoming,SurfaceControl.Transaction finish) {
         if (previewToken==null || !previewToken.equals(incoming) || finish==null ||
-                closed || header==null || lastFocused || !commit || source!=null ||
+                closed || header==null || !commit || source!=null ||
                 !pending.isEmpty() || !task.isValid() || barTransition!=null || offsetX!=0 || offsetY!=0 ||
                 viewport.adjusted || m.fit.active() || slots.keyboardTop()!=Integer.MAX_VALUE ||
-                !matchesPreview(previewPlan) || locked() || !liveBounds(false)) return;
+                !matchesPreview(previewPlan) || locked() || !liveBounds(lastFocused)) return;
         int displayRotation=context.getDisplay().getRotation();
         if (displayRotation==rotation) finish.setPosition(task,m.x,m.y);
     }
@@ -1305,6 +1323,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void cancelPreview() {
         if (previewToken==null) return;
         clearPreview();
+        releaseSidebar();
         if (!closed && header!=null && source==null && commit && pending.isEmpty()) {
             commit=false;
             m.cancel();
@@ -1404,6 +1423,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void beginGrip(GripLayer view,Motion.Grip start) {
         clearPreview();
+        releaseSidebar();
         slide=null;
         source=view; grip=start;
         // A different Activity can take over an unchanged task rect.
@@ -1889,6 +1909,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void stopGesture() {
         clearPreview();
+        releaseSidebar();
         slide=null;
         clearResizePress();
         if (veilAlarm!=0) handler.removeCallbacks(resumeVeil);

@@ -17,9 +17,13 @@ final class SideLanding {
 
         boolean current(Object peer,int owner,int orientation,long now,
                         int left,int top,int width,int height) {
-            return key!=null && key==peer && user==owner && orientation==rotation &&
-                    time>=0 && now>=time && now-time<=MAX_AGE &&
+            return key==peer && user==owner && valid(orientation,now) &&
                     left==px && top==py && width==pw && height==ph;
+        }
+
+        boolean valid(int orientation,long now) {
+            return key!=null && user>=0 && rotation==orientation && time>=0 &&
+                    now>=time && now-time<=MAX_AGE;
         }
 
         // Never push a different window or start a second-axis cascade.

@@ -40,10 +40,11 @@ final class FullCaption {
     // Unlike the dots, the handle may remain on a visible backing task
     // while one of our own freeform tasks holds focus.
     private Session backing;
-    FullCaption(BarLaunch launches,ShellBubbleEdge exclusions,EdgeSlots slots,SparseArray<TaskWindow> windows) {
+    FullCaption(BarLaunch launches,ShellBubbleEdge exclusions,EdgeSlots slots,SparseArray<TaskWindow> windows,
+                SideBridge arrivals) {
         this.launches=launches; this.exclusions=exclusions;
         this.slots=slots; this.windows=windows;
-        arrivals=new SideBridge(windows);
+        this.arrivals=arrivals;
         slots.railChanged=()->{ if (backing!=null) backing.scheduleEdge(0); };
     }
 

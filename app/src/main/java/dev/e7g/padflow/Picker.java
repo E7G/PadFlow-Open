@@ -309,6 +309,7 @@ public class Picker extends Activity {
         final Runnable frame=()->{ if (preparing==this && gate.frame()) ready.run(); };
         android.animation.ValueAnimator expansion;
         boolean waiting,fading;
+        final SideArrival.Exit exit=new SideArrival.Exit();
         long submitted;
         final Runnable fallback=()->fade(false);
 
@@ -477,8 +478,14 @@ public class Picker extends Activity {
                     request.getData().putLong(SideTap.START,flight.start);
                 }
                 request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),m->{
-                    if (m.sendingUid==sender && m.what==SideArrival.COMMITTED && handoff==this &&
-                            getDisplay()!=null && rotation==getDisplay().getRotation()) fade(true);
+                    if (m.sendingUid!=sender || handoff!=this || getDisplay()==null ||
+                            rotation!=getDisplay().getRotation()) return true;
+                    if (m.what==SideArrival.RELEASE) {
+                        if (exit.release()) endHandoff();
+                    } else if (!fading && (m.what==SideArrival.COMMITTED || m.what==SideArrival.LINKED)) {
+                        if (m.what==SideArrival.LINKED) exit.link();
+                        fade(true);
+                    }
                     return true;
                 }));
                 submitted=android.os.SystemClock.elapsedRealtime();
@@ -516,7 +523,13 @@ public class Picker extends Activity {
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
             if (emblem!=null) emblem.animate().alpha(0).setDuration(100).start();
             hint.animate().alpha(0).setDuration(committed ? SideArrival.FADE_MS : 120).withEndAction(()->{
-                if (handoff==this) endHandoff();
+                if (handoff!=this) return;
+                if (exit.faded()) endHandoff();
+                else {
+                    // Never leave a transparent touch target over the old task.
+                    if (popup!=null) popup.dismiss();
+                    getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+                }
             }).start();
         }
 
