@@ -14,6 +14,14 @@ final class DockPose {
     boolean moving;
     float x,y,sx,sy;
 
+    // Same position response as the moving anchor, for a stationary
+    // destination and zero initial velocity. Stop at first contact.
+    static float approach(double seconds) {
+        double angle=MOVE_FREQ*seconds;
+        double rest=Math.exp(-MOVE_DECAY*seconds)*(Math.cos(angle)+MOVE_DECAY/MOVE_FREQ*Math.sin(angle));
+        return (float)Math.min(1,1-rest);
+    }
+
     void begin(long now,float durationScale) {
         start=last=now;
         seconds=durationScale>0 && Float.isFinite(durationScale)

@@ -8,38 +8,76 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
-    private Motion slide() {
+    private Motion slide(float rate) {
         Motion m=new Motion(1.75f);
         m.sync(0,49,1920,1130,718,888,601,156,1920,1200);
-        assertTrue(m.slideTo(406,156,0));
+        assertTrue(m.slideLinked(406,156,0,rate));
         return m;
     }
 
-    @Test public void onlyTheTailChangesAndItLandsWithTheFade() {
-        Motion a=slide(),b=slide();
-        float previous=a.x;
-        for (int ms=0;ms<=SideArrival.FADE_MS;ms++) {
-            long ns=ms*1_000_000L;
-            a.step(ns,true);
-            b.step(ns);
-            if (ms<=SideArrival.FADE_MS/2) assertEquals(b.x,a.x,0);
-            assertTrue(a.x>=406 && a.x<=previous && a.x<=b.x);
-            previous=a.x;
+    @Test public void firstPulseIsIndependentOfBinderPhase() {
+        for (int ms=-2;ms<=21;ms++) {
+            Motion a=slide(60);
+            for (int i=0;i<4;i++) {
+                a.stepLinked(ms*1_000_000L+i*16_666_667L);
+                if (i==0) assertEquals(569,a.x,1);
+            }
+            assertTrue(a.x+718<=1159);
+            assertEquals(156,a.y,0);
+            assertEquals(1,a.scale,0);
         }
+    }
+
+    @Test public void noOvershootOrGiantCatchupAndNoEarlyFinish() {
+        for (int rate:new int[]{60,90,120,144}) {
+            Motion a=slide(rate);
+            float previous=a.x;
+            long period=Math.round(1e9/rate);
+            for (long t=0;t<=SideArrival.FADE_MS*1_000_000L;t+=period) {
+                a.stepLinked(t);
+                assertTrue(a.x>=406 && a.x<=previous && previous-a.x<56);
+                if (t<90_000_000L) assertTrue(a.animating());
+                previous=a.x;
+            }
+            assertEquals(406,a.x,0);
+            assertFalse(a.animating());
+        }
+        Motion a=slide(Float.NaN);
+        a.stepLinked(1);
+        float first=a.x;
+        a.stepLinked(1);
+        a.stepLinked(0);
+        assertEquals(first,a.x,0);
+        a.stepLinked(60_000_000L);
+        assertTrue(first-a.x<60);
+        a.stepLinked(200_000_000L);
         assertEquals(406,a.x,0);
         assertFalse(a.animating());
-        assertTrue(b.animating());
+    }
+
+    @Test public void regularLayoutStillUsesFullDurationAndNewLinkResetsClock() {
+        Motion a=slide(60);
+        a.stepLinked(10);
+        a.cancel();
+        assertTrue(a.slideTo(406,156,0));
+        a.step(140_000_000L);
+        assertTrue(a.animating());
+        a.step(200_000_000L);
+        assertFalse(a.animating());
+        assertTrue(a.slideLinked(601,156,300_000_000L,60));
+        a.stepLinked(301_000_000L);
+        assertEquals(438,a.x,1);
     }
 
     @Test public void abortRestoresOriginalAndRegrabKeepsTheVisibleOrigin() {
-        Motion a=slide();
-        a.step(90_000_000L,true);
+        Motion a=slide(60);
+        for (int i=0;i<6;i++) a.stepLinked(i*16_666_667L);
         assertTrue(a.x<601 && a.x>406);
         a.cancel();
         assertEquals(601,a.x,0);
         assertFalse(a.animating());
-        Motion b=slide();
-        b.step(100_000_000L,true);
+        Motion b=slide(60);
+        for (int i=0;i<7;i++) b.stepLinked(i*16_666_667L);
         float grab=b.x;
         b.beginMove(true);
         assertEquals(grab,b.x,0);

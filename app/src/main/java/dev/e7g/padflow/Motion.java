@@ -11,6 +11,7 @@ final class Motion {
     float x, y, scale = 1, homeX, homeY;
     private float startX, startY, startScale, targetX, targetY, targetScale;
     private long startNs, durationNs;
+    private long linkedPulse,linkedElapsed;
     private float minScale, resizeTarget, miniScale, miniBoundary;
     private final ResizeGrid grid;
     private final BottomPull pull=new BottomPull();
@@ -806,12 +807,36 @@ final class Motion {
         durationNs=0;
     }
 
-    void step(long now) { step(now,false); }
+    // The OPEN transaction has already committed. Sample the first display
+    // interval, not the random handler-to-vsync remainder (often near zero).
+    boolean slideLinked(int px,int py,long now,float hz) {
+        if (!slideTo(px,py,now)) return false;
+        linkedPulse=Long.MIN_VALUE;
+        linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : 16_666_667L;
+        return true;
+    }
 
-    void step(long now,boolean linkedSlide) {
+    void stepLinked(long now) {
         if (!animating()) return;
-        final long fade=SideArrival.FADE_MS*1_000_000L;
-        if (now-startNs>=durationNs || (linkedSlide && now-startNs>=fade)) {
+        if (linkedPulse!=Long.MIN_VALUE) {
+            if (now<=linkedPulse) return;
+            // Do not turn one skipped callback into two frames of travel.
+            linkedElapsed+=Math.min(now-linkedPulse,18_000_000L);
+        }
+        linkedPulse=now;
+        if (now-startNs>=durationNs || linkedElapsed>=SideArrival.FADE_MS*1_000_000L) {
+            landAnimation();
+            return;
+        }
+        float f=DockPose.approach(linkedElapsed*1e-9);
+        if (f>=1) { landAnimation(); return; }
+        x=startX+(targetX-startX)*f;
+        y=startY+(targetY-startY)*f;
+    }
+
+    void step(long now) {
+        if (!animating()) return;
+        if (now-startNs>=durationNs) {
             landAnimation();
             return;
         }
@@ -828,12 +853,6 @@ final class Motion {
         } else {
             float t=7f*elapsed/durationNs;
             f=(float)((1-(1+t)*Math.exp(-t))/(1-8*Math.exp(-7)));
-            // Keep initial velocity and peak travel unchanged. Ease only
-            // the remaining distance to zero before the sidebar tears down.
-            if (linkedSlide && elapsed>fade/2) {
-                float u=(elapsed-fade/2)/(float)(fade/2);
-                f+=(1-f)*u*u*(3-2*u);
-            }
         }
         x=startX+(targetX-startX)*f;
         y=startY+(targetY-startY)*f;

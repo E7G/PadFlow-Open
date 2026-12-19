@@ -1257,7 +1257,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (x==plan.px() || !peer.handler.postDelayed(peer.previewTimeout,540)) return false;
         peer.previewToken=incoming;
         peer.previewPlan=plan;
-        if (!peer.m.slideTo(x,plan.py(),System.nanoTime())) { peer.clearPreview(); return false; }
+        if (!peer.m.slideLinked(x,plan.py(),System.nanoTime(),peer.context.getDisplay().getRefreshRate())) {
+            peer.clearPreview();
+            return false;
+        }
         if (pull && android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
             android.util.Log.d("PadFlowPlace","preview before focus transfer="+peer.lastFocused);
         peer.commit=true;
@@ -1727,7 +1730,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (!task.isValid()) { detach.run(); return; }
             if (source==null && m.followSlot() && m.slotRightEdge && caption!=null)
                 caption.keyboardFrame(frame);
-            m.step(pulse.getFrameTimeNanos(),previewToken!=null || (slide!=null && slide.linked));
+            if (previewToken!=null || (slide!=null && slide.linked)) m.stepLinked(pulse.getFrameTimeNanos());
+            else m.step(pulse.getFrameTimeNanos());
             if (lateMove(pulse)) return;
             paint(true,pulse);
             if (m.animating()) request();
