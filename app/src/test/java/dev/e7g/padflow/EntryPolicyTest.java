@@ -4,6 +4,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void reboundUsesTheVisibleStretchWithoutJumpOrOvershoot() {
+        for (int frames:new int[]{11,16,22,26}) {
+            float last=1;
+            for(int i=0;i<=frames;i++) {
+                float now=EntryPolicy.pullReturn((float)i/frames);
+                assertTrue(now>=0 && now<=last);
+                if (i==0) assertEquals(1,now,0);
+                if (i==frames) assertTrue(last<.001f);
+                last=now;
+            }
+            assertEquals(0,last,0);
+        }
+        assertEquals(0,EntryPolicy.pullReturn(Float.NaN),0);
+        assertEquals(0,EntryPolicy.pullReturn(2),0);
+    }
+    @Test public void diagonalScrollWinsBeforeListCanRecycleThePressedRow() {
+        assertEquals(0,EntryPolicy.sideDirection(13,14,14));
+        assertEquals(-1,EntryPolicy.sideDirection(26,20,14));
+        assertEquals(-1,EntryPolicy.sideDirection(28,-20,14));
+        assertEquals(1,EntryPolicy.sideDirection(29,-20,14));
+        assertEquals(-1,EntryPolicy.sideDirection(-15,0,14));
+        assertEquals(-1,EntryPolicy.sideDirection(Float.NaN,0,14));
+    }
     @Test public void pullDownDoesNotTakeOrdinaryTapsOrHorizontalDismissal() {
         assertEquals(0,EntryPolicy.pullDirection(10,14,14));
         assertEquals(-1,EntryPolicy.pullDirection(-18,16,14));

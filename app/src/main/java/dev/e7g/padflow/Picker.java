@@ -36,10 +36,26 @@ public class Picker extends Activity {
     private final android.util.LruCache<ComponentName,android.graphics.drawable.Drawable> icons=
             new android.util.LruCache<>(32);
     @Override protected void onDestroy() {
+        endHandoff();
         loader.shutdownNow();
         super.onDestroy();
     }
     private boolean launchPending;
+    private DropPreview handoff;
+    private final Runnable handoffTimeout=this::endHandoff;
+
+    private void endHandoff() {
+        if (handoff==null) return;
+        DropPreview old=handoff;
+        handoff=null;
+        mainHandler.removeCallbacks(handoffTimeout);
+        old.close();
+        if (!isFinishing() && !isDestroyed()) finish();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        return (side && launchPending) || super.dispatchTouchEvent(event);
+    }
     private Messenger split;
     private boolean horizontal;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
@@ -278,6 +294,13 @@ public class Picker extends Activity {
             hint=new TextView(Picker.this);
             hint.setGravity(Gravity.CENTER);
             hint.setText("松手打开小窗");
+            var cached=icons.get((ComponentName)source.getTag());
+            if (cached!=null && cached.getConstantState()!=null) {
+                var icon=cached.getConstantState().newDrawable(getResources()).mutate();
+                icon.setBounds(0,0,dp(52),dp(52));
+                hint.setCompoundDrawables(null,icon,null,null);
+                hint.setCompoundDrawablePadding(dp(10));
+            }
             hint.setTextSize(17);
             hint.setTextColor(0xffffffff);
             hint.setShadowLayer(dp(3),0,dp(1),0xaa000000);
@@ -315,7 +338,27 @@ public class Picker extends Activity {
             return true;
         }
 
-        void close() { if (popup!=null) popup.dismiss(); }
+        // Keep the final rect through the launch request. Fade the existing
+        // non-touchable layer rather than building a second window on UP.
+        void handOff() {
+            if (popup==null || !popup.isShowing() || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                close(); finish(); return;
+            }
+            handoff=this;
+            mainHandler.postDelayed(handoffTimeout,320);
+            // Preserve the measured icon position; don't relayout the popup on UP.
+            hint.setTextColor(0);
+            hint.setShadowLayer(0,0,0,0);
+            hint.animate().alpha(0).setDuration(150).withEndAction(()->{
+                if (handoff==this) endHandoff();
+            }).start();
+        }
+
+        void close() {
+            if (hint!=null) hint.animate().cancel();
+            if (popup!=null) popup.dismiss();
+            popup=null;
+        }
     }
 
     @android.annotation.SuppressLint("ViewConstructor")
@@ -355,9 +398,10 @@ public class Picker extends Activity {
                     (row!=null && !item.component.equals(row.getTag()))) clearDrag();
             float dx=x-e.getRawX(),dy=Math.abs(y-e.getRawY());
             if (row!=null && !dragging && action==MotionEvent.ACTION_MOVE) {
-                if (dy>slop && dy>=dx || dx < -slop ||
-                        e.getEventTime()-e.getDownTime()>=ViewConfiguration.getLongPressTimeout()) clearDrag();
-                else if (dx>slop && dx>1.4f*dy) {
+                int direction=EntryPolicy.sideDirection(dx,dy,slop);
+                if (direction<0 || e.getEventTime()-e.getDownTime()>=ViewConfiguration.getLongPressTimeout())
+                    clearDrag();
+                else if (direction>0) {
                     MotionEvent cancel=MotionEvent.obtain(e);
                     cancel.setAction(MotionEvent.ACTION_CANCEL);
                     super.dispatchTouchEvent(cancel);
@@ -374,9 +418,10 @@ public class Picker extends Activity {
                 if (action==MotionEvent.ACTION_UP) {
                     View source=row;
                     ComponentName app=item.component;
-                    Rect target=drop ? new Rect(preview.target) : null;
+                    DropPreview landing=drop ? preview : null;
+                    if (drop) preview=null;
                     clearDrag();
-                    if (drop) launch(app,source,target);
+                    if (drop) launch(app,source,landing);
                 }
                 return true;
             }
@@ -385,8 +430,12 @@ public class Picker extends Activity {
         }
     }
 
-    private void launch(ComponentName app,View row,Rect target) {
-        if (launchPending) return;
+    private void launch(ComponentName app,View row,DropPreview landing) {
+        if (launchPending) {
+            if (landing!=null) landing.close();
+            return;
+        }
+        Rect target=landing==null ? null : new Rect(landing.target);
         ActivityOptions animation;
         if (target==null) {
             Rect area=getWindowManager().getMaximumWindowMetrics().getBounds();
@@ -408,7 +457,11 @@ public class Picker extends Activity {
         try {
             launchPending = true;
             startActivity(Intent.makeMainActivity(app),options);
-            if (side) { finish(); return; }
+            if (side) {
+                if (landing==null) finish();
+                else landing.handOff();
+                return;
+            }
             /*
              * Picker is a launcher task, so leaving it alive after the target
              * starts keeps a fullscreen opaque window above the new freeform
@@ -420,6 +473,8 @@ public class Picker extends Activity {
             }, 450L);
         }
         catch (RuntimeException denied) {
+            if (handoff!=null) { endHandoff(); return; }
+            if (landing!=null) landing.close();
             launchPending = false;
             Toast.makeText(this,"系统未允许该应用以小窗启动，请尝试系统最近任务菜单。",Toast.LENGTH_LONG).show();
         }

@@ -27,6 +27,21 @@ final class EntryPolicy {
     static float rowScale(float travel,float limit,int height) {
         return height<=0 ? 1 : 1+Math.min(.12f,pullOffset(travel,limit)/height);
     }
+
+    // Remaining displacement, continuous at release, zero velocity at rest.
+    static float pullReturn(float elapsed) {
+        if (!Float.isFinite(elapsed)) return 0;
+        float left=1-Math.max(0,Math.min(1,elapsed));
+        return left*left*left;
+    }
+
+    // Once a vertical scroll has won the stream it must never turn into a launch.
+    static int sideDirection(float inward,float vertical,int slop) {
+        if (!Float.isFinite(inward+vertical) || slop<=0 || inward < -slop) return -1;
+        float dy=Math.abs(vertical);
+        if (dy>slop && inward<=dy*1.4f) return -1;
+        return inward>slop && inward>dy*1.4f ? 1 : 0;
+    }
     static boolean notification(boolean sameUser,int uid,int creator,boolean activity,
                                 boolean fullscreen,boolean summary,boolean unlocked) {
         return sameUser && uid>=0 && uid==creator && activity &&

@@ -1,5 +1,8 @@
 package dev.e7g.padflow;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.PendingIntent;
 import android.graphics.Matrix;
 import android.graphics.Rect;
@@ -20,14 +23,8 @@ import static de.robv.android.xposed.XposedHelpers.*;
 /** Only consider a pinned row already picked by the collapsed-shade helper.
  * Leave taps, horizontal dismissal and ordinary shade scrolling with SystemUI. */
 final class HeadsUpPull {
-    private Pull active;
-    private int seen;
-
-    private void once(int mark) {
-        if ((seen & mark)!=0) return;
-        seen|=mark;
-        XposedBridge.log("PadFlow: pull stage "+mark);
-    }
+    private Pull active,settling;
+    private int samples;
 
     void install(ClassLoader loader) {
         // The two-column layout can mount the stack outside NotificationPanelView.
@@ -37,9 +34,10 @@ final class HeadsUpPull {
         findField(helper,"mTouchingHeadsUpView");
         findAndHookMethod(panel,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
+                MotionEvent e=(MotionEvent)p.args[0];
+                if (settling!=null && e.getActionMasked()==MotionEvent.ACTION_DOWN) settling.stopReturn();
                 Pull a=active;
                 if (a==null || a.panel!=p.thisObject) return;
-                MotionEvent e=(MotionEvent)p.args[0];
                 try {
                     if (e.getActionMasked()==MotionEvent.ACTION_DOWN || e.getDownTime()!=a.down) {
                         a.run();
@@ -60,9 +58,7 @@ final class HeadsUpPull {
                 try {
                     Object h=p.thisObject;
                     if (!getBooleanField(h,"mTouchingHeadsUpView")) return;
-                    once(1);
                     if (!safe(e) || !(getObjectField(h,"mPickedChild") instanceof View row) || !eligible(row)) return;
-                    once(2);
                     // The helper may pick the top entry even for a DOWN outside it.
                     Rect hit=new Rect();
                     if (!row.getGlobalVisibleRect(hit)) return;
@@ -70,19 +66,16 @@ final class HeadsUpPull {
                     hit.bottom=hit.top+height;
                     hit.inset(hit.width()/6,0);
                     if (!hit.contains((int)e.getRawX(),(int)e.getRawY())) return;
-                    once(4);
                     Object manager=getObjectField(h,"mHeadsUpManager");
                     Object entry=callMethod(manager,"getHeadsUpEntry",getObjectField(row,"mKey"));
                     if (entry==null || SystemClock.elapsedRealtime()<getLongField(entry,"mPostTime")) return;
                     View parent=row;
                     while (!panel.isInstance(parent) && parent.getParent() instanceof View v) parent=v;
                     if (!panel.isInstance(parent)) return;
-                    once(8);
                     Object adapter=getObjectField(row,"mEntryAdapter");
                     PendingIntent action=target(row,adapter);
                     if (action==null) return;
-                    active=new Pull((ViewGroup)parent,row,adapter,action,e,height);
-                    once(16);
+                    active=new Pull((ViewGroup)parent,row,adapter,action,e,height,manager,entry);
                     if (!parent.postDelayed(active,2500)) active.run();
                 } catch (Throwable failure) { ShellEntry.report(failure); }
             }
@@ -109,7 +102,12 @@ final class HeadsUpPull {
     private final class Pull implements Runnable {
         final ViewGroup panel;
         final View row;
-        final Object adapter;
+        final Object adapter,manager,entry;
+        final long posted;
+        ValueAnimator rebound;
+        int ticks;
+        long lastTick,maxGap;
+        final Runnable timeout=()->{ if (settling==this) stopReturn(); };
         final PendingIntent action;
         final long down;
         final float x,y,d;
@@ -120,9 +118,12 @@ final class HeadsUpPull {
         TextView badge;
         Matrix stretch;
         boolean displaced,blocked;
+        float renderedScale=1;
 
-        Pull(ViewGroup panel,View row,Object adapter,PendingIntent action,MotionEvent e,int height) {
+        Pull(ViewGroup panel,View row,Object adapter,PendingIntent action,MotionEvent e,int height,
+             Object manager,Object entry) {
             this.panel=panel; this.row=row; this.adapter=adapter; this.action=action;
+            this.manager=manager; this.entry=entry; posted=getLongField(entry,"mPostTime");
             this.height=height;
             rotation=row.getDisplay().getRotation();
             landscape=panel.getWidth()>panel.getHeight();
@@ -160,7 +161,6 @@ final class HeadsUpPull {
                     XposedBridge.invokeOriginalMethod(p.method,p.thisObject,new Object[]{cancel});
                 } finally { cancel.recycle(); }
                 owned=true;
-                once(32);
                 showBadge();
             }
             float travel=dy-slop;
@@ -168,16 +168,21 @@ final class HeadsUpPull {
             boolean commit=EntryPolicy.pullLaunch(travel,up ? speed.getYVelocity() : 0,d,landscape);
             if (up || commit || Math.abs(dx)>Math.max(2*slop,dy)) {
                 finished=true;
+                boolean sent=false;
                 try {
                     if (commit && dy>Math.abs(dx) && current()) {
                         follow(travel);
-                        int reveal=displaced ? Math.round(height*EntryPolicy.rowScale(travel,
-                                EntryPolicy.pullLimit(landscape,d),height)) : height;
+                        int reveal=Math.round(height*renderedScale);
                         NotificationWindow.send(row,action,reveal);
-                        once(64);
+                        sent=true;
+                        endBanner();
                     }
                 } catch (PendingIntent.CanceledException ignored) { /* withdrawn */ }
-                finally { removeBadge(); if (up) run(); }
+                finally {
+                    if (!sent && displaced && ValueAnimator.areAnimatorsEnabled()) startReturn();
+                    else removeBadge();
+                    if (up) run();
+                }
             } else follow(travel);
             return true;
         }
@@ -187,7 +192,7 @@ final class HeadsUpPull {
         // host already owns (or takes over) the transient animation matrix.
         void follow(float travel) {
             float limit=EntryPolicy.pullLimit(landscape,d);
-            float offset=EntryPolicy.pullOffset(travel,limit);
+            float offset;
             if (!blocked) {
                 Matrix live=row.getAnimationMatrix();
                 if ((displaced ? !stretch.equals(live) : live!=null) ||
@@ -195,32 +200,109 @@ final class HeadsUpPull {
                     resetStretch();
                     blocked=true;
                 } else {
-                    float scale=EntryPolicy.rowScale(travel,limit,height);
-                    if (scale>1) {
-                        if (stretch==null) stretch=new Matrix();
-                        stretch.setScale(1,scale);
-                        row.setAnimationMatrix(stretch);
-                        displaced=true;
-                        offset=(scale-1)*height;
-                        once(128);
-                    } else resetStretch();
+                    render(EntryPolicy.rowScale(travel,limit,height));
                 }
             }
+            offset=blocked ? EntryPolicy.pullOffset(travel,limit) : (renderedScale-1)*height;
             badge.setTranslationY(offset);
             badge.setAlpha(.65f+.35f*Math.max(0,Math.min(1,travel/limit)));
+        }
+
+        // At the resistance cap, don't invalidate the row again for identical samples.
+        void render(float scale) {
+            if (renderedScale==scale) return;
+            if (scale<=1) { resetStretch(); return; }
+            if (stretch==null) stretch=new Matrix();
+            stretch.setScale(1,scale);
+            row.setAnimationMatrix(stretch);
+            renderedScale=scale;
+            displaced=true;
         }
 
         void resetStretch() {
             if (displaced && stretch.equals(row.getAnimationMatrix())) {
                 row.setAnimationMatrix(null);
-                once(256);
             }
+            renderedScale=1;
             displaced=false;
         }
 
+        boolean samePost() {
+            return adapter==getObjectField(row,"mEntryAdapter") &&
+                    entry==callMethod(manager,"getHeadsUpEntry",getObjectField(row,"mKey")) &&
+                    posted==getLongField(entry,"mPostTime");
+        }
+
         boolean current() {
-            return eligible(row) && adapter==getObjectField(row,"mEntryAdapter") &&
+            return eligible(row) && samePost() &&
                     action.equals(target(row,adapter));
+        }
+
+        // Only the transient heads-up entry, never the notification itself.
+        // Unknown SystemUI builds keep their normal banner timeout.
+        void endBanner() {
+            try {
+                if (!manager.getClass().getName().equals(
+                        "com.android.systemui.statusbar.notification.headsup.HeadsUpManagerImpl") ||
+                        !samePost()) return;
+                var end=manager.getClass().getDeclaredMethod("removeNotification",
+                        String.class,String.class,boolean.class);
+                if (end.getReturnType()!=boolean.class) return;
+                end.invoke(manager,getObjectField(row,"mKey"),"PadFlow",true);
+            } catch (ReflectiveOperationException | RuntimeException ignored) { /* timeout */ }
+        }
+
+        // The input stream may already have ended. Only hold this row's own
+        // matrix until it settles, or until SystemUI or a new DOWN takes over.
+        void startReturn() {
+            float start=badge.getTranslationY(),alpha=badge.getAlpha();
+            settling=this;
+            rebound=ValueAnimator.ofFloat(0,1);
+            rebound.setDuration(180);
+            rebound.setInterpolator(null);
+            panel.postDelayed(timeout,2200);
+            rebound.addUpdateListener(a->{
+                if (settling!=this) return;
+                try {
+                    if (!row.isShown() || row.getDisplay()==null || row.getDisplay().getRotation()!=rotation ||
+                            row.getAnimation()!=null || !stretch.equals(row.getAnimationMatrix()) ||
+                            adapter!=getObjectField(row,"mEntryAdapter") || !getBooleanField(row,"mIsHeadsUp") ||
+                            posted!=getLongField(entry,"mPostTime")) {
+                        stopReturn(); return;
+                    }
+                    float remaining=EntryPolicy.pullReturn(a.getAnimatedFraction());
+                    long now=SystemClock.uptimeMillis();
+                    if (ticks++>0) maxGap=Math.max(maxGap,now-lastTick);
+                    lastTick=now;
+                    float offset=start*remaining;
+                    render(1+offset/height);
+                    badge.setTranslationY(offset);
+                    badge.setAlpha(alpha*remaining);
+                } catch (Throwable failure) { stopReturn(); ShellEntry.report(failure); }
+            });
+            rebound.addListener(new AnimatorListenerAdapter(){
+                @Override public void onAnimationEnd(Animator animation) {
+                    if (settling==Pull.this) {
+                        settling=null; rebound=null;
+                        panel.removeCallbacks(timeout);
+                        removeBadge();
+                        if (samples<6) {
+                            samples++;
+                            android.util.Log.d("PadFlowPull",
+                                "return ticks="+ticks+" maxGapMs="+maxGap);
+                        }
+                    }
+                }
+            });
+            rebound.start();
+        }
+
+        void stopReturn() {
+            settling=null;
+            panel.removeCallbacks(timeout);
+            if (rebound!=null) rebound.cancel();
+            rebound=null;
+            removeBadge();
         }
 
         void showBadge() {
@@ -256,7 +338,7 @@ final class HeadsUpPull {
             active=null;
             panel.removeCallbacks(this);
             speed.recycle();
-            removeBadge();
+            if (settling!=this) removeBadge();
         }
     }
 }
