@@ -146,6 +146,15 @@ final class EntryPolicy {
         return Math.max(0,1-u*u*(3-2*u));
     }
 
+    // Limit a missed early draw, not the animation clock. Keep at most
+    // 16% of the path outstanding, and pay it back before the nominal fade.
+    // At normal 60 Hz the steepest cubic step is 19.2%.
+    static float coverStep(float shown,float phase) {
+        float ideal=1-pullReturn(phase);
+        float debt=.16f*(1-smooth((phase-.25f)/.33f));
+        return Math.max(ideal-debt,Math.min(ideal,shown+.235f));
+    }
+
     // Remaining displacement, continuous at release, zero velocity at rest.
     static float pullReturn(float elapsed) {
         if (!Float.isFinite(elapsed)) return 0;

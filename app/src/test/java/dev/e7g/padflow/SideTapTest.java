@@ -64,6 +64,34 @@ public class SideTapTest {
             assertEquals(300,a.boundsDuration(300,100));
         }
     }
+    @Test public void croppedPreviewContainsEveryEdgeAndEmblem() {
+        for (int sw:new int[]{1920,1200}) {
+            int sh=sw==1920 ? 1200 : 1920,w=718,h=sw==1920 ? 888 : 1033;
+            for (int x:new int[]{31,sw-443,sw-31}) for (int y:new int[]{70,454,sh-70}) {
+                for (int left:new int[]{0,(sw-w)/2,sw-w-43}) {
+                    int top=(sh-h)/2;
+                    SideTap tap=SideTap.from(x,y,60,w,h,sw,sh,0,0,1);
+                    SideTap.Path b=tap.path(left,top,w,h,sw,sh,91);
+                    assertTrue(b.left()>=0 && b.top()>=0 && b.right()<=sw && b.bottom()<=sh);
+                    for (int ms=0;ms<=SideTap.MS;ms++) {
+                        float p=tap.progress(ms),s=tap.scale+(1-tap.scale)*p;
+                        float l=tap.x+(left-tap.x)*p,t=tap.y+(top-tap.y)*p;
+                        assertTrue(l>=b.left() && t>=b.top());
+                        assertTrue(l+w*s<=b.right() && t+h*s<=b.bottom());
+                        assertTrue(60+31*p<=Math.min(w,h)*s+.001f);
+                    }
+                }
+            }
+        }
+    }
+    @Test public void pairedTapUsesSmallSurfaceButUncertainSizesFallBack() {
+        SideTap tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        assertEquals(new SideTap.Path(1157,154,1879,1046),
+                tap.path(1159,156,718,888,1920,1200,91));
+        assertNull(tap.path(1159,156,718,888,1920,1200,800));
+        assertNull(tap.path(-1,156,718,888,1920,1200,91));
+    }
+
     @Test public void launcherJoinsCurrentFrameNotTheBeginning() {
         for (float speed:new float[]{.5f,1,2}) {
             SideTap first=SideTap.from(1477,454,60,718,888,1920,1200,100,100,speed);

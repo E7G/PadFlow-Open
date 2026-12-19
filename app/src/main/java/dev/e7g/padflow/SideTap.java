@@ -57,6 +57,18 @@ final class SideTap {
         this.x=x; this.y=y; this.scale=scale; this.start=start; this.speed=speed;
     }
 
+    // Each edge, including the centred icon's, is affine in progress.
+    // Only the two extrema need space in the popup. Round out for AA.
+    record Path(int left,int top,int right,int bottom) {}
+    Path path(int left,int top,int w,int h,int sw,int sh,int emblem) {
+        if (left<0 || top<0 || w<=0 || h<=0 || left>sw-w || top>sh-h ||
+                emblem<=0 || emblem>Math.min(w,h)) return null;
+        return new Path(Math.max(0,Math.min(left,(int)Math.floor(x))-2),
+                Math.max(0,Math.min(top,(int)Math.floor(y))-2),
+                Math.min(sw,Math.max(left+w,(int)Math.ceil(x+w*scale))+2),
+                Math.min(sh,Math.max(top+h,(int)Math.ceil(y+h*scale))+2));
+    }
+
     float progress(long now) {
         if (now<=start) return 0;
         float tail=Math.max(0,1-(now-start)/(MS*speed));

@@ -4,6 +4,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void coverStepPreservesNormalFramesAndLanding() {
+        for (int hz:new int[]{60,90,120,144}) {
+            float p=0;
+            for (int i=0;i<=hz;i++) {
+                float phase=Math.min(1,i*1000f/hz/EntryPolicy.Reveal.TRAVEL);
+                p=EntryPolicy.coverStep(p,phase);
+                assertEquals(1-EntryPolicy.pullReturn(phase),p,.00001f);
+            }
+            assertEquals(1,p,0);
+        }
+    }
+    @Test public void coverStepLimitsEarlyHitchAndRepaysBeforeFade() {
+        for (int gap:new int[]{33,50,85,139}) {
+            float shown=0;
+            for (int ms=gap;ms<265;ms+=16) {
+                float phase=Math.min(1,ms/244f),ideal=1-EntryPolicy.pullReturn(phase);
+                float next=EntryPolicy.coverStep(shown,phase);
+                assertTrue(next>=shown && next<=ideal && ideal-next<=.16001f);
+                if (ms==gap && gap==33) assertEquals(.235f,next,.00001f);
+                if (ms>=144) assertEquals(ideal,next,.00001f);
+                shown=next;
+            }
+            assertEquals(1,shown,0);
+        }
+    }
+
     @Test public void promptFitsWithoutEnlargingSmallFonts() {
         for (float d:new float[]{1,1.75f,2,3}) {
             assertEquals(13*d,EntryPolicy.promptSize(13*d,78*d,90*d),.001);

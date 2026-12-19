@@ -309,6 +309,7 @@ public class Picker extends Activity {
         TextView hint;
         ImageView emblem;
         Rect iconRect;
+        int previewLeft,previewTop;
         SideTap flight;
         final SideTap.Gate gate=new SideTap.Gate();
         TextView pressed;
@@ -336,7 +337,7 @@ public class Picker extends Activity {
         }
 
         @android.annotation.SuppressLint("RtlHardcoded")
-        void show(View source) {
+        void show(View source,SideTap.Path path) {
             FrameLayout root=new FrameLayout(Picker.this);
             root.setClipChildren(false);
             hint=new TextView(Picker.this);
@@ -365,13 +366,20 @@ public class Picker extends Activity {
             root.addView(hint,new FrameLayout.LayoutParams(target.width(),target.height(),Gravity.TOP|Gravity.LEFT));
             if (emblem!=null) root.addView(emblem,new FrameLayout.LayoutParams(
                     dp(52),dp(52),Gravity.TOP|Gravity.LEFT));
-            popup=new PopupWindow(root,area.width(),area.height(),false);
+            int width=area.width(),height=area.height();
+            if (path!=null) {
+                previewLeft=path.left();
+                previewTop=path.top();
+                width=path.right()-previewLeft;
+                height=path.bottom()-previewTop;
+            }
+            popup=new PopupWindow(root,width,height,false);
             popup.setTouchable(false);
             popup.setTouchModal(false);
             popup.setClippingEnabled(false);
             popup.setIsLaidOutInScreen(true);
             popup.setAnimationStyle(0);
-            try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,0,0); }
+            try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,previewLeft,previewTop); }
             catch (android.view.WindowManager.BadTokenException gone) { popup=null; }
         }
 
@@ -401,7 +409,8 @@ public class Picker extends Activity {
             target.offsetTo(left,area.centerY()-target.height()/2);
             SideTap first=pose(0);
             if (!usable.contains(target) || first==null) return false;
-            show(row);
+            show(row,first.path(target.left,target.top,target.width(),target.height(),
+                    area.width(),area.height(),dp(52)));
             if (popup==null || emblem==null) { close(); return false; }
             preparing=this;
             pressed=row;
@@ -445,7 +454,8 @@ public class Picker extends Activity {
 
         private void place(SideTap tap,float p) {
             float s=tap.scale+(1-tap.scale)*p;
-            float l=tap.x+(target.left-tap.x)*p,t=tap.y+(target.top-tap.y)*p;
+            float l=tap.x+(target.left-tap.x)*p-previewLeft;
+            float t=tap.y+(target.top-tap.y)*p-previewTop;
             hint.setScaleX(s); hint.setScaleY(s);
             hint.setTranslationX(l); hint.setTranslationY(t);
             int size=dp(52);
@@ -467,7 +477,7 @@ public class Picker extends Activity {
             }
             target.offsetTo(EntryPolicy.position(x,target.width(),usable.left,usable.right),
                     EntryPolicy.position(y,target.height(),usable.top,usable.bottom));
-            if (hint==null) show(source);
+            if (hint==null) show(source,null); // drag destination is not known yet
             if (popup!=null) {
                 // Scale the same non-touchable preview around the finger,
                 // including near a clamped edge. At release both transforms

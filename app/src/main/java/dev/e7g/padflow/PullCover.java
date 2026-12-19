@@ -40,6 +40,8 @@ final class PullCover extends View {
     private boolean closed;
     private int draws,icons,expansion;
     private int prompts;
+    private float position,shown,peak;
+    private int limited;
     private float promptTop,promptAlpha;
     private final Paint label=new Paint(Paint.ANTI_ALIAS_FLAG);
     private long last,gap,firstFlightGap,flightGap;
@@ -142,7 +144,8 @@ final class PullCover extends View {
         float start=opacity;
         flight=ValueAnimator.ofFloat(0,1);
         // Scaled animations keep their original clock and watchdog.
-        if (target!=null && ValueAnimator.getDurationScale()==1) reveal=new EntryPolicy.Reveal();
+        boolean normal=ValueAnimator.getDurationScale()==1;
+        if (target!=null && normal) reveal=new EntryPolicy.Reveal();
         int duration=reveal==null ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.LIMIT+EntryPolicy.Reveal.FADE;
         flight.setDuration(duration);
         flight.setInterpolator(null);
@@ -150,7 +153,8 @@ final class PullCover extends View {
             if (!valid()) { close(); return; }
             float elapsed=a.getAnimatedFraction()*duration;
             phase=Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL);
-            float p=1-EntryPolicy.pullReturn(phase);
+            float p=normal ? EntryPolicy.coverStep(shown,phase) : 1-EntryPolicy.pullReturn(phase);
+            position=p;
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
             float fade=reveal==null ? phase : reveal.phase(elapsed,target.committed);
@@ -180,7 +184,8 @@ final class PullCover extends View {
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
                 " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
                 " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
-                " joined="+(reveal!=null && reveal.joined)+" prompts="+prompts);
+                " joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
+                " limited="+limited+" peakPermille="+Math.round(peak*1000));
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -196,7 +201,14 @@ final class PullCover extends View {
             }
         }
         last=now;
-        if (flight!=null) expansion++;
+        if (flight!=null) {
+            expansion++;
+            // onDraw can lag several callbacks. Never advance the reference
+            // for intermediate animator values that weren't drawn.
+            peak=Math.max(peak,position-shown);
+            if (position+.0001f<1-EntryPolicy.pullReturn(phase)) limited++;
+            shown=position;
+        }
         float radius=Math.min(22*d,box.height()*.5f);
         brush.setColor(fill);
         brush.setAlpha(Math.round(255*opacity));
