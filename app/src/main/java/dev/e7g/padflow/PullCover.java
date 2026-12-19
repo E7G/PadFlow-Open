@@ -38,6 +38,9 @@ final class PullCover extends View {
     private EntryPolicy.Reveal reveal;
     private Runnable finished;
     private boolean closed;
+    private PullSurface surface;
+    private boolean preparing,prepared,running,tried;
+    private int switchedAt=-1;
     private int draws,icons,expansion;
     private int prompts;
     private float position,shown,peak;
@@ -135,7 +138,35 @@ final class PullCover extends View {
                 host.getHeight()==getHeight() && host.getWindowVisibility()==VISIBLE;
     }
 
-    void launch(Rect end,SideArrival.Target target,Source source,Runnable done) {
+    private void compose(Handler shell,RectF from,Rect end,float start,float elapsed) {
+        if (running || tried || shell==null || reveal==null || icon==null || phase>.55f ||
+                box.width()<icon.getWidth() || box.height()<icon.getHeight() ||
+                shell.getLooper()==Looper.getMainLooper()) return;
+        if (!preparing) {
+            preparing=true;
+            Bitmap pixels=icon;
+            PullSurface next=surface=new PullSurface(shell,reveal,start,from,end);
+            try {
+                ForkJoinPool.commonPool().execute(()->{
+                    if (!next.prepare(pixels,fill,22*d)) return;
+                    if (!main.post(()->{
+                        if (closed || surface!=next || phase>.55f) next.dispose();
+                        else prepared=true;
+                    })) next.dispose();
+                });
+            } catch (RuntimeException busy) { tried=true; }
+        }
+        if (!prepared || !EntryPolicy.transfer(phase,opacity,
+                arrival<0 ? 1 : EntryPolicy.iconMix(arrival,phase),ValueAnimator.getDurationScale()==1)) return;
+        tried=true;
+        running=surface.start(host.getRootSurfaceControl(),elapsed,position,opacity);
+        if (running) {
+            switchedAt=Math.round(elapsed);
+            invalidate(); // erase the View in the same shade buffer that shows its child
+        }
+    }
+
+    void launch(Rect end,SideArrival.Target target,Handler shell,Source source,Runnable done) {
         finished=done;
         if (!valid() || box.isEmpty() || end.isEmpty() || end.left<0 || end.top<0 ||
                 end.right>getWidth() || end.bottom>getHeight() ||
@@ -161,7 +192,11 @@ final class PullCover extends View {
             opacity=EntryPolicy.coverAlpha(start,fade);
             source.frame(fade);
             if (fade>=1) close();
-            else invalidate();
+            else if (!closed) {
+                compose(shell,from,end,start,elapsed);
+                if (running && surface.failed) running=false;
+                if (!running) invalidate();
+            }
         });
         flight.addListener(new AnimatorListenerAdapter(){
             @Override public void onAnimationEnd(Animator animation) { close(); }
@@ -178,6 +213,10 @@ final class PullCover extends View {
             flight.removeAllUpdateListeners();
             flight.cancel();
         }
+        if (surface!=null) {
+            surface.cancel(switchedAt>=0);
+            if (prepared && switchedAt<0) surface.dispose();
+        }
         host.getOverlay().remove(this);
         icon=null;
         if (finished!=null) finished.run();
@@ -185,11 +224,13 @@ final class PullCover extends View {
                 " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
                 " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
                 " joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
-                " limited="+limited+" peakPermille="+Math.round(peak*1000));
+                " limited="+limited+" peakPermille="+Math.round(peak*1000)+
+                " switchMs="+switchedAt+" pulses="+(surface==null ? 0 : surface.pulses)+
+                " fallback="+(surface!=null && surface.failed));
     }
 
     @Override protected void onDraw(Canvas c) {
-        if (closed) return;
+        if (closed || running) return;
         drawPrompt(c);
         if (opacity<=0 || box.isEmpty()) return;
         long now=SystemClock.uptimeMillis();

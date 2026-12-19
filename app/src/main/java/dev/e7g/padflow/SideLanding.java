@@ -10,15 +10,15 @@ final class SideLanding {
     // retain a Choreographer object, surface, or future coordinates.
     static final class Beat {
         private long firstSent,sent,heldAt,deadline,id=-1,previousTick;
-        private boolean planned,confirmed,overdue;
-        int sequence,holds,timeout,stale,misses,skipped;
+        private boolean planned,confirmed,overdue,queued;
+        int sequence,holds,timeout,stale,misses,skipped,pressure;
         long frame,ackUs=-1,minGapUs=Long.MAX_VALUE;
 
         boolean watch() { return sequence<3; }
         int begin(long tick) {
             cancel();
             previousTick=tick;
-            confirmed=planned=overdue=false;
+            confirmed=planned=overdue=queued=false;
             sent=0;
             return ++sequence;
         }
@@ -48,10 +48,15 @@ final class SideLanding {
             // When a pulse was missed, even well-spaced submissions can
             // land together. Give the previous transaction a chance to latch.
             overdue=tick-previousTick>=24_000_000L || gap>=24_000_000L;
+            // Both initial writes may still be outstanding even at a
+            // perfectly regular 60 Hz cadence. Never stack the peak third
+            // step behind them without checking again inside this budget.
+            queued=sequence==2 && ackUs<0 && firstSent>0 && now-firstSent>=28_000_000L;
+            if (queued) pressure++;
             if (overdue) misses++;
-            else if (gap>=13_000_000L) return 0;
+            else if (!queued && gap>=13_000_000L) return 0;
             long spare=Math.min(limit-now-4_000_000L,9_000_000L-(now-tick));
-            if (!overdue) spare=Math.min(16_000_000L-gap,spare);
+            if (!overdue && !queued) spare=Math.min(16_000_000L-gap,spare);
             if (spare<2_000_000L) return 0;
             holds++;
             heldAt=now;
@@ -74,7 +79,7 @@ final class SideLanding {
             if (!confirmed) {
                 // Never skip twice. planned stays true; the already booked
                 // next vsync will advance from the last submitted position.
-                if (overdue) { skipped++; return -1; }
+                if (overdue || (queued && ackUs<0)) { skipped++; return -1; }
                 timeout++;
             }
             return token;

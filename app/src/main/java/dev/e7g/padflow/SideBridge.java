@@ -22,6 +22,21 @@ final class SideBridge {
 
     SideBridge(SparseArray<TaskWindow> windows) { this.windows=windows; }
 
+    // Reuse the host's animation queue, never the organizer's queue:
+    // launch/relayout work can occupy the latter for multiple pulses.
+    private volatile Handler animator;
+    private boolean checked;
+    void observeAnimator(Object transitionHandler) {
+        if (checked) return;
+        checked=true;
+        try {
+            Object executor=getObjectField(transitionHandler,"mAnimExecutor");
+            if (getObjectField(executor,"mHandler") instanceof Handler h &&
+                    h.getLooper()!=Looper.getMainLooper() && h.getLooper()!=Looper.myLooper())
+                animator=h;
+        } catch (Throwable unavailable) { /* stay with the canvas */ }
+    }
+
     void install(ClassLoader loader) {
         findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionObserver",loader,
                 "onTransitionReady",IBinder.class,"android.window.TransitionInfo",
@@ -49,6 +64,11 @@ final class SideBridge {
         Pull(Handler shell,SideLanding.Plan plan,int rotation,int user) {
             this.shell=shell; this.plan=plan; hint=plan==null ? null : plan.hint();
             this.rotation=rotation; this.user=user;
+        }
+
+        Handler animationHandler() {
+            Handler h=animator;
+            return h!=null && h.getLooper()!=shell.getLooper() ? h : null;
         }
 
         void watch(Bundle options,Display display,int x,int y,int w,int h,Context relay) {

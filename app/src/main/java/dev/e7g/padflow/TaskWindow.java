@@ -1821,7 +1821,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         (b==null ? "" : " firstAckUs="+b.ackUs+
                         " minGapUs="+(b.minGapUs==Long.MAX_VALUE ? -1 : b.minGapUs)+
                         " held="+b.holds+" timeout="+b.timeout+" stale="+b.stale+
-                        " overdue="+b.misses+" skipped="+b.skipped));
+                        " overdue="+b.misses+" pressure="+b.pressure+" skipped="+b.skipped));
                 linkedDraws=-1;
             }
         }

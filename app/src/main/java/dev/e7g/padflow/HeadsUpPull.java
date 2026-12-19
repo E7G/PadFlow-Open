@@ -230,7 +230,8 @@ final class HeadsUpPull {
             boolean releaseOnly=false;
             if (!owned) {
                 int cue=EntryPolicy.pullDirection(dx,dy,slop);
-                releaseOnly=up && EntryPolicy.releaseOnly(dx,dy,slop,d,e.getEventTime()-down);
+                releaseOnly=up && EntryPolicy.twoPoint(dx,dy,slop,d,e.getEventTime()-down,
+                        firstMoveMs<0 && e.getHistorySize()==0);
                 if ((!releaseOnly && a!=MotionEvent.ACTION_MOVE) || cue<0 ||
                         e.getEventTime()-down>=ViewConfiguration.getLongPressTimeout()) {
                     run(); return false;
@@ -272,7 +273,8 @@ final class HeadsUpPull {
                                 cover=null;
                                 flying=next;
                                 SideArrival.Target target=launch.pull()==null ? null : launch.pull().target;
-                                try { next.launch(launch.destination(),target,this::flightFrame,()->{
+                                try { next.launch(launch.destination(),target,
+                                        target==null ? null : launch.pull().animationHandler(),this::flightFrame,()->{
                                     gate.cancel();
                                     if (flying==next) flying=null;
                                     restoreSource();

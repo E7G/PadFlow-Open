@@ -4,6 +4,47 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void missingMoveCanAbsorbASingleLatePulseOnlyForStraightPulls() {
+        assertTrue(EntryPolicy.twoPoint(0,71,14,1.75f,85,true));
+        assertTrue(EntryPolicy.twoPoint(17,71,14,1.75f,88,true));
+        assertFalse(EntryPolicy.twoPoint(18,71,14,1.75f,85,true));
+        assertFalse(EntryPolicy.twoPoint(-18,71,14,1.75f,85,true));
+        assertFalse(EntryPolicy.twoPoint(0,71,14,1.75f,89,true));
+        assertFalse(EntryPolicy.twoPoint(0,70,14,1.75f,85,true));
+        assertFalse(EntryPolicy.twoPoint(0,71,14,1.75f,85,false));
+        assertFalse(EntryPolicy.twoPoint(0,200,14,1.75f,97,true));
+        assertFalse(EntryPolicy.twoPoint(0,Float.NaN,14,1.75f,85,true));
+        for(int ms=0;ms<500;ms++) {
+            assertFalse(EntryPolicy.twoPoint(1,14,14,1.75f,ms,true));
+            assertFalse(EntryPolicy.twoPoint(0,-150,14,1.75f,ms,true));
+            assertEquals(EntryPolicy.releaseOnly(5,71,14,1.75f,ms),
+                    EntryPolicy.twoPoint(5,71,14,1.75f,ms,false));
+        }
+    }
+
+    @Test public void takeoverNeedsASolidIconAndAnEarlyMatchingClock() {
+        assertTrue(EntryPolicy.transfer(.1f,.67f,1,true));
+        assertFalse(EntryPolicy.transfer(.1f,.67f,.99f,true));
+        assertFalse(EntryPolicy.transfer(.1f,.67f,1,false));
+        assertFalse(EntryPolicy.transfer(.56f,1,1,true));
+        assertFalse(EntryPolicy.transfer(.15f,.1f,1,true));
+        assertFalse(EntryPolicy.transfer(Float.NaN,1,1,true));
+        assertEquals(40,EntryPolicy.surfaceTime(40,50000000,49000000),0);
+        assertEquals(56.5,EntryPolicy.surfaceTime(40,50000000,66500000),.001);
+    }
+
+    @Test public void compositorSamplesDoNotStartOrShortenTheFade() {
+        EntryPolicy.Reveal reveal=new EntryPolicy.Reveal();
+        assertEquals(1,reveal.sample(320),0);
+        assertFalse(reveal.joined);
+        reveal.phase(120,true);
+        assertTrue(reveal.joined);
+        for(int ms=120;ms<=316;ms++)
+            assertEquals(reveal.phase(ms,true),reveal.sample(ms),0);
+        assertEquals(.7f,reveal.sample(194),.0001f);
+        assertEquals(1,reveal.sample(244),0);
+    }
+
     @Test public void coverStepPreservesNormalFramesAndLanding() {
         for (int hz:new int[]{60,90,120,144}) {
             float p=0;

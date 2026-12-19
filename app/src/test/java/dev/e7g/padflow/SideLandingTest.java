@@ -22,6 +22,38 @@ public class SideLandingTest {
         return b;
     }
 
+    @Test public void twoUnconfirmedRegularStepsDoNotQueueTheThirdAtPeakSpeed() {
+        SideLanding.Beat b=firstBeat();
+        b.begin(115000000);
+        b.applied(116000000);
+        assertEquals(7,b.plan(7,131000000,133000000,148000000,179000000));
+        assertEquals(-1,b.take(140000000));
+        assertEquals(1,b.pressure);
+        assertEquals(1,b.skipped);
+        assertEquals(0,b.plan(8,148000000,149000000,165000000,195000000));
+    }
+
+    @Test public void olderCommitOnlyRelievesPressureAtTimerNeverReleasesDirectly() {
+        SideLanding.Beat b=firstBeat();
+        b.begin(115000000);
+        b.applied(116000000);
+        assertEquals(7,b.plan(7,131000000,133000000,148000000,179000000));
+        assertFalse(b.acknowledge(1,137000000));
+        assertTrue(b.held());
+        assertEquals(7,b.take(140000000));
+        assertEquals(0,b.skipped);
+        assertEquals(-1,b.take(140000001));
+    }
+
+    @Test public void normalSecondCommitDoesNotThrottleTheThirdStep() {
+        SideLanding.Beat b=firstBeat();
+        b.begin(115000000);
+        b.applied(116000000);
+        assertFalse(b.acknowledge(2,130000000));
+        assertEquals(0,b.plan(7,131000000,133000000,148000000,179000000));
+        assertEquals(0,b.pressure);
+    }
+
     @Test public void regularAndConfirmedPulsesNeverWait() {
         SideLanding.Beat b=firstBeat();
         assertEquals(0,b.plan(1,115000000,116000000,132000000,160000000));

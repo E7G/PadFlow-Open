@@ -79,6 +79,7 @@ final class BarBridge {
                 SurfaceControl.Transaction.class,SHELL+"transition.Transitions$TransitionFinishCallback",
                 new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
+                owner.arrivals.observeAnimator(p.thisObject);
                 if (!owner.available()) return;
                 scope=null;
                 try { scope=match(p.args[0],p.args[1]); }

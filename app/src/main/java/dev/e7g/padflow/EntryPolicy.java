@@ -6,7 +6,7 @@ final class EntryPolicy {
     // for the exact opening transaction, not for an app's first buffer.
     static final class Reveal {
         static final int TRAVEL=244, FADE=100, LIMIT=216;
-        private float start=-1;
+        private volatile float start=-1;
         boolean joined;
 
         float phase(float elapsed,boolean committed) {
@@ -15,8 +15,16 @@ final class EntryPolicy {
                 joined=committed && ms<=LIMIT;
                 start=Math.max(TRAVEL-FADE,Math.min(ms,LIMIT));
             }
-            if (start<0 || ms<=start) return Math.min(.4f,ms/TRAVEL);
-            return .4f+.6f*Math.min(1,(ms-start)/FADE);
+            return sample(ms);
+        }
+
+        // The shade owns the commit clock. A separate compositor pulse
+        // may sample it, but can never advance or confirm the launch.
+        float sample(float ms) {
+            float at=start;
+            if (at<0) at=LIMIT;
+            if (ms<=at) return Math.min(.4f,Math.max(0,ms)/TRAVEL);
+            return .4f+.6f*Math.min(1,(ms-at)/FADE);
         }
     }
 
@@ -71,6 +79,22 @@ final class EntryPolicy {
         // Slop guards the distance, not the velocity. The clock starts at
         // DOWN, so use the displacement over that same interval (px/ms).
         return dy>2*Math.abs(dx) && dy-slop>30*d && dy>ms;
+    }
+
+    // No intermediate event at all: allow roughly one extra 60 Hz
+    // interval, but only for a longer, very straight two-point pull.
+    static boolean twoPoint(float dx,float dy,int slop,float d,long ms,boolean sparse) {
+        if (releaseOnly(dx,dy,slop,d,ms)) return true;
+        return sparse && ms>=16 && ms<=96 && slop>0 && d>0 && Float.isFinite(dx+dy+d) &&
+                dy>4*Math.abs(dx) && dy-slop>32*d && dy>.80f*ms;
+    }
+
+    static boolean transfer(float phase,float opacity,float mix,boolean normal) {
+        return normal && phase>=.08f && phase<=.55f && opacity>=.2f && opacity<=1 && mix==1;
+    }
+
+    static float surfaceTime(float elapsed,long stamp,long pulse) {
+        return elapsed+Math.max(0,pulse-stamp)/1_000_000f;
     }
 
     static boolean pullLaunch(float travel,float velocity,float d,boolean landscape,int width,int height) {
