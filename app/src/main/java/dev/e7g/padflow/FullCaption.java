@@ -1,6 +1,8 @@
 package dev.e7g.padflow;
 
 import android.app.ActivityManager.RunningTaskInfo;
+import android.app.ActivityOptions;
+import android.app.PendingIntent;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -11,6 +13,8 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
 import android.os.SystemClock;
 import android.os.UserHandle;
 import android.util.SparseArray;
@@ -28,6 +32,8 @@ final class FullCaption {
     private Dots dots; // SystemUI main
     private volatile Session current; // written only on the Shell thread
     private final ShellBubbleEdge exclusions;
+    private SidePair sidebar;
+    private static final String PICKER="dev.e7g.padflow";
     FullCaption(BarLaunch launches,ShellBubbleEdge exclusions) {
         this.launches=launches; this.exclusions=exclusions;
     }
@@ -290,12 +296,72 @@ final class FullCaption {
         }
         void openEdge() {
             try {
-                if (current!=this || edge==null || !edge.isShown() || live()==null) return;
+                if (current!=this || edge==null || !edge.isShown()) return;
+                RunningTaskInfo source=live();
+                if (source==null) return;
                 hide();
-                Intent picker=new Intent().setClassName("dev.e7g.padflow","dev.e7g.padflow.Picker$Side")
+                Intent picker=new Intent().setClassName(PICKER,PICKER+".Picker$Side")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
-                ctx.startActivity(picker);
+                sidebar=null;
+                SplitTarget target=CaptionSplit.fromBar(decor,source);
+                if (target!=null) {
+                    int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
+                    SidePair request=new SidePair(uid,ctx.getDisplay().getRotation(),target,
+                            SystemClock.elapsedRealtime());
+                    Messenger reply=new Messenger(new Handler(shell.getLooper(),message->{
+                        accept(request,message);
+                        return true;
+                    }));
+                    picker.putExtra(SidePair.REPLY,reply)
+                            .putExtra(SidePair.AXIS,target.axis==SplitTarget.Axis.HORIZONTAL);
+                    sidebar=request;
+                }
+                ctx.startActivity(picker,ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
             } catch (Throwable failure) { ShellEntry.report(failure); }
+        }
+
+        private void accept(SidePair request,Message message) {
+            try {
+                if (sidebar!=request || !(message.obj instanceof PendingIntent action) ||
+                        !action.isActivity() || !action.isImmutable() ||
+                        !PICKER.equals(action.getCreatorPackage()) ||
+                        !request.select(message.sendingUid,action.getCreatorUid(),message.what,
+                                SystemClock.elapsedRealtime())) return;
+                // The only supplied id is a *barrier*, never a launch target.
+                // The fullscreen task and user are always selected locally.
+                int closing=message.arg1;
+                if (closing<0 || closing==id) { unavailable(); return; }
+                if (!CaptionSplit.launchable(ctx,action,top.getPackageName())) { unavailable(); return; }
+                shell.post(()->resumePair(request,action,closing));
+            } catch (Throwable failure) { ShellEntry.report(failure); unavailable(); }
+        }
+
+        private void resumePair(SidePair request,PendingIntent action,int closing) {
+            if (request!=sidebar) return;
+            try {
+                Session front=current;
+                // Focus returns before the outgoing dialog task is removed.
+                // activate(includingTopTask=true) would adopt that dying task.
+                boolean waiting=callMethod(organizer,"getRunningTaskInfo",closing)!=null;
+                boolean wait=front==null || front.top.equals(new ComponentName(PICKER,PICKER+".Picker$Side"))
+                        || (waiting && front.id==id);
+                RunningTaskInfo info=wait ? null : front.live();
+                SplitTarget target=info!=null && matches(info) ? CaptionSplit.fromBar(front.decor,info) : null;
+                switch(request.advance(SystemClock.elapsedRealtime(),ctx.getDisplay().getRotation(),wait,target)) {
+                    case WAIT -> shell.postDelayed(()->resumePair(request,action,closing),16);
+                    case ABORT -> unavailable();
+                    case LAUNCH -> {
+                        sidebar=null;
+                        CaptionSplit.fromSide(front.decor,info,action,request.position());
+                    }
+                }
+            } catch (Throwable failure) { ShellEntry.report(failure); unavailable(); }
+        }
+
+        private void unavailable() {
+            sidebar=null;
+            main.post(()->android.widget.Toast.makeText(ctx,"当前应用组合无法分屏",
+                    android.widget.Toast.LENGTH_SHORT).show());
         }
         long dismissed=-1;
         Session(Context ctx,RunningTaskInfo info,SurfaceControl leash,Object decor,Object organizer) {

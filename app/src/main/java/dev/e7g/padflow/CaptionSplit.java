@@ -2,12 +2,16 @@ package dev.e7g.padflow;
 
 import android.app.Activity;
 import android.app.ActivityManager.RunningTaskInfo;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import java.util.Set;
 import de.robv.android.xposed.XC_MethodHook;
 import static de.robv.android.xposed.XposedHelpers.*;
 
-/** Adapt clover's own split selection and paired task transition. No new IPC endpoint. */
+/** Adapt clover's own split selection and paired task transition. */
 final class CaptionSplit {
     // Quickstep skips its listener when desktop mode and app handles are both off.
     // Use its own controller and lifecycle; don't force desktop mode on the display.
@@ -98,6 +102,33 @@ final class CaptionSplit {
             return SplitTarget.fullscreen(source.taskId,getObjectField(source,"token"),
                     (boolean)callMethod(split,"isLeftRightSplit"));
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); return null; }
+    }
+
+    static boolean launchable(Context ctx,PendingIntent action,String source) {
+        if (!(callMethod(action,"getIntent") instanceof Intent intent) || intent.getComponent()==null ||
+                source.equals(intent.getComponent().getPackageName()) ||
+                action.getCreatorPackage().equals(intent.getComponent().getPackageName()) ||
+                !Intent.makeMainActivity(intent.getComponent()).filterEquals(intent) ||
+                intent.getSelector()!=null || intent.getClipData()!=null || intent.getExtras()!=null ||
+                (intent.getFlags() & ~Intent.FLAG_ACTIVITY_NEW_TASK)!=0) return false;
+        Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(intent.getComponent().getPackageName());
+        for (var result:ctx.getPackageManager().queryIntentActivities(query,0)) {
+            ActivityInfo a=result.activityInfo;
+            if (a!=null && a.enabled && a.exported && a.permission==null &&
+                    a.packageName.equals(intent.getComponent().getPackageName()) &&
+                    a.name.equals(intent.getComponent().getClassName()))
+                return (boolean)callStaticMethod(ActivityInfo.class,"isResizeableMode",getIntField(a,"resizeMode"));
+        }
+        return false;
+    }
+
+    static void fromSide(Object decor,RunningTaskInfo source,PendingIntent action,int position) {
+        Object ctrl=getObjectField(decor,"mDesktopTasksController");
+        Object split=getObjectField(ctrl,"splitScreenController");
+        // The fullscreen task has regained focus. Shell can reuse a matching
+        // recent task or send the picker's immutable launch in the split WCT.
+        callMethod(split,"startIntent",action,getIntField(source,"userId"),null,position,new Bundle(),null);
     }
 
     static void launch(Object decor,RunningTaskInfo source,SplitTarget target,boolean first) {

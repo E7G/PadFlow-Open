@@ -2,6 +2,7 @@ package dev.e7g.padflow;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -10,6 +11,8 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
@@ -37,11 +40,17 @@ public class Picker extends Activity {
         super.onDestroy();
     }
     private boolean launchPending;
+    private Messenger split;
+    private boolean horizontal;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
     @android.annotation.SuppressLint("RtlHardcoded") // Match the physical right edge in both layouts.
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (side) {
+            if ("com.android.systemui".equals(getLaunchedFromPackage())) {
+                split=getIntent().getParcelableExtra(SidePair.REPLY,Messenger.class);
+                horizontal=getIntent().getBooleanExtra(SidePair.AXIS,false);
+            }
             setFinishOnTouchOutside(true);
             getWindow().setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
             getWindow().setDimAmount(.18f);
@@ -61,7 +70,8 @@ public class Picker extends Activity {
         page.addView(heading);
         boolean supported=android.os.Build.VERSION.SDK_INT==37;
         TextView intro=new TextView(this);
-        if (side) intro.setText("点按或向左拖出 · 长按置顶或取消");
+        if (side) intro.setText(split==null ? "点按或向左拖出 · 长按置顶或取消" :
+                "点按或向左拖出 · 长按分屏或置顶");
         else intro.setText(supported ? R.string.intro : R.string.unsupported);
         intro.setTextSize(15);
         intro.setPadding(0,dp(8),0,dp(10));
@@ -174,17 +184,46 @@ public class Picker extends Activity {
                 });
                 if (side) list.setOnItemLongClickListener((l,v,i,id)->{
                     if (i<0 || i>=visible.size()) return false;
-                    String key=visible.get(i).component.flattenToString();
-                    if (!pins.remove(key)) pins.add(key);
-                    prefs.edit().putStringSet("pinned",new java.util.HashSet<>(pins)).apply();
-                    apps.sort(java.util.Comparator.<Entry,Boolean>comparing(
-                            a->!pins.contains(a.component.flattenToString()))
-                            .thenComparing((a,b)->collator.compare(a.name,b.name)));
-                    filter.onQueryTextChange(search.getQuery().toString());
+                    ComponentName component=visible.get(i).component;
+                    String key=component.flattenToString();
+                    Runnable toggle=()->{
+                        if (!pins.remove(key)) pins.add(key);
+                        prefs.edit().putStringSet("pinned",new java.util.HashSet<>(pins)).apply();
+                        apps.sort(java.util.Comparator.<Entry,Boolean>comparing(
+                                a->!pins.contains(a.component.flattenToString()))
+                                .thenComparing((a,b)->collator.compare(a.name,b.name)));
+                        filter.onQueryTextChange(search.getQuery().toString());
+                    };
+                    if (split==null) { toggle.run(); return true; }
+                    PopupMenu menu=new PopupMenu(this,v,Gravity.END);
+                    menu.getMenu().add(0,SidePair.FIRST,0,horizontal ? "左分屏" : "上分屏");
+                    menu.getMenu().add(0,SidePair.LAST,1,horizontal ? "右分屏" : "下分屏");
+                    menu.getMenu().add(0,3,2,pins.contains(key) ? "取消置顶" : "置顶");
+                    menu.setOnMenuItemClickListener(option->{
+                        if (option.getItemId()==3) toggle.run();
+                        else pair(component,option.getItemId());
+                        return true;
+                    });
+                    menu.show();
                     return true;
                 });
             });
         });
+    }
+
+    private void pair(ComponentName app,int choice) {
+        if (launchPending || split==null || isFinishing()) return;
+        try {
+            Intent intent=Intent.makeMainActivity(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent action=PendingIntent.getActivity(this,getTaskId(),intent,
+                    PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT|PendingIntent.FLAG_CANCEL_CURRENT);
+            split.send(Message.obtain(null,choice,getTaskId(),0,action));
+            launchPending=true;
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,0,0);
+            finishAndRemoveTask();
+        } catch (android.os.RemoteException | RuntimeException failure) {
+            Toast.makeText(this,"请重新打开侧边栏后再试",Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void icon(TextView row,ComponentName app) {
