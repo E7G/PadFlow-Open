@@ -515,7 +515,7 @@ public class Picker extends Activity {
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
             if (emblem!=null) emblem.animate().alpha(0).setDuration(100).start();
-            hint.animate().alpha(0).setDuration(committed ? 140 : 120).withEndAction(()->{
+            hint.animate().alpha(0).setDuration(committed ? SideArrival.FADE_MS : 120).withEndAction(()->{
                 if (handoff==this) endHandoff();
             }).start();
         }

@@ -55,7 +55,8 @@ final class ShellHandoff {
             try {
                 if (!available()) return;
                 int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
-                reply.landing=TaskWindow.sideLanding(windows,user,rotation,width,height,density);
+                SideLanding.Plan plan=TaskWindow.sideLanding(windows,user,rotation,width,height,density);
+                if (plan!=null) reply.landing=plan.hint();
             } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         });
         return reply;
@@ -245,6 +246,14 @@ final class ShellHandoff {
                 seen.put(task.taskId,true);
             }
             int mode=(int)callMethod(change,"getMode");
+            if (mode==1 && (aborted || (tx!=null && ShellEntry.eligible(task)))) {
+                Object incoming=getObjectField(task,"token");
+                for (int j=0;j<windows.size();j++) {
+                    TaskWindow peer=windows.valueAt(j);
+                    if (aborted) peer.abortPreview(incoming);
+                    else peer.preservePreview(incoming,tx);
+                }
+            }
             if (!aborted && mode==2 && getIntField(task,"displayId")==0) {
                 android.content.ComponentName app=task.baseIntent==null ? null : task.baseIntent.getComponent();
                 if (app==null) app=task.topActivity;

@@ -806,9 +806,12 @@ final class Motion {
         durationNs=0;
     }
 
-    void step(long now) {
+    void step(long now) { step(now,false); }
+
+    void step(long now,boolean linkedSlide) {
         if (!animating()) return;
-        if (now-startNs>=durationNs) {
+        final long fade=SideArrival.FADE_MS*1_000_000L;
+        if (now-startNs>=durationNs || (linkedSlide && now-startNs>=fade)) {
             landAnimation();
             return;
         }
@@ -825,6 +828,12 @@ final class Motion {
         } else {
             float t=7f*elapsed/durationNs;
             f=(float)((1-(1+t)*Math.exp(-t))/(1-8*Math.exp(-7)));
+            // Keep initial velocity and peak travel unchanged. Ease only
+            // the remaining distance to zero before the sidebar tears down.
+            if (linkedSlide && elapsed>fade/2) {
+                float u=(elapsed-fade/2)/(float)(fade/2);
+                f+=(1-f)*u*u*(3-2*u);
+            }
         }
         x=startX+(targetX-startX)*f;
         y=startY+(targetY-startY)*f;

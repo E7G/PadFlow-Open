@@ -33,7 +33,7 @@ final class FullCaption {
     private volatile Session current; // written only on the Shell thread
     private final ShellBubbleEdge exclusions;
     private SidePair sidebar;
-    private final SideBridge arrivals=new SideBridge();
+    private final SideBridge arrivals;
     private static final String PICKER="dev.e7g.padflow";
     private final EdgeSlots slots;
     private final SparseArray<TaskWindow> windows;
@@ -43,6 +43,7 @@ final class FullCaption {
     FullCaption(BarLaunch launches,ShellBubbleEdge exclusions,EdgeSlots slots,SparseArray<TaskWindow> windows) {
         this.launches=launches; this.exclusions=exclusions;
         this.slots=slots; this.windows=windows;
+        arrivals=new SideBridge(windows);
         slots.railChanged=()->{ if (backing!=null) backing.scheduleEdge(0); };
     }
 
@@ -425,12 +426,13 @@ final class FullCaption {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
                 sidebar=null;
                 int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
-                arrivals.offer(picker,shell,ctx,uid,getIntField(source,"userId"));
+                SideLanding.Plan plan=null;
                 try {
-                    long[] hint=TaskWindow.sideLanding(windows,getIntField(source,"userId"),
+                    plan=TaskWindow.sideLanding(windows,getIntField(source,"userId"),
                             ctx.getDisplay().getRotation(),area.width(),area.height(),d);
-                    if (hint!=null) picker.putExtra(SideLanding.HINT,hint);
+                    if (plan!=null) picker.putExtra(SideLanding.HINT,plan.hint());
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                arrivals.offer(picker,shell,ctx,uid,getIntField(source,"userId"),plan);
                 SplitTarget target=current==this && getBooleanField(source,"isFocused") ?
                         CaptionSplit.fromBar(decor,source) : null;
                 if (target!=null) {

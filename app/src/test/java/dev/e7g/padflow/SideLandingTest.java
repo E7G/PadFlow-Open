@@ -4,6 +4,71 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideLandingTest {
+    private final Object key=new Object();
+    private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
+            key,0,601,156,718,888);
+
+    private Motion slide() {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1920,1130,718,888,601,156,1920,1200);
+        assertTrue(m.slideTo(406,156,0));
+        return m;
+    }
+
+    @Test public void onlyTheTailChangesAndItLandsWithTheFade() {
+        Motion a=slide(),b=slide();
+        float previous=a.x;
+        for (int ms=0;ms<=SideArrival.FADE_MS;ms++) {
+            long ns=ms*1_000_000L;
+            a.step(ns,true);
+            b.step(ns);
+            if (ms<=SideArrival.FADE_MS/2) assertEquals(b.x,a.x,0);
+            assertTrue(a.x>=406 && a.x<=previous && a.x<=b.x);
+            previous=a.x;
+        }
+        assertEquals(406,a.x,0);
+        assertFalse(a.animating());
+        assertTrue(b.animating());
+    }
+
+    @Test public void abortRestoresOriginalAndRegrabKeepsTheVisibleOrigin() {
+        Motion a=slide();
+        a.step(90_000_000L,true);
+        assertTrue(a.x<601 && a.x>406);
+        a.cancel();
+        assertEquals(601,a.x,0);
+        assertFalse(a.animating());
+        Motion b=slide();
+        b.step(100_000_000L,true);
+        float grab=b.x;
+        b.beginMove(true);
+        assertEquals(grab,b.x,0);
+        b.drag(Motion.Grip.MOVE,15,0);
+        assertEquals(grab+15,b.x,.001);
+    }
+
+    @Test public void shellLifetimeAndExactGeometryOnly() {
+        assertTrue(plan.current(key,0,1,400,601,156,718,888));
+        assertFalse(plan.current(new Object(),0,1,400,601,156,718,888));
+        assertFalse(plan.current(key,1,1,400,601,156,718,888));
+        assertFalse(plan.current(key,0,3,400,601,156,718,888));
+        assertFalse(plan.current(key,0,1,400,600,156,718,888));
+        assertFalse(plan.current(key,0,1,8201,601,156,718,888));
+        assertTrue(plan.target(1159,156,718,888));
+        assertFalse(plan.target(1160,156,718,888));
+        assertFalse(plan.target(1159,156,718,889));
+        assertArrayEquals(new long[]{200,1,1920,1200,718,888,1159},plan.hint());
+    }
+
+    @Test public void peerHasRoomOnEitherSideOrStaysStill() {
+        assertEquals(406,plan.destination(0,1920,35));
+        assertEquals(601,plan.destination(445,1920,35));
+        assertEquals(753,new SideLanding.Plan(200,1,1920,1200,718,888,0,key,0,601,156,718,888)
+                .destination(0,1920,35));
+        assertEquals(737,new SideLanding.Plan(200,1,1920,1200,718,888,0,key,0,737,260,446,680)
+                .destination(0,1920,35));
+    }
+
     @Test public void reserveRailAndPermitOnlyPeerToSlide() {
         assertEquals(1160,SideLanding.predict(0,1878,718,601,1319,35,1920));
         assertEquals(0,SideLanding.predict(0,1878,718,670,1388,35,1920));

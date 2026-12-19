@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.*;
+import android.util.SparseArray;
 import android.view.Display;
 import android.view.SurfaceControl;
 import java.util.List;
@@ -17,6 +18,9 @@ final class SideBridge {
     private boolean installed;
     private Object opening;
     private Pending pending;
+    private final SparseArray<TaskWindow> windows;
+
+    SideBridge(SparseArray<TaskWindow> windows) { this.windows=windows; }
 
     void install(ClassLoader loader) {
         findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionObserver",loader,
@@ -32,7 +36,7 @@ final class SideBridge {
         installed=true;
     }
 
-    void offer(Intent picker,Handler shell,Context ctx,int uid,int user) {
+    void offer(Intent picker,Handler shell,Context ctx,int uid,int user,SideLanding.Plan plan) {
         if (!installed) return;
         Display display=ctx.getDisplay();
         if (pending!=null) pending.clear();
@@ -45,6 +49,8 @@ final class SideBridge {
                 IBinder cookie=m.getData().getBinder(SideArrival.COOKIE);
                 if (cookie!=null && gate.arm(m.sendingUid,display.getRotation(),SystemClock.elapsedRealtime())) {
                     Pending w=new Pending(shell,display,gate,cookie,m.replyTo);
+                    if (plan!=null && m.getData().containsKey(SideTap.ICON) &&
+                            plan.target(rect.left,rect.top,rect.width(),rect.height())) w.plan=plan;
                     pending=w;
                     if (!shell.postDelayed(w,SideArrival.WAIT_MS)) w.clear();
                     else SideRelay.send(ctx,cookie,rect,display.getRotation(),
@@ -62,6 +68,8 @@ final class SideBridge {
         final Display display;
         final SideArrival gate;
         final IBinder cookie;
+        SideLanding.Plan plan;
+        Object incoming;
         Messenger reply;
         Pending(Handler shell,Display display,SideArrival gate,IBinder cookie,Messenger reply) {
             this.shell=shell; this.display=display; this.gate=gate; this.cookie=cookie; this.reply=reply;
@@ -78,6 +86,13 @@ final class SideBridge {
                         (boolean)callMethod(task,"containsLaunchCookie",cookie),SystemClock.elapsedRealtime()))
                     continue;
                 start.addTransactionCommittedListener(shell::post,this::committed);
+                if (mode==1 && plan!=null && callMethod(change,"getParent")==null &&
+                        !(boolean)callMethod(task,"hasParentTask") &&
+                        (int)callMethod(change,"getStartRotation")==(int)callMethod(change,"getEndRotation")) {
+                    Rect end=(Rect)callMethod(change,"getEndAbsBounds");
+                    if (plan.target(end.left,end.top,end.width(),end.height()))
+                        incoming=getObjectField(task,"token");
+                }
                 return;
             }
         }
@@ -85,8 +100,12 @@ final class SideBridge {
         void committed() {
             if (pending!=this) return;
             try {
-                if (gate.commit(display.getRotation(),SystemClock.elapsedRealtime()))
-                    reply.send(Message.obtain(null,SideArrival.COMMITTED));
+                if (!gate.commit(display.getRotation(),SystemClock.elapsedRealtime())) return;
+                reply.send(Message.obtain(null,SideArrival.COMMITTED));
+                if (incoming!=null) {
+                    try { TaskWindow.previewSlide(windows,plan,incoming); }
+                    catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                }
             } catch (RemoteException | RuntimeException ignored) { /* Picker already gone */ }
             finally { clear(); }
         }

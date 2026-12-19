@@ -6,6 +6,7 @@ final class SideArrival {
     static final String COOKIE="android.activity.launchCookie";
     static final int WATCH=1, COMMITTED=2;
     static final long WAIT_MS=240;
+    static final int FADE_MS=140;
     private final int uid,rotation,user;
     private final long opened;
     private long selected=-1;
