@@ -60,16 +60,32 @@ final class SideHandle extends FrameLayout {
 
     void move(int width,int top) {
         if (!strip.empty() && strip.t==top && strip.r==width) return;
-        tracking=false;
-        int w=Math.round(18*d),h=Math.round(74*d);
+        if (top<0 && strip.empty()) return;
         try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
-            tx.setPosition(layer,width-w,top).setLayer(layer,1_000_001)
-                    .setVisibility(layer,true).apply();
+            move(width,top,tx);
+            tx.apply();
         }
+    }
+
+    boolean move(int width,int top,SurfaceControl.Transaction tx) {
+        if (!strip.empty() && strip.t==top && strip.r==width) return false;
+        if (layer==null || !layer.isValid()) return false;
+        if (top<0 && strip.empty()) return false;
+        tracking=false;
+        if (top<0) {
+            if (strip.clear()) {
+                tx.setVisibility(layer,false);
+                exclusions.changed(strip);
+            }
+            return true;
+        }
+        int w=Math.round(18*d),h=Math.round(74*d);
+        tx.setPosition(layer,width-w,top).setLayer(layer,1_000_001).setVisibility(layer,true);
         // Windowless hosts don't forward View gesture exclusions on clover.
         // Reserve only this task's live input strip, in logical coordinates.
         strip.l=width-w; strip.t=top; strip.r=width; strip.b=top+h;
         exclusions.changed(strip);
+        return true;
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {

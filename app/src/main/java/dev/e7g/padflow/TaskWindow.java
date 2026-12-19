@@ -38,6 +38,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final TitleDrop titleDrop=new TitleDrop();
     private int imeCrop;
     private final ShellBubbleEdge bubbleEdge;
+    private final FullCaption caption;
     private final BubbleHit bubbleHit=new BubbleHit();
     private final int slop, maxVelocity;
     private final Rect bounds=new Rect(), pending=new Rect(), localCrop=new Rect();
@@ -98,11 +99,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     TaskWindow(Context context,Object organizer,Object decor,Object displays,SurfaceControl task,EdgeSlots slots,
-               MiniTap.Group taps,ShellBubbleEdge bubbleEdge,FullscreenBridge exitAnimation,
+               MiniTap.Group taps,ShellBubbleEdge bubbleEdge,FullCaption caption,FullscreenBridge exitAnimation,
                CloseBridge closeAnimation,Runnable detach) {
         this.exitAnimation=exitAnimation;
         this.closeAnimation=closeAnimation;
         this.bubbleEdge=bubbleEdge;
+        this.caption=caption;
         this.context=context; this.organizer=organizer; this.task=task; this.detach=detach;
         this.decor=decor; this.displays=displays;
         this.slots=slots;
@@ -476,12 +478,55 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable e) { fail(e); }
     }
 
-    void keyboardChanged() {
+    boolean keyboardChanged(SurfaceControl.Transaction tx) {
         clearResizePress();
         captionAfterDrop=false;
         hideCaption();
-        if (!closed && header!=null && source==null && m.mode==Motion.Mode.NORMAL &&
-                (lastFocused || viewport.adjusted) && !entry.active() && pending.isEmpty()) request();
+        if (closed || header==null || source!=null || entry.active() || !pending.isEmpty()) return false;
+        boolean normal=m.mode==Motion.Mode.NORMAL;
+        if (normal ? !lastFocused && !viewport.adjusted : !m.projectionPending) return false;
+        if (!idle() || scheduled || drawn!=m.mode || m.visualMode()!=m.mode || barPose!=null ||
+                barTransition!=null || landing.pending() || m.departing() || m.lift.factor!=1 ||
+                m.lift.rising() || offsetX!=0 || offsetY!=0 || veil.visible() || veil.moving()) {
+            request();
+            return false;
+        }
+        if (!normal) {
+            // A changed compact scale, badge or touch region needs full paint.
+            if (m.mode!=Motion.Mode.MINI || m.scale!=m.projectedScale || miniTap.pending()) {
+                request();
+                return false;
+            }
+            m.followSlot();
+            tx.setPosition(task,m.x,m.y);
+            return true;
+        }
+        boolean before=viewport.adjusted;
+        float y=viewport.y;
+        int h=viewport.height;
+        viewport.resolve(m,slots.keyboardTop(),lastFocused,false,false);
+        if (before==viewport.adjusted && y==viewport.y && h==viewport.height) return false;
+        updateCrop(tx);
+        header.followResize(footer,grips,tx,m.w,m.scaleX(),viewport.height,viewport.sy,false);
+        tx.setPosition(task,m.x,viewport.y);
+        transformed=viewport.adjusted || m.fit.active() || m.x!=bounds.left || m.y!=bounds.top;
+        return true;
+    }
+
+    void keyboardRepair() {
+        if (closed || header==null || source!=null || entry.active() || !pending.isEmpty()) return;
+        imeCrop=-1;
+        drawn=null;
+        request();
+    }
+
+    private void updateCrop(SurfaceControl.Transaction tx) {
+        int crop=viewport.height<bounds.height() ? viewport.height : 0;
+        if (crop!=imeCrop) {
+            localCrop.set(0,0,bounds.width(),viewport.height);
+            tx.setCrop(task,localCrop);
+            imeCrop=crop;
+        }
     }
 
     private boolean resizing() {
@@ -531,12 +576,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean before=viewport.adjusted;
         viewport.resolve(m,slots.keyboardTop(),lastFocused && !entry.active(),source!=null,commit);
         changeTask|=before || viewport.adjusted;
-        int crop=viewport.height<bounds.height() ? viewport.height : 0;
-        if (crop!=imeCrop || (layout && crop!=0)) {
-            localCrop.set(0,0,bounds.width(),viewport.height);
-            frame.setCrop(task,localCrop);
-            imeCrop=crop;
-        }
+        if (layout && viewport.height<bounds.height()) imeCrop=-1;
+        updateCrop(frame);
         if (m.lift.rising()) m.lift.step(System.nanoTime());
         float sx=m.scaleX()*m.lift.factor,sy=viewport.sy*m.lift.factor;
         boolean bar=source==footer && grip==Motion.Grip.BAR && dragged;
@@ -799,7 +840,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // Only append to a simple matching finish; Shell alone submits it.
         if (locked()) return;
         if (finish!=null) {
-            m.followSlot();
+            if (m.followSlot() && m.slotRightEdge && caption!=null) caption.keyboardFrame(finish);
             finish.setScale(task,m.scaleX(),m.scale).setPosition(task,m.x+offsetX,m.y+offsetY);
             TaskCurve.apply(finish,task,m.bufferRadius(false));
             transformed=true;
@@ -1479,7 +1520,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed || header==null || entry.active() || barPose!=null || !pending.isEmpty()) return;
         try {
             if (!task.isValid()) { detach.run(); return; }
-            if (source==null) m.followSlot();
+            if (source==null && m.followSlot() && m.slotRightEdge && caption!=null)
+                caption.keyboardFrame(frame);
             m.step(pulse.getFrameTimeNanos());
             if (lateMove(pulse)) return;
             paint(true,pulse);

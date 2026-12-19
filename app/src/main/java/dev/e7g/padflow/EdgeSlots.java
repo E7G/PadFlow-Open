@@ -25,6 +25,8 @@ final class EdgeSlots {
         return rail.resolve(visible,width,height,user,rotation,density,imeTop);
     }
 
+    int railForKeyboard() { return rail.reflow(visible,imeTop); }
+
     void show(Motion m,boolean focused) {
         refreshRail();
         int i=visible.indexOf(m);
@@ -157,8 +159,7 @@ final class EdgeSlots {
     void keyboard(int top) {
         if (imeTop==top) return;
         imeTop=top;
-        project(null);
-        refreshRail();
+        project(null,keyboardChanged==null);
         if (keyboardChanged!=null) keyboardChanged.run();
     }
 
@@ -194,7 +195,9 @@ final class EdgeSlots {
 
     // Keep unoccluded reservations immutable. Work bottom-up, moving a
     // neighbour only if its usual position no longer fits. No per-tick list.
-    private void project(Motion placing) {
+    private void project(Motion placing) { project(placing,true); }
+
+    private void project(Motion placing,boolean notifyPanes) {
         if (stacksDirty && imeTop!=Integer.MAX_VALUE) rebuildStacks();
         for (int i=0;i<occupied.size();i++) {
             Motion m=occupied.get(i);
@@ -213,7 +216,8 @@ final class EdgeSlots {
             }
             if (x==m.projectedX && y==m.projectedY && s==m.projectedScale) continue;
             m.projectedX=x; m.projectedY=y; m.projectedScale=s;
-            if (m!=placing && m.projectionChanged!=null) m.projectionChanged.run();
+            m.projectionPending=m!=placing;
+            if (notifyPanes && m!=placing && m.projectionChanged!=null) m.projectionChanged.run();
         }
     }
 
@@ -227,6 +231,7 @@ final class EdgeSlots {
     }
 
     boolean place(Motion m,boolean right,float requested,float minY,float maxY,float gap,boolean active) {
+        m.projectionPending=false;
         stacksDirty=true;
         occupied.remove(m);
         if (active && m.mode==Motion.Mode.MINI && imeTop==Integer.MAX_VALUE && !occupied.isEmpty())

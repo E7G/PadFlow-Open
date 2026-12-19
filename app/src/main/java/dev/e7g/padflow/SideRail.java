@@ -7,6 +7,7 @@ import java.util.ArrayList;
  * have priority when the backing task becomes visible or rotates. */
 final class SideRail {
     private int width,height,user,rotation,left,gap;
+    private float density;
     int top=-1,bottom;
 
     void clear() { top=-1; }
@@ -22,14 +23,19 @@ final class SideRail {
 
     int resolve(ArrayList<Motion> windows,int w,int h,int uid,int r,float density,int keyboard) {
         width=w; height=h; user=uid; rotation=r;
+        this.density=density;
         left=w-Math.round(18*density);
-        int length=Math.round(74*density);
         gap=Math.round(6*density);
+        return reflow(windows,keyboard);
+    }
+
+    int reflow(ArrayList<Motion> windows,int keyboard) {
+        int length=Math.round(74*density);
         int margin=Math.round(56*density);
-        int lo=margin,hi=Math.min(h-margin,keyboard)-length-gap;
+        int lo=margin,hi=Math.min(height-margin,keyboard)-length-gap;
         top=-1;
         if (lo>hi || length<=0 || left<=0) return -1;
-        int preferred=Math.min(hi,Math.max(lo,EntryPolicy.edgeY(h,length)));
+        int preferred=Math.min(hi,Math.max(lo,EntryPolicy.edgeY(height,length)));
         int distance=Integer.MAX_VALUE;
         // The nearest free interval either contains the default or starts
         // immediately above or below a blocker. No screen-sized scan.
@@ -60,16 +66,21 @@ final class SideRail {
     private boolean reaches(Motion m) {
         if (!sameScreen(m)) return false;
         if (m.mode==Motion.Mode.NORMAL) return m.finalX()+m.finalWidth()>left-gap;
-        return m.slotRightEdge && m.projectedX+(m.mode==Motion.Mode.TAB ? m.h : m.w)
-                *m.projectedScale>left-gap;
+        return m.slotRightEdge && (m.projectionPending ? m.x : m.projectedX)+
+                (m.mode==Motion.Mode.TAB ? m.h : m.w)*scale(m)>left-gap;
     }
 
+    // IME callbacks can run one display cycle ahead of the compact leash.
+    // Consider each pane at its old position until it joins the transaction.
+    private static float scale(Motion m) { return m.projectionPending ? m.scale : m.projectedScale; }
+    private static float y(Motion m) { return m.projectionPending ? m.y : m.projectedY; }
+
     private static int start(Motion m) {
-        return (int)Math.floor(m.mode==Motion.Mode.NORMAL ? m.finalY() : m.projectedY);
+        return (int)Math.floor(m.mode==Motion.Mode.NORMAL ? m.finalY() : y(m));
     }
 
     private static int end(Motion m) {
         return (int)Math.ceil(m.mode==Motion.Mode.NORMAL ? m.finalY()+m.finalHeight() :
-                m.projectedY+m.h*m.projectedScale);
+                y(m)+m.h*scale(m));
     }
 }

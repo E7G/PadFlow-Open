@@ -174,6 +174,24 @@ final class FullCaption {
         main.post(()->{ if (dots!=null) dots.refresh(); });
     }
 
+    // Geometry only. Never recreate a host, check lock services or query
+    // task membership on each keyboard sample. Opening still calls railSource.
+    boolean keyboardFrame(SurfaceControl.Transaction tx) {
+        Session s=backing;
+        if (s==null) return false;
+        if (s.edge==null) {
+            if (slots.keyboardTop()==Integer.MAX_VALUE) s.scheduleEdge(0);
+            return false;
+        }
+        try {
+            return s.edge.move(s.area.width(),slots.railForKeyboard(),tx);
+        } catch (Throwable failure) {
+            s.dropEdge();
+            ShellEntry.report(failure);
+            return false;
+        }
+    }
+
     private static boolean unlocked(Context ctx) {
         KeyguardManager km=ctx.getSystemService(KeyguardManager.class);
         return km!=null && !km.isKeyguardLocked() && !km.isDeviceLocked();
@@ -359,7 +377,7 @@ final class FullCaption {
         }
         void openEdge() {
             try {
-                if (edge==null || !edge.isShown()) return;
+                if (edge==null || slots.rail.top<0 || !edge.isShown()) return;
                 RunningTaskInfo source=railSource();
                 if (source==null) return;
                 hide();

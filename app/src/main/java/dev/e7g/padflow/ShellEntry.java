@@ -23,6 +23,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
     private final ShellBubbleEdge bubbleEdge=new ShellBubbleEdge();
     private final CornerRelay relay=new CornerRelay();
     private final BarLaunch bars=new BarLaunch();
+    private FullCaption caption;
     private final ShellHandoff handoff=new ShellHandoff(windows,relay.ticket,slots);
     private final FullscreenBridge exitAnimation=new FullscreenBridge();
     private final CloseBridge closeAnimation=new CloseBridge();
@@ -46,7 +47,10 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         if (!UI.equals(p.packageName)) return;
         try { NotificationWindow.install(p.classLoader); }
         catch (Throwable missing) { report(missing); }
-        try { new FullCaption(bars,bubbleEdge,slots,windows).install(p.classLoader); }
+        try {
+            caption=new FullCaption(bars,bubbleEdge,slots,windows);
+            caption.install(p.classLoader);
+        }
         catch (Throwable missing) { report(missing); }
         try { new DockDrop().installShell(p.classLoader); }
         catch (Throwable missing) { report(missing); }
@@ -99,7 +103,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             exitAnimation.cancel(id);
                             closeAnimation.cancel(id);
                             TaskWindow w=new TaskWindow(ctx,organizer,decor,displays,leash,slots,miniTaps,
-                                    bubbleEdge,exitAnimation,closeAnimation,()->drop(id));
+                                    bubbleEdge,caption,exitAnimation,closeAnimation,()->drop(id));
                             windows.put(id,w);
                             w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
                                     android.os.SystemClock.elapsedRealtime()));
@@ -153,9 +157,27 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         }
     }
 
+    private SurfaceControl.Transaction keyboardFrame;
+
     private void keyboardChanged() {
         slots.openFocus.cancel();
-        for (int i=windows.size()-1;i>=0;i--) windows.valueAt(i).keyboardChanged();
+        // The Shell callback runs immediately before it applies the IME
+        // position. A fresh Choreographer callback here would be one tick
+        // late. Only append idle geometry; Shell owns the IME and its commit.
+        try {
+            if (keyboardFrame==null) keyboardFrame=new SurfaceControl.Transaction();
+            boolean changed=false;
+            for (int i=windows.size()-1;i>=0;i--)
+                changed|=windows.valueAt(i).keyboardChanged(keyboardFrame);
+            if (caption!=null) changed|=caption.keyboardFrame(keyboardFrame);
+            if (changed) ime.submit(keyboardFrame);
+        } catch (Throwable failure) {
+            report(failure);
+            if (keyboardFrame!=null) keyboardFrame.close();
+            keyboardFrame=null;
+            for (int i=windows.size()-1;i>=0;i--) windows.valueAt(i).keyboardRepair();
+            slots.refreshRail();
+        }
     }
 
     // Append to the display change only AFTER all native listeners. This is

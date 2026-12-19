@@ -39,6 +39,7 @@ final class Motion {
     int slotBelow;
     float stackHeight;
     float projectedX,projectedY,projectedScale;
+    boolean projectionPending;
     Runnable projectionChanged;
     int slotUser,slotRotation;
     java.util.function.BooleanSupplier canShift,stableFront;
@@ -457,13 +458,16 @@ final class Motion {
         durationNs=MiniTap.WINDOW_MS*1_000_000L;
     }
 
-    void followSlot() {
-        if (mode==Mode.NORMAL || departing) return;
+    boolean followSlot() {
+        if (mode==Mode.NORMAL || departing) return false;
+        boolean changed=projectionPending;
+        projectionPending=false;
         if (animating()) {
             targetX=projectedX; targetY=projectedY; targetScale=projectedScale;
         } else {
             x=projectedX; y=projectedY; scale=projectedScale;
         }
+        return changed;
     }
 
     private void toMini(int corner) {
