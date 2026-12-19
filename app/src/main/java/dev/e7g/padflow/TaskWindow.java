@@ -20,6 +20,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final Object decor,displays;
     private RunningTaskInfo currentInfo;
     private final SurfaceControl task;
+    private final CompactLayers layers;
     private final Runnable detach;
     private final SurfaceControl.Transaction frame=new SurfaceControl.Transaction();
     private final Choreographer clock=Choreographer.getInstance();
@@ -100,7 +101,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     TaskWindow(Context context,Object organizer,Object decor,Object displays,SurfaceControl task,EdgeSlots slots,
                MiniTap.Group taps,ShellBubbleEdge bubbleEdge,FullCaption caption,FullscreenBridge exitAnimation,
-               CloseBridge closeAnimation,Runnable detach) {
+               CloseBridge closeAnimation,CompactLayers layers,Runnable detach) {
+        this.layers=layers;
         this.exitAnimation=exitAnimation;
         this.closeAnimation=closeAnimation;
         this.bubbleEdge=bubbleEdge;
@@ -127,6 +129,27 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         maxVelocity=config.getScaledMaximumFlingVelocity();
     }
 
+    SurfaceControl layerTask() { return task; }
+
+    boolean compactCandidate() {
+        return !closed && header!=null && m.mode!=Motion.Mode.NORMAL && !m.departing();
+    }
+
+    boolean frontCandidate() {
+        return !closed && header!=null && lastFocused && m.mode==Motion.Mode.NORMAL;
+    }
+
+    boolean matchesRoot(CompactLayers.Root root) {
+        return token!=null && token.equals(root.token()) && root.user()==m.slotUser;
+    }
+
+    CompactOrder.Node orderNode(CompactLayers.Root root) {
+        if (!(compactCandidate() || frontCandidate()) || !task.isValid() || !matchesRoot(root) ||
+                !root.eligible() || lastFocused!=root.focused() ||
+                offsetX!=0 || offsetY!=0 || barTransition!=null || entry.active() || locked()) return null;
+        return new CompactOrder.Node(m.slotUser,rotation,root.rank(),compactCandidate(),lastFocused);
+    }
+
     boolean update(RunningTaskInfo info) {
         if (closed || !ShellEntry.eligible(info) || !task.isValid()) return false;
         Object current=getObjectField(info,"token");
@@ -136,7 +159,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean focused=getBooleanField(info,"isFocused");
         boolean focusChanged=lastFocused!=focused;
         lastFocused=focused;
-        if (focusChanged) slots.refreshRail();
+        if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
             clearResizePress();
@@ -158,6 +181,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 boolean minimized=m.departing() && !pending.isEmpty();
                 liveRotation.reset();
                 stop(); resetTask(); releaseGrips();
+                layers.schedule();
                 if (minimized) m.hide();
                 else m.suspend();
             }
@@ -557,6 +581,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         Motion.Mode visual=m.visualMode();
         boolean layout=drawn!=visual || (visual!=Motion.Mode.NORMAL && header.rightSide()!=m.dockedRight());
         if (layout) {
+            layers.schedule();
             // Size the hidden input host before the CHANGE. Otherwise the
             // first visible mini frame still carries a 133x42 header buffer.
             boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
@@ -825,6 +850,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                             CornerTicket ticket,Object change) {
         if (closed || handler.getLooper()!=Looper.myLooper() || !token.equals(getObjectField(info,"token")))
             return;
+        layers.schedule();
         if (aborted) {
             cancelReopen();
             cancelCorner();
@@ -1837,6 +1863,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     void close(RunningTaskInfo next) {
         if (closed) return;
         closed=true;
+        layers.schedule();
         handler.removeCallbacks(revealBarGrips);
         barTransition=null;
         m.hide();

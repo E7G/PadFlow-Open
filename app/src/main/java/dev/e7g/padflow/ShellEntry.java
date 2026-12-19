@@ -17,6 +17,7 @@ import static de.robv.android.xposed.XposedHelpers.*;
 /** Observe Shell's freeform lifecycle without replacing its organizer or its callbacks. */
 public final class ShellEntry implements IXposedHookLoadPackage {
     private final SparseArray<TaskWindow> windows=new SparseArray<>();
+    private final CompactLayers layers=new CompactLayers(windows);
     private final EdgeSlots slots=new EdgeSlots();
     private final MiniTap.Group miniTaps=new MiniTap.Group();
     private final ShellIme ime=new ShellIme(slots,this::displayChanged);
@@ -103,7 +104,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             exitAnimation.cancel(id);
                             closeAnimation.cancel(id);
                             TaskWindow w=new TaskWindow(ctx,organizer,decor,displays,leash,slots,miniTaps,
-                                    bubbleEdge,caption,exitAnimation,closeAnimation,()->drop(id));
+                                    bubbleEdge,caption,exitAnimation,closeAnimation,layers,()->drop(id));
                             windows.put(id,w);
                             w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
                                     android.os.SystemClock.elapsedRealtime()));
