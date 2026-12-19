@@ -4,6 +4,48 @@ package dev.e7g.padflow;
  * No application identity, views or callbacks travel with the geometry. */
 final class SideTap {
     static final int MS=280, FRAME_LIMIT=72;
+    // Display geometry only. Neither the return nor a new catch can
+    // contribute distance to the actual drop test.
+    static final class Drag {
+        static final int RETURN_MS=156;
+        float x,y,amount,shift;
+        private float heldX,heldY,heldAmount,heldShift;
+        private void remember() {
+            heldX=x; heldY=y; heldAmount=amount; heldShift=shift;
+        }
+        void release() { remember(); }
+        void retract(float fraction,float downX,float downY) {
+            float f=Float.isFinite(fraction) ? Math.max(0,Math.min(1,fraction)) : 1;
+            float left=(1-f)*(1-f)*(1+2*f);
+            amount=heldAmount*left;
+            shift=heldShift*left;
+            x=downX+(heldX-downX)*left;
+            y=downY+(heldY-downY)*left;
+        }
+        void catchAt() { remember(); }
+        void track(float px,float py,float travel,int threshold,int slop,int limit) {
+            float p=EntryPolicy.sideReveal(travel,threshold);
+            float s=Math.min(limit,.4f*Math.max(0,travel));
+            if (heldAmount>0 && travel>0 && travel<threshold) {
+                float t=Math.max(0,Math.min(1,(travel-slop)/(float)Math.max(1,threshold-slop)));
+                float remaining=(1-t)*(1-t)*Math.min(1,travel/Math.max(1,slop));
+                x=px+(heldX-px)*remaining;
+                y=py+(heldY-py)*remaining;
+                amount=p+Math.max(0,heldAmount-p)*remaining;
+                shift=s+Math.max(0,heldShift-s)*remaining;
+            } else {
+                heldAmount=0;
+                x=px; y=py; amount=p; shift=s;
+            }
+        }
+        // The hand stays pinned even when the target is clamped to the
+        // edge. Use a fixed top-left pivot to avoid rewriting it on MOVE.
+        static float edge(float finger,int target,int length,float amount) {
+            float pivot=Math.max(target,Math.min(target+length,finger));
+            return pivot+(target-pivot)*amount;
+        }
+    }
+
     // One queue slot per recycled row. A cache hit invalidates the pending
     // miss, but its existing slot can still serve a newer miss before take().
     static final class Load<T> {

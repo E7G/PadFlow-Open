@@ -4,6 +4,82 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void shortReleaseReturnsToItsOwnRowWithoutJumpOrOvershoot() {
+        for (int hz:new int[]{60,90,120,144}) {
+            SideTap.Drag d=new SideTap.Drag();
+            d.track(1532,475,78,112,14,74);
+            float p=d.amount,s=d.shift;
+            assertTrue(p>0 && p<1);
+            d.release();
+            d.retract(0,1610,454);
+            assertEquals(1532,d.x,.001);
+            assertEquals(475,d.y,.001);
+            assertEquals(p,d.amount,.001);
+            for (int i=1;i<=hz;i++) {
+                d.retract(i*1000f/(hz*SideTap.Drag.RETURN_MS),1610,454);
+                assertTrue(d.amount>=0 && d.amount<=p && d.shift>=0 && d.shift<=s);
+                assertTrue(d.x>=1532 && d.x<=1610 && d.y>=454 && d.y<=475);
+                p=d.amount; s=d.shift;
+            }
+            assertEquals(0,d.amount,0);
+            assertEquals(0,d.shift,0);
+            assertEquals(1610,d.x,0);
+        }
+    }
+
+    @Test public void catchingRetreatKeepsPoseButNeverItsDropDistance() {
+        SideTap.Drag d=new SideTap.Drag();
+        d.track(1502,465,108,112,14,74);
+        d.release();
+        d.retract(.25f,1610,454);
+        float x=d.x,y=d.y,p=d.amount;
+        d.catchAt();
+        d.track(1596,445,14,112,14,74);
+        assertEquals(x,d.x,.001);
+        assertEquals(y,d.y,.001);
+        assertEquals(p,d.amount,.001);
+        for (int i=15;i<112;i++) {
+            d.track(1610-i,445,i,112,14,74);
+            assertTrue(d.amount>=0 && d.amount<=1);
+            assertFalse(EntryPolicy.drop(i,112,d.x,d.y));
+        }
+        d.track(1498,445,112,112,14,74);
+        assertEquals(1,d.amount,0);
+        assertEquals(1498,d.x,0);
+        assertEquals(445,d.y,0);
+        d.track(1630,450,-20,112,14,74);
+        assertEquals(0,d.amount,0);
+        assertEquals(0,d.shift,0);
+    }
+
+    @Test public void reversalOfCaughtReturnAlsoFadesInsideSlop() {
+        SideTap.Drag d=new SideTap.Drag();
+        d.track(1505,451,105,112,14,74);
+        d.release();
+        d.retract(.3f,1610,454);
+        d.catchAt();
+        float peak=d.amount;
+        for (int i=14;i>=0;i--) {
+            d.track(1610-i,454,i,112,14,74);
+            assertEquals(peak*i/14,d.amount,.0001);
+        }
+        d.track(1595,454,15,112,14,74);
+        assertEquals(0,d.amount,0);
+    }
+
+    @Test public void clampedPreviewEdgesKeepFingerAndExactDestination() {
+        for (int center:new int[]{30,200,960,1500,1750,1919}) {
+            int start=EntryPolicy.position(center,718,0,1920);
+            for(int i=0;i<=112;i++) {
+                float p=EntryPolicy.sideReveal(i,112);
+                float l=SideTap.Drag.edge(center,start,718,p);
+                assertTrue(l>=0 && l<=center && l+718*p>=center-.001 && l+718*p<=1920.001);
+                assertEquals((center-start)*p,center-l,.001);
+                if (i==112) assertEquals(start,l,0);
+            }
+        }
+    }
+
     @Test public void rapidRowReuseQueuesOnlyTheLatestIcon() {
         SideTap.Load<Integer> load=new SideTap.Load<>();
         for (int i=0;i<1000;i++) assertEquals(i==0,load.bind(i));

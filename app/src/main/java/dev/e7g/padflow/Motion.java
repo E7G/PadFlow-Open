@@ -820,8 +820,12 @@ final class Motion {
         if (!animating()) return;
         if (linkedPulse!=Long.MIN_VALUE) {
             if (now<=linkedPulse) return;
-            // Do not turn one skipped callback into two frames of travel.
-            linkedElapsed+=Math.min(now-linkedPulse,18_000_000L);
+            // A missed early pulse can put two writes on the same display
+            // frame. Ease into the recovery instead of paying the full peak
+            // twice. Never accumulate a debt for the next pulse to catch up.
+            long gap=now-linkedPulse;
+            boolean missed=gap>=24_000_000L && linkedElapsed<60_000_000L;
+            linkedElapsed+=Math.min(gap,missed ? 10_000_000L : 18_000_000L);
         }
         linkedPulse=now;
         if (now-startNs>=durationNs || linkedElapsed>=SideArrival.FADE_MS*1_000_000L) {

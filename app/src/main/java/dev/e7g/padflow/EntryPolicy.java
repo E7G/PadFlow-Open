@@ -97,6 +97,12 @@ final class EntryPolicy {
         return elapsed+Math.max(0,pulse-stamp)/1_000_000f;
     }
 
+    // The tracker may still report a downward fling on UP after a
+    // pullback. Use the real release position, including batched motion.
+    static float releaseVelocity(float velocity,float peak,float dy,int slop) {
+        return slop>0 && Float.isFinite(velocity+peak+dy) && peak-dy<=slop ? velocity : 0;
+    }
+
     static boolean pullLaunch(float travel,float velocity,float d,boolean landscape,int width,int height) {
         if (!(d>0 && Float.isFinite(travel+velocity+d)) || width<=0 || height<=0) return false;
         float limit=pullLimit(landscape,d);

@@ -113,15 +113,33 @@ final class SideBridge {
         if (pending!=null) pending.clear();
         Object serial=opening=new Object();
         SideArrival gate=new SideArrival(uid,display.getRotation(),user,SystemClock.elapsedRealtime());
+        SideLanding.Plan[] current={plan};
         Messenger channel=new Messenger(new Handler(shell.getLooper(),m->{
             try {
-                if (opening!=serial || m.sendingUid!=uid || m.what!=SideArrival.WATCH ||
-                        m.replyTo==null || !(m.obj instanceof Rect rect) || rect.isEmpty()) return true;
+                if (opening!=serial || m.sendingUid!=uid || m.replyTo==null) return true;
+                if (m.what==SideArrival.REFRESH) {
+                    int orientation=display.getRotation();
+                    long now=SystemClock.elapsedRealtime();
+                    if (plan==null || !gate.refresh(m.sendingUid,orientation,now)) return true;
+                    current[0]=null;
+                    SideLanding.Plan live=TaskWindow.sideLanding(windows,user,orientation,
+                            plan.sw(),plan.sh(),ctx.getResources().getDisplayMetrics().density);
+                    Message response=Message.obtain(null,SideArrival.REFRESH);
+                    if (SideLanding.samePeer(plan,live,orientation,SystemClock.elapsedRealtime())) {
+                        current[0]=live;
+                        response.getData().putLongArray(SideLanding.HINT,live.hint());
+                    }
+                    try { m.replyTo.send(response); }
+                    catch (RemoteException gone) { /* picker left */ }
+                    return true;
+                }
+                if (m.what!=SideArrival.WATCH || !(m.obj instanceof Rect rect) || rect.isEmpty()) return true;
                 IBinder cookie=m.getData().getBinder(SideArrival.COOKIE);
                 if (cookie!=null && gate.arm(m.sendingUid,display.getRotation(),SystemClock.elapsedRealtime())) {
                     Pending w=new Pending(shell,display,gate,cookie,m.replyTo);
-                    if (plan!=null && m.getData().containsKey(SideTap.ICON) &&
-                            plan.target(rect.left,rect.top,rect.width(),rect.height())) w.plan=plan;
+                    SideLanding.Plan latest=current[0];
+                    if (latest!=null && m.getData().containsKey(SideTap.ICON) &&
+                            latest.target(rect.left,rect.top,rect.width(),rect.height())) w.plan=latest;
                     pending=w;
                     if (!shell.postDelayed(w,SideArrival.WAIT_MS)) w.clear();
                     else SideRelay.send(ctx,cookie,rect,display.getRotation(),

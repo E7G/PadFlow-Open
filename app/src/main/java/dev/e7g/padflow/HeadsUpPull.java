@@ -190,7 +190,7 @@ final class HeadsUpPull {
         TextView badge;
         float promptOffset,promptAlpha;
         PullCover cover;
-        float shift,progress;
+        float shift,progress,peakY;
         Matrix stretch;
         boolean displaced,blocked;
         float renderedScale=1;
@@ -248,8 +248,16 @@ final class HeadsUpPull {
                 showBadge(releaseOnly);
             }
             float travel=dy-slop;
-            if (up) speed.computeCurrentVelocity(1000);
-            boolean commit=releaseOnly || EntryPolicy.pullLaunch(travel,up ? speed.getYVelocity() : 0,
+            float offset=dy-e.getY();
+            for (int i=0;i<e.getHistorySize();i++)
+                peakY=Math.max(peakY,offset+e.getHistoricalY(i));
+            peakY=Math.max(peakY,dy);
+            float velocity=0;
+            if (up && !releaseOnly) {
+                speed.computeCurrentVelocity(1000);
+                velocity=EntryPolicy.releaseVelocity(speed.getYVelocity(),peakY,dy,slop);
+            }
+            boolean commit=releaseOnly || EntryPolicy.pullLaunch(travel,velocity,
                     d,landscape,panel.getWidth(),panel.getHeight());
             if (up || commit || Math.abs(dx)>Math.max(2*slop,dy)) {
                 finished=true;

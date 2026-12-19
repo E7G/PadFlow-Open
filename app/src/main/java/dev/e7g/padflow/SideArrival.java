@@ -4,7 +4,7 @@ package dev.e7g.padflow;
 final class SideArrival {
     static final String BRIDGE="dev.e7g.padflow.side.arrival";
     static final String COOKIE="android.activity.launchCookie";
-    static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4;
+    static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4, REFRESH=5;
     static final long WAIT_MS=240;
     static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;
@@ -68,9 +68,20 @@ final class SideArrival {
         return gate;
     }
 
+    private long refreshed=-1;
+    private boolean available(int sender,int orientation,long now) {
+        return uid>=0 && uid==sender && user>=0 && orientation==rotation && selected<0 &&
+                opened>=0 && now>=opened && now-opened<=SidePair.LIFETIME;
+    }
+
+    boolean refresh(int sender,int orientation,long now) {
+        if (!available(sender,orientation,now) || (refreshed>=0 && now-refreshed<500)) return false;
+        refreshed=now;
+        return true;
+    }
+
     boolean arm(int sender,int orientation,long now) {
-        if (uid<0 || uid!=sender || user<0 || orientation!=rotation || selected>=0 ||
-                opened<0 || now<opened || now-opened>SidePair.LIFETIME) return false;
+        if (!available(sender,orientation,now)) return false;
         selected=now;
         return true;
     }

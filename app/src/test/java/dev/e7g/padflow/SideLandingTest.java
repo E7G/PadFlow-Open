@@ -159,6 +159,23 @@ public class SideLandingTest {
         assertFalse(a.animating());
     }
 
+    @Test public void missedPeakDoesNotPayTwoFullStepsAtOnce() {
+        Motion a=slide(60);
+        a.cancel();
+        assertTrue(a.slideLinked(406,156,124700000,60));
+        a.stepLinked(124700000);
+        float first=a.x;
+        a.stepLinked(141300000);
+        a.stepLinked(175100000);
+        assertTrue(first-a.x<=72 && first-a.x>=66);
+        a.stepLinked(192000000);
+        assertTrue(a.x<first-105 && a.animating());
+        a.stepLinked(208900000);
+        assertTrue(a.x+718<=1159);
+        for(long tick=225900000;tick<310000000;tick+=16666667) a.stepLinked(tick);
+        assertEquals(406,a.x,0);
+    }
+
     @Test public void peakTravelIsSpreadWithoutDelayingClearance() {
         for (int rate:new int[]{60,90,120,144}) {
             Motion a=slide(rate);
@@ -178,6 +195,25 @@ public class SideLandingTest {
             assertTrue(after>=before && after<=1);
             assertTrue((after-before)*195<90);
             if (s>=.070) assertEquals(DockPose.approach(s),before,0);
+        }
+    }
+
+    @Test public void delayedPulsesDoNotChangeTheHardDeadline() {
+        for(int missing=1;missing<=3;missing++) {
+            Motion a=slide(60);
+            long tick=0;
+            float prev=a.x;
+            for(int i=0;i<=8;i++) {
+                a.stepLinked(tick);
+                assertTrue(a.x<=prev && a.x>=406);
+                if(i==missing) assertTrue(prev-a.x<=28);
+                if(i==4) assertTrue(a.x+718<=1159);
+                prev=a.x;
+                tick+=i+1==missing ? 33333333 : 16666667;
+            }
+            a.stepLinked(200000000);
+            assertEquals(406,a.x,0);
+            assertFalse(a.animating());
         }
     }
 
@@ -228,6 +264,44 @@ public class SideLandingTest {
         assertEquals(grab,b.x,0);
         b.drag(Motion.Grip.MOVE,15,0);
         assertEquals(grab+15,b.x,.001);
+    }
+
+    @Test public void oldPredictionCanOnlyBeReplacedByTheSameLivePeer() {
+        assertFalse(SideLanding.needsRefresh(plan.hint(),1,7199));
+        assertTrue(SideLanding.needsRefresh(plan.hint(),1,7200));
+        assertTrue(SideLanding.needsRefresh(plan.hint(),1,38000));
+        assertFalse(SideLanding.needsRefresh(plan.hint(),3,38000));
+        assertFalse(SideLanding.needsRefresh(null,1,38000));
+        assertFalse(SideLanding.needsRefresh(new long[5],1,38000));
+        SideLanding.Plan fresh=new SideLanding.Plan(38000,1,1920,1200,718,888,1159,
+                key,0,601,156,718,888);
+        assertFalse(plan.valid(1,38000));
+        assertTrue(SideLanding.samePeer(plan,fresh,1,38010));
+        assertEquals(1159,SideLanding.select(fresh.hint(),38010,1,1920,1200,718,888,601,false));
+        assertFalse(SideLanding.samePeer(plan,fresh,1,46001));
+        assertFalse(SideLanding.samePeer(plan,fresh,3,38010));
+        assertFalse(SideLanding.samePeer(plan,null,1,38010));
+        assertFalse(SideLanding.samePeer(plan,new SideLanding.Plan(38000,1,1920,1200,
+                718,888,1159,new Object(),0,601,156,718,888),1,38010));
+        assertFalse(SideLanding.samePeer(plan,new SideLanding.Plan(38000,1,1920,1200,
+                718,888,1159,key,10,601,156,718,888),1,38010));
+    }
+
+    @Test public void refreshDoesNotArmOrExtendTheSession() {
+        SideArrival g=new SideArrival(123,1,0,100);
+        assertFalse(g.refresh(321,1,8000));
+        assertFalse(g.refresh(123,0,8000));
+        assertTrue(g.refresh(123,1,8000));
+        assertFalse(g.match(1,0,1,true,8001));
+        assertFalse(g.refresh(123,1,8499));
+        assertTrue(g.refresh(123,1,8500));
+        assertTrue(g.arm(123,1,8501));
+        assertFalse(g.refresh(123,1,9100));
+        assertFalse(g.arm(123,1,8502));
+        SideArrival idle=new SideArrival(123,1,0,100);
+        assertTrue(idle.refresh(123,1,90000));
+        assertFalse(idle.refresh(123,1,92000));
+        assertFalse(idle.arm(123,1,92001));
     }
 
     @Test public void shellLifetimeAndExactGeometryOnly() {

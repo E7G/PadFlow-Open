@@ -5,6 +5,20 @@ final class SideLanding {
     static final String HINT="dev.e7g.padflow.side.landing";
     private static final long MAX_AGE=8000;
 
+    // A fresh layout can only come from the same opening and the
+    // same task. Never renew a timestamp locally or poll while idle.
+    static boolean needsRefresh(long[] hint,int orientation,long now) {
+        return hint!=null && hint.length==7 && hint[1]==orientation &&
+                hint[0]>=0 && now>=hint[0] && now-hint[0]>=MAX_AGE-1000;
+    }
+
+    static boolean samePeer(Plan first,Plan current,int orientation,long now) {
+        return first!=null && current!=null && first.key==current.key &&
+                first.user==current.user && first.rotation==orientation &&
+                first.sw==current.sw && first.sh==current.sh && first.w==current.w &&
+                first.h==current.h && current.time>=first.time && current.valid(orientation,now);
+    }
+
     // A commit is not proof of presentation. Only separate bunched
     // or overdue submissions near the peak on a 60 Hz display. Never
     // retain a Choreographer object, surface, or future coordinates.

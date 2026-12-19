@@ -22,6 +22,17 @@ public class EntryPolicyTest {
         }
     }
 
+    @Test public void staleDownwardSpeedCannotLaunchAfterPullback() {
+        float release=EntryPolicy.releaseVelocity(1540,88,65,14);
+        assertEquals(0,release,0);
+        assertFalse(EntryPolicy.pullLaunch(51,release,1.75f,true,1920,1200));
+        float jitter=EntryPolicy.releaseVelocity(1540,79,65,14);
+        assertTrue(EntryPolicy.pullLaunch(51,jitter,1.75f,true,1920,1200));
+        assertEquals(0,EntryPolicy.releaseVelocity(1540,Float.NaN,65,14),0);
+        assertEquals(0,EntryPolicy.releaseVelocity(1540,65,65,0),0);
+        assertTrue(EntryPolicy.pullLaunch(88,release,1.75f,true,1920,1200));
+    }
+
     @Test public void takeoverNeedsASolidIconAndAnEarlyMatchingClock() {
         assertTrue(EntryPolicy.transfer(.1f,.67f,1,true));
         assertFalse(EntryPolicy.transfer(.1f,.67f,.99f,true));

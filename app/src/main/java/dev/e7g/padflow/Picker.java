@@ -51,6 +51,7 @@ public class Picker extends Activity {
     }
 
     @Override protected void onPause() {
+        refreshing=null;
         cancelTap();
         super.onPause();
     }
@@ -75,7 +76,43 @@ public class Picker extends Activity {
     private Messenger split;
     private Messenger arrivals;
     private long[] landingHint;
-    private static int measured;
+    private static int measured,returns,refreshes;
+    private Object refreshing;
+    private long checkedAt=-1;
+
+    // Ask on DOWN, before ListView confirms the click. An answer can
+    // update geometry only. It can never launch, click, or delay a drag.
+    private void refreshLanding() {
+        long now=android.os.SystemClock.elapsedRealtime();
+        if (arrivals==null || sender<0 || getDisplay()==null || !hasWindowFocus() ||
+                launchPending || (checkedAt>=0 && now-checkedAt<500) ||
+                !SideLanding.needsRefresh(landingHint,getDisplay().getRotation(),now)) return;
+        Object key=refreshing=new Object();
+        checkedAt=now;
+        Message request=Message.obtain(null,SideArrival.REFRESH);
+        request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),reply->{
+            if (refreshing!=key || reply.sendingUid!=sender || reply.what!=SideArrival.REFRESH)
+                return true;
+            refreshing=null;
+            if (launchPending || isFinishing() || isDestroyed() || !hasWindowFocus() ||
+                    getDisplay()==null || android.os.SystemClock.elapsedRealtime()-now>SideArrival.WAIT_MS)
+                return true;
+            long[] fresh=reply.getData().getLongArray(SideLanding.HINT);
+            landingHint=fresh!=null && fresh.length==7 && fresh[0]>=now &&
+                    fresh[1]==getDisplay().getRotation() ? fresh : null;
+            if (refreshes<6) {
+                refreshes++;
+                android.util.Log.d("PadFlowSide","refreshed="+(landingHint!=null)+
+                        " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-now));
+            }
+            return true;
+        }));
+        try {
+            arrivals.send(request);
+            mainHandler.postDelayed(()->{ if (refreshing==key) refreshing=null; },SideArrival.WAIT_MS);
+        } catch (android.os.RemoteException | RuntimeException gone) { refreshing=null; }
+    }
+
     private int sender=-1;
     private boolean horizontal;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
@@ -465,39 +502,46 @@ public class Picker extends Activity {
             emblem.setTranslationY(t+(target.height()*s-size)/2);
         }
 
-        boolean armed=true;
-        boolean move(View source,float x,float y,float travel,int threshold) {
-            boolean valid=!target.isEmpty() && getDisplay()!=null && getDisplay().getRotation()==rotation &&
-                    x>=0 && y>=0 && Float.isFinite(travel+x+y);
-            boolean drop=valid && EntryPolicy.drop(travel,threshold,x,y);
-            float progress=!valid ? 0 : drop ? 1 : EntryPolicy.sideReveal(travel,threshold);
+        final SideTap.Drag pose=new SideTap.Drag();
+        boolean armed=true,located;
+
+        boolean current() {
+            return !target.isEmpty() && getDisplay()!=null && getDisplay().getRotation()==rotation &&
+                    hasWindowFocus() && !isFinishing() && !isDestroyed();
+        }
+
+        void paintDrag(View source,boolean drop) {
+            float x=pose.x,y=pose.y,progress=pose.amount;
+            source.setTranslationX(-pose.shift);
+            source.setAlpha(drop ? .65f : 1);
             if (progress<=0) {
                 if (hint!=null) hint.setVisibility(View.INVISIBLE);
-                return false;
+                return;
             }
             target.offsetTo(EntryPolicy.position(x,target.width(),usable.left,usable.right),
                     EntryPolicy.position(y,target.height(),usable.top,usable.bottom));
-            if (hint==null) show(source,null); // drag destination is not known yet
-            if (popup!=null) {
-                // Scale the same non-touchable preview around the finger,
-                // including near a clamped edge. At release both transforms
-                // are exactly those used by the launch and its fade.
-                if (armed!=drop) {
-                    armed=drop;
-                    hint.setTextColor(drop ? 0xffffffff : 0);
-                    hint.setShadowLayer(drop ? dp(3) : 0,0,dp(1),0xaa000000);
-                }
-                popup.getContentView().getLocationOnScreen(origin);
-                hint.setPivotX(Math.max(0,Math.min(target.width(),x-target.left)));
-                hint.setPivotY(Math.max(0,Math.min(target.height(),y-target.top)));
-                hint.setScaleX(progress);
-                hint.setScaleY(progress);
-                hint.setAlpha(progress);
-                hint.setTranslationX(target.left-origin[0]);
-                hint.setTranslationY(target.top-origin[1]);
-                hint.setVisibility(View.VISIBLE);
+            if (hint==null) {
+                show(source,null);
+                hint.setPivotX(0);
+                hint.setPivotY(0);
             }
-            return drop;
+            if (popup==null) return;
+            if (armed!=drop) {
+                armed=drop;
+                hint.setTextColor(drop ? 0xffffffff : 0);
+                hint.setShadowLayer(drop ? dp(3) : 0,0,dp(1),0xaa000000);
+            }
+            View content=popup.getContentView();
+            if (!located && content.isLaidOut() && content.isAttachedToWindow()) {
+                content.getLocationOnScreen(origin);
+                located=true;
+            }
+            hint.setScaleX(progress);
+            hint.setScaleY(progress);
+            hint.setAlpha(progress);
+            hint.setTranslationX(SideTap.Drag.edge(x,target.left,target.width(),progress)-origin[0]);
+            hint.setTranslationY(SideTap.Drag.edge(y,target.top,target.height(),progress)-origin[1]);
+            hint.setVisibility(View.VISIBLE);
         }
 
         // The cookie has no callable interface. The separate one-shot reply
@@ -591,7 +635,73 @@ public class Picker extends Activity {
         private float x,y;
         private boolean dragging;
         private DropPreview preview;
+        private DropPreview returning;
+        private View returningRow;
+        private ComponentName returningApp;
+        private android.animation.ValueAnimator retreat;
+        private int ticks;
+        private long latest,longest;
         SideList() { super(Picker.this); setFilterTouchesWhenObscured(true); }
+
+        private void stopReturn(boolean reuse) {
+            if (returning==null) return;
+            DropPreview old=returning;
+            returning=null;
+            retreat.removeAllUpdateListeners();
+            retreat.removeAllListeners();
+            retreat.cancel();
+            retreat=null;
+            if (reuse) {
+                preview=old;
+                preview.pose.catchAt();
+            } else {
+                old.close();
+                returningRow.setTranslationX(0);
+                returningRow.setAlpha(1);
+            }
+            returningRow=null;
+            returningApp=null;
+            if (returns<8) {
+                returns++;
+                android.util.Log.d("PadFlowSide","return ticks="+ticks+" gapMs="+longest+" reused="+reuse);
+            }
+        }
+
+        private boolean sameReturn() {
+            return returning!=null && row==returningRow && item!=null &&
+                    item.component.equals(returningApp) && returningApp.equals(row.getTag()) &&
+                    returning.current();
+        }
+
+        private void springBack() {
+            if (preview.pose.amount<=0 || preview.popup==null ||
+                    !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+            DropPreview old=returning=preview;
+            View source=returningRow=row;
+            returningApp=item.component;
+            float downX=x,downY=y;
+            old.pose.release();
+            ticks=0;
+            longest=0;
+            preview=null;
+            row=null;
+            retreat=android.animation.ValueAnimator.ofFloat(0,1);
+            retreat.setInterpolator(null);
+            retreat.setDuration(SideTap.Drag.RETURN_MS);
+            retreat.addUpdateListener(a->{
+                if (returning!=old) return;
+                if (!old.current() || !source.isShown() || !returningApp.equals(source.getTag()) ||
+                        a.getAnimatedFraction()>=1) { stopReturn(false); return; }
+                if (returns<8) {
+                    long now=android.os.SystemClock.uptimeMillis();
+                    if (ticks++>0) longest=Math.max(longest,now-latest);
+                    latest=now;
+                }
+                old.pose.retract(a.getAnimatedFraction(),downX,downY);
+                old.paintDrag(source,false);
+            });
+            retreat.start();
+        }
 
         private void clearDrag() {
             if (preview!=null) preview.close();
@@ -600,7 +710,16 @@ public class Picker extends Activity {
             dragging=false; row=null; item=null;
         }
 
+        @Override public void onWindowFocusChanged(boolean focus) {
+            if (!focus) {
+                stopReturn(false);
+                clearDrag();
+            }
+            super.onWindowFocusChanged(focus);
+        }
+
         @Override protected void onDetachedFromWindow() {
+            stopReturn(false);
             clearDrag();
             super.onDetachedFromWindow();
         }
@@ -613,40 +732,55 @@ public class Picker extends Activity {
                 int pos=pointToPosition((int)e.getX(),(int)e.getY());
                 if (pos>=0 && getItemAtPosition(pos) instanceof Entry entry) {
                     item=entry;
+                    if (onFilterTouchEventForSecurity(e)) refreshLanding();
                     row=getChildAt(pos-getFirstVisiblePosition());
                 }
+                if (!sameReturn()) stopReturn(false);
             }
             if (action==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1 || !onFilterTouchEventForSecurity(e) ||
-                    (row!=null && !item.component.equals(row.getTag()))) clearDrag();
+                    (row!=null && !item.component.equals(row.getTag()))) {
+                stopReturn(false);
+                clearDrag();
+            }
             float dx=x-e.getRawX(),dy=Math.abs(y-e.getRawY());
             if (row!=null && !dragging && action==MotionEvent.ACTION_MOVE) {
                 int direction=EntryPolicy.sideDirection(dx,dy,slop);
-                if (direction<0 || e.getEventTime()-e.getDownTime()>=ViewConfiguration.getLongPressTimeout())
+                if (direction<0 || e.getEventTime()-e.getDownTime()>=ViewConfiguration.getLongPressTimeout()) {
+                    stopReturn(false);
                     clearDrag();
-                else if (direction>0) {
+                } else if (direction>0) {
                     MotionEvent cancel=MotionEvent.obtain(e);
                     cancel.setAction(MotionEvent.ACTION_CANCEL);
                     super.dispatchTouchEvent(cancel);
                     cancel.recycle();
-                    preview=new DropPreview();
+                    stopReturn(sameReturn());
+                    if (preview==null) preview=new DropPreview();
                     dragging=true;
                 }
             }
             if (dragging) {
-                boolean drop=preview.move(row,e.getRawX(),e.getRawY(),dx,dp(64));
-                row.setTranslationX(-Math.min(dp(42),Math.max(0,dx)*.4f));
-                row.setAlpha(drop ? .65f : 1);
+                float rawX=e.getRawX(),rawY=e.getRawY();
+                if (!preview.current() || !Float.isFinite(dx+rawX+rawY) || rawX<0 || rawY<0) {
+                    clearDrag();
+                    return true;
+                }
+                int threshold=dp(64);
+                boolean drop=EntryPolicy.drop(dx,threshold,rawX,rawY);
+                preview.pose.track(rawX,rawY,dx,threshold,slop,dp(42));
+                preview.paintDrag(row,drop);
                 if (action==MotionEvent.ACTION_UP) {
                     View source=row;
                     ComponentName app=item.component;
                     DropPreview landing=drop ? preview : null;
                     if (drop) preview=null;
+                    else springBack();
                     clearDrag();
                     if (drop) launch(app,source,landing);
                 }
                 return true;
             }
             if (action==MotionEvent.ACTION_UP) {
+                stopReturn(false);
                 View pressed=row;
                 Entry selected=item;
                 clearDrag();
@@ -664,6 +798,7 @@ public class Picker extends Activity {
     }
 
     private boolean stage(ComponentName app,TextView row,boolean early) {
+        if (early && refreshing!=null) return false;
         DropPreview tap=null;
         try {
             tap=new DropPreview();
