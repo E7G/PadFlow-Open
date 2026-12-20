@@ -384,11 +384,25 @@ final class FullCaption {
             if (edge!=null) edge.release();
             edge=null;
         }
-        RunningTaskInfo railSource() {
+        private RunningTaskInfo railBacking() {
             if (backing!=this || !leash.isValid() || !unlocked(ctx) ||
                     (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked")) return null;
             RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
-            if (!available(info) || !matches(info)) return null;
+            return available(info) && matches(info) ? info : null;
+        }
+
+        private boolean pickerAbove(int pickerId) {
+            if (pickerId<0 || pickerId==id || current!=null) return false;
+            RunningTaskInfo source=railBacking();
+            if (source==null || getBooleanField(source,"isFocused")) return false;
+            RunningTaskInfo front=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",pickerId);
+            return available(front) && front.taskId==pickerId && getBooleanField(front,"isFocused") &&
+                    new ComponentName(PICKER,PICKER+".Picker$Side").equals(front.topActivity);
+        }
+
+        RunningTaskInfo railSource() {
+            RunningTaskInfo info=railBacking();
+            if (info==null) return null;
             if (getBooleanField(info,"isFocused")) return current==this ? info : null;
             if (current!=null) return null;
             int user=getIntField(info,"userId");
@@ -433,7 +447,11 @@ final class FullCaption {
                             ctx.getDisplay().getRotation(),area.width(),area.height(),d);
                     if (plan!=null) picker.putExtra(SideLanding.HINT,plan.hint());
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
-                arrivals.offer(picker,shell,ctx,uid,getIntField(source,"userId"),plan);
+                var owner=new java.lang.ref.WeakReference<>(this);
+                arrivals.offer(picker,shell,ctx,uid,getIntField(source,"userId"),plan,pickerId->{
+                    Session session=owner.get();
+                    return session!=null && session.pickerAbove(pickerId);
+                });
                 SplitTarget target=current==this && getBooleanField(source,"isFocused") ?
                         CaptionSplit.fromBar(decor,source) : null;
                 if (target!=null) {

@@ -90,6 +90,7 @@ public class Picker extends Activity {
         Object key=refreshing=new Object();
         checkedAt=now;
         Message request=Message.obtain(null,SideArrival.REFRESH);
+        request.arg1=getTaskId();
         request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),reply->{
             if (refreshing!=key || reply.sendingUid!=sender || reply.what!=SideArrival.REFRESH)
                 return true;
@@ -100,10 +101,11 @@ public class Picker extends Activity {
             long[] fresh=reply.getData().getLongArray(SideLanding.HINT);
             landingHint=fresh!=null && fresh.length==7 && fresh[0]>=now &&
                     fresh[1]==getDisplay().getRotation() ? fresh : null;
+            if (landingHint!=null && reply.replyTo!=null) arrivals=reply.replyTo;
             if (refreshes<6) {
                 refreshes++;
                 android.util.Log.d("PadFlowSide","refreshed="+(landingHint!=null)+
-                        " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-now));
+                        " renewed="+(reply.replyTo!=null)+" elapsedMs="+(android.os.SystemClock.elapsedRealtime()-now));
             }
             return true;
         }));

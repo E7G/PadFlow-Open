@@ -9,6 +9,7 @@ import android.util.SparseArray;
 import android.view.Display;
 import android.view.SurfaceControl;
 import java.util.List;
+import java.util.function.IntPredicate;
 import de.robv.android.xposed.XC_MethodHook;
 import static de.robv.android.xposed.XposedHelpers.*;
 
@@ -107,30 +108,48 @@ final class SideBridge {
         }
     }
 
-    void offer(Intent picker,Handler shell,Context ctx,int uid,int user,SideLanding.Plan plan) {
+    void offer(Intent picker,Handler shell,Context ctx,int uid,int user,SideLanding.Plan plan,
+               IntPredicate pickerAbove) {
         if (!installed) return;
-        Display display=ctx.getDisplay();
         if (pending!=null) pending.clear();
-        Object serial=opening=new Object();
+        opening=new Object();
+        picker.putExtra(SideArrival.BRIDGE,channel(opening,shell,ctx,uid,user,plan,pickerAbove));
+    }
+
+    private Messenger channel(Object serial,Handler shell,Context ctx,int uid,int user,
+                              SideLanding.Plan plan,IntPredicate pickerAbove) {
+        Display display=ctx.getDisplay();
         SideArrival gate=new SideArrival(uid,display.getRotation(),user,SystemClock.elapsedRealtime());
         SideLanding.Plan[] current={plan};
-        Messenger channel=new Messenger(new Handler(shell.getLooper(),m->{
+        return new Messenger(new Handler(shell.getLooper(),m->{
             try {
                 if (opening!=serial || m.sendingUid!=uid || m.replyTo==null) return true;
                 if (m.what==SideArrival.REFRESH) {
                     int orientation=display.getRotation();
                     long now=SystemClock.elapsedRealtime();
-                    if (plan==null || !gate.refresh(m.sendingUid,orientation,now)) return true;
+                    if (plan==null) return true;
+                    boolean replace=gate.needsReplacement(now);
+                    if (replace) {
+                        if (pending!=null || !gate.requestReplacement(m.sendingUid,orientation,now) ||
+                                !pickerAbove.test(m.arg1)) return true;
+                    } else if (!gate.refresh(m.sendingUid,orientation,now)) return true;
                     current[0]=null;
                     SideLanding.Plan live=TaskWindow.sideLanding(windows,user,orientation,
                             plan.sw(),plan.sh(),ctx.getResources().getDisplayMetrics().density);
                     Message response=Message.obtain(null,SideArrival.REFRESH);
+                    Object next=serial;
                     if (SideLanding.samePeer(plan,live,orientation,SystemClock.elapsedRealtime())) {
                         current[0]=live;
                         response.getData().putLongArray(SideLanding.HINT,live.hint());
+                        if (replace) {
+                            next=new Object();
+                            response.replyTo=channel(next,shell,ctx,uid,user,live,pickerAbove);
+                        }
                     }
-                    try { m.replyTo.send(response); }
-                    catch (RemoteException gone) { /* picker left */ }
+                    try {
+                        m.replyTo.send(response);
+                        opening=next; // retire the old endpoint only after dispatch
+                    } catch (RemoteException gone) { /* picker left */ }
                     return true;
                 }
                 if (m.what!=SideArrival.WATCH || !(m.obj instanceof Rect rect) || rect.isEmpty()) return true;
@@ -149,7 +168,6 @@ final class SideBridge {
             } catch (Throwable failure) { ShellEntry.report(failure); }
             return true;
         }));
-        picker.putExtra(SideArrival.BRIDGE,channel);
     }
 
     private final class Pending implements Runnable {

@@ -69,13 +69,31 @@ final class SideArrival {
     }
 
     private long refreshed=-1;
+    private boolean identity(int sender,int orientation,long now) {
+        return !pull && uid>=0 && uid==sender && user>=0 && orientation==rotation && selected<0 &&
+                opened>=0 && now>=opened;
+    }
+
     private boolean available(int sender,int orientation,long now) {
-        return uid>=0 && uid==sender && user>=0 && orientation==rotation && selected<0 &&
-                opened>=0 && now>=opened && now-opened<=SidePair.LIFETIME;
+        return identity(sender,orientation,now) && now-opened<=SidePair.LIFETIME;
+    }
+
+    // Don't return an eight-second hint on a channel about to expire.
+    // This never moves the deadline or authorizes WATCH on an expired channel.
+    boolean needsReplacement(long now) {
+        return opened>=0 && now>=opened && now-opened>=SidePair.LIFETIME-10_000;
+    }
+
+    boolean requestReplacement(int sender,int orientation,long now) {
+        return needsReplacement(now) && identity(sender,orientation,now) && throttle(now);
     }
 
     boolean refresh(int sender,int orientation,long now) {
-        if (!available(sender,orientation,now) || (refreshed>=0 && now-refreshed<500)) return false;
+        return available(sender,orientation,now) && throttle(now);
+    }
+
+    private boolean throttle(long now) {
+        if (refreshed>=0 && now-refreshed<500) return false;
         refreshed=now;
         return true;
     }

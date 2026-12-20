@@ -4,6 +4,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void lateRefreshCannotReviveAnExpiredWatch() {
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        assertFalse(gate.requestReplacement(42,1,999));
+        assertFalse(gate.requestReplacement(42,1,80999));
+        assertTrue(gate.refresh(42,1,80999));
+        assertTrue(gate.needsReplacement(81000));
+        assertFalse(gate.requestReplacement(42,1,81000));
+        assertTrue(gate.requestReplacement(42,1,81499));
+        assertFalse(gate.refresh(42,1,81500));
+        assertFalse(gate.refresh(42,1,92000));
+        assertTrue(gate.requestReplacement(42,1,92000));
+        assertFalse(gate.arm(42,1,92001));
+        assertFalse(gate.requestReplacement(42,1,92499));
+    }
+
+    @Test public void replacementRequiresOriginalUnselectedPicker() {
+        SideArrival gate=new SideArrival(42,1,0,0);
+        assertFalse(gate.requestReplacement(24,1,89000));
+        assertFalse(gate.requestReplacement(42,0,89000));
+        assertFalse(new SideArrival(42,1,-1,0).requestReplacement(42,1,89000));
+        assertFalse(new SideArrival(42,1,0,-1).requestReplacement(42,1,89000));
+        assertTrue(gate.requestReplacement(42,1,89000));
+        assertTrue(gate.arm(42,1,89001));
+        assertFalse(gate.requestReplacement(42,1,91000));
+    }
+
     @Test public void centeredPortraitCoverRequiresExactOpeningAndNoPeer() {
         SideArrival.Target t=new SideArrival.Target(0,0,241,444,718,1033);
         assertFalse(t.committed);
