@@ -10,7 +10,7 @@ public class CardFlightTest {
             float phase=CardFlight.phase(ms,1);
             flight.project(phase);
             float x=flight.center,y=flight.top,w=flight.width,h=flight.height;
-            flight.projectProgress(CardFlight.resume(phase,0));
+            flight.projectProgress(CardFlight.tail(phase).at(0));
             assertEquals(x,flight.center,.001); assertEquals(y,flight.top,.001);
             assertEquals(w,flight.width,.001); assertEquals(h,flight.height,.001);
         }
@@ -66,7 +66,7 @@ public class CardFlightTest {
         for (int ms=230;ms<=900;ms++) {
             float u=CardFlight.phase(ms,1);
             flight.project(u);
-            float p=CardFlight.resume(u,0),s=window.fromScale*(1-p)+p;
+            float p=CardFlight.tail(u).at(0),s=window.fromScale*(1-p)+p;
             assertEquals(718*s,flight.width,.001);
             assertEquals(888*s,flight.height,.001);
             assertEquals(window.fromX*(1-p)+window.toX*p,flight.center-flight.width*.5f,.001);
@@ -74,13 +74,61 @@ public class CardFlightTest {
         }
     }
 
+    @Test public void launcherKeepsItsLeadWithoutAdvancingTheWindow() {
+        flight.project(.38f);
+        flight.commit(.38f);
+        flight.project(.40f);
+        float phase=flight.close();
+        flight.commit(.40f);
+        assertEquals(CardOrigin.progress(.38f),CardFlight.tail(phase).at(0),0);
+        assertEquals(CardOrigin.progress(.40f),flight.previewFloor(),0);
+        assertTrue(CardFlight.tail(phase).at(1)>flight.previewFloor());
+    }
+
+    @Test public void initialSpeedFollowsDelayedLauncherNotFullSpeedClock() {
+        for (int ms=25;ms<900;ms+=13) {
+            float phase=CardFlight.phase(ms,1);
+            CardOrigin.Tail tail=CardFlight.tail(phase);
+            float incoming=(CardOrigin.progress(CardFlight.phase(ms+1,1))
+                    -CardOrigin.progress(CardFlight.phase(ms-1,1)))/2;
+            float right=(tail.at(.5f/CardFlight.remaining(phase))-tail.at(0))*2;
+            assertEquals(incoming,right,.00009);
+        }
+    }
+
+    @Test public void normalHandoffsReduceFirstJumpAndRetainDeadline() {
+        for (int ms=200;ms<500;ms+=5) {
+            float phase=CardFlight.phase(ms,1);
+            CardOrigin.Tail tail=CardFlight.tail(phase);
+            long duration=CardFlight.remaining(phase);
+            float initial=tail.at(0);
+            float oldFirst=CardOrigin.progress(phase+(1-phase)*(16.67f/duration))-initial;
+            float last=initial;
+            for (int frame=1;last<1 && frame<=15;frame++) {
+                float next=tail.at(16.67f*frame/duration);
+                if (frame==1) assertTrue(next-initial<oldFirst*.55f);
+                assertTrue(next>=last && next-last<oldFirst*.78f);
+                last=next;
+            }
+            assertEquals(1,last,0);
+        }
+    }
+
+    @Test public void noHandoffKeepsTheOriginalSpring() {
+        CardOrigin.Tail tail=CardFlight.tail(0);
+        for (int i=0;i<=100;i++)
+            assertEquals(CardOrigin.progress(i*.01f),tail.at(i*.01f),.000001);
+        assertEquals(0,tail.at(Float.NaN),0);
+    }
+
     @Test public void continuationDoesNotRestartTheSpring() {
         for (int ms=0;ms<=900;ms+=10) {
             float u=CardFlight.phase(ms,1);
+            CardOrigin.Tail tail=CardFlight.tail(u);
             float previous=CardOrigin.progress(u);
-            assertEquals(previous,CardFlight.resume(u,0),0);
+            assertEquals(previous,CardFlight.tail(u).at(0),0);
             for (int i=1;i<=100;i++) {
-                float p=CardFlight.resume(u,i*.01f);
+                float p=tail.at(i*.01f);
                 assertTrue(p>=previous && p<=1);
                 previous=p;
             }
@@ -101,7 +149,7 @@ public class CardFlightTest {
             CardFlight f=new CardFlight(a,start);
             float u=CardFlight.phase(r.nextInt(900),1);
             f.project(u);
-            float p=CardFlight.resume(u,0);
+            float p=CardFlight.tail(u).at(0);
             assertTrue(f.width>0 && f.height>0);
             assertTrue(f.center-f.width*.5f>=-.001 && f.center+f.width*.5f<=sw+.001);
             assertTrue(f.top>=0 && f.top+f.height<=sh+.001);

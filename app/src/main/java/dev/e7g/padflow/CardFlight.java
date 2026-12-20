@@ -5,7 +5,8 @@ package dev.e7g.padflow;
 final class CardFlight {
     private final DockLaunch launch;
     private final CardOrigin source;
-    private float committed;
+    private static final double LIMIT=.72;
+    private float committed,projected;
     private boolean closed;
     float center,top,width,height;
 
@@ -19,11 +20,12 @@ final class CardFlight {
     static float phase(long elapsed,float speedScale) {
         if (elapsed<=0 || !Float.isFinite(speedScale) || speedScale<=0) return 0;
         double ms=elapsed/(double)speedScale;
-        return (float)(.72*ms/(216+ms));
+        return (float)(LIMIT*ms/(300*LIMIT+ms));
     }
 
     void project(float phase) {
-        projectProgress(CardOrigin.progress(phase));
+        projected=CardOrigin.progress(phase);
+        projectProgress(projected);
     }
 
     // The bounds animator has already applied its interpolator. Never ease twice.
@@ -41,7 +43,7 @@ final class CardFlight {
     }
 
     void commit(float phase) {
-        if (!closed && phase>committed && phase<=.72f) committed=phase;
+        if (!closed && phase>committed && phase<=(float)LIMIT) committed=phase;
     }
 
     float close() {
@@ -49,9 +51,17 @@ final class CardFlight {
         return committed;
     }
 
-    // WindowAnimator uses this same fraction for PointF and uniform scale.
-    static float resume(float phase,float u) {
-        return CardOrigin.progress(phase+(1-phase)*Math.max(0,Math.min(1,u)));
+    // A later preview may have been placed but not yet acknowledged.
+    // Hold it until the window catches up; never advance WM on that basis.
+    float previewFloor() {
+        return Math.max(projected,CardOrigin.progress(committed));
+    }
+
+    // The derivative of phase(ms) relative to a normal 300 ms clock.
+    // Both the PointF and scale animator consume the same eased fraction.
+    static CardOrigin.Tail tail(float phase) {
+        double ratio=Math.max(0,1-phase/LIMIT);
+        return new CardOrigin.Tail(phase,ratio*ratio,remaining(phase));
     }
 
     static long remaining(float phase) { return Math.round(300*(1-phase)); }

@@ -156,7 +156,7 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
     float handoff() {
         if (!owns || frames==0 || !valid()) return stop();
         float phase=flight.close();
-        shared=CardOrigin.progress(phase);
+        shared=flight.previewFloor();
         root.removeCallbacks(this);
         if (!root.postDelayed(this,Math.min(1500,Math.round(380*durationScale)+180))) stop();
         return phase;

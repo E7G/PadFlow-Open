@@ -104,7 +104,8 @@ final class RemoteDock {
                         if (animator.getDuration()==300) {
                             float phase=scope.phase;
                             if (phase>0) animator.setDuration(CardFlight.remaining(phase));
-                            animator.setInterpolator(u->CardFlight.resume(phase,u));
+                            CardOrigin.Tail tail=CardFlight.tail(phase);
+                            animator.setInterpolator(tail::at);
                         }
                     }
                     if (a.expanding) OverviewEntry.stage(536870912,"remote expansion");

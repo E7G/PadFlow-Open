@@ -36,6 +36,35 @@ final class CardOrigin {
     private static double step(double t) {
         return 1-Math.exp(-A*t)*(Math.cos(B*t)+(A/B)*Math.sin(B*t));
     }
+    // Unit initial velocity, zero initial displacement.
+    private static double impulse(double t) {
+        return Math.exp(-A*t)*Math.sin(B*t)/B;
+    }
+
+    // Continue the same oscillator with the velocity actually reached
+    // while the launcher was waiting. Solve the forcing amplitude once
+    // to land at the original deadline, without another animator.
+    static final class Tail {
+        private final float start;
+        private final double seconds,amplitude,sine;
+
+        Tail(float phase,double clockRate,long durationMs) {
+            start=progress(phase);
+            seconds=durationMs*.001;
+            double velocity=OMEGA*OMEGA*impulse(phase*.300)*clockRate/END;
+            amplitude=durationMs<=0 ? 0 : (1-start-velocity*impulse(seconds))/step(seconds);
+            sine=(A*amplitude-velocity)/B;
+        }
+
+        float at(float u) {
+            if (!(u>0)) return start;
+            if (u>=1 || seconds<=0) return 1;
+            double t=seconds*u;
+            double rest=Math.exp(-A*t)*(amplitude*Math.cos(B*t)+sine*Math.sin(B*t));
+            return (float)Math.min(1,Math.max(start,start+amplitude-rest));
+        }
+    }
+
     static float progress(float u) {
         if (!(u>0)) return 0;
         if (u>=1) return 1;

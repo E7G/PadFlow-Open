@@ -70,7 +70,7 @@ public class DockCropTest {
             for (int i=0;i<=100;i++) {
                 float u=i*.01f;
                 bridge.project(u);
-                float f=CardFlight.resume(u,0);
+                float f=CardFlight.tail(u).at(0);
                 assertEquals(left*(1-f)+m.projectedX*f,bridge.center-bridge.width/2,.002);
                 assertEquals(p.y*(1-f)+m.projectedY*f,bridge.top,.002);
                 assertEquals(m.projectedScale*718,bridge.width,.002);
