@@ -128,7 +128,7 @@ final class PullSurface implements Choreographer.VsyncCallback {
             float fade=reveal.sample(elapsed);
             if (fade>=1) { dispose(); return; }
             float p=Math.max(shown,EntryPolicy.coverStep(shown,phase));
-            place(frame,p,EntryPolicy.coverAlpha(initial,fade));
+            place(frame,p,EntryPolicy.coverAlpha(initial,fade,reveal));
             long id=pulse.getPreferredFrameTimeline().getVsyncId();
             if (id>=0) frame.setFrameTimeline(id);
             frame.apply();

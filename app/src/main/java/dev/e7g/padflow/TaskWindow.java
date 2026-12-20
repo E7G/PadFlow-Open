@@ -1992,7 +1992,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (linkedSamples<12) {
             linkedSamples++;
             android.util.Log.d("PadFlowPlace","animation positions="+old.count+
-                    " applyGapUs="+old.longest/1000+" complete="+!m.animating());
+                    " pendingFirst="+old.pending+" applyGapUs="+old.longest/1000+" complete="+!m.animating());
         }
     }
 
@@ -2018,6 +2018,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         final Handler shell;
         final Runnable returnToShell;
         private Choreographer clock;
+        private final Motion.Linked.Receipt receipt=new Motion.Linked.Receipt();
+        private boolean pending;
         private long id,last,longest;
         private int count;
 
@@ -2037,7 +2039,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         @Override public void onVsync(Choreographer.FrameData pulse) {
             try {
                 id=pulse.getPreferredFrameTimeline().getVsyncId();
-                if (id>=0 && track.submit(pulse.getFrameTimeNanos(),this)) {
+                if (count==2) pending=receipt.pending(count,System.nanoTime());
+                if (id>=0 && track.submit(pulse.getFrameTimeNanos(),this,count==2 && pending)) {
                     clock.postVsyncCallback(this);
                     return;
                 }
@@ -2049,8 +2052,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // A callback already in the queue after revoke cannot touch either surface.
         @Override public void position(float x) {
             if (!task.isValid()) throw new IllegalStateException("task gone");
+            boolean watch=count==0;
+            if (watch) try {
+                transaction.addTransactionCommittedListener(Runnable::run,receipt::confirm);
+            } catch (RuntimeException | LinkageError unavailable) { watch=false; }
             transaction.setPosition(task,x,y).setFrameTimeline(id).apply();
             long now=System.nanoTime();
+            if (watch) receipt.sent(now);
             if (count++>0) longest=Math.max(longest,now-last);
             last=now;
         }

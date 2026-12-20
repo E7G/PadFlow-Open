@@ -34,7 +34,7 @@ final class EntryPolicy {
         private boolean delivered,done;
         void confirm() { delivered=true; }
         boolean take(float phase) {
-            if (done || !delivered || !(phase>=.78f && phase<=1)) return false;
+            if (done || !delivered || !(phase>=.89f && phase<=1)) return false;
             done=true;
             return true;
         }
@@ -181,10 +181,18 @@ final class EntryPolicy {
 
     // Keep a fast fling continuous even when it is released before full coverage.
     static float coverAlpha(float start,float fraction) {
+        return coverAlpha(start,fraction,null);
+    }
+
+    static float coverAlpha(float start,float fraction,Reveal reveal) {
         float f=bannerProgress(fraction,1);
         if (f<.4f) return 1-(1-start)*pullReturn(f/.4f);
         float u=(f-.4f)/.6f;
-        return Math.max(0,1-u*u*(3-2*u));
+        // The shade can disappear a display interval before the last
+        // submitted frame. Only after a matched commit, leave less of the
+        // outgoing plate in that interval. Do not advance the exit clock.
+        if (reveal!=null && reveal.joined) u+=.7f*u*(1-u);
+        return 1-smooth(u);
     }
 
     // Limit a missed early draw, not the animation clock. Keep at most

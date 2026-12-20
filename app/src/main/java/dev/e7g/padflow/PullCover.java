@@ -213,7 +213,7 @@ final class PullCover extends View {
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
             float fade=reveal==null ? phase : reveal.phase(elapsed,target.committed);
-            opacity=EntryPolicy.coverAlpha(start,fade);
+            opacity=EntryPolicy.coverAlpha(start,fade,reveal);
             source.frame(fade);
             if (fade>=1) close();
             else if (!closed) {

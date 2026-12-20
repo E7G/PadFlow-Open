@@ -64,6 +64,54 @@ public class SideLandingTest {
         }
     }
 
+    @Test public void onlyAnOutstandingFirstCommitCanSoftenTheThirdWrite() {
+        Motion.Linked.Receipt receipt=new Motion.Linked.Receipt();
+        assertFalse(receipt.pending(2,50_000_000));
+        receipt.sent(1);
+        assertFalse(receipt.pending(1,50_000_000));
+        assertFalse(receipt.pending(2,28_000_000));
+        assertTrue(receipt.pending(2,28_000_001));
+        assertFalse(receipt.pending(3,50_000_000));
+        receipt.confirm();
+        assertFalse(receipt.pending(2,50_000_000));
+        receipt=new Motion.Linked.Receipt();
+        receipt.confirm();
+        receipt.sent(1);
+        assertFalse(receipt.pending(2,50_000_000));
+    }
+
+    @Test public void pressurePreservesEveryPulseAndTheHandoffPosition() {
+        for (int stop=3;stop<=10;stop++) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            float[] last={601};
+            int[] count={0};
+            for (int i=0;i<stop;i++) {
+                boolean more=track.submit(i*16_666_667L,x->{
+                    assertTrue(x<last[0] && last[0]-x<=56);
+                    last[0]=x; count[0]++;
+                },i==2);
+                if (i==2) assertTrue(601-last[0]<=94 && 601-last[0]>=90);
+                if (!more) break;
+            }
+            a.reclaim(track);
+            assertEquals(last[0],a.x,0);
+            assertTrue(count[0]>=3);
+            if (stop==10) assertEquals(406,a.x,0);
+            assertFalse(track.submit(210_000_000,x->fail("revoked"),true));
+        }
+    }
+
+    @Test public void pressureDoesNotRetimeHigherRefreshRates() {
+        Motion a=slide(120),direct=slide(120);
+        Motion.Linked track=a.horizontal();
+        for (int i=0;i<14;i++) {
+            long now=i*8_333_333L;
+            direct.stepLinked(now);
+            track.submit(now,x->assertEquals(direct.x,x,0),i==2);
+        }
+    }
+
     @Test public void failedApplyDoesNotPublishOrConsumeATick() {
         Motion a=slide(60),direct=slide(60);
         Motion.Linked track=a.horizontal();

@@ -822,6 +822,18 @@ final class Motion {
     // Publish the phase only after the transaction was accepted. Revocation
     // serializes with that write; it does not wait for a callback or a frame.
     static final class Linked {
+        // A single commit callback, not a presentation fence. The callback
+        // must not own the task, lease or animation thread.
+        static final class Receipt {
+            private volatile boolean committed;
+            private long sent;
+            void confirm() { committed=true; }
+            void sent(long now) { sent=now; }
+            boolean pending(int positions,long now) {
+                return positions==2 && sent>0 && now-sent>=28_000_000L && !committed;
+            }
+        }
+
         interface Writer { void position(float x); }
         private final long startNs,durationNs;
         private final boolean linked60;
@@ -837,9 +849,11 @@ final class Motion {
             linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : FRAME_60;
         }
 
-        synchronized boolean submit(long now,Writer writer) {
+        boolean submit(long now,Writer writer) { return submit(now,writer,false); }
+
+        synchronized boolean submit(long now,Writer writer,boolean pending) {
             if (retired || fraction>=1) return false;
-            advance(now,writer);
+            advance(now,writer,pending);
             return fraction<1;
         }
 
@@ -848,7 +862,7 @@ final class Motion {
             return fraction;
         }
 
-        private void advance(long now,Writer writer) {
+        private void advance(long now,Writer writer,boolean pending) {
             long elapsed=linkedElapsed;
             boolean resume=resumeLinked;
             if (linkedPulse!=Long.MIN_VALUE) {
@@ -858,14 +872,18 @@ final class Motion {
                 long gap=now-linkedPulse;
                 boolean missed=gap>=24_000_000L && linkedElapsed<60_000_000L;
                 long step=missed ? (linked60 ? LINKED_MISS : 10_000_000L) : Math.min(gap,18_000_000L);
-                if (resumeLinked && gap>=14_000_000L && gap<=19_000_000L) {
+                // If the first two writes might still be in flight, do not
+                // stack another full-speed step. Still submit this pulse.
+                boolean soften=pending && linked60 && linkedElapsed<40_000_000L;
+                if (soften) step=Math.min(step,6_000_000L);
+                else if (resumeLinked && gap>=14_000_000L && gap<=19_000_000L) {
                     // Cap recovery at the clearance shoulder. Before it the
                     // curve is near peak speed: avoid a second visible jump.
                     long cap=linkedElapsed<40_000_000L ? 20_500_000L : 22_000_000L;
                     long spare=Math.min(cap-step,65_500_000L-linkedElapsed-step);
                     if (spare>0) step+=Math.min(spare,FRAME_60-LINKED_MISS);
                 }
-                resume=missed && linked60;
+                resume=soften || (missed && linked60);
                 elapsed+=step;
             }
             float f=now-startNs>=durationNs || elapsed>=SideArrival.FADE_MS*1_000_000L
@@ -889,7 +907,7 @@ final class Motion {
 
     void stepLinked(long now) {
         if (!animating()) return;
-        linked.advance(now,null);
+        linked.advance(now,null,false);
         applyLinked(linked.fraction);
     }
 

@@ -202,10 +202,59 @@ public class EntryPolicyTest {
         exit.confirm();
         assertFalse(exit.take(Float.NaN));
         assertFalse(exit.take(0));
-        assertFalse(exit.take(.77f));
-        assertTrue(exit.take(.78f));
+        assertFalse(exit.take(.78f));
+        assertFalse(exit.take(.88f));
+        assertTrue(exit.take(.89f));
+        assertTrue(EntryPolicy.coverAlpha(1,.89f)<.1f);
         exit.confirm();
         assertFalse(exit.take(1));
+    }
+
+    @Test public void committedCoverIsFaintTwoFramesBeforeRemoval() {
+        for (int commit:new int[]{0,144,166,199,216}) {
+            EntryPolicy.Reveal clock=new EntryPolicy.Reveal();
+            int start=Math.max(144,commit);
+            float last=1;
+            for (int ms=0;ms<=start+100;ms++) {
+                float phase=clock.phase(ms,ms>=commit);
+                float a=EntryPolicy.coverAlpha(1,phase,clock);
+                assertEquals(a,EntryPolicy.coverAlpha(1,clock.sample(ms),clock),0);
+                assertTrue(a>=0 && a<=last && last-a<.021f);
+                if (ms<=start) assertEquals(1,a,0);
+                if (ms>=start+66) assertTrue(a<.1f);
+                last=a;
+            }
+            assertEquals(0,last,0);
+        }
+    }
+
+    @Test public void lateOrMissingCommitKeepsTheFullOriginalFade() {
+        EntryPolicy.Reveal clock=new EntryPolicy.Reveal();
+        for (int ms=0;ms<=320;ms++) {
+            float f=clock.phase(ms,ms>=217);
+            assertEquals(EntryPolicy.coverAlpha(.32f,f),EntryPolicy.coverAlpha(.32f,f,clock),0);
+        }
+        assertEquals(.5f,EntryPolicy.coverAlpha(1,.7f,clock),.0001f);
+    }
+
+    @Test public void ordinaryDeliveryWaitsForTheLastTenthOfOpacity() {
+        for (int hz:new int[]{60,90,120,144}) {
+            EntryPolicy.Exit exit=new EntryPolicy.Exit();
+            exit.confirm();
+            EntryPolicy.Reveal reveal=new EntryPolicy.Reveal();
+            boolean ended=false;
+            for (int i=0;i<hz;i++) {
+                float ms=1000f*i/hz;
+                float phase=reveal.phase(ms,ms>=90);
+                if (exit.take(phase)) {
+                    assertFalse(ended);
+                    assertTrue(EntryPolicy.coverAlpha(1,phase)<.1f);
+                    assertTrue(ms<=EntryPolicy.Reveal.TRAVEL+1000f/hz);
+                    ended=true;
+                }
+            }
+            assertTrue(ended);
+        }
     }
 
     @Test public void coverCannotEndTheBannerWithoutDelivery() {
