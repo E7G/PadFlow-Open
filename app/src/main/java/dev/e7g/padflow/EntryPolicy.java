@@ -185,6 +185,36 @@ final class EntryPolicy {
         return Math.max(ideal-debt,Math.min(ideal,shown+.235f));
     }
 
+    // A cancelled banner has two clocks. The row returns to its own
+    // position; the temporary cover fades independently of the row.
+    static final class Rebound {
+        private static final double RATE=2*Math.PI/.4;
+        private static final double DECAY=RATE*.82;
+        private static final double FREQ=Math.sqrt(RATE*RATE-DECAY*DECAY);
+        static final int DURATION=282; // first zero, no upward excursion
+        static final int FADE=150;
+
+        static float position(float ms) {
+            if (!Float.isFinite(ms) || ms>=DURATION) return 0;
+            if (ms<=0) return 1;
+            double t=ms*.001;
+            return (float)Math.max(0,Math.exp(-DECAY*t)*
+                    (Math.cos(FREQ*t)+DECAY/FREQ*Math.sin(FREQ*t)));
+        }
+
+        static float opacity(float ms) {
+            if (!Float.isFinite(ms) || ms>=FADE) return 0;
+            return ms<=0 ? 1 : (float)(1-Math.sin(Math.PI*.5*ms/FADE));
+        }
+
+        // A fresh animator can repeat time zero on the next frame.
+        // Keep system animation scaling authoritative when customized.
+        static float elapsed(float fraction,long sinceRelease,boolean normal) {
+            float ms=DURATION*fraction;
+            return normal ? Math.min(DURATION,Math.max(ms,sinceRelease)) : ms;
+        }
+    }
+
     // Remaining displacement, continuous at release, zero velocity at rest.
     static float pullReturn(float elapsed) {
         if (!Float.isFinite(elapsed)) return 0;

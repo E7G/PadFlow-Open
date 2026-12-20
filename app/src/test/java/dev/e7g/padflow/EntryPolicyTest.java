@@ -4,6 +4,45 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void cancellingBannerRestoresContentBeforeGeometryFinishes() {
+        assertEquals(1,EntryPolicy.Rebound.position(0),0);
+        assertEquals(1,EntryPolicy.Rebound.opacity(0),0);
+        assertEquals(.799946,EntryPolicy.Rebound.position(50),.00001);
+        assertEquals(.5,EntryPolicy.Rebound.opacity(50),.00001);
+        assertEquals(.480938,EntryPolicy.Rebound.position(100),.00001);
+        assertEquals(.133975,EntryPolicy.Rebound.opacity(100),.00001);
+        assertEquals(.234334,EntryPolicy.Rebound.position(150),.00001);
+        assertEquals(0,EntryPolicy.Rebound.opacity(150),0);
+    }
+
+    @Test public void cancellingBannerNeverCrossesAboveSource() {
+        for (int hz:new int[]{30,60,90,120,144}) {
+            float last=1,alpha=1;
+            for (int frame=1;frame<=hz;frame++) {
+                float ms=frame*1000f/hz;
+                float next=EntryPolicy.Rebound.position(ms);
+                float fade=EntryPolicy.Rebound.opacity(ms);
+                assertTrue(next>=0 && next<=last);
+                assertTrue(fade>=0 && fade<=alpha);
+                last=next; alpha=fade;
+            }
+            assertEquals(0,last,0);
+            assertEquals(0,alpha,0);
+        }
+        assertTrue(EntryPolicy.Rebound.position(281)>0);
+        assertEquals(0,EntryPolicy.Rebound.position(282),0);
+        assertEquals(0,EntryPolicy.Rebound.position(Float.NaN),0);
+        assertEquals(0,EntryPolicy.Rebound.opacity(Float.NaN),0);
+    }
+
+    @Test public void cancellationHonorsSystemSpeedAndDoesNotRepeatZero() {
+        assertEquals(16,EntryPolicy.Rebound.elapsed(0,16,true),0);
+        assertEquals(0,EntryPolicy.Rebound.elapsed(0,16,false),0);
+        assertEquals(141,EntryPolicy.Rebound.elapsed(.5f,225,false),0);
+        assertEquals(141,EntryPolicy.Rebound.elapsed(.5f,120,true),0);
+        assertEquals(282,EntryPolicy.Rebound.elapsed(.8f,350,true),0);
+    }
+
     @Test public void missingMoveCanAbsorbASingleLatePulseOnlyForStraightPulls() {
         assertTrue(EntryPolicy.twoPoint(0,71,14,1.75f,85,true));
         assertTrue(EntryPolicy.twoPoint(17,71,14,1.75f,88,true));

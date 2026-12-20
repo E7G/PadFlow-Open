@@ -263,6 +263,11 @@ final class HeadsUpPull {
                 finished=true;
                 boolean sent=false;
                 try {
+                    // The last normal drag sample may be one frame behind
+                    // UP. Land a short vertical pull at the actual release
+                    // before the return starts. Never promote it to a fling.
+                    if (up && !commit && displaced && dy>Math.max(slop,Math.abs(dx)) &&
+                            peakY-dy<=slop) follow(travel);
                     if (commit && dy>Math.abs(dx) && current()) {
                         follow(travel);
                         int reveal=Math.round(height*renderedScale+EntryPolicy.bannerGrowth(shift));
@@ -464,7 +469,9 @@ final class HeadsUpPull {
             float from=shift,opacity=progress;
             settling=this;
             rebound=ValueAnimator.ofFloat(0,1);
-            rebound.setDuration(180);
+            long released=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+            boolean normal=ValueAnimator.getDurationScale()==1;
+            rebound.setDuration(EntryPolicy.Rebound.DURATION);
             rebound.setInterpolator(null);
             panel.postDelayed(timeout,2200);
             rebound.addUpdateListener(a->{
@@ -476,14 +483,17 @@ final class HeadsUpPull {
                             posted!=getLongField(entry,"mPostTime") || (cover!=null && !cover.valid())) {
                         stopReturn(); return;
                     }
-                    float remaining=EntryPolicy.pullReturn(a.getAnimatedFraction());
+                    float elapsed=EntryPolicy.Rebound.elapsed(a.getAnimatedFraction(),
+                            android.view.animation.AnimationUtils.currentAnimationTimeMillis()-released,normal);
+                    float remaining=EntryPolicy.Rebound.position(elapsed);
+                    float fade=EntryPolicy.Rebound.opacity(elapsed);
                     long now=SystemClock.uptimeMillis();
                     if (ticks++>0) maxGap=Math.max(maxGap,now-lastTick);
                     lastTick=now;
                     float offset=start*remaining;
-                    if (cover!=null) moveCover(from*remaining,opacity*remaining);
+                    if (cover!=null) moveCover(from*remaining,opacity*fade);
                     else render(1+offset/height);
-                    prompt(offset,alpha*remaining);
+                    prompt(offset,alpha*fade);
                 } catch (Throwable failure) { stopReturn(); ShellEntry.report(failure); }
             });
             rebound.addListener(new AnimatorListenerAdapter(){

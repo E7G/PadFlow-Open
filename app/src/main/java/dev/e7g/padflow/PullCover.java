@@ -67,7 +67,7 @@ final class PullCover extends View {
 
     void prompt(float offset,float alpha) {
         float top=origin.bottom+offset;
-        if (promptTop==top && promptAlpha==alpha) return;
+        if (promptAlpha==alpha && (alpha==0 || promptTop==top)) return;
         promptTop=top;
         promptAlpha=alpha;
         // track() normally invalidates already. Reversal to zero can
@@ -127,6 +127,8 @@ final class PullCover extends View {
     void returning() { returning=true; }
 
     void track(float shift,float alpha) {
+        // After the fade only the system row still moves.
+        if (returning && opacity==0 && alpha==0) return;
         box.set(origin.left,origin.top+shift,origin.right,origin.bottom+EntryPolicy.bannerBottom(shift));
         opacity=alpha;
         invalidate();
