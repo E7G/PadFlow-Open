@@ -98,6 +98,40 @@ public class SideLandingTest {
         assertEquals(0,firstBeat().plan(-1,105000000,106000000,122000000,150000000));
     }
 
+    private SideLanding.Beat atClearance(long firstAck) {
+        SideLanding.Beat b=firstBeat();
+        b.begin(115_000_000);
+        b.applied(118_000_000);
+        if (firstAck>0) b.acknowledge(1,firstAck);
+        b.begin(132_000_000);
+        b.applied(142_000_000);
+        return b;
+    }
+
+    @Test public void stableFourthPulseDoesNotWaitForAnotherTimer() {
+        SideLanding.Beat b=atClearance(120_410_000);
+        assertEquals(0,b.plan(8,149_000_000,150_000_000,166_000_000,196_000_000));
+        assertEquals(1,b.direct);
+        assertFalse(b.held());
+        assertEquals(-1,b.take(155_000_000));
+        assertFalse(b.acknowledge(3,156_000_000));
+    }
+
+    @Test public void fourthPulseStillProtectsAgainstPressureAndBunching() {
+        for (long ack:new long[]{0,124_000_000,136_000_000}) {
+            SideLanding.Beat b=atClearance(ack);
+            assertTrue(b.plan(8,149_000_000,150_000_000,166_000_000,196_000_000)>0);
+            assertEquals(0,b.direct);
+        }
+        SideLanding.Beat b=atClearance(120_000_000);
+        assertTrue(b.plan(8,144_000_000,145_000_000,161_000_000,191_000_000)>0);
+        assertEquals(0,b.direct);
+        b=atClearance(120_000_000);
+        b.stale=1;
+        assertTrue(b.plan(8,149_000_000,150_000_000,166_000_000,196_000_000)>0);
+        assertEquals(0,b.direct);
+    }
+
     @Test public void missedVsyncAndNormalSubmissionGapCanStillMerge() {
         SideLanding.Beat b=firstBeat();
         b.begin(84000000);
@@ -174,6 +208,51 @@ public class SideLandingTest {
         assertTrue(a.x+718<=1159);
         for(long tick=225900000;tick<310000000;tick+=16666667) a.stepLinked(tick);
         assertEquals(406,a.x,0);
+    }
+
+    @Test public void oneMissedPeakClearsTheNewWindowByFourthSample() {
+        Motion a=slide(60);
+        a.stepLinked(0);
+        a.stepLinked(16_666_667);
+        float before=a.x;
+        a.stepLinked(50_000_001);
+        assertTrue(before-a.x<=28);
+        float recovered=a.x;
+        a.stepLinked(66_666_668);
+        assertTrue(recovered-a.x<56);
+        assertTrue(a.x+718<=1159);
+        float fourth=a.x;
+        a.stepLinked(83_333_335);
+        assertTrue(fourth-a.x<21);
+    }
+
+    @Test public void recoveryStaysOnTheSixtyHzPath() {
+        for(float rate:new float[]{30,50,90,120,144,Float.NaN}) {
+            Motion a=slide(rate);
+            a.stepLinked(0);
+            a.stepLinked(33_333_333);
+            a.stepLinked(49_333_333);
+            double start=rate>60 ? Math.round(1e9/rate)*1e-9 : .016666667;
+            assertEquals(601-195*DockPose.linkedPosition(start+.026),a.x,.001);
+        }
+    }
+
+    @Test public void noRecoveryOnBunchedRepeatedOrUnrelatedPulses() {
+        Motion a=slide(60);
+        a.stepLinked(0);
+        a.stepLinked(33_333_333);
+        float prev=a.x;
+        a.stepLinked(38_333_333);
+        assertTrue(prev-a.x<15);
+        prev=a.x;
+        a.stepLinked(55_000_000);
+        assertTrue(prev-a.x<46);
+        a.stepLinked(88_333_333);
+        a.cancel();
+        assertTrue(a.slideLinked(406,156,100_000_000,60));
+        a.stepLinked(100_000_000);
+        a.stepLinked(116_666_667);
+        assertEquals(524,a.x,1);
     }
 
     @Test public void peakTravelIsSpreadWithoutDelayingClearance() {

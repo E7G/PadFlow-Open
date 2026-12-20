@@ -25,7 +25,7 @@ final class SideLanding {
     static final class Beat {
         private long firstSent,sent,heldAt,deadline,id=-1,previousTick;
         private boolean planned,confirmed,overdue,queued;
-        int sequence,holds,timeout,stale,misses,skipped,pressure;
+        int sequence,holds,timeout,stale,misses,skipped,pressure,direct;
         long frame,ackUs=-1,minGapUs=Long.MAX_VALUE;
 
         boolean watch() { return sequence<3; }
@@ -72,6 +72,16 @@ final class SideLanding {
             long spare=Math.min(limit-now-4_000_000L,9_000_000L-(now-tick));
             if (!overdue && !queued) spare=Math.min(16_000_000L-gap,spare);
             if (spare<2_000_000L) return 0;
+            // Do not put the clearance frame behind another timer when
+            // the cadence is sound. A short apply gap may just reflect
+            // the previous hold. Keep the guard for a late first commit,
+            // bunched ticks, missed pulses or any outstanding pressure.
+            if (sequence==3 && !overdue && ackUs>=0 && ackUs<24_000 &&
+                    pressure==0 && misses==0 && stale==0 && gap>=4_000_000L &&
+                    tick-previousTick>=14_000_000L && tick-previousTick<=19_000_000L) {
+                direct++;
+                return 0;
+            }
             holds++;
             heldAt=now;
             frame=tick;

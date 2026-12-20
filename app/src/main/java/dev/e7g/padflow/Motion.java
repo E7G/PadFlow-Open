@@ -11,7 +11,10 @@ final class Motion {
     float x, y, scale = 1, homeX, homeY;
     private float startX, startY, startScale, targetX, targetY, targetScale;
     private long startNs, durationNs;
+    private static final long FRAME_60=16_666_667L, LINKED_MISS=10_400_000L;
     private long linkedPulse,linkedElapsed;
+    private boolean linked60;
+    private boolean resumeLinked;
     private float minScale, resizeTarget, miniScale, miniBoundary;
     private final ResizeGrid grid;
     private final BottomPull pull=new BottomPull();
@@ -812,7 +815,9 @@ final class Motion {
     boolean slideLinked(int px,int py,long now,float hz) {
         if (!slideTo(px,py,now)) return false;
         linkedPulse=Long.MIN_VALUE;
-        linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : 16_666_667L;
+        resumeLinked=false;
+        linked60=hz>=59 && hz<=61;
+        linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : FRAME_60;
         return true;
     }
 
@@ -820,12 +825,20 @@ final class Motion {
         if (!animating()) return;
         if (linkedPulse!=Long.MIN_VALUE) {
             if (now<=linkedPulse) return;
-            // A missed early pulse can put two writes on the same display
-            // frame. Ease into the recovery instead of paying the full peak
-            // twice. Never accumulate a debt for the next pulse to catch up.
+            // Limit merged peak writes. On a stable next pulse recover only
+            // the unused fraction of one interval, never the missed time.
             long gap=now-linkedPulse;
             boolean missed=gap>=24_000_000L && linkedElapsed<60_000_000L;
-            linkedElapsed+=Math.min(gap,missed ? 10_000_000L : 18_000_000L);
+            long step=missed ? (linked60 ? LINKED_MISS : 10_000_000L) : Math.min(gap,18_000_000L);
+            if (resumeLinked && gap>=14_000_000L && gap<=19_000_000L) {
+                // Cap recovery at the clearance shoulder. Before it the
+                // curve is near peak speed: avoid a second visible jump.
+                long cap=linkedElapsed<40_000_000L ? 20_500_000L : 22_000_000L;
+                long spare=Math.min(cap-step,65_500_000L-linkedElapsed-step);
+                if (spare>0) step+=Math.min(spare,FRAME_60-LINKED_MISS);
+            }
+            resumeLinked=missed && linked60;
+            linkedElapsed+=step;
         }
         linkedPulse=now;
         if (now-startNs>=durationNs || linkedElapsed>=SideArrival.FADE_MS*1_000_000L) {

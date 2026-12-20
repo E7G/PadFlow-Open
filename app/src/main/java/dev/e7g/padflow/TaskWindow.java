@@ -1734,11 +1734,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable failure) { fail(failure); }
     }
 
-    // The first and last pulses still establish all properties. On an
-    // unchanged horizontal slide the two grips are children of the task;
-    // moving their parent is sufficient. Never skip an IME/veil repair.
+    // The grips are children of the task. From a verified normal resting
+    // pose the first step can also move just the parent. Keep the last
+    // pulse and every IME, veil or transform repair on the full paint path.
     private boolean canPositionLinked() {
-        if (!transformed || !commit || !m.animating() || source!=null || directTouch ||
+        if (!commit || !m.animating() || source!=null || directTouch ||
                 drawn!=Motion.Mode.NORMAL || m.visualMode()!=drawn || m.fit.active() ||
                 m.scale!=1 || m.scaleX()!=1 || m.lift.factor!=1 || m.lift.rising() ||
                 m.w!=bounds.width() || m.h!=bounds.height() || m.y!=bounds.top ||
@@ -1799,6 +1799,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             try {
                 if (!canPositionLinked()) return;
                 m.stepLinked(beat.frame);
+                transformed=true;
                 watch(beat.frame);
                 frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
                 appliedLinked(true);
@@ -1821,7 +1822,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         (b==null ? "" : " firstAckUs="+b.ackUs+
                         " minGapUs="+(b.minGapUs==Long.MAX_VALUE ? -1 : b.minGapUs)+
                         " held="+b.holds+" timeout="+b.timeout+" stale="+b.stale+
-                        " overdue="+b.misses+" pressure="+b.pressure+" skipped="+b.skipped));
+                        " direct="+b.direct+" overdue="+b.misses+" pressure="+b.pressure+" skipped="+b.skipped));
                 linkedDraws=-1;
             }
         }
@@ -1848,8 +1849,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (linked && firstStep!=null) firstStep.watch(pulse.getFrameTimeNanos());
             long id=linked ? pulse.getPreferredFrameTimeline().getVsyncId() : -1;
             boolean moved=id>=0 && canPositionLinked();
-            if (moved) frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
-            else paint(true,pulse);
+            if (moved) {
+                transformed=true; // detach must restore the original position, even after step one
+                frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
+            } else paint(true,pulse);
             if (linked) appliedLinked(moved);
             if (m.animating()) request();
             else if (previewToken!=null) return; // wait for OPEN or timeout without polling
