@@ -10,7 +10,7 @@ import static de.robv.android.xposed.XposedHelpers.*;
 
 /** Small, non-focusable child surface. Never uses a display-wide input monitor or overlay. */
 @android.annotation.SuppressLint("ViewConstructor") // Only instantiated inside a specific Shell task.
-final class GripLayer extends View {
+final class GripLayer extends View implements Choreographer.VsyncCallback {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float d;
     private final TaskWindow owner;
@@ -34,12 +34,17 @@ final class GripLayer extends View {
     private final RectF iconRect=new RectF();
     private boolean sharedIcon;
     private android.app.ActivityManager.TaskDescription fallback;
-    private float lastAlpha=1f;
+    private float lastAlpha=1f,visibility=1f;
+    private final CaptionDots.Fade fade;
+    private boolean pressedTitle,scheduled;
+    private Choreographer clock;
+    private SurfaceControl.Transaction pulse;
 
     GripLayer(Context ctx, TaskWindow owner, boolean lower, SurfaceControl task) {
         super(ctx);
         this.owner=owner;
         this.lower=lower;
+        fade=lower ? null : new CaptionDots.Fade();
         setClickable(!lower);
         d=ctx.getResources().getDisplayMetrics().density;
         int sw=ctx.getResources().getConfiguration().smallestScreenWidthDp;
@@ -71,9 +76,13 @@ final class GripLayer extends View {
                 task==null ? 0 : task.getBackgroundColor(),night);
         boolean light=Color.luminance(backdrop)<.18f;
         if (dotLight==light && dotFocused==focus) return;
+        boolean recolor=dotLight!=light;
         dotLight=light;
         dotFocused=focus;
-        if (mode==Motion.Mode.NORMAL) invalidate();
+        if (mode==Motion.Mode.NORMAL) {
+            if (recolor) invalidate();
+            syncDots();
+        }
     }
 
     void layoutFor(Motion m, SurfaceControl.Transaction tx,Motion.Mode visual) {
@@ -111,6 +120,11 @@ final class GripLayer extends View {
         settlingMouse=false;
         hover=null;
         mode=visual;
+        if (!lower) {
+            stopPulse();
+            pressedTitle=false;
+            fade.reset(compact ? 255 : dotTarget());
+        }
         if (mode!=Motion.Mode.TAB) { icon=null; fallback=null; sharedIcon=false; }
         motion=m;
         rightSide=m.dockedRight();
@@ -162,7 +176,77 @@ final class GripLayer extends View {
     }
 
     void opacity(SurfaceControl.Transaction tx,float alpha) {
-        if (lastAlpha!=alpha) tx.setAlpha(layer,lastAlpha=alpha);
+        visibility=alpha;
+        if (!lower && mode==Motion.Mode.NORMAL) {
+            if (alpha==0) {
+                stopPulse();
+                fade.reset(dotTarget());
+            }
+            alpha=fade.opacity(alpha);
+        }
+        if (lastAlpha!=alpha) {
+            tx.setAlpha(layer,alpha);
+            lastAlpha=alpha;
+            if (!lower && mode==Motion.Mode.NORMAL)
+                CaptionDots.trace(false,dotLight,Math.round(alpha*255));
+        }
+    }
+
+    void pressTitle(boolean pressed) {
+        if (lower || mode!=Motion.Mode.NORMAL || pressed==pressedTitle) return;
+        pressedTitle=pressed;
+        syncDots();
+    }
+
+    private int dotTarget() {
+        return CaptionDots.alpha(dotFocused,pressedTitle || zone>=0 || hover==Motion.Grip.MOVE);
+    }
+
+    // Only the small child changes opacity. Never schedule a task paint,
+    // modify geometry, or generate a new buffer to animate its dots.
+    private void syncDots() {
+        if (lower || layer==null || mode!=Motion.Mode.NORMAL) return;
+        int target=dotTarget();
+        if (visibility==0) { fade.reset(target); return; }
+        fade.aim(target,System.nanoTime(),android.animation.ValueAnimator.getDurationScale());
+        if (!fade.moving() && fade.opacity(visibility)==lastAlpha) {
+            stopPulse();
+            return;
+        }
+        if (clock==null) clock=Choreographer.getInstance();
+        if (!scheduled) {
+            clock.postVsyncCallback(this);
+            scheduled=true;
+        }
+    }
+
+    private void stopPulse() {
+        if (scheduled) clock.removeVsyncCallback(this);
+        scheduled=false;
+    }
+
+    @Override public void onVsync(Choreographer.FrameData data) {
+        if (!scheduled) return;
+        scheduled=false;
+        if (layer==null || !layer.isValid() || mode!=Motion.Mode.NORMAL || visibility==0) return;
+        try {
+            fade.step(data.getFrameTimeNanos());
+            if (lastAlpha!=fade.opacity(visibility)) {
+                if (pulse==null) pulse=new SurfaceControl.Transaction();
+                opacity(pulse,visibility);
+                long id=data.getPreferredFrameTimeline().getVsyncId();
+                if (id>=0) pulse.setFrameTimeline(id);
+                pulse.apply();
+            }
+            if (fade.moving()) {
+                clock.postVsyncCallback(this);
+                scheduled=true;
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            if (pulse!=null) { pulse.close(); pulse=null; }
+            lastAlpha=-1; // next owner transaction repairs the child
+            fade.reset(dotTarget());
+        }
     }
 
     // React to contact before exceeding touch slop, without moving the task
@@ -178,7 +262,7 @@ final class GripLayer extends View {
         // The wide footer paints a single active color. Changing the label
         // while still active requires a header redraw only.
         if (lower && value>=0) value=0;
-        if (zone!=value) { zone=value; invalidate(); }
+        if (zone!=value) { zone=value; syncDots(); invalidate(); }
     }
 
     private Motion.Grip hit(MotionEvent e,int index) {
@@ -211,7 +295,11 @@ final class GripLayer extends View {
     @Override public boolean onHoverEvent(MotionEvent e) {
         if (!e.isFromSource(InputDevice.SOURCE_MOUSE)) return super.onHoverEvent(e);
         Motion.Grip next=e.getActionMasked()==MotionEvent.ACTION_HOVER_EXIT ? null : pointer(e,0);
-        if (next!=hover) { hover=next; invalidate(); }
+        if (next!=hover) {
+            hover=next;
+            if (!lower && mode==Motion.Mode.NORMAL) syncDots();
+            else invalidate();
+        }
         return true;
     }
 
@@ -301,8 +389,7 @@ final class GripLayer extends View {
             caption(c,cx,cy,zone==CornerDrop.FULL ? "松手全屏" :
                     zone==CornerDrop.SWITCH ? "迷你窗" : RatioLevels.label(zone));
         } else {
-            CaptionDots.draw(c,paint,cx,cy,d,dotLight,dotFocused,
-                    zone>=0 || hover==Motion.Grip.MOVE,false);
+            CaptionDots.paint(c,paint,cx,cy,d,dotLight,255);
         }
     }
 
@@ -337,6 +424,8 @@ final class GripLayer extends View {
     }
 
     void release() {
+        stopPulse();
+        if (pulse!=null) { pulse.close(); pulse=null; }
         icon=null; fallback=null;
         try { if (host!=null) host.release(); } catch (Throwable ignored) {}
         if (layer!=null) {

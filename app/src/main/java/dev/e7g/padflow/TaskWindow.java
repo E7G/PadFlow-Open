@@ -1642,6 +1642,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         else if (grip==Motion.Grip.BAR) m.beginBar(commit);
         else m.begin();
         commit=dragged=false;
+        if (view==header && grip==Motion.Grip.MOVE) header.pressTitle(true);
     }
 
     /** Advance the gesture; only a completed tap on the header is a click. */
@@ -2319,7 +2320,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         samples.reset();
         directTouch=false;
         velocity.clear(); tracking=false; source=null; lastZone=-1;
-        if (header!=null) header.hint(-1);
+        if (header!=null) {
+            header.pressTitle(false);
+            header.hint(-1);
+        }
         if (footer!=null) {
             footer.pressCorner(null);
             footer.hint(-1);
