@@ -31,12 +31,16 @@ final class SideArrival {
             return gate;
         }
     }
-    // The popup always fades immediately. Only teardown of the transparent
-    // activity may wait for the linked task layout, never past Picker's timeout.
+    // Activity exit and preview cleanup are independent. Only a linked
+    // commit may start closing the activity before the preview fades.
     static final class Exit {
         private boolean linked,hidden,released,ended;
 
-        void link() { if (!hidden) linked=true; }
+        boolean link() {
+            if (linked || hidden || ended) return false;
+            linked=true;
+            return true;
+        }
         boolean faded() { hidden=true; return ready(); }
         boolean release() { released=true; return ready(); }
         private boolean ready() {

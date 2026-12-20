@@ -76,6 +76,80 @@ final class ShellHandoff {
         if (w!=null) w.reorderGrab(task,change,start,false);
     }
 
+    private static boolean sidebar(RunningTaskInfo task) {
+        if (task==null || getIntField(task,"displayId")!=0) return false;
+        android.content.ComponentName app=task.baseIntent==null ? null : task.baseIntent.getComponent();
+        if (app==null) app=task.topActivity;
+        return app!=null && "dev.e7g.padflow".equals(app.getPackageName()) &&
+                "dev.e7g.padflow.Picker$Side".equals(app.getClassName());
+    }
+
+    // Only the default animator sees a private same-size layout. It
+    // writes start positions itself; a transaction after apply can be
+    // one display pulse too late. Do not edit WM's shared Change.
+    private final java.util.WeakHashMap<Object,Object> sideCopies=new java.util.WeakHashMap<>();
+
+    Object sidebarChange(Object info,SurfaceControl.Transaction finish) {
+        if ((int)callMethod(info,"getType")!=2 || (int)callMethod(info,"getRootCount")!=1) return null;
+        List<?> changes=(List<?>)callMethod(info,"getChanges");
+        int user=-1;
+        for (int i=0;i<changes.size();i++) {
+            Object c=changes.get(i);
+            if ((int)callMethod(c,"getMode")!=2) continue;
+            RunningTaskInfo side=(RunningTaskInfo)callMethod(c,"getTaskInfo");
+            if (sidebar(side)) user=getIntField(side,"userId");
+        }
+        if (user<0) return null;
+        Point offset=(Point)callMethod(callMethod(info,"getRoot",0),"getOffset");
+        if (offset.x!=0 || offset.y!=0) return null;
+        for (int i=0;i<changes.size();i++) {
+            Object c=changes.get(i);
+            if ((int)callMethod(c,"getMode")!=6) continue;
+            RunningTaskInfo task=(RunningTaskInfo)callMethod(c,"getTaskInfo");
+            TaskWindow w=task==null ? null : windows.get(task.taskId);
+            if (w==null || getIntField(task,"userId")!=user) continue;
+            Point pose=w.sidebarPose(task,c);
+            if (pose==null) continue;
+            if (finish!=null) {
+                w.finishSidebar(finish,pose);
+                continue;
+            }
+            if (sideCopies.containsKey(info) || (int)callMethod(info,"getFlags")!=0) return null;
+            // clover copies root and task leashes but shares compat handles.
+            for (int j=0;j<changes.size();j++) {
+                Object item=changes.get(j);
+                if (callMethod(item,"getSnapshot")!=null ||
+                        callMethod(item,"getTopCompatActivityLeash")!=null) return null;
+            }
+            Object copy=callMethod(info,"localRemoteCopy");
+            sideCopies.put(info,copy);
+            try {
+                Object fit=((List<?>)callMethod(copy,"getChanges")).get(i);
+                Rect target=new Rect((Rect)callMethod(c,"getEndAbsBounds"));
+                target.offsetTo(pose.x,pose.y);
+                callMethod(fit,"setStartAbsBounds",target);
+                callMethod(fit,"setEndAbsBounds",target);
+                callMethod(fit,"setEndRelOffset",pose.x,pose.y);
+                if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
+                    android.util.Log.d("PadFlowPlace","sidebar start mapped");
+                return copy;
+            } catch (RuntimeException | Error failed) {
+                releaseSidebarCopy(info);
+                throw failed;
+            }
+        }
+        return null;
+    }
+
+    void releaseSidebarCopy(Object info) {
+        if (sideCopies.isEmpty()) return;
+        Object copy=sideCopies.remove(info);
+        if (copy!=null) {
+            try { callMethod(copy,"releaseAllSurfaces"); }
+            catch (Throwable failure) { ShellEntry.report(failure); }
+        }
+    }
+
     // DefaultTransitionHandler has submitted the start state, possibly
     // replacing an already projected task with its native WM rectangle.
     // Restore compact geometry underneath the display's rotation cover,
@@ -243,6 +317,7 @@ final class ShellHandoff {
     private void finish(Object record,boolean parentAborted,SparseBooleanArray seen) {
         Object info=getObjectField(record,"mInfo");
         if (info==null) return;
+        releaseSidebarCopy(info);
         boolean aborted=parentAborted || getBooleanField(record,"mAborted");
         SurfaceControl.Transaction tx=seen==null && !aborted ?
                 (SurfaceControl.Transaction)getObjectField(record,"mFinishT") : null;
@@ -268,12 +343,7 @@ final class ShellHandoff {
                     else peer.preservePreview(incoming,tx);
                 }
             }
-            if (!aborted && mode==2 && getIntField(task,"displayId")==0) {
-                android.content.ComponentName app=task.baseIntent==null ? null : task.baseIntent.getComponent();
-                if (app==null) app=task.topActivity;
-                if (app!=null && "dev.e7g.padflow".equals(app.getPackageName()) &&
-                        "dev.e7g.padflow.Picker$Side".equals(app.getClassName())) closedSide=true;
-            }
+            if (!aborted && mode==2 && sidebar(task)) closedSide=true;
             if (!aborted && mode!=1 && mode!=3 && mode!=6) continue;
             if (w!=null) w.transitionFinished(task,aborted,tx,ticket,mode==6 ? change : null);
             if (!aborted && tx!=null && w!=null && mode==6 && changes.size()==1 &&
@@ -296,7 +366,9 @@ final class ShellHandoff {
                 },early ? 0 : 64);
             }
         }
-        if (closedSide && (int)callMethod(info,"getRootCount")==1)
+        if (closedSide && (int)callMethod(info,"getRootCount")==1) {
             for (int i=0;i<windows.size();i++) windows.valueAt(i).finishSlide(tx,null,null,true);
+            if (tx!=null) sidebarChange(info,tx);
+        }
     }
 }

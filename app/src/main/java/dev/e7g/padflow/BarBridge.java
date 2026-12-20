@@ -82,13 +82,28 @@ final class BarBridge {
                 owner.arrivals.observeAnimator(p.thisObject);
                 if (!owner.available()) return;
                 scope=null;
+                try {
+                    Object copy=owner.sidebarChange(p.args[1],null);
+                    if (copy!=null) {
+                        p.setObjectExtra("pfSideOriginal",p.args[1]);
+                        p.args[1]=copy;
+                    }
+                } catch (Throwable failure) { ShellEntry.report(failure); }
                 try { owner.reorderGrab(p.args[1],(SurfaceControl.Transaction)p.args[2]); }
                 catch (Throwable failure) { ShellEntry.report(failure); }
                 try { scope=match(p.args[0],p.args[1]); }
                 catch (Throwable failure) { ShellEntry.report(failure); }
             }
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                if (owner.onShellThread()) scope=null;
+                if (!owner.onShellThread()) return;
+                scope=null;
+                Object original=p.getObjectExtra("pfSideOriginal");
+                if (original!=null) {
+                    p.args[1]=original;
+                    // Accepted animations keep their handles until finish.
+                    if (p.hasThrowable() || !Boolean.TRUE.equals(p.getResult()))
+                        owner.releaseSidebarCopy(original);
+                }
                 if (!owner.available() || p.hasThrowable() || !Boolean.TRUE.equals(p.getResult())) return;
                 try { owner.rotationStarted(p.args[1]); }
                 catch (Throwable failure) { ShellEntry.report(failure); }

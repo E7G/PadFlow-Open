@@ -59,6 +59,27 @@ public class SideArrivalTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(100,1,1920,1200,718,888,1159,
             new Object(),0,601,156,718,888);
 
+    @Test public void linkedActivityMayLeaveOnceWithoutClearingThePreview() {
+        SideArrival.Exit exit=new SideArrival.Exit();
+        assertTrue(exit.link());
+        assertFalse(exit.link());
+        assertFalse(exit.faded());
+        assertFalse(exit.link());
+        assertTrue(exit.release());
+        assertFalse(exit.link());
+    }
+
+    @Test public void lateLinkCannotCloseAnAlreadyFadedOrUnrelatedPicker() {
+        SideArrival.Exit plain=new SideArrival.Exit();
+        assertTrue(plain.faded());
+        assertFalse(plain.link());
+        SideArrival.Exit reordered=new SideArrival.Exit();
+        assertFalse(reordered.release());
+        assertTrue(reordered.link());
+        assertFalse(reordered.link());
+        assertTrue(reordered.faded());
+    }
+
     @Test public void linkedExitJoinsBothOrdersOnlyOnce() {
         SideArrival.Exit slow=new SideArrival.Exit();
         slow.link();

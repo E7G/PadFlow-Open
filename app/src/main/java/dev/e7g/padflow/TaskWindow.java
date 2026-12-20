@@ -80,6 +80,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private Runnable releasePicker;
     private final Runnable previewTimeout=this::cancelPreview;
     private long slideSent=-1;
+    private SideLanding.Plan sentPlan;
     private final Rect slideFrom=new Rect(),slideTo=new Rect();
     private boolean lastFocused,acceptLateHint=true;
     private final long appearedAt=SystemClock.elapsedRealtime();
@@ -1094,6 +1095,49 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         request();
     }
 
+    // WM can already have confirmed the new bounds when a header DOWN
+    // interrupts the still-running sidebar CLOSE. Keep its old origin as
+    // an identity check only, not as a destination for the gesture.
+    private boolean landed(SideLanding.Plan plan) {
+        return plan!=null && plan==sentPlan && slideTo.equals(bounds) &&
+                plan.landed(placementKey,m.slotUser,rotation,slideSent,SystemClock.elapsedRealtime(),
+                        slideFrom.left,slideFrom.top,bounds.left,bounds.top,bounds.width(),bounds.height());
+    }
+
+    // Use the last submitted pose, not a sampled future drag target.
+    // The start copy and the finish observer each revalidate the task.
+    Point sidebarPose(RunningTaskInfo info,Object change) {
+        if (closed || header==null || !task.isValid() || !token.equals(getObjectField(info,"token")) ||
+                !ShellEntry.eligible(info) || callMethod(change,"getParent")!=null ||
+                (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation") ||
+                drawn!=Motion.Mode.NORMAL || barTransition!=null || m.fit.active() || viewport.adjusted ||
+                slots.keyboardTop()!=Integer.MAX_VALUE || offsetX!=0 || offsetY!=0 || imeCrop!=0) return null;
+        Rect original=(Rect)callMethod(change,"getStartAbsBounds");
+        int displayRotation=context.getDisplay().getRotation();
+        if (!original.equals(callMethod(change,"getEndAbsBounds")) || displayRotation!=rotation) return null;
+        if (grabbed!=null && (original.equals(bounds) ||
+                (original.equals(slideFrom) && landed(grabbed.plan)))) return validGrab() ?
+                    new Point(Math.round(grabbed.x),Math.round(grabbed.y)) : null;
+        if (source!=null || driver!=null || m.scaleX()!=1 || m.scale!=1 || m.lift.factor!=1 || locked())
+            return null;
+        SideLanding.Plan plan=slide==null ? previewPlan : slide.linked;
+        if (commit && plan!=null && releasePicker!=null && original.equals(bounds) &&
+                pending.isEmpty() && matchesPreview(plan) && liveBounds(false)) {
+            return new Point(Math.round(m.x),Math.round(m.y));
+        }
+        long age=SystemClock.elapsedRealtime()-slideSent;
+        if (slideSent<0 || age<0 || age>750 || !slideFrom.equals(original) || lastFocused ||
+                commit || m.animating() || !liveBounds(false)) return null;
+        if (pending.isEmpty() ? !bounds.equals(slideTo) || !placementCandidate() :
+                !bounds.equals(slideFrom) || !pending.equals(slideTo)) return null;
+        return new Point(slideTo.left,slideTo.top);
+    }
+
+    void finishSidebar(SurfaceControl.Transaction tx,Point pose) {
+        if (grabbed!=null) preserveGrab(tx,"sidebar");
+        else tx.setPosition(task,pose.x,pose.y);
+    }
+
     // The translucent sidebar can start closing before our peer slide ends.
     // Its finish transaction then restores the old surface position, even
     // though WM has already acknowledged the new task bounds. Correct only
@@ -1381,22 +1425,26 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (end) grabbed=null;
     }
 
-    private void preserveGrab(SurfaceControl.Transaction finish,String phase) {
+    private boolean validGrab() {
         OpenFocus.Grab last=grabbed;
         int displayRotation=context.getDisplay().getRotation();
-        if (finish!=null && !closed && header!=null && source==header && grip==Motion.Grip.MOVE &&
+        return last!=null && !closed && header!=null && source==header && grip==Motion.Grip.MOVE &&
                 !commit && task.isValid() && pending.isEmpty() && barTransition==null &&
                 offsetX==0 && offsetY==0 && !viewport.adjusted && !m.fit.active() && imeCrop==0 &&
                 drawn==Motion.Mode.NORMAL && slots.keyboardTop()==Integer.MAX_VALUE &&
-                last.fresh(SystemClock.elapsedRealtime()) && matchesPreview(last.plan) && !locked() &&
+                last.fresh(SystemClock.elapsedRealtime()) &&
+                (matchesPreview(last.plan) || landed(last.plan)) && !locked() &&
                 // DOWN itself requests focus. Both the old and the new focus
                 // values are valid here; task identity and geometry must match.
-                displayRotation==rotation && sameBounds(liveVisibleTask())) {
-            finish.setScale(task,last.sx,last.sy).setPosition(task,last.x,last.y);
-            if (previewEvents<20) {
-                previewEvents++;
-                android.util.Log.d("PadFlowPlace","pair preserve grab "+phase+" focus="+lastFocused);
-            }
+                displayRotation==rotation && sameBounds(liveVisibleTask());
+    }
+
+    private void preserveGrab(SurfaceControl.Transaction finish,String phase) {
+        if (finish==null || !validGrab()) return;
+        finish.setScale(task,grabbed.sx,grabbed.sy).setPosition(task,grabbed.x,grabbed.y);
+        if (previewEvents<20) {
+            previewEvents++;
+            android.util.Log.d("PadFlowPlace","pair preserve grab "+phase+" focus="+lastFocused);
         }
     }
 
@@ -1530,9 +1578,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         previewEvent("grab");
         clearFirstStep();
         SideLanding.Plan plan=slide==null ? previewPlan : slide.linked;
-        if (plan!=null && commit && view==header && start==Motion.Grip.MOVE &&
-                drawn==Motion.Mode.NORMAL && !m.fit.active() && !viewport.adjusted && matchesPreview(plan))
-            grabbed=new OpenFocus.Grab(previewToken,plan,SystemClock.elapsedRealtime(),m.x,m.y);
+        if (view==header && start==Motion.Grip.MOVE && drawn==Motion.Mode.NORMAL &&
+                !m.fit.active() && !viewport.adjusted) {
+            if (plan!=null && commit && matchesPreview(plan))
+                grabbed=new OpenFocus.Grab(previewToken,plan,SystemClock.elapsedRealtime(),m.x,m.y);
+            else if (!commit && !m.animating() && m.atHome() && landed(sentPlan))
+                grabbed=new OpenFocus.Grab(null,sentPlan,SystemClock.elapsedRealtime(),m.x,m.y);
+        }
         clearPreview();
         releaseSidebar();
         slide=null;
@@ -2109,6 +2161,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void finish(Motion.Action action,boolean upward,Object batch) {
+        // batch is the WM transaction, not the slide owner.
+        SideLanding.Plan linked=slide==null ? null : slide.linked;
         slide=null;
         commit=false;
         if (locked()) { recover(); return; }
@@ -2161,6 +2215,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     bounds.height()==pending.height()) {
                 slideFrom.set(bounds);
                 slideTo.set(pending);
+                sentPlan=linked;
                 slideSent=SystemClock.elapsedRealtime();
             } else slideSent=-1;
             callMethod(wct,"setBounds",token,pending);

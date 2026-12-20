@@ -126,6 +126,12 @@ final class SideLanding {
                     left==px && top==py && width==pw && height==ph;
         }
 
+        boolean landed(Object peer,int owner,int orientation,long sent,long now,
+                       int oldX,int oldY,int left,int top,int width,int height) {
+            return sent>=time && now>=sent && now-sent<=750 && left!=oldX && top==oldY &&
+                    current(peer,owner,orientation,now,oldX,oldY,width,height);
+        }
+
         boolean valid(int orientation,long now) {
             return key!=null && user>=0 && rotation==orientation && time>=0 &&
                     now>=time && now-time<=MAX_AGE;

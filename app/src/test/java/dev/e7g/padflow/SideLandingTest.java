@@ -11,6 +11,24 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
+    @Test public void aLateSidebarGripNeedsTheActualHorizontalLanding() {
+        assertTrue(plan.landed(key,0,1,450,620,601,156,406,156,718,888));
+        assertFalse(plan.landed(key,0,1,450,620,601,156,601,156,718,888));
+        assertFalse(plan.landed(key,0,1,450,620,601,156,406,157,718,888));
+        assertFalse(plan.landed(key,0,1,450,620,601,156,406,156,717,888));
+        assertFalse(plan.landed(key,0,1,450,620,600,156,406,156,718,888));
+    }
+
+    @Test public void aConfirmedSlideDoesNotAuthorizeAnotherWindowOrRenewTheDeadline() {
+        assertTrue(plan.landed(key,0,1,450,1200,601,156,406,156,718,888));
+        assertFalse(plan.landed(key,0,1,450,1201,601,156,406,156,718,888));
+        assertFalse(plan.landed(key,0,1,-1,620,601,156,406,156,718,888));
+        assertFalse(plan.landed(key,0,1,630,620,601,156,406,156,718,888));
+        assertFalse(plan.landed(new Object(),0,1,450,620,601,156,406,156,718,888));
+        assertFalse(plan.landed(key,1,1,450,620,601,156,406,156,718,888));
+        assertFalse(plan.landed(key,0,3,450,620,601,156,406,156,718,888));
+    }
+
     private Motion slide(float rate) {
         Motion m=new Motion(1.75f);
         m.sync(0,49,1920,1130,718,888,601,156,1920,1200);

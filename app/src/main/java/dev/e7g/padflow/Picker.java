@@ -131,7 +131,10 @@ public class Picker extends Activity {
             }
             setFinishOnTouchOutside(true);
             getWindow().setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
-            getWindow().setDimAmount(.18f);
+            // A system dim layer covers the whole display, even though
+            // this panel does not. Keep the existing peer unobscured.
+            if (landingHint!=null) getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            else getWindow().setDimAmount(.18f);
         }
         LinearLayout page=new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -566,14 +569,15 @@ public class Picker extends Activity {
                     if (m.what==SideArrival.RELEASE) {
                         if (exit.release()) endHandoff();
                     } else if (!fading && (m.what==SideArrival.COMMITTED || m.what==SideArrival.LINKED)) {
-                        if (m.what==SideArrival.LINKED) {
-                            exit.link();
-                            // Avoid taking focus back during fade-out. The system
-                            // may still withhold input until this activity is gone.
+                        boolean leave=m.what==SideArrival.LINKED && exit.link();
+                        if (leave) {
                             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
                                     android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
                         }
                         fade(true);
+                        // Only after the new launch is committed. Normal activity
+                        // teardown lets the system route a fresh DOWN to the peer.
+                        if (leave && !isFinishing() && !isDestroyed()) finish();
                     }
                     return true;
                 }));
