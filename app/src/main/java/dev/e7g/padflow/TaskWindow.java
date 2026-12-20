@@ -1705,16 +1705,22 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (!Float.isFinite(x) || !Float.isFinite(y)) { recover(); return false; }
             // Focus alone cannot trigger a preview, nor can a late UP.
             // Geometry changes and a second focus loss retire this attempt.
-            if (a==MotionEvent.ACTION_MOVE && titleDrop.waiting())
+            boolean resumed=false;
+            if (a==MotionEvent.ACTION_MOVE && titleDrop.waiting()) {
                 directTouch=titleDrop.resumeMove(lastFocused,movableTitle(),e.getEventTime(),x,y);
+                resumed=directTouch && dragged;
+            }
 
             float dx=x-downX, dy=y-downY;
-            if (!dragged && dx*dx+dy*dy>slop*slop) {
+            boolean crossed=!dragged && dx*dx+dy*dy>slop*slop;
+            if (crossed) {
                 dragged=true;
                 if (grip==Motion.Grip.MOVE) veil.interruptDraw();
-                if (a==MotionEvent.ACTION_MOVE && simpleMove() && ValueAnimator.areAnimatorsEnabled())
-                    m.lift.start(System.nanoTime());
             }
+            // OPEN can hold focus past slop. Lift from the current pose on
+            // the first eligible MOVE, not from DOWN or a focus callback.
+            if ((crossed || resumed) && a==MotionEvent.ACTION_MOVE && simpleMove() &&
+                    ValueAnimator.areAnimatorsEnabled()) m.lift.start(System.nanoTime());
             if (a==MotionEvent.ACTION_MOVE && dragged && !lastFocused && titleDrop.waiting() &&
                     grabbed!=null && grabbed.takeFront(SystemClock.elapsedRealtime()) &&
                     !finishTitleFocus()) titleDrop.clear();
@@ -1886,8 +1892,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
                 simpleMove() && (!m.lift.rising() || latch.dirty())) {
             Choreographer.FrameTimeline target=pulse.getPreferredFrameTimeline();
-            long delay=latch.plan(target.getVsyncId(),pulse.getFrameTimeNanos(),System.nanoTime(),
-                    target.getDeadlineNanos(),target.getExpectedPresentationTimeNanos(),MoveLatch.WAIT_NS);
+            long time=pulse.getFrameTimeNanos();
+            long delay=latch.plan(target.getVsyncId(),time,System.nanoTime(),
+                    target.getDeadlineNanos(),target.getExpectedPresentationTimeNanos(),m.lift.sampleBudget(time));
             if (delay>0 && handler.postDelayed(publishMove,delay)) return true;
         }
         latch.reset();

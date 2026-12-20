@@ -20,6 +20,14 @@ final class MoveLift {
 
     boolean rising() { return start>=0; }
 
+    // OPEN and focus handoff can consume the first few Shell pulses.
+    // Start on vsync, then buy back the late sample over the rise. Below
+    // MoveLatch's minimum the caller paints immediately, without a timer.
+    long sampleBudget(long frame) {
+        if (!rising() || frame-start>=RISE_NS) return MoveLatch.WAIT_NS;
+        return Math.max(0,frame-start)*MoveLatch.WAIT_NS/RISE_NS;
+    }
+
     void step(long now) {
         if (!rising() || now<=start) return;
         if (now-start>=RISE_NS) { hold(PEAK); return; }

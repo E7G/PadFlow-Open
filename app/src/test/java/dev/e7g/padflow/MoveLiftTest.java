@@ -16,6 +16,77 @@ public class MoveLiftTest {
         m.drag(MOVE,290,0);
     }
 
+    @Test public void focusReturnsAfterThresholdWithoutReplayingDisplacement() {
+        TitleDrop title=new TitleDrop();
+        title.begin(1920,1200,1.75f,0,944,183);
+        title.waitForFocus();
+        m.sync(0,49,1920,1102,718,888,524,156,1920,1200);
+        m.beginMove();
+        m.drag(MOVE,2,-18);
+        assertFalse(title.resumeMove(false,true,65,946,165));
+        assertTrue(title.resumeMove(true,true,100,947,159));
+        float x=m.x,y=m.y;
+        m.lift.start(T);
+        m.lift.step(T);
+        assertEquals(x,m.lift.left(m.x,m.w),0);
+        assertEquals(y,m.y,0);
+        m.drag(MOVE,3,-24);
+        m.lift.step(T+20_000_000L);
+        assertTrue(m.lift.factor>1);
+        assertEquals(527,m.x,0);
+        assertEquals(132,m.y,0);
+        assertEquals(m.x+m.w/2,m.lift.left(m.x,m.w)+m.w*m.lift.factor/2,.0002);
+    }
+
+    @Test public void focusReturnNeverRestartsAnExistingRise() {
+        m.lift.start(T);
+        m.lift.step(T+40_000_000L);
+        m.lift.start(T+65_000_000L);
+        assertEquals(7_000_000L,m.lift.sampleBudget(T+70_000_000L));
+        m.lift.step(T+100_000_000L);
+        m.lift.start(T+110_000_000L);
+        assertFalse(m.lift.rising());
+        assertEquals(MoveLift.PEAK,m.lift.factor,0);
+    }
+
+    @Test public void firstPulsesUseCurrentPositionWithoutWaiting() {
+        MoveLatch latch=new MoveLatch();
+        m.lift.start(T);
+        for (int ms : new int[]{-8,0,16,33,39}) {
+            long frame=T+ms*1_000_000L;
+            latch.input();
+            assertEquals(0,latch.plan(4,frame,frame,frame+25_000_000L,frame+48_000_000L,
+                    m.lift.sampleBudget(frame)));
+            assertFalse(latch.armed());
+            latch.reset();
+        }
+    }
+
+    @Test public void riseBudgetFollowsTimeNotCallbackCount() {
+        MoveLatch latch=new MoveLatch();
+        assertEquals(MoveLatch.WAIT_NS,m.lift.sampleBudget(T));
+        m.lift.start(T);
+        for (int ms : new int[]{40,50,80,100,150}) {
+            long frame=T+ms*1_000_000L;
+            latch.input();
+            assertEquals(Math.min(10,ms/10),latch.plan(ms,frame,frame,frame+25_000_000L,
+                    frame+48_000_000L,m.lift.sampleBudget(frame)));
+            assertEquals(ms,latch.take(frame+11_000_000L));
+        }
+        m.lift.step(T+100_000_000L);
+        assertEquals(MoveLatch.WAIT_NS,m.lift.sampleBudget(T));
+    }
+
+    @Test public void interruptedRiseDoesNotThrottleNextGrab() {
+        m.lift.start(T);
+        m.lift.step(T+18_000_000L);
+        m.lift.hold(m.lift.factor);
+        assertEquals(MoveLatch.WAIT_NS,m.lift.sampleBudget(T+19_000_000L));
+        m.lift.start(T+22_000_000L);
+        assertEquals(0,m.lift.sampleBudget(T+22_000_000L));
+        assertEquals(5_000_000L,m.lift.sampleBudget(T+72_000_000L));
+    }
+
     @Test public void topCenterAnchoredEvenWhenProjected() {
         grab();
         float previous=1;
