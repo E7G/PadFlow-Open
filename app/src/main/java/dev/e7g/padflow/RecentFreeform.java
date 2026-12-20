@@ -26,6 +26,8 @@ final class RecentFreeform implements View.OnClickListener {
     private int side=-1;
     private CardOrigin source;
     private OverviewEntry.Chip originChip;
+    private CardBridge early;
+    private boolean finishing;
 
     private CardOrigin origin() {
         try {
@@ -90,7 +92,7 @@ final class RecentFreeform implements View.OnClickListener {
         this.card=card; this.overview=overview; this.container=container; this.task=task;
     }
     private boolean valid(boolean finishing) {
-        if ((side>=0 || source!=null) && generation!=RemoteDock.generation()) return false;
+        if (generation!=RemoteDock.generation()) return false;
         if (SystemClock.uptimeMillis()-start>1100 || !card.isAttachedToWindow() ||
                 !OverviewEntry.interactive(card,finishing) ||
                 callMethod(card,"getRecentsView")!=overview || !OverviewEntry.sameTask(card,task) ||
@@ -102,8 +104,8 @@ final class RecentFreeform implements View.OnClickListener {
     @Override public void onClick(View v) {
         if (start!=0) return;
         start=SystemClock.uptimeMillis();
+        if (side<0) generation=RemoteDock.generation();
         if (valid(false)) {
-            if (side<0) generation=RemoteDock.generation();
             // A paused swipe already has a LiftSnapshot at its final slot.
             // Only a held TaskView still needs to fly from the finger.
             if (side<0 || (v instanceof OverviewEntry.Chip item && item.drag.moving())) {
@@ -112,8 +114,27 @@ final class RecentFreeform implements View.OnClickListener {
             }
             OverviewEntry.stage(2048,"begin switch");
             callMethod(overview,"switchToScreenshot",(Runnable)this::finish);
+            if (!finishing && source!=null && originChip!=null && side<0 &&
+                    !originChip.drag.moving() && RemoteDock.idle()) stageTap();
         }
     }
+    // Wait for the host's mode change, but not its asynchronous finish
+    // callback. No task request, screenshot access or live leash mutation.
+    private void stageTap() {
+        try {
+            if (generation!=RemoteDock.generation() || callMethod(overview,"getRunningTaskView")!=card ||
+                    getObjectField(overview,"mRecentsAnimationController")==null) return;
+            Object mode=LiftSnapshot.mode(overview);
+            if (mode==null || !Boolean.TRUE.equals(callMethod(mode,"getValue"))) return;
+            float d=card.getResources().getDisplayMetrics().density;
+            int width=source.screenWidth,height=source.screenHeight;
+            int w=DockCrop.taskWidth(width,d),h=DockCrop.taskHeight(height,d);
+            DockLaunch plan=DockLaunch.plan(task,-1,width,height,d,(width-w)/2,(height-h)/2,
+                    w,h,source.rotation,SystemClock.elapsedRealtime(),source);
+            if (plan!=null) early=CardBridge.begin(originChip,plan,source,mode);
+        } catch (Throwable unsupported) { /* keep the normal callback path */ }
+    }
+
     void launchCovered(int corner) {
         if (start!=0) return;
         start=SystemClock.uptimeMillis();
@@ -122,12 +143,15 @@ final class RecentFreeform implements View.OnClickListener {
         finish();
     }
     private void finish() {
+        finishing=true;
         try {
             if (valid(false)) {
                 OverviewEntry.stage(4096,"finish overview");
                 callMethod(overview,"finishRecentsAnimation",true,false,(Runnable)this::open);
+                return;
             }
         } catch (Throwable error) { ShellEntry.report(error); }
+        if (early!=null) early.abortStage();
     }
     private void open() {
         try {
@@ -155,7 +179,7 @@ final class RecentFreeform implements View.OnClickListener {
                 Handler main=new Handler(Looper.getMainLooper());
                 Context context=card.getContext();
                 worker.execute(()->submit(launch,manager,options,main,context));
-                RemoteDock.preview(launch,originChip,source);
+                RemoteDock.preview(launch,originChip,source,early);
                 return;
             }
             if (side>=0) CornerRelay.send(card.getContext(),task,side,true);
@@ -164,6 +188,10 @@ final class RecentFreeform implements View.OnClickListener {
                 Toast.makeText(card.getContext(),"系统未允许该任务以小窗打开",Toast.LENGTH_SHORT).show();
             }
         } catch (Throwable error) { RemoteDock.clear(); ShellEntry.report(error); }
+        finally {
+            if (early!=null) early.abortStage();
+            early=null;
+        }
     }
 
     private void submit(DockLaunch launch,Object manager,ActivityOptions options,Handler main,Context context) {

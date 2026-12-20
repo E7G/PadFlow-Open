@@ -68,6 +68,15 @@ final class DockLaunch {
                 left==x && top==y && width==w && height==h;
     }
 
+    // A local preview is never a launch request. Transfer its clock only
+    // to an identical, newly armed normal window, not a drag or sidebar.
+    boolean continues(DockLaunch preview) {
+        return expanding && fromCard && preview!=null && preview.expanding && preview.fromCard &&
+                preview.matches(task,rotation,left,top,width,height,issued) &&
+                issued-preview.issued<=320 && fromX==preview.fromX && fromY==preview.fromY &&
+                fromScale==preview.fromScale;
+    }
+
     boolean fresh(long now) { return now>=issued && now-issued<=80; }
 
     // A swipe already landed on the live surface. The launcher still needs

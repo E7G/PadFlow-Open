@@ -42,9 +42,18 @@ final class RemoteDock {
     }
     static void clear() { consume(); }
 
-    static void preview(DockLaunch a,OverviewEntry.Chip chip,CardOrigin source) {
-        if (current(a) && a.fromCard)
-            preview=new WeakReference<>(CardBridge.begin(chip,a,source));
+    static boolean idle() {
+        return installed && pending==null && preview.get()==null;
+    }
+
+    static void preview(DockLaunch a,OverviewEntry.Chip chip,CardOrigin source,CardBridge early) {
+        if (!current(a) || !a.fromCard) return;
+        if (early!=null && early.adopt(a)) {
+            preview=new WeakReference<>(early);
+            return;
+        }
+        if (early!=null) early.stop();
+        preview=new WeakReference<>(CardBridge.begin(chip,a,source,null));
     }
 
     static void detach(CardBridge owner,float phase) {

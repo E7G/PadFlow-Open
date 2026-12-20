@@ -25,6 +25,23 @@ public class CardOriginTest {
         assertFalse(a.matches(72,1,601,156,718,888,800));
     }
 
+    @Test public void tapMayOnlyAdvanceAnIdenticalNewlyIssuedRequest() {
+        DockLaunch old=plan(left,-1);
+        DockLaunch next=DockLaunch.plan(71,-1,1920,1200,1.75f,601,156,718,888,1,920,left);
+        assertTrue(next.continues(old));
+        assertFalse(old.fresh(920));
+        assertTrue(next.fresh(920));
+        assertFalse(old.continues(next));
+        assertFalse(next.continues(null));
+        assertFalse(next.continues(plan(left,0)));
+        assertFalse(next.continues(new DockLaunch(71,1,601,156,718,888,700)));
+        assertFalse(next.continues(plan(CardOrigin.capture(1920,1200,1,120,507,562,783),-1)));
+        assertFalse(next.continues(plan(CardOrigin.capture(1920,1200,1,119,507,561,764),-1)));
+        assertFalse(DockLaunch.plan(71,-1,1920,1200,1.75f,601,156,718,888,1,921,left).continues(old));
+        assertFalse(DockLaunch.plan(72,-1,1920,1200,1.75f,601,156,718,888,1,720,left).continues(old));
+        assertFalse(DockLaunch.plan(71,-1,1920,1200,1.75f,601,157,718,888,1,720,left).continues(old));
+    }
+
     @Test public void portraitIsWidthLimited() {
         CardOrigin box=CardOrigin.capture(1200,1920,0,260,304,600,848);
         DockLaunch a=DockLaunch.plan(71,-1,1200,1920,1.75f,241,443,718,1033,0,100,box);

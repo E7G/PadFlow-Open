@@ -1,6 +1,7 @@
 package dev.e7g.padflow;
 
 import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -130,6 +131,21 @@ final class OverviewEntry {
                 } catch (Throwable e) { ShellEntry.report(e); }
             }
         });
+        // A Home intent can arrive between switching to the thumbnail
+        // and the host's finish callback, while the old card is still
+        // attached and focused. Retire our request before host dispatch.
+        try {
+            findAndHookMethod("com.android.launcher3.uioverrides.QuickstepLauncher",loader,
+                    "onNewIntent",Intent.class,new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!(p.args[0] instanceof Intent i) || !Intent.ACTION_MAIN.equals(i.getAction()) ||
+                            !i.hasCategory(Intent.CATEGORY_HOME) ||
+                            !(p.thisObject instanceof android.app.Activity host)) return;
+                    android.view.Display display=host.getDisplay();
+                    if (display!=null && display.getDisplayId()==0) RemoteDock.clear();
+                }
+            });
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         swipe.install(loader);
         try { RemoteDock.install(loader); }
         catch (Throwable unavailable) { ShellEntry.report(unavailable); }

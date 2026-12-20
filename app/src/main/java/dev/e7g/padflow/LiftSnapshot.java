@@ -97,16 +97,21 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             if (overview==null || callMethod(overview,"getRunningTaskView")!=card) return false;
             if (!checkedMode) {
                 checkedMode=true;
-                Object helper=getObjectField(overview,"mHelper");
-                Object model=getObjectField(helper,"recentsViewModel");
-                Object data=getObjectField(model,"recentsViewData");
-                screenshotMode=callMethod(data,"getRunningTaskShowScreenshot");
+                screenshotMode=mode(overview);
             }
             return screenshotMode!=null && Boolean.TRUE.equals(callMethod(screenshotMode,"getValue"));
         } catch (Throwable unsupported) {
             screenshotMode=null;
             return false; // other launchers: wait for TaskView
         }
+    }
+
+    // This StateFlow holds the host's presentation mode, not the image.
+    static Object mode(Object overview) {
+        Object helper=getObjectField(overview,"mHelper");
+        Object model=getObjectField(helper,"recentsViewModel");
+        Object data=getObjectField(model,"recentsViewData");
+        return callMethod(data,"getRunningTaskShowScreenshot");
     }
 
     private void align() {

@@ -13,7 +13,12 @@ import static de.robv.android.xposed.XposedHelpers.*;
 /** Move only the existing, already switched Quickstep thumbnail. Never
  * duplicate a view, take a screenshot, or wait for a frame before launch. */
 final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
-    private final DockLaunch launch;
+    private DockLaunch launch;
+    private final long began,generation;
+    private Object mode;
+    private int lead,leadFrames;
+    private static int measured;
+    private boolean staging;
     private final CardOrigin source;
     private final CardFlight flight;
     private final OverviewEntry.Chip chip;
@@ -32,33 +37,59 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
     private float shared=-1;
     private int frames,first=-1,followed;
 
-    private CardBridge(OverviewEntry.Chip item,View thumbnail,DockLaunch a,CardOrigin start) {
+    private CardBridge(OverviewEntry.Chip item,View thumbnail,DockLaunch a,CardOrigin start,Object mode) {
+        this.mode=mode;
+        staging=mode!=null;
+        began=a.issued;
+        generation=RemoteDock.generation();
         chip=item; card=item.card; tile=thumbnail; root=card.getRootView();
         launch=a; source=start; flight=new CardFlight(a,start);
         observer=root.getViewTreeObserver();
         durationScale=ValueAnimator.getDurationScale();
     }
 
-    static CardBridge begin(OverviewEntry.Chip chip,DockLaunch a,CardOrigin source) {
+    static CardBridge begin(OverviewEntry.Chip chip,DockLaunch a,CardOrigin source,Object mode) {
         if (!a.fromCard || chip==null || chip.snapshot!=null || chip.bridge!=null ||
                 !ValueAnimator.areAnimatorsEnabled() || !chip.card.isHardwareAccelerated()) return null;
         try {
             View[] tiles=(View[])callMethod(chip.card,"getSnapshotViews");
             if (tiles==null || tiles.length!=1 || tiles[0]==null) return null;
-            CardBridge b=new CardBridge(chip,tiles[0],a,source);
+            CardBridge b=new CardBridge(chip,tiles[0],a,source,mode);
             // In RecentsView.lambda$finishRecentsAnimation$48 the callback that
             // launches the task comes BEFORE onRecentsAnimationComplete. Check
             // the live/snapshot state at pre-draw, not in that callback.
-            if (!b.observer.isAlive() || !b.root.postDelayed(b,920)) return null;
+            if (!b.observer.isAlive() || !b.root.postDelayed(b,b.staging ? 320 : 920)) return null;
             chip.bridge=b;
             b.observer.addOnPreDrawListener(b);
             b.root.postInvalidateOnAnimation();
             return b;
-        } catch (Throwable error) { ShellEntry.report(error); return null; }
+        } catch (Throwable error) {
+            if (chip.bridge!=null) chip.bridge.stop();
+            ShellEntry.report(error);
+            return null;
+        }
+    }
+
+    boolean adopt(DockLaunch next) {
+        if (stopped || !staging || generation!=RemoteDock.generation() ||
+                !next.continues(launch) || chip.bridge!=this) return false;
+        root.removeCallbacks(this);
+        if (!root.postDelayed(this,920)) return false;
+        staging=false;
+        lead=(int)(next.issued-began);
+        leadFrames=frames;
+        launch=next;
+        return true;
+    }
+
+    void abortStage() {
+        if (staging) stop();
     }
 
     private boolean valid() {
-        if (stopped || (shared<0 && !RemoteDock.current(launch)) || !observer.isAlive() ||
+        if (staging ? generation!=RemoteDock.generation() || !RemoteDock.idle()
+                : shared<0 && !RemoteDock.current(launch)) return false;
+        if (stopped || !observer.isAlive() ||
                 !card.isAttachedToWindow() || !tile.isShown() || card.getRootView()!=root ||
                 tile.getRootView()!=root || chip.getParent()!=card || !chip.gate.boundTo(launch.task) ||
                 root.getWindowVisibility()!=View.VISIBLE || root.getDisplay()==null ||
@@ -79,9 +110,15 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
     @Override public boolean onPreDraw() {
         try {
             if (!valid()) { stop(); return true; }
-            if ((boolean)callMethod(card,"isRunningTask") && !getBooleanField(card,"shouldShowScreenshot")) {
-                if (owns) stop();
-                return true;
+            boolean live=(boolean)callMethod(card,"isRunningTask");
+            if (staging || (live && !getBooleanField(card,"shouldShowScreenshot"))) {
+                Object grid=callMethod(card,"getRecentsView");
+                if (mode==null || !live || grid==null || callMethod(grid,"getRunningTaskView")!=card ||
+                        (boolean)callMethod(grid,"isGestureActive") ||
+                        !Boolean.TRUE.equals(callMethod(mode,"getValue"))) {
+                    if (owns || staging) stop();
+                    return true;
+                }
             }
             if (!owns) {
                 if (!OverviewEntry.sameTask(card,launch.task) || tile.getWidth()!=card.getWidth() ||
@@ -108,14 +145,14 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
                 else if (shared<1) root.postInvalidateOnAnimation();
                 return true;
             }
-            long elapsed=SystemClock.elapsedRealtime()-launch.issued;
+            long elapsed=SystemClock.elapsedRealtime()-began;
             float phase=CardFlight.phase(elapsed,durationScale);
             flight.project(phase);
             if (!place()) { stop(); return true; }
             observer.registerFrameCommitCallback(()->{
                 if (stopped) return;
                 flight.commit(phase);
-                if (frames++==0) first=(int)(SystemClock.elapsedRealtime()-launch.issued);
+                if (frames++==0) first=(int)(SystemClock.elapsedRealtime()-began);
             });
             root.postInvalidateOnAnimation();
         } catch (Throwable error) { stop(); ShellEntry.report(error); }
@@ -179,6 +216,7 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
         float phase=flight.close();
         if (stopped) return phase;
         stopped=true;
+        mode=null;
         remote=null;
         RemoteDock.detach(this,phase);
         root.removeCallbacks(this);
@@ -193,9 +231,13 @@ final class CardBridge implements ViewTreeObserver.OnPreDrawListener,Runnable {
             if (card.getTranslationZ()==outZ) card.setTranslationZ(tz);
             chip.display();
         }
-        OverviewEntry.stage(1073741824,"bridge frames="+frames+" firstMs="+first+
+        if (!staging && measured<6) {
+            measured++;
+            android.util.Log.d("PadFlowCard","bridge frames="+frames+" firstMs="+first+
+                " leadMs="+lead+" earlyFrames="+leadFrames+
                 " endMs="+(SystemClock.elapsedRealtime()-launch.issued)+" phase="+Math.round(1000*phase)+
                 " followed="+followed);
+        }
         return phase;
     }
 }
