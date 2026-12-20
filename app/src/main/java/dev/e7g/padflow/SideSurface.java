@@ -17,6 +17,9 @@ import android.view.View;
  * application identity, view reference or launch callback on the worker. */
 final class SideSurface extends HandlerThread implements Choreographer.VsyncCallback {
     private final int w,h,size;
+    private final SideTap.Plate<Bitmap> spare;
+    private final int stroke,radius;
+    private boolean reused;
     private Drawable plate,mark;
     private SurfaceControl card,icon;
     private SurfaceControl.Transaction tx;
@@ -30,36 +33,61 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     private long fade=-1;
     private int duration;
 
-    private SideSurface(int w,int h,int size,Drawable plate,Drawable mark) {
+    private SideSurface(int w,int h,int size,Drawable plate,Drawable mark,
+                        SideTap.Plate<Bitmap> spare,int stroke,int radius) {
         super("PadFlow-tap",android.os.Process.THREAD_PRIORITY_DISPLAY);
         this.w=w; this.h=h; this.size=size;
+        this.spare=spare; this.stroke=stroke; this.radius=radius;
         this.plate=plate; this.mark=mark;
     }
 
-    static SideSurface prepare(int w,int h,int size,Drawable plate,Drawable mark) {
+    static SideSurface prepare(int w,int h,int size,Drawable plate,Drawable mark,
+                               SideTap.Plate<Bitmap> spare,int stroke,int radius) {
         if (!SideTap.Paint.supported(w,h,size,android.animation.ValueAnimator.getDurationScale()) ||
                 plate==null || mark==null) return null;
         try {
             Drawable.ConstantState bg=plate.getConstantState(),image=mark.getConstantState();
             if (bg==null || image==null) return null;
-            SideSurface result=new SideSurface(w,h,size,bg.newDrawable().mutate(),image.newDrawable().mutate());
+            SideSurface result=new SideSurface(w,h,size,bg.newDrawable().mutate(),
+                    image.newDrawable().mutate(),spare,stroke,radius);
             result.start();
             return result;
         } catch (RuntimeException | LinkageError unavailable) { return null; }
     }
 
-    private void draw(SurfaceControl surface,Drawable shape,int width,int height) {
+    static Drawable background(int stroke,int radius) {
+        var shape=new android.graphics.drawable.GradientDrawable();
+        shape.setColor(0x604671ad);
+        shape.setStroke(stroke,0xeeafcef9);
+        shape.setCornerRadius(radius);
+        return shape;
+    }
+
+    static void warm(SideTap.Plate<Bitmap> slot,int w,int h,int stroke,int radius) {
+        try {
+            Bitmap image=render(background(stroke,radius),w,h);
+            if (!slot.offer(w,h,stroke,radius,image)) image.recycle();
+        } catch (RuntimeException | LinkageError unavailable) { /* cold path */ }
+    }
+
+    boolean reused() { return reused; }
+
+    private static Bitmap render(Drawable shape,int width,int height) {
         Bitmap cpu=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
         try {
             shape.setBounds(0,0,width,height);
             shape.draw(new Canvas(cpu));
             Bitmap upload=cpu.copy(Bitmap.Config.HARDWARE,false);
             if (upload==null) throw new IllegalStateException("no texture");
-            try (HardwareBuffer buffer=upload.getHardwareBuffer()) {
-                if (buffer==null) throw new IllegalStateException("no buffer");
-                tx.setBuffer(surface,buffer);
-            } finally { upload.recycle(); }
+            return upload;
         } finally { cpu.recycle(); }
+    }
+
+    private void bind(SurfaceControl surface,Bitmap upload) {
+        try (HardwareBuffer buffer=upload.getHardwareBuffer()) {
+            if (buffer==null) throw new IllegalStateException("no buffer");
+            tx.setBuffer(surface,buffer);
+        } finally { upload.recycle(); }
     }
 
     @Override protected void onLooperPrepared() {
@@ -71,8 +99,10 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             card=new SurfaceControl.Builder().setName("PadFlow/tap-card").setBufferSize(w,h).build();
             icon=new SurfaceControl.Builder().setName("PadFlow/tap-icon").setBufferSize(size,size)
                     .setParent(card).build();
-            draw(card,plate,w,h);
-            draw(icon,mark,size,size);
+            Bitmap cached=spare.take(w,h,stroke,radius);
+            reused=cached!=null;
+            bind(card,reused ? cached : render(plate,w,h));
+            bind(icon,render(mark,size,size));
             tx.setLayer(card,1).setVisibility(card,false).setLayer(icon,1).setVisibility(icon,true).apply();
             ready=true;
         } catch (RuntimeException | LinkageError unavailable) {

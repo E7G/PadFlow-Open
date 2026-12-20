@@ -56,6 +56,12 @@ final class SideArrival {
             linked=true;
             return true;
         }
+        // Only the decorative plate can finish early. Leave the icon's
+        // 100 ms clock, popup teardown and peer release handshake alone.
+        int plateDuration(int duration) {
+            return linked && duration==FADE_MS ? 112 : duration;
+        }
+
         boolean faded() { hidden=true; return ready(); }
         boolean release() { released=true; return ready(); }
         private boolean ready() {

@@ -4,6 +4,51 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void backgroundIsConsumedOnceWithExactSizeAndStyle() {
+        Object image=new Object();
+        SideTap.Plate<Object> slot=new SideTap.Plate<>();
+        assertFalse(slot.offer(718,888,4,39,null));
+        assertTrue(slot.offer(718,888,4,39,image));
+        assertFalse(slot.offer(718,888,4,39,new Object()));
+        assertSame(image,slot.take(718,888,4,39));
+        assertNull(slot.take(718,888,4,39));
+        assertNull(slot.discard());
+        assertFalse(slot.offer(718,888,4,39,image));
+    }
+
+    @Test public void staleGeometryAndLateOffersStayOffScreen() {
+        Object image=new Object();
+        for (int i=0;i<4;i++) {
+            SideTap.Plate<Object> slot=new SideTap.Plate<>();
+            assertTrue(slot.offer(718,888,4,39,image));
+            int[] a={718,888,4,39};
+            a[i]++;
+            assertNull(slot.take(a[0],a[1],a[2],a[3]));
+            assertNull(slot.take(718,888,4,39));
+            assertSame(image,slot.discard());
+            assertNull(slot.discard());
+        }
+        SideTap.Plate<Object> cold=new SideTap.Plate<>(),paused=new SideTap.Plate<>();
+        assertNull(cold.take(718,888,4,39));
+        assertNull(paused.discard());
+        assertFalse(cold.offer(718,888,4,39,image));
+        assertFalse(paused.offer(718,888,4,39,image));
+    }
+
+    @Test public void cancellationAndAttachmentHaveOneOwner() throws Exception {
+        for (int i=0;i<24;i++) {
+            Object image=new Object();
+            SideTap.Plate<Object> slot=new SideTap.Plate<>();
+            assertTrue(slot.offer(718,888,4,39,image));
+            Object[] taken=new Object[1];
+            Thread worker=new Thread(()->taken[0]=slot.take(718,888,4,39));
+            worker.start();
+            Object released=slot.discard();
+            worker.join();
+            assertTrue((taken[0]==image && released==null) || (released==image && taken[0]==null));
+        }
+    }
+
     @Test public void layerBudgetIsBoundedAndHonorsAnimationSettings() {
         assertTrue(SideTap.Paint.supported(718,888,91,1));
         assertTrue(SideTap.Paint.supported(718,1033,91,1));
@@ -35,11 +80,30 @@ public class SideTapTest {
         }
     }
 
+    @Test public void linkedOutlineRecedesBeforeThePopupWithoutHidingTheIcon() {
+        SideArrival.Exit exit=new SideArrival.Exit();
+        assertEquals(140,exit.plateDuration(140));
+        assertTrue(exit.link());
+        assertEquals(120,exit.plateDuration(120));
+        int duration=exit.plateDuration(SideArrival.FADE_MS);
+        assertEquals(112,duration);
+        SideTap.Paint pose=new SideTap.Paint();
+        SideTap tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        pose.init(718,888,91,1157,154);
+        pose.place(tap,1159,156,.8f,92,duration);
+        assertTrue(pose.alpha>0 && pose.alpha<.08f);
+        pose.place(tap,1159,156,.9f,100,duration);
+        assertTrue(pose.alpha>0 && pose.alpha<.03f);
+        assertEquals(0,pose.iconAlpha,0);
+        assertFalse(exit.faded());
+        assertTrue(exit.release());
+    }
+
     @Test public void iconFadesOnceEvenWhenItsParentFadesLater() {
         SideTap.Paint pose=new SideTap.Paint();
         SideTap tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
         pose.init(718,888,91,1157,154);
-        for (int duration:new int[]{120,SideArrival.FADE_MS}) {
+        for (int duration:new int[]{112,120,SideArrival.FADE_MS}) {
             float last=1;
             for (int age=-1;age<=duration+17;age++) {
                 pose.place(tap,1159,156,.8f,age,duration);

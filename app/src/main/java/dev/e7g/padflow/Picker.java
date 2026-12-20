@@ -35,9 +35,18 @@ public class Picker extends Activity {
             java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"PadFlow-picker"));
     private final android.util.LruCache<ComponentName,android.graphics.drawable.Drawable> icons=
             new android.util.LruCache<>(32);
+    private final SideTap.Plate<android.graphics.Bitmap> plate=new SideTap.Plate<>();
+    private boolean warmRequested;
+
+    private void discardPlate() {
+        var image=plate.discard();
+        if (image!=null) image.recycle();
+    }
+
     @Override protected void onDestroy() {
         cancelTap();
         endHandoff();
+        discardPlate();
         loader.shutdownNow();
         super.onDestroy();
     }
@@ -52,6 +61,7 @@ public class Picker extends Activity {
 
     @Override protected void onPause() {
         refreshing=null;
+        discardPlate();
         cancelTap();
         super.onPause();
     }
@@ -313,6 +323,25 @@ public class Picker extends Activity {
         IconRow() { super(Picker.this); }
     }
 
+    // The first loaded row queues this behind the existing icon work.
+    // No extra thread, no click or window preparation, no launch authority.
+    private void warmPlate() {
+        if (warmRequested || arrivals==null || sender<0 || landingHint==null ||
+                landingHint.length!=7 || loader.isShutdown() || getDisplay()==null) return;
+        warmRequested=true;
+        try {
+            Rect screen=getWindowManager().getMaximumWindowMetrics().getBounds();
+            int w=(int)landingHint[4],h=(int)landingHint[5];
+            if (!SideTap.Paint.supported(w,h,dp(52),android.animation.ValueAnimator.getDurationScale()) ||
+                    SideLanding.select(landingHint,android.os.SystemClock.elapsedRealtime(),
+                            getDisplay().getRotation(),screen.width(),screen.height(),w,h,-1,false)<0)
+                return;
+            int line=dp(2),corner=dp(22);
+            var slot=plate;
+            loader.execute(()->SideSurface.warm(slot,w,h,line,corner));
+        } catch (RuntimeException unavailable) { discardPlate(); }
+    }
+
     private void icon(IconRow row,ComponentName app) {
         if (app.equals(row.getTag()) || loader.isShutdown()) return;
         row.setTag(app);
@@ -334,6 +363,7 @@ public class Picker extends Activity {
                         if (isDestroyed() || isFinishing() || !request.equals(row.getTag())) return;
                         icon.setBounds(0,0,dp(34),dp(34));
                         icons.put(request,icon);
+                        warmPlate();
                         row.setCompoundDrawablesRelative(icon,null,null,null);
                     });
                 } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
@@ -401,10 +431,7 @@ public class Picker extends Activity {
             hint.setTextSize(17);
             hint.setTextColor(0xffffffff);
             hint.setShadowLayer(dp(3),0,dp(1),0xaa000000);
-            android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();
-            shape.setColor(0x604671ad);
-            shape.setStroke(dp(2),0xeeafcef9);
-            shape.setCornerRadius(dp(22));
+            var shape=SideSurface.background(dp(2),dp(22));
             hint.setBackground(shape);
             root.addView(hint,new FrameLayout.LayoutParams(target.width(),target.height(),Gravity.TOP|Gravity.LEFT));
             if (emblem!=null) root.addView(emblem,new FrameLayout.LayoutParams(
@@ -421,7 +448,7 @@ public class Picker extends Activity {
             // first committed frame; a failed show also goes through close().
             if (early && path!=null && emblem!=null)
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                        shape,emblem.getDrawable());
+                        shape,emblem.getDrawable(),plate,dp(2),dp(22));
             popup=new PopupWindow(root,width,height,false);
             popup.setTouchable(false);
             popup.setTouchModal(false);
@@ -634,12 +661,13 @@ public class Picker extends Activity {
                 measured++;
                 android.util.Log.d("PadFlowSide","commit="+committed+
                         " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted)+
-                        " prepared="+early+" independent="+(surface!=null));
+                        " prepared="+early+" independent="+(surface!=null)+
+                        " warm="+(surface!=null && surface.reused()));
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
             int ms=committed ? SideArrival.FADE_MS : 120;
             if (surface!=null) {
-                surface.fade(ms);
+                surface.fade(exit.plateDuration(ms));
                 mainHandler.postDelayed(hidden,ms);
                 return;
             }

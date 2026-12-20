@@ -4,6 +4,35 @@ package dev.e7g.padflow;
  * No application identity, views or callbacks travel with the geometry. */
 final class SideTap {
     static final int MS=280, FRAME_LIMIT=72;
+    // One generic background per panel. Never store the icon, a View or
+    // a Surface. Rendering and disposal happen outside the lock.
+    static final class Plate<T> {
+        private boolean closed;
+        private T value;
+        private int w,h,stroke,radius;
+
+        synchronized boolean offer(int width,int height,int line,int corner,T item) {
+            if (closed || value!=null || item==null) return false;
+            w=width; h=height; stroke=line; radius=corner;
+            value=item;
+            return true;
+        }
+
+        synchronized T take(int width,int height,int line,int corner) {
+            if (closed) return null;
+            closed=true;
+            if (width!=w || height!=h || line!=stroke || corner!=radius) return null;
+            return discard();
+        }
+
+        synchronized T discard() {
+            closed=true;
+            T item=value;
+            value=null;
+            return item;
+        }
+    }
+
     static final class Paint {
         private int w,h,size,px,py;
         float x,y,scale,u,v,child,alpha,iconAlpha;
