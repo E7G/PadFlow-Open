@@ -64,6 +64,16 @@ final class EntryPolicy {
         }
     }
 
+    static final int SHADE_LIMIT=120;
+    static boolean lastLayout(long age,boolean layout,boolean hidden,boolean attached,
+                              boolean listening,boolean forced) {
+        return age>=0 && age<SHADE_LIMIT && layout && hidden && attached && listening && !forced;
+    }
+
+    static boolean staleUnpin(boolean pinned,boolean leaving,boolean listening,boolean collapsed) {
+        return !pinned && leaving && !listening && collapsed;
+    }
+
     // Only the exit for the very same row, synchronously caused by a
     // confirmed handoff. Do not change a stack-wide animation preference.
     static boolean coverOwnsExit(boolean opening,boolean sameEntry,boolean sameRow,

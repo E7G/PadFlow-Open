@@ -15,6 +15,7 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.TextView;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -59,6 +60,8 @@ final class HeadsUpPull {
         findField(helper,"mPickedChild");
         findField(helper,"mTouchingHeadsUpView");
         prepareMembers(helper,loader);
+        try { installShadeTail(loader); }
+        catch (Throwable unavailable) { /* no layout coalescing */ }
         try { installExit(loader); }
         catch (Throwable unavailable) { /* keep the normal host exit */ }
         findAndHookMethod(panel,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
@@ -112,6 +115,84 @@ final class HeadsUpPull {
                 } catch (Throwable failure) { ShellEntry.report(failure); }
             }
         });
+    }
+
+    private ShadeTail shadeTail;
+    private java.lang.reflect.Method shadeUpdate;
+    private int tails;
+
+    // The notification panel child can be hidden while its full-screen
+    // root is still visible. Keep the host's own insets calculation until
+    // window visibility catches up. No notification or input is retained.
+    private final class ShadeTail implements Runnable, ViewTreeObserver.OnWindowVisibilityChangeListener {
+        ViewTreeObserver observer;
+        final Object region;
+        final View panel;
+        final long armed=SystemClock.uptimeMillis();
+        ShadeTail(Object region,View panel) { this.region=region; this.panel=panel; }
+
+        boolean defer() {
+            try {
+                if (!(getObjectField(region,"mNotificationPanelView") instanceof View child)
+                        || child.getRootView()!=panel.getRootView()) return false;
+                if (!EntryPolicy.lastLayout(SystemClock.uptimeMillis()-armed,
+                        panel.isInLayout(),Boolean.FALSE.equals(callMethod(child,"isVisibleToUser")),
+                        panel.isAttachedToWindow(),
+                        getBooleanField(region,"mShouldAdjustInsets"),
+                        getBooleanField(region,"mForceCollapsedUntilLayout"))) return false;
+                Object manager=getObjectField(region,"mHeadsUpManager");
+                if (getBooleanField(manager,"mHasPinnedNotification") ||
+                        !Boolean.FALSE.equals(callMethod(getObjectField(manager,"mHeadsUpAnimatingAway"),
+                                "getValue")) ||
+                        !Boolean.FALSE.equals(callMethod(region,"shouldMakeEntireScreenTouchable")))
+                    return false;
+                ViewTreeObserver tree=panel.getViewTreeObserver();
+                if (!tree.isAlive() || panel.getWindowVisibility()!=View.VISIBLE) return false;
+                tree.addOnWindowVisibilityChangeListener(this);
+                observer=tree;
+                return true;
+            } catch (Throwable unavailable) { return false; }
+        }
+
+        @Override public void onWindowVisibilityChanged(int visibility) {
+            if (visibility!=View.VISIBLE && shadeTail==this) panel.post(this);
+        }
+
+        void clear() {
+            shadeTail=null;
+            panel.removeCallbacks(this);
+            if (observer!=null && observer.isAlive())
+                observer.removeOnWindowVisibilityChangeListener(this);
+        }
+
+        @Override public void run() {
+            if (shadeTail!=this) return;
+            boolean pending=observer!=null;
+            clear();
+            if (!pending) return;
+            try { shadeUpdate.invoke(region); }
+            catch (Throwable unavailable) { /* host replaced */ }
+        }
+    }
+
+    private void installShadeTail(ClassLoader loader) {
+        Class<?> type=findClass("com.android.systemui.statusbar.phone.ShadeTouchableRegionManager",loader);
+        var update=findMethodExact(type,"updateTouchableRegion");
+        if (update.getReturnType()!=void.class) return;
+        XposedBridge.hookMethod(update,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                ShadeTail tail=shadeTail;
+                if (tail==null || tail.region!=p.thisObject ||
+                        android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) return;
+                // A second host request always wins, including re-expansion,
+                // a new banner, a screen lock or a different layout.
+                boolean deferred=tail.observer==null && tail.defer();
+                if (deferred) p.setResult(null);
+                else tail.clear();
+                if (tails++<12) android.util.Log.d("PadFlowPull","tail="+deferred);
+            }
+        });
+        shadeUpdate=update;
     }
 
     // Only the animation enqueue, not the removal, visibility or notification
@@ -453,18 +534,54 @@ final class HeadsUpPull {
                         if (endingEntry!=null) ending=this;
                     } catch (Throwable unavailable) { /* normal exit */ }
                 }
+                boolean removed;
                 try {
-                    end.invoke(manager,getObjectField(row,"mKey"),"PadFlow",true);
+                    removed=Boolean.TRUE.equals(end.invoke(manager,getObjectField(row,"mKey"),"PadFlow",true));
                 } finally {
                     if (ending==this) ending=null;
                     endingEntry=null;
                     endingCover=null;
                 }
+                boolean refreshed=removed && skippedExit && next!=null && next==flying &&
+                        next.valid() && refreshUnpin();
                 if (exits<8) {
                     exits++;
-                    android.util.Log.d("PadFlowPull","coverExit="+skippedExit);
+                    android.util.Log.d("PadFlowPull","coverExit="+skippedExit+" refreshed="+refreshed);
                 }
             } catch (ReflectiveOperationException | RuntimeException ignored) { /* timeout */ }
+        }
+
+        // Some hosts notify listeners BEFORE publishing the "animating away"
+        // state. A last unpin can therefore drop the host's own insets listener
+        // for the final visible frames. Recheck once after synchronous removal,
+        // never set an input region, edit the host flags or forward touches.
+        private boolean refreshUnpin() {
+            try {
+                if (!(getObjectField(manager,"mHeadsUpPhoneListeners") instanceof java.util.List<?> list)
+                        || list.size()!=1) return false;
+                Object bridge=list.get(0);
+                String name="com.android.systemui.statusbar.phone.ShadeTouchableRegionManager";
+                if (!bridge.getClass().getName().equals(name+"$$ExternalSyntheticLambda0")) return false;
+                Object region=getObjectField(bridge,"f$0");
+                if (!region.getClass().getName().equals(name) ||
+                        getObjectField(region,"mHeadsUpManager")!=manager ||
+                        getObjectField(region,"mNotificationShadeWindowView")!=panel) return false;
+                Object away=getObjectField(manager,"mHeadsUpAnimatingAway");
+                if (!EntryPolicy.staleUnpin(getBooleanField(manager,"mHasPinnedNotification"),
+                        Boolean.TRUE.equals(callMethod(away,"getValue")),
+                        getBooleanField(region,"mShouldAdjustInsets"),
+                        Boolean.FALSE.equals(callMethod(region,"shouldMakeEntireScreenTouchable"))))
+                    return false;
+                if (shadeUpdate==null) return false;
+                if (shadeTail!=null) shadeTail.clear();
+                shadeUpdate.invoke(region);
+                if (!getBooleanField(region,"mShouldAdjustInsets")) return false;
+                ShadeTail tail=new ShadeTail(region,panel);
+                // The callback normally runs on visibility change. This
+                // also bounds retention if the window stays open or detaches.
+                if (panel.postDelayed(tail,EntryPolicy.SHADE_LIMIT)) shadeTail=tail;
+                return true;
+            } catch (Throwable unavailable) { return false; }
         }
 
         // The input stream may already have ended. Only hold this row's own

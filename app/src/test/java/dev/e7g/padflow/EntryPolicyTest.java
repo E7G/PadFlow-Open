@@ -346,6 +346,19 @@ public class EntryPolicyTest {
         }
     }
 
+    @Test public void listenerCleanupOnlyOnFreshHiddenRootLayout() {
+        for (long age:new long[]{-1,0,16,119,120,250})
+            for (int mask=0;mask<32;mask++)
+                assertEquals(age>=0 && age<120 && mask==15,EntryPolicy.lastLayout(age,
+                        (mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0,(mask&16)!=0));
+    }
+
+    @Test public void onlyACollapsedLastUnpinCanNeedAFreshHostRead() {
+        for (int flags=0;flags<16;flags++)
+            assertEquals("flags="+flags,flags==10,EntryPolicy.staleUnpin(
+                    (flags&1)!=0,(flags&2)!=0,(flags&4)!=0,(flags&8)!=0));
+    }
+
     @Test public void onlyTheCoveredSynchronousExitCanSkipItsSecondAnimation() {
         for (int f=0;f<128;f++)
             assertEquals("flags="+f,f==94,EntryPolicy.coverOwnsExit(
