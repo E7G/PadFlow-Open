@@ -74,6 +74,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private int linkedDraws,linkedMoves;
     private long linkedLast,linkedGap;
     private FirstStep firstStep;
+    private SlideDriver driver;
     private SideLanding.Plan previewPlan;
     private Runnable releasePicker;
     private final Runnable previewTimeout=this::cancelPreview;
@@ -393,6 +394,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     void displayChanged() {
         if (closed || header==null || handler.getLooper()!=Looper.myLooper()) return;
+        if (driver!=null) { stopDriver(); request(); }
         hideCaption();
         opening=false;
         try {
@@ -514,6 +516,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     boolean keyboardChanged(SurfaceControl.Transaction tx) {
+        if (driver!=null) { stopDriver(); request(); }
         clearResizePress();
         captionAfterDrop=false;
         hideCaption();
@@ -587,6 +590,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void paint(boolean changeTask,Choreographer.FrameData pulse,boolean retireGrips) {
+        if (driver!=null) { stopDriver(); request(); }
         restoreLeadAlpha(frame);
         Motion.Mode visual=m.visualMode();
         boolean layout=drawn!=visual || (visual!=Motion.Mode.NORMAL && header.rightSide()!=m.dockedRight());
@@ -1239,7 +1243,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Start only the old task's visual motion when the exact new OPEN has
     // committed its first transaction. No bounds change until afterOpen.
-    static boolean previewSlide(SparseArray<TaskWindow> all,SideLanding.Plan plan,Object incoming,Runnable release) {
+    static boolean previewSlide(SparseArray<TaskWindow> all,SideLanding.Plan plan,Object incoming,
+                                Handler animator,Runnable release) {
         if (!ValueAnimator.areAnimatorsEnabled()) return false;
         boolean pull=release==null;
         TaskWindow peer=null;
@@ -1271,10 +1276,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
         if (pull && android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
             android.util.Log.d("PadFlowPlace","preview before focus transfer="+peer.lastFocused);
-        if (rate>=59 && rate<=61) peer.firstStep=peer.new FirstStep();
         peer.commit=true;
-        peer.request();
         peer.releasePicker=release;
+        if (rate>=59 && rate<=61) {
+            if (peer.driveSlide(animator)) return true;
+            peer.firstStep=peer.new FirstStep();
+        }
+        peer.request();
         return true;
     }
 
@@ -1329,6 +1337,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 viewport.adjusted || m.fit.active() || slots.keyboardTop()!=Integer.MAX_VALUE ||
                 !matchesPreview(previewPlan) || locked() || !liveBounds(lastFocused)) return;
         int displayRotation=context.getDisplay().getRotation();
+        // Serialize the last submitted position with Shell's finish write.
+        if (driver!=null) { stopDriver(); request(); }
         if (displayRotation==rotation) finish.setPosition(task,m.x,m.y);
     }
 
@@ -1750,7 +1760,101 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return true;
     }
 
+    // Only a verified resting parent can travel without a grip/layout
+    // update. Keep the animation transaction separate from the Shell one.
+    private boolean driveSlide(Handler animator) {
+        if (animator==null || animator.getLooper()==handler.getLooper() ||
+                animator.getLooper()==Looper.getMainLooper() || !canPositionLinked()) return false;
+        Motion.Linked track=m.horizontal();
+        if (track==null) return false;
+        try {
+            SlideDriver next=new SlideDriver(track,task,m.y,handler,this::slideReturned);
+            driver=next;
+            if (handler.postDelayed(next.returnToShell,212) && animator.post(next)) {
+                transformed=true;
+                return true;
+            }
+        } catch (RuntimeException | LinkageError unsupported) { /* normal Shell path */ }
+        stopDriver();
+        return false;
+    }
+
+    private void stopDriver() {
+        SlideDriver old=driver;
+        if (old==null) return;
+        driver=null;
+        m.reclaim(old.track);
+        handler.removeCallbacks(old.returnToShell);
+        old.transaction.close();
+        if (linkedSamples<12) {
+            linkedSamples++;
+            android.util.Log.d("PadFlowPlace","animation positions="+old.count+
+                    " applyGapUs="+old.longest/1000+" complete="+!m.animating());
+        }
+    }
+
+    private void slideReturned(SlideDriver sender) {
+        if (sender!=driver) return;
+        boolean pure=canPositionLinked() && task.isValid();
+        stopDriver();
+        // A layout commit, including a timeout fallback, still belongs to
+        // the organizer. A stale callback cannot complete another opening.
+        if (closed || header==null || !commit || source!=null || !pending.isEmpty() ||
+                (previewToken==null && (slide==null || !slide.linked))) return;
+        // The final position is already submitted. Do not issue a ninth
+        // identical frame just to wait for the WM bounds acknowledgement.
+        if (!pure || m.animating()) request();
+        else if (previewToken==null) slide.queue(this);
+    }
+
+    private static final class SlideDriver implements Runnable,Choreographer.VsyncCallback,Motion.Linked.Writer {
+        final Motion.Linked track;
+        final SurfaceControl task;
+        final SurfaceControl.Transaction transaction=new SurfaceControl.Transaction();
+        final float y;
+        final Handler shell;
+        final Runnable returnToShell;
+        private Choreographer clock;
+        private long id,last,longest;
+        private int count;
+
+        SlideDriver(Motion.Linked track,SurfaceControl task,float y,Handler shell,
+                    java.util.function.Consumer<SlideDriver> returned) {
+            this.track=track; this.task=task; this.y=y; this.shell=shell;
+            returnToShell=()->returned.accept(this);
+        }
+
+        @Override public void run() {
+            try {
+                clock=Choreographer.getInstance();
+                clock.postVsyncCallback(this);
+            } catch (RuntimeException | LinkageError unavailable) { shell.post(returnToShell); }
+        }
+
+        @Override public void onVsync(Choreographer.FrameData pulse) {
+            try {
+                id=pulse.getPreferredFrameTimeline().getVsyncId();
+                if (id>=0 && track.submit(pulse.getFrameTimeNanos(),this)) {
+                    clock.postVsyncCallback(this);
+                    return;
+                }
+            } catch (RuntimeException | LinkageError unavailable) { /* hand back the last applied step */ }
+            shell.post(returnToShell);
+        }
+
+        // Called exclusively under the lease, including the validity check.
+        // A callback already in the queue after revoke cannot touch either surface.
+        @Override public void position(float x) {
+            if (!task.isValid()) throw new IllegalStateException("task gone");
+            transaction.setPosition(task,x,y).setFrameTimeline(id).apply();
+            long now=System.nanoTime();
+            if (count++>0) longest=Math.max(longest,now-last);
+            last=now;
+        }
+    }
+
     private void clearFirstStep() {
+        stopDriver();
         if (firstStep!=null) {
             firstStep.cancel();
             firstStep=null;
@@ -1838,6 +1942,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (source==null && m.followSlot() && m.slotRightEdge && caption!=null)
                 caption.keyboardFrame(frame);
             boolean linked=previewToken!=null || (slide!=null && slide.linked);
+            if (driver!=null) {
+                if (linked && canPositionLinked()) return;
+                stopDriver();
+            }
             if (linked) {
                 if (firstStep!=null && canPositionLinked() && firstStep.defer(pulse)) {
                     request();
@@ -2147,6 +2255,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     void close(RunningTaskInfo next) {
         if (closed) return;
         closed=true;
+        stopDriver();
         layers.schedule();
         handler.removeCallbacks(revealBarGrips);
         barTransition=null;

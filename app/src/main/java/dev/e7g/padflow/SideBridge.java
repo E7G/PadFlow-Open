@@ -223,7 +223,7 @@ final class SideBridge {
                 boolean linked=false;
                 if (incoming!=null) {
                     try {
-                        linked=TaskWindow.previewSlide(windows,plan,incoming,
+                        linked=TaskWindow.previewSlide(windows,plan,incoming,animator,
                                 picker==null ? null : ()->release(picker));
                     }
                     catch (Throwable unavailable) { ShellEntry.report(unavailable); }

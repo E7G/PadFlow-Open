@@ -1,5 +1,8 @@
 package dev.e7g.padflow;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -13,6 +16,103 @@ public class SideLandingTest {
         m.sync(0,49,1920,1130,718,888,601,156,1920,1200);
         assertTrue(m.slideLinked(406,156,0,rate));
         return m;
+    }
+
+    @Test public void delegatedStepsResumeFromEverySubmittedPosition() {
+        for (int release=0;release<=8;release++) {
+            Motion a=slide(60),direct=slide(60);
+            Motion.Linked track=a.horizontal();
+            float[] submitted={601};
+            for(int step=0;step<8;step++) {
+                long tick=step*16666667L;
+                direct.stepLinked(tick);
+                if(step<release) {
+                    track.submit(tick,x->submitted[0]=x);
+                    assertEquals(601,a.x,0);
+                    assertEquals(direct.x,submitted[0],0);
+                } else {
+                    if (step==release) {
+                        a.reclaim(track);
+                        assertEquals(submitted[0],a.x,0);
+                    }
+                    a.stepLinked(tick);
+                    assertEquals(direct.x,a.x,0);
+                }
+            }
+            if (release==8) a.reclaim(track);
+            assertFalse(track.submit(200000000,x->fail("stale driver")));
+            assertFalse(a.animating());
+            assertEquals(406,a.x,0);
+        }
+    }
+
+    @Test public void failedApplyDoesNotPublishOrConsumeATick() {
+        Motion a=slide(60),direct=slide(60);
+        Motion.Linked track=a.horizontal();
+        track.submit(1,x->{});
+        direct.stepLinked(1);
+        try {
+            track.submit(16_666_668L,x->{ throw new IllegalStateException("vanished"); });
+            fail();
+        } catch (IllegalStateException expected) { assertEquals("vanished",expected.getMessage()); }
+        a.reclaim(track);
+        assertEquals(direct.x,a.x,0);
+        a.stepLinked(33_333_335L);
+        direct.stepLinked(33_333_335L);
+        assertEquals(direct.x,a.x,0);
+    }
+
+    @Test public void staleCompletionCannotAffectNewLeaseOrRegrab() {
+        Motion a=slide(60);
+        Motion.Linked old=a.horizontal();
+        float[] drawn={0};
+        assertTrue(old.submit(0,x->drawn[0]=x));
+        assertTrue(old.submit(0,x->fail("duplicate")));
+        a.reclaim(old);
+        a.beginMove(true);
+        assertFalse(old.submit(16_666_667,x->fail("after touch")));
+        assertEquals(drawn[0],a.x,0);
+        a.cancel();
+        assertTrue(a.slideLinked(740,156,100000000,60));
+        Motion.Linked next=a.horizontal();
+        assertNotSame(old,next);
+        next.submit(100000001,x->drawn[0]=x);
+        a.reclaim(old);
+        assertEquals(601,a.x,0);
+        a.reclaim(next);
+        assertTrue(a.x>601);
+        assertEquals(drawn[0],a.x,0);
+    }
+
+    @Test public void revocationPublishesTheInFlightWriteAndRejectsQueuedWork() throws Exception {
+        Motion a=slide(60);
+        Motion.Linked track=a.horizontal();
+        CountDownLatch writing=new CountDownLatch(1), stopping=new CountDownLatch(1);
+        float[] applied={0};
+        FutureTask<Boolean> animator=new FutureTask<>(()->track.submit(1,x->{
+            writing.countDown();
+            try { assertTrue(stopping.await(3,TimeUnit.SECONDS)); }
+            catch (InterruptedException e) { throw new AssertionError(e); }
+            applied[0]=x;
+        }));
+        new Thread(animator).start();
+        assertTrue(writing.await(3,TimeUnit.SECONDS));
+        stopping.countDown();
+        a.reclaim(track);
+        assertTrue(animator.get(3,TimeUnit.SECONDS));
+        assertEquals(569,applied[0],1);
+        assertEquals(applied[0],a.x,0);
+        assertFalse(track.submit(16_666_667,x->fail("stale submission")));
+    }
+
+    @Test public void verticalAndOrdinaryMovesDoNotQualifyForTheQueue() {
+        Motion a=slide(60);
+        a.cancel();
+        assertTrue(a.slideLinked(406,176,0,60));
+        assertNull(a.horizontal());
+        a.cancel();
+        assertTrue(a.slideTo(406,156,0));
+        assertNull(a.horizontal());
     }
 
     private SideLanding.Beat firstBeat() {

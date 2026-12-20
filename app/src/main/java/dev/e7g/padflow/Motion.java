@@ -12,9 +12,7 @@ final class Motion {
     private float startX, startY, startScale, targetX, targetY, targetScale;
     private long startNs, durationNs;
     private static final long FRAME_60=16_666_667L, LINKED_MISS=10_400_000L;
-    private long linkedPulse,linkedElapsed;
-    private boolean linked60;
-    private boolean resumeLinked;
+    private Linked linked;
     private float minScale, resizeTarget, miniScale, miniBoundary;
     private final ResizeGrid grid;
     private final BottomPull pull=new BottomPull();
@@ -599,6 +597,7 @@ final class Motion {
     // the slide, including when the user grabs it before WM acknowledgement.
     boolean slideTo(int px,int py,long now) {
         if (x==px && y==py) return false;
+        linked=null;
         fit.clearClamp();
         targetX=px; targetY=py;
         startX=x; startY=y;
@@ -814,38 +813,87 @@ final class Motion {
     // interval, not the random handler-to-vsync remainder (often near zero).
     boolean slideLinked(int px,int py,long now,float hz) {
         if (!slideTo(px,py,now)) return false;
-        linkedPulse=Long.MIN_VALUE;
-        resumeLinked=false;
-        linked60=hz>=59 && hz<=61;
-        linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : FRAME_60;
+        linked=new Linked(startNs,durationNs,hz,startX,targetX);
         return true;
+    }
+
+    // A one-way lease on just the horizontal animation. No TaskWindow,
+    // gesture, slot or WindowManager state is accessed by the other queue.
+    // Publish the phase only after the transaction was accepted. Revocation
+    // serializes with that write; it does not wait for a callback or a frame.
+    static final class Linked {
+        interface Writer { void position(float x); }
+        private final long startNs,durationNs;
+        private final boolean linked60;
+        private final float from,to;
+        private long linkedPulse=Long.MIN_VALUE,linkedElapsed;
+        private boolean resumeLinked,retired;
+        private float fraction;
+
+        Linked(long start,long duration,float hz,float from,float to) {
+            startNs=start; durationNs=duration;
+            this.from=from; this.to=to;
+            linked60=hz>=59 && hz<=61;
+            linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : FRAME_60;
+        }
+
+        synchronized boolean submit(long now,Writer writer) {
+            if (retired || fraction>=1) return false;
+            advance(now,writer);
+            return fraction<1;
+        }
+
+        synchronized float revoke() {
+            retired=true;
+            return fraction;
+        }
+
+        private void advance(long now,Writer writer) {
+            long elapsed=linkedElapsed;
+            boolean resume=resumeLinked;
+            if (linkedPulse!=Long.MIN_VALUE) {
+                if (now<=linkedPulse) return;
+                // Limit merged peak writes. On a stable next pulse recover only
+                // the unused fraction of one interval, never the missed time.
+                long gap=now-linkedPulse;
+                boolean missed=gap>=24_000_000L && linkedElapsed<60_000_000L;
+                long step=missed ? (linked60 ? LINKED_MISS : 10_000_000L) : Math.min(gap,18_000_000L);
+                if (resumeLinked && gap>=14_000_000L && gap<=19_000_000L) {
+                    // Cap recovery at the clearance shoulder. Before it the
+                    // curve is near peak speed: avoid a second visible jump.
+                    long cap=linkedElapsed<40_000_000L ? 20_500_000L : 22_000_000L;
+                    long spare=Math.min(cap-step,65_500_000L-linkedElapsed-step);
+                    if (spare>0) step+=Math.min(spare,FRAME_60-LINKED_MISS);
+                }
+                resume=missed && linked60;
+                elapsed+=step;
+            }
+            float f=now-startNs>=durationNs || elapsed>=SideArrival.FADE_MS*1_000_000L
+                    ? 1 : DockPose.linkedPosition(elapsed*1e-9);
+            if (writer!=null) writer.position(f>=1 ? to : from+(to-from)*f);
+            fraction=f;
+            linkedPulse=now;
+            linkedElapsed=elapsed;
+            resumeLinked=resume;
+        }
+    }
+
+    Linked horizontal() {
+        return animating() && startY==targetY ? linked : null;
+    }
+
+    void reclaim(Linked track) {
+        float submitted=track.revoke();
+        if (linked==track && animating()) applyLinked(submitted);
     }
 
     void stepLinked(long now) {
         if (!animating()) return;
-        if (linkedPulse!=Long.MIN_VALUE) {
-            if (now<=linkedPulse) return;
-            // Limit merged peak writes. On a stable next pulse recover only
-            // the unused fraction of one interval, never the missed time.
-            long gap=now-linkedPulse;
-            boolean missed=gap>=24_000_000L && linkedElapsed<60_000_000L;
-            long step=missed ? (linked60 ? LINKED_MISS : 10_000_000L) : Math.min(gap,18_000_000L);
-            if (resumeLinked && gap>=14_000_000L && gap<=19_000_000L) {
-                // Cap recovery at the clearance shoulder. Before it the
-                // curve is near peak speed: avoid a second visible jump.
-                long cap=linkedElapsed<40_000_000L ? 20_500_000L : 22_000_000L;
-                long spare=Math.min(cap-step,65_500_000L-linkedElapsed-step);
-                if (spare>0) step+=Math.min(spare,FRAME_60-LINKED_MISS);
-            }
-            resumeLinked=missed && linked60;
-            linkedElapsed+=step;
-        }
-        linkedPulse=now;
-        if (now-startNs>=durationNs || linkedElapsed>=SideArrival.FADE_MS*1_000_000L) {
-            landAnimation();
-            return;
-        }
-        float f=DockPose.linkedPosition(linkedElapsed*1e-9);
+        linked.advance(now,null);
+        applyLinked(linked.fraction);
+    }
+
+    private void applyLinked(float f) {
         if (f>=1) { landAnimation(); return; }
         x=startX+(targetX-startX)*f;
         y=startY+(targetY-startY)*f;
