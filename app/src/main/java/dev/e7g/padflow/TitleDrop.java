@@ -9,7 +9,7 @@ final class TitleDrop {
     private int width,height,selected=NONE;
     private int initialWide=NONE,initialStack=NONE;
     private float density,originX,originY;
-    private boolean queried,vertical;
+    private boolean queried,vertical,waiting;
     private SplitTarget split;
 
     static boolean side(int zone) { return zone>=LEFT && zone<=BOTTOM; }
@@ -34,22 +34,47 @@ final class TitleDrop {
         speed.sample(time,x,y);
     }
 
+    // A real finger DOWN can request focus before Shell reports it. Keep
+    // the original hot areas and speed history; never replay an input event.
+    void waitForFocus() {
+        selected=NONE;
+        split=null;
+        queried=vertical=false;
+        waiting=true;
+    }
+
+    boolean waiting() { return waiting; }
+
+    boolean resumeMove(boolean focused,boolean eligible,long time,float x,float y) {
+        if (!waiting) return false;
+        if (!eligible) {
+            clear();
+            return false;
+        }
+        if (focused) {
+            waiting=false;
+            return true;
+        }
+        speed.sample(time,Math.round(x),Math.round(y));
+        return false;
+    }
+
     void clear() {
         speed.clear();
         selected=initialWide=initialStack=NONE;
         split=null;
-        queried=vertical=false;
+        queried=vertical=waiting=false;
         width=height=0;
     }
 
     // Check both possible split axes before asking Shell for a route. The
     // route is queried at most once on MOVE, then revalidated on a real drop.
     boolean needsRoute(float x,float y) {
-        return !queried && (area(x,y,false,NONE)!=NONE || area(x,y,true,NONE)!=NONE);
+        return !waiting && !queried && (area(x,y,false,NONE)!=NONE || area(x,y,true,NONE)!=NONE);
     }
 
     void route(SplitTarget next) {
-        if (queried) return;
+        if (queried || waiting) return;
         queried=true;
         split=next;
         vertical=next!=null && next.axis==SplitTarget.Axis.VERTICAL;
@@ -76,6 +101,7 @@ final class TitleDrop {
     }
 
     int update(float x,float y,long time,int reserved,boolean release) {
+        if (waiting || width==0) return reserved;
         boolean fast=!release && speed.fastDrag(time,Math.round(x),Math.round(y),1000);
         // A title can already lie in a split strip at DOWN. Sliding along it
         // isn't an entry. Remember exits even before Shell supplies the axis.

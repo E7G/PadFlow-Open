@@ -21,6 +21,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private RunningTaskInfo currentInfo;
     private final SurfaceControl task;
     private final CompactLayers layers;
+    private final SparseArray<TaskWindow> group;
     private final Runnable detach;
     private final SurfaceControl.Transaction frame=new SurfaceControl.Transaction();
     private final Choreographer clock=Choreographer.getInstance();
@@ -114,7 +115,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     TaskWindow(Context context,Object organizer,Object decor,Object displays,SurfaceControl task,EdgeSlots slots,
                MiniTap.Group taps,ShellBubbleEdge bubbleEdge,FullCaption caption,FullscreenBridge exitAnimation,
-               CloseBridge closeAnimation,CompactLayers layers,Runnable detach) {
+               CloseBridge closeAnimation,CompactLayers layers,SparseArray<TaskWindow> group,Runnable detach) {
+        this.group=group;
         this.layers=layers;
         this.exitAnimation=exitAnimation;
         this.closeAnimation=closeAnimation;
@@ -178,9 +180,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             clearResizePress();
             captionAfterDrop=false;
             hideCaption();
-            if (source==header && header!=null && directTouch) {
-                titleDrop.clear();
+            if (source==header && header!=null && (directTouch || titleDrop.waiting())) {
+                // A preview grab can precede the notification OPEN focus
+                // transfer. A real subsequent drag may finish its DOWN request.
+                if (directTouch && grabbed!=null && grabbed.deferFront(SystemClock.elapsedRealtime()))
+                    titleDrop.waitForFocus();
+                else titleDrop.clear();
                 directTouch=false;
+                if (latch.armed()) handler.removeCallbacks(publishMove);
+                if (latch.dirty()) request();
+                latch.reset();
+                samples.reset();
                 header.hint(lastZone=Motion.FREE);
             }
             if (source==footer && grip==Motion.Grip.BAR && header!=null) {
@@ -684,6 +694,26 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private boolean locked() {
         return (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked");
+    }
+
+    // One check only, on a real title drag. Do not poll WM from the input
+    // loop or reorder from a focus callback. A third visible task, a menu,
+    // or an unrelated switch must never become a reason to reclaim focus.
+    private boolean finishTitleFocus() {
+        TaskWindow front=null;
+        for (int i=0;i<group.size();i++) {
+            TaskWindow other=group.valueAt(i);
+            if (other==this || other.header==null) continue;
+            if (front!=null) return false;
+            front=other;
+        }
+        if (front==null || !front.frontCandidate() || !front.idle() || front.menu!=null ||
+                !EdgeSlots.sameLayout(m,front.m) ||
+                !grabbed.accepts(front.token,front.m.slotUser,front.rotation,front.bounds.left,
+                        front.bounds.top,front.bounds.width(),front.bounds.height()) ||
+                !validGrab() || !front.liveBounds(true) || !liveBounds(false)) return false;
+        focus();
+        return true;
     }
 
     private void focus() {
@@ -1651,14 +1681,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         !e.isFromSource(InputDevice.SOURCE_MOUSE);
                 boolean finger=tracking && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
                         e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER;
-                directTouch=finger && simpleMove();
-                if (directTouch) titleDrop.begin(m.displayWidth,m.displayHeight,m.density,
-                        e.getEventTime(),downX,downY);
+                boolean title=finger && movableTitle();
+                directTouch=title && lastFocused;
+                if (title) {
+                    titleDrop.begin(m.displayWidth,m.displayHeight,m.density,e.getEventTime(),downX,downY);
+                    if (!lastFocused) titleDrop.waitForFocus();
+                }
                 // A batched, extrapolated MOVE can overshoot a fast BAR lift
                 // and look like a reversal at UP. Request raw delivery instead
                 // of weakening the close threshold or ignoring a real reversal.
                 // Only top-grip translation uses the delayed frame latch.
-                if (directTouch || (finger && grip==Motion.Grip.BAR))
+                if (title || (finger && grip==Motion.Grip.BAR))
                     view.requestUnbufferedDispatch(e);
                 if (tracking) velocity.sample(e.getEventTime(),downX,downY);
                 return false;
@@ -1669,6 +1702,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             }
             float x=e.getRawX(), y=e.getRawY();
             if (!Float.isFinite(x) || !Float.isFinite(y)) { recover(); return false; }
+            // Focus alone cannot trigger a preview, nor can a late UP.
+            // Geometry changes and a second focus loss retire this attempt.
+            if (a==MotionEvent.ACTION_MOVE && titleDrop.waiting())
+                directTouch=titleDrop.resumeMove(lastFocused,movableTitle(),e.getEventTime(),x,y);
+
             float dx=x-downX, dy=y-downY;
             if (!dragged && dx*dx+dy*dy>slop*slop) {
                 dragged=true;
@@ -1676,6 +1714,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (a==MotionEvent.ACTION_MOVE && simpleMove() && ValueAnimator.areAnimatorsEnabled())
                     m.lift.start(System.nanoTime());
             }
+            if (a==MotionEvent.ACTION_MOVE && dragged && !lastFocused && titleDrop.waiting() &&
+                    grabbed!=null && grabbed.takeFront(SystemClock.elapsedRealtime()) &&
+                    !finishTitleFocus()) titleDrop.clear();
             // UP often repeats the last MOVE. Don't turn a high-speed toss
             // into a one-frame full-size preview at zero sample velocity.
             if (dragged && !(a==MotionEvent.ACTION_UP && m.mode==Motion.Mode.TAB)) {
@@ -1828,12 +1869,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!scheduled) { scheduled=true; clock.postVsyncCallback(this); }
     }
 
-    private boolean simpleMove() {
+    private boolean simpleMove() { return lastFocused && movableTitle(); }
+
+    private boolean movableTitle() {
         return !veil.visible() && source==header && header!=null && grip==Motion.Grip.MOVE &&
                 drawn==Motion.Mode.NORMAL && m.translationOnly() &&
                 (!m.fit.active() || transformed) &&
                 offsetX==0 && offsetY==0 && imeCrop==0 && !viewport.adjusted &&
-                slots.keyboardTop()==Integer.MAX_VALUE && lastFocused && !commit;
+                slots.keyboardTop()==Integer.MAX_VALUE && !commit;
     }
 
     private boolean lateMove(Choreographer.FrameData pulse) {

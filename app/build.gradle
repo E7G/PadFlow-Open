@@ -8,8 +8,8 @@ android {
         applicationId 'dev.e7g.padflow'
         minSdk 36
         targetSdk 36
-        versionCode 232
-        versionName '0.109.0'
+        versionCode 234
+        versionName '0.110.1'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -8,6 +8,75 @@ public class TitleDropTest {
     private final TitleDrop t=new TitleDrop();
     private static final int NONE=Motion.FREE,FULL=CornerDrop.FULL;
 
+    @Test public void focusHandoffNeedsRealMoveThenPreviewBeforeRelease() {
+        t.begin(1920,1200,1.75f,0,765,183);
+        t.waitForFocus();
+        assertFalse(t.resumeMove(false,true,40,774,163));
+        assertFalse(t.needsRoute(895,14));
+        t.route(SplitTarget.fullscreen(17,new Object(),true));
+        assertNull(t.destination());
+        assertEquals(NONE,t.update(895,14,60,NONE,true));
+        assertTrue(t.resumeMove(true,true,80,789,141));
+        assertFalse(t.waiting());
+        assertFalse(t.resumeMove(true,true,90,789,135));
+        assertEquals(NONE,t.update(789,141,80,NONE,false));
+        assertEquals(FULL,t.update(895,14,710,NONE,false));
+        assertEquals(FULL,t.update(895,14,716,NONE,true));
+    }
+
+    @Test public void noFocusOrLateReleaseCannotChooseAnotherTask() {
+        t.begin(1920,1200,1.75f,0,765,183);
+        t.waitForFocus();
+        assertFalse(t.resumeMove(false,true,30,760,170));
+        assertEquals(NONE,t.update(0,520,250,NONE,false));
+        assertEquals(4,t.update(0,520,260,4,true));
+        t.clear();
+        assertFalse(t.resumeMove(true,true,300,0,520));
+        assertEquals(NONE,t.update(895,14,710,NONE,false));
+        t.begin(1920,1200,1.75f,800,765,183);
+        t.waitForFocus();
+        assertFalse(t.resumeMove(true,false,850,781,155));
+        assertFalse(t.resumeMove(true,true,890,781,154));
+        assertFalse(t.waiting());
+    }
+
+    @Test public void acquisitionRetainsOriginAndFastPassProtection() {
+        t.begin(1920,1200,1.75f,0,960,36);
+        t.waitForFocus();
+        assertTrue(t.resumeMove(true,true,100,880,36));
+        assertEquals(NONE,t.update(880,36,100,NONE,false));
+        t.begin(1920,1200,1.75f,0,765,183);
+        t.waitForFocus();
+        assertFalse(t.resumeMove(false,true,120,820,100));
+        assertTrue(t.resumeMove(true,true,140,895,14));
+        assertEquals(NONE,t.update(895,14,140,NONE,false));
+        assertEquals(NONE,t.update(895,14,142,NONE,true));
+    }
+
+    @Test public void focusedMoveCanChooseSplitButNotAfterCancel() {
+        t.begin(1920,1200,1.75f,0,765,183);
+        t.waitForFocus();
+        assertTrue(t.resumeMove(true,true,100,709,209));
+        assertTrue(t.needsRoute(45,530));
+        t.route(SplitTarget.fullscreen(17,new Object(),true));
+        assertEquals(LEFT,t.update(45,530,1200,NONE,false));
+        t.clear();
+        assertNull(t.destination());
+        assertEquals(NONE,t.update(45,530,1210,NONE,true));
+    }
+
+    @Test public void lateOpenClearsTheOldSplitRouteAndRequiresAnotherMove() {
+        t.begin(1920,1200,1.75f,0,765,183);
+        t.route(SplitTarget.fullscreen(17,new Object(),true));
+        assertEquals(LEFT,t.update(520,24,300,NONE,false));
+        t.waitForFocus();
+        assertNull(t.destination());
+        assertEquals(NONE,t.update(520,24,310,NONE,true));
+        assertTrue(t.resumeMove(true,true,350,530,24));
+        assertTrue(t.needsRoute(530,24));
+        assertEquals(NONE,t.update(530,24,352,NONE,true));
+    }
+
     @Test public void padDynamicTopAndSideBoundaries() {
         t.begin(1920,1200,1.75f,0,960,175);
         assertEquals(LEFT,t.area(728,47,false,NONE));

@@ -11,6 +11,36 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void pendingNotificationCanCompleteItsFocusRequestOnlyOnce() {
+        OpenFocus.Grab g=new OpenFocus.Grab(a,plan(),200,420,156);
+        assertFalse(g.takeFront(210));
+        assertTrue(g.deferFront(250));
+        assertTrue(g.takeFront(310));
+        assertFalse(g.takeFront(311));
+        assertFalse(g.deferFront(320));
+        assertFalse(new OpenFocus.Grab(null,plan(),200,420,156).deferFront(201));
+    }
+
+    @Test public void lateTransfersAndStationaryHoldsDoNotReorder() {
+        OpenFocus.Grab g=new OpenFocus.Grab(a,plan(),200,420,156);
+        assertFalse(g.deferFront(199));
+        assertFalse(g.deferFront(441));
+        assertFalse(g.takeFront(450));
+        g=new OpenFocus.Grab(a,plan(),200,420,156);
+        assertTrue(g.deferFront(440));
+        assertFalse(g.takeFront(521));
+        assertFalse(g.takeFront(522));
+    }
+
+    @Test public void openingFocusRequiresSameTaskUserDisplayPoseAndBounds() {
+        OpenFocus.Grab g=new OpenFocus.Grab(a,plan(),200,420,156);
+        assertTrue(g.accepts(a,0,1,1159,156,718,888));
+        assertFalse(g.accepts(b,0,1,1159,156,718,888));
+        assertFalse(g.accepts(a,1,1,1159,156,718,888));
+        assertFalse(g.accepts(a,0,0,1159,156,718,888));
+        assertFalse(g.accepts(a,0,1,1158,156,718,888));
+    }
+
     @Test public void grabbedPoseTracksOnlySubmittedFramesForMatchingOpen() {
         SideLanding.Plan pending=plan();
         OpenFocus.Grab g=new OpenFocus.Grab(a,pending,200,420,156);

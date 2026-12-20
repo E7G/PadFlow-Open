@@ -104,7 +104,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             exitAnimation.cancel(id);
                             closeAnimation.cancel(id);
                             TaskWindow w=new TaskWindow(ctx,organizer,decor,displays,leash,slots,miniTaps,
-                                    bubbleEdge,caption,exitAnimation,closeAnimation,layers,()->drop(id));
+                                    bubbleEdge,caption,exitAnimation,closeAnimation,layers,windows,()->drop(id));
                             windows.put(id,w);
                             w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
                                     android.os.SystemClock.elapsedRealtime()));

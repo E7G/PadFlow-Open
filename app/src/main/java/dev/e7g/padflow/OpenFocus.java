@@ -10,6 +10,7 @@ final class OpenFocus {
         private final Object incoming;
         final SideLanding.Plan plan;
         private final long start;
+        private boolean deferred,used;
         float x,y,sx,sy;
 
         Grab(Object token,SideLanding.Plan plan,long now,float x,float y) {
@@ -24,6 +25,26 @@ final class OpenFocus {
         }
 
         boolean matches(Object token) { return incoming!=null && incoming.equals(token); }
+
+        // Only the OPEN which raced the original DOWN can consume the
+        // one focus request. No timer or retry if its identity is stale.
+        boolean deferFront(long now) {
+            if (incoming==null || used || !fresh(now) || now-start>240) return false;
+            used=true;
+            deferred=true;
+            return true;
+        }
+
+        boolean takeFront(long now) {
+            if (!deferred) return false;
+            deferred=false;
+            return fresh(now) && now-start<=320;
+        }
+
+        boolean accepts(Object token,int user,int rotation,int x,int y,int w,int h) {
+            return matches(token) && plan.user()==user && plan.rotation()==rotation &&
+                    plan.target(x,y,w,h);
+        }
 
         boolean fresh(long now) { return now>=start && now-start<540; }
     }
