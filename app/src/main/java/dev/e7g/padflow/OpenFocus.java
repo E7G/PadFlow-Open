@@ -24,6 +24,12 @@ final class OpenFocus {
             x=left; y=top; sx=scaleX; sy=scaleY;
         }
 
+        // Called only at slop crossing. No focus, timer or retry state.
+        boolean canTranslate(long now,float left,float top) {
+            return fresh(now) && sx==1 && sy==1 && Float.isFinite(left) &&
+                    Float.isFinite(top) && (x!=left || y!=top);
+        }
+
         boolean matches(Object token) { return incoming!=null && incoming.equals(token); }
 
         // Only the OPEN which raced the original DOWN can consume the

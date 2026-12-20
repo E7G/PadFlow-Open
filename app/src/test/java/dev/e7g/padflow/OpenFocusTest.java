@@ -11,6 +11,25 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void firstStepRequiresChangedFiniteUnscaledPoseAndFreshGrab() {
+        for (Object token:new Object[]{null,a}) {
+            OpenFocus.Grab g=new OpenFocus.Grab(token,plan(),200,420,156);
+            assertFalse(g.canTranslate(199,400,160));
+            assertFalse(g.canTranslate(200,420,156));
+            assertFalse(g.canTranslate(201,Float.NaN,160));
+            assertFalse(g.canTranslate(201,400,Float.POSITIVE_INFINITY));
+            assertTrue(g.canTranslate(202,420,157));
+            assertTrue(g.canTranslate(739,400,156));
+            assertFalse(g.canTranslate(740,400,156));
+            g.submitted(400,156,1,1);
+            assertFalse(g.canTranslate(210,400,156));
+            g.submitted(400,156,1.01f,1);
+            assertFalse(g.canTranslate(211,399,158));
+            g.submitted(400,156,1,1.01f);
+            assertFalse(g.canTranslate(212,399,158));
+        }
+    }
+
     @Test public void pendingNotificationCanCompleteItsFocusRequestOnlyOnce() {
         OpenFocus.Grab g=new OpenFocus.Grab(a,plan(),200,420,156);
         assertFalse(g.takeFront(210));

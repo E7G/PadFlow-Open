@@ -73,7 +73,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean dragged,scheduled,commit,closed,transformed;
     private SlideBatch slide;
     private Object previewToken;
-    private OpenFocus.Grab grabbed;
+    private OpenFocus.Grab grabbed,settledGrab;
+    private static int firstPositions;
     private static int linkedSamples;
     private int linkedDraws,linkedMoves;
     private long linkedLast,linkedGap;
@@ -1447,6 +1448,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     void abortPreview(Object incoming) {
         if (grabbed!=null && grabbed.matches(incoming)) grabbed=null;
+        if (settledGrab!=null && settledGrab.matches(incoming)) settledGrab=null;
         if (previewToken!=null && previewToken.equals(incoming)) cancelPreview();
     }
 
@@ -1458,8 +1460,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !bounds.equals(callMethod(change,"getStartAbsBounds")) ||
                 !bounds.equals(callMethod(change,"getEndAbsBounds")) ||
                 (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation")) return;
-        preserveGrab(tx,end ? "front end" : "front start");
-        if (end) grabbed=null;
+        boolean saved=preserveGrab(tx,end ? "front end" : "front start");
+        if (end) {
+            // Reorder can finish between DOWN and slop. Retire the focus
+            // ticket now, but retain a validated pose for one MOVE only.
+            if (saved && !dragged) settledGrab=grabbed;
+            grabbed=null;
+        }
     }
 
     private boolean validGrab() {
@@ -1476,13 +1483,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 displayRotation==rotation && sameBounds(liveVisibleTask());
     }
 
-    private void preserveGrab(SurfaceControl.Transaction finish,String phase) {
-        if (finish==null || !validGrab()) return;
+    private boolean preserveGrab(SurfaceControl.Transaction finish,String phase) {
+        if (finish==null || !validGrab()) return false;
         finish.setScale(task,grabbed.sx,grabbed.sy).setPosition(task,grabbed.x,grabbed.y);
         if (previewEvents<20) {
             previewEvents++;
             android.util.Log.d("PadFlowPlace","pair preserve grab "+phase+" focus="+lastFocused);
         }
+        return true;
     }
 
     // OPEN can still carry a snapshot of the old task's origin. Keep the
@@ -1789,9 +1797,6 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // the first eligible MOVE, not from DOWN or a focus callback.
             if ((crossed || resumed) && a==MotionEvent.ACTION_MOVE && simpleMove() &&
                     ValueAnimator.areAnimatorsEnabled()) m.lift.start(System.nanoTime());
-            if (a==MotionEvent.ACTION_MOVE && dragged && !lastFocused && titleDrop.waiting() &&
-                    grabbed!=null && grabbed.takeFront(SystemClock.elapsedRealtime()) &&
-                    !finishTitleFocus()) titleDrop.clear();
             // UP often repeats the last MOVE. Don't turn a high-speed toss
             // into a one-frame full-size preview at zero sample velocity.
             if (dragged && !(a==MotionEvent.ACTION_UP && m.mode==Motion.Mode.TAB)) {
@@ -1829,6 +1834,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 lastZone=hint;
             }
             if (a==MotionEvent.ACTION_MOVE) {
+                if (crossed && (grabbed!=null || settledGrab!=null)) firstTitlePosition();
+                if (dragged && !lastFocused && titleDrop.waiting() &&
+                        grabbed!=null && grabbed.takeFront(SystemClock.elapsedRealtime()) &&
+                        !finishTitleFocus()) titleDrop.clear();
                 if (tracking) velocity.sample(e.getEventTime(),x,y);
                 if (directTouch && dragged) {
                     samples.add(e.getEventTimeNanos(),m.x,m.y);
@@ -1942,6 +1951,28 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void request() {
         if (!scheduled) { scheduled=true; clock.postVsyncCallback(this); }
+    }
+
+    // The paired OPEN can still occupy Shell at the first drag pulse.
+    // Give the compositor the real translation before focus arbitration;
+    // the next vsync owns lift, grip geometry and all later samples.
+    private void firstTitlePosition() {
+        OpenFocus.Grab g=grabbed!=null ? grabbed : settledGrab;
+        settledGrab=null;
+        if (g==null || (!directTouch && !titleDrop.waiting()) || !tracking ||
+                lastZone!=Motion.FREE || !g.canTranslate(SystemClock.elapsedRealtime(),m.x,m.y) ||
+                !movableTitle() || m.fit.active() || m.scale!=1 || m.lift.factor!=1 ||
+                m.w!=bounds.width() || m.h!=bounds.height() || viewport.sy!=1 ||
+                viewport.height!=m.h || driver!=null || barTransition!=null || leadAlpha ||
+                landing.pending() || pullTarget.active() || veil.moving() ||
+                !(matchesPreview(g.plan) || landed(g.plan)) || !task.isValid()) return;
+        frame.setPosition(task,m.x,m.y).apply();
+        transformed=m.x!=bounds.left || m.y!=bounds.top;
+        g.submitted(m.x,m.y,1,1);
+        if (firstPositions<8) {
+            firstPositions++;
+            android.util.Log.d("PadFlowPlace",grabbed==null ? "pair step after focus" : "pair step during focus");
+        }
     }
 
     private boolean simpleMove() { return lastFocused && movableTitle(); }
@@ -2394,7 +2425,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void recycle() {
-        grabbed=null;
+        grabbed=settledGrab=null;
         clearBar();
         titleDrop.clear();
         if (pullTarget.active()) pullTarget.release();

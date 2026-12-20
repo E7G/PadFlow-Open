@@ -26,7 +26,7 @@ final class EntryPolicy {
                 int earliest=moving ? 100 : TRAVEL-FADE;
                 // Leave time for the destination to become opaque. A
                 // shorter tail can expose the launch layer mid-fade.
-                if (moving) tail=80;
+                if (moving) tail=96;
                 start=Math.max(earliest,Math.min(ms,LIMIT));
             }
             return sample(ms);

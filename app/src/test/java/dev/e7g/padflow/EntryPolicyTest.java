@@ -215,7 +215,7 @@ public class EntryPolicyTest {
             EntryPolicy.Reveal normal=new EntryPolicy.Reveal(),pair=new EntryPolicy.Reveal();
             float last=0;
             int start=Math.max(100,Math.min(ack,216));
-            int end=start+(ack<=216 ? 80 : 100);
+            int end=start+(ack<=216 ? 96 : 100);
             for (int ms=0;ms<=320;ms++) {
                 float old=normal.phase(ms,ms>=ack);
                 float phase=pair.phase(ms,ms>=ack,true);
@@ -241,9 +241,9 @@ public class EntryPolicyTest {
         assertEquals(.4f,pair.phase(100,true,true),0);
         float before=pair.travel(100)-pair.travel(99.99f);
         assertEquals(before,pair.travel(100.01f)-pair.travel(100),.000001f);
-        assertEquals(.7f,pair.phase(140,true,false),.0001f);
-        assertEquals(1,pair.phase(180,false,false),0);
-        assertEquals(1,pair.travel(180),0);
+        assertEquals(.7f,pair.phase(148,true,false),.0001f);
+        assertEquals(1,pair.phase(196,false,false),0);
+        assertEquals(1,pair.travel(196),0);
     }
 
     @Test public void linkedExitStillRequiresDeliveryAndKeepsTheLastVisibleStepSmall() {
@@ -258,7 +258,7 @@ public class EntryPolicyTest {
                 assertFalse(missing.take(phase));
                 if (exit.take(phase)) {
                     assertFalse(done);
-                    assertTrue(ms>=165 && ms<=182);
+                    assertTrue(ms>=178 && ms<=195);
                     assertTrue(EntryPolicy.pullReturn(pair.travel(ms))<.001f);
                     assertTrue(EntryPolicy.coverAlpha(1,phase,pair)<.02f);
                     done=true;
@@ -324,7 +324,7 @@ public class EntryPolicyTest {
         assertTrue(exit.take(1));
     }
 
-    @Test public void movingPeerStillCoversTheFirstThreeDisplayIntervalsAfterCommit() {
+    @Test public void movingPeerStillCoversTheFirstFourDisplayIntervalsAfterCommit() {
         for (int ack=100;ack<=216;ack++) {
             EntryPolicy.Reveal r=new EntryPolicy.Reveal();
             r.phase(ack,true,true);
@@ -332,8 +332,9 @@ public class EntryPolicyTest {
             exit.confirm();
             assertFalse(exit.take(r.sample(ack+50)));
             assertTrue(EntryPolicy.coverAlpha(1,r.sample(ack+50),r)>.1f);
-            assertTrue(exit.take(r.sample(ack+67)));
-            assertTrue(EntryPolicy.coverAlpha(1,r.sample(ack+67),r)<.02f);
+            assertFalse(exit.take(r.sample(ack+67)));
+            assertTrue(exit.take(r.sample(ack+79)));
+            assertTrue(EntryPolicy.coverAlpha(1,r.sample(ack+79),r)<.02f);
         }
     }
 
@@ -341,7 +342,7 @@ public class EntryPolicyTest {
         for (int f=0;f<8;f++) {
             EntryPolicy.Reveal r=new EntryPolicy.Reveal();
             r.phase((f&4)==0 ? 216 : 217,(f&1)!=0,(f&2)!=0);
-            assertEquals("flags="+f,f==3,r.phase(296,true,true)==1);
+            assertEquals("flags="+f,f==3,r.phase(312,true,true)==1);
             assertEquals(1,r.phase(316,true,true),0);
         }
     }
