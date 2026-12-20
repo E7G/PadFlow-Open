@@ -33,12 +33,17 @@ final class CardOrigin {
     private static final double ZETA=.95, OMEGA=2*Math.PI/.40;
     private static final double A=ZETA*OMEGA, B=OMEGA*Math.sqrt(1-ZETA*ZETA);
     private static final double END=step(.300);
-    private static double step(double t) {
+    // The sidebar shares the same oscillator but has its own deadline.
+    static double step(double t) {
         return 1-Math.exp(-A*t)*(Math.cos(B*t)+(A/B)*Math.sin(B*t));
     }
     // Unit initial velocity, zero initial displacement.
     private static double impulse(double t) {
         return Math.exp(-A*t)*Math.sin(B*t)/B;
+    }
+
+    static double stepVelocity(double t) {
+        return OMEGA*OMEGA*impulse(t);
     }
 
     // Continue the same oscillator with the velocity actually reached
@@ -51,7 +56,7 @@ final class CardOrigin {
         Tail(float phase,double clockRate,long durationMs) {
             start=progress(phase);
             seconds=durationMs*.001;
-            double velocity=OMEGA*OMEGA*impulse(phase*.300)*clockRate/END;
+            double velocity=stepVelocity(phase*.300)*clockRate/END;
             amplitude=durationMs<=0 ? 0 : (1-start-velocity*impulse(seconds))/step(seconds);
             sine=(A*amplitude-velocity)/B;
         }

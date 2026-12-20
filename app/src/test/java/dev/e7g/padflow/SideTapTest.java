@@ -168,6 +168,52 @@ public class SideTapTest {
         assertNull(tap.path(-1,156,718,888,1920,1200,91));
     }
 
+    @Test public void springStartsAtRestAndHandsOffWithoutASecondImpulse() {
+        SideTap tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        assertTrue(tap.progress(1)<.0002f);
+        assertEquals(.032f,tap.progress(17),.002f);
+        assertEquals(.504f,tap.progress(100),.001f);
+        double incoming=tap.progress(100)-tap.progress(99);
+        double outgoing=tap.progress(101)-tap.progress(100);
+        assertTrue(incoming>.005 && outgoing>.005);
+        assertEquals(incoming,outgoing,.00005);
+        assertTrue(1-tap.progress(279)<.0001f);
+        assertEquals(1,tap.progress(280),0);
+    }
+
+    @Test public void bothHostsUseAbsoluteTimeEvenAcrossMissedPulses() {
+        for (float scale:new float[]{.5f,1,1.5f,2,10}) {
+            SideTap preview=SideTap.from(1477,454,60,718,888,1920,1200,50,50,scale);
+            for (int join:new int[]{1,70,100,157,211,240}) {
+                SideTap host=SideTap.from(1477,454,60,718,888,1920,1200,50,50+join,scale);
+                float prev=preview.progress(50+join);
+                for (int ms=join;ms<=300*scale+join;ms+=13) {
+                    float p=host.progress(50+ms);
+                    assertEquals(preview.progress(50+ms),p,0);
+                    assertTrue(p>=prev && p<=1);
+                    prev=p;
+                }
+                assertEquals(1,prev,0);
+            }
+        }
+    }
+
+    @Test public void normalizedStepHasOnePeakAndNoReversalAtDisplayRates() {
+        SideTap tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        for (int period:new int[]{1,7,8,11,17}) {
+            float previous=0;
+            boolean braking=false;
+            for (int ms=period;ms<=SideTap.MS+period;ms+=period) {
+                float delta=tap.progress(ms)-tap.progress(ms-period);
+                assertTrue(delta>=0 && delta<=period*.0064f);
+                if (delta<previous) braking=true;
+                if (braking) assertTrue(delta<=previous);
+                previous=delta;
+            }
+            assertTrue(braking);
+        }
+    }
+
     @Test public void launcherJoinsCurrentFrameNotTheBeginning() {
         for (float speed:new float[]{.5f,1,2}) {
             SideTap first=SideTap.from(1477,454,60,718,888,1920,1200,100,100,speed);

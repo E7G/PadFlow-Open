@@ -111,10 +111,24 @@ final class SideTap {
                 Math.min(sh,Math.max(top+h,(int)Math.ceil(y+h*scale))+2));
     }
 
+    // Start at rest, unlike a cubic ease-out. Normalize the spring to
+    // the local flight duration, then land at rest without replaying its
+    // start when the remote bounds animator joins partway through.
+    private static final int JOIN_MS=100;
+    private static final double END=CardOrigin.step(MS*.001);
+    private static final double GAP=1-CardOrigin.step(JOIN_MS*.001)/END;
+    private static final double SLOPE=CardOrigin.stepVelocity(JOIN_MS*.001)
+            *((MS-JOIN_MS)*.001)/END;
+
     float progress(long now) {
         if (now<=start) return 0;
-        float tail=Math.max(0,1-(now-start)/(MS*speed));
-        return 1-tail*tail*tail;
+        double elapsed=(now-start)/(double)speed;
+        if (elapsed>=MS) return 1;
+        if (elapsed<JOIN_MS) return (float)(CardOrigin.step(elapsed*.001)/END);
+        // Hermite in remaining time: match the spring's position and
+        // derivative at the join, with zero residual and velocity at MS.
+        double r=(MS-elapsed)/(MS-JOIN_MS);
+        return (float)(1-r*r*(GAP*(3-2*r)-SLOPE*(1-r)));
     }
 
     // Keep the original parallel opacity animator running to its own end.
