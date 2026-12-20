@@ -337,10 +337,15 @@ final class ShellHandoff {
             int mode=(int)callMethod(change,"getMode");
             if (mode==1 && (aborted || (tx!=null && ShellEntry.eligible(task)))) {
                 Object incoming=getObjectField(task,"token");
+                boolean isolated=!aborted && changes.size()==1 && SideArrival.isolatedOpen(
+                        (int)callMethod(info,"getType"),(int)callMethod(info,"getFlags"),
+                        (int)callMethod(info,"getRootCount"),changes.size(),
+                        callMethod(change,"getParent")==null && !(boolean)callMethod(task,"hasParentTask"),
+                        (int)callMethod(change,"getStartRotation"),(int)callMethod(change,"getEndRotation"));
                 for (int j=0;j<windows.size();j++) {
                     TaskWindow peer=windows.valueAt(j);
                     if (aborted) peer.abortPreview(incoming);
-                    else peer.preservePreview(incoming,tx);
+                    else peer.preservePreview(incoming,tx,isolated);
                 }
             }
             if (!aborted && mode==2 && sidebar(task)) closedSide=true;

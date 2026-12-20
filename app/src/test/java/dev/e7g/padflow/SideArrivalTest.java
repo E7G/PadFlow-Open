@@ -59,6 +59,28 @@ public class SideArrivalTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(100,1,1920,1200,718,888,1159,
             new Object(),0,601,156,718,888);
 
+    @Test public void onlyAnExactOverlappingPeerSharesTheCardClock() {
+        assertTrue(new SideArrival.Target(1,0,1159,156,718,888,plan).paired);
+        assertFalse(new SideArrival.Target(1,0,1159,156,718,888).paired);
+        assertFalse(new SideArrival.Target(1,1,1159,156,718,888,plan).paired);
+        assertFalse(new SideArrival.Target(0,0,1159,156,718,888,plan).paired);
+        assertFalse(new SideArrival.Target(1,0,1160,156,718,888,plan).paired);
+        SideLanding.Plan adjacent=new SideLanding.Plan(100,1,1920,1200,718,888,1159,
+                new Object(),0,441,156,718,888);
+        assertFalse(new SideArrival.Target(1,0,1159,156,718,888,adjacent).paired);
+    }
+
+    @Test public void isolatedLaunchExcludesMergedReorderedAndRotatingPeers() {
+        assertTrue(SideArrival.isolatedOpen(1,0,1,1,true,1,1));
+        assertFalse(SideArrival.isolatedOpen(3,0,1,1,true,1,1));
+        assertFalse(SideArrival.isolatedOpen(1,1,1,1,true,1,1));
+        assertFalse(SideArrival.isolatedOpen(1,0,2,1,true,1,1));
+        assertFalse(SideArrival.isolatedOpen(1,0,1,2,true,1,1));
+        assertFalse(SideArrival.isolatedOpen(1,0,1,1,false,1,1));
+        assertFalse(SideArrival.isolatedOpen(1,0,1,1,true,0,1));
+        assertFalse(SideArrival.isolatedOpen(1,0,1,1,true,-1,-1));
+    }
+
     @Test public void linkedActivityMayLeaveOnceWithoutClearingThePreview() {
         SideArrival.Exit exit=new SideArrival.Exit();
         assertTrue(exit.link());

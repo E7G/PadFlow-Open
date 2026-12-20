@@ -27,6 +27,7 @@ final class PullSurface implements Choreographer.VsyncCallback {
     private SurfaceControl card,image;
     private SurfaceControl.Transaction frame;
     private Choreographer clock;
+    private boolean paired;
     private int size;
     private long start;
     private float offset,shown;
@@ -66,11 +67,12 @@ final class PullSurface implements Choreographer.VsyncCallback {
     // UI: attach hidden first. The only deferred operation is visibility,
     // never a reparent, so a late host draw cannot resurrect a detached card.
     boolean start(AttachedSurfaceControl root,float elapsed,float progress,float alpha,
-                  Handler shell,EntryPolicy.Reveal reveal,float initial,RectF from,Rect end) {
+                  Handler shell,EntryPolicy.Reveal reveal,float initial,RectF from,Rect end,boolean paired) {
         if (root==null || shell.getLooper()==Looper.myLooper() || cancelled || this.shell!=null)
             return false;
         this.shell=shell;
         this.reveal=reveal;
+        this.paired=paired;
         this.initial=initial;
         this.from=new RectF(from);
         this.end=new Rect(end);
@@ -102,7 +104,9 @@ final class PullSurface implements Choreographer.VsyncCallback {
         if (cancelled) return;
         try {
             if (clock==null) {
-                try {
+                // Match the horizontal peer on the same animation Looper.
+                // Two clocks can assign consecutive writes to one display.
+                if (!paired) try {
                     clock=(Choreographer)de.robv.android.xposed.XposedHelpers
                             .callStaticMethod(Choreographer.class,"getSfInstance");
                 } catch (RuntimeException | LinkageError ignored) { /* use the application clock */ }
@@ -116,7 +120,9 @@ final class PullSurface implements Choreographer.VsyncCallback {
         if (cancelled || frame==null) return;
         try {
             long tick=pulse.getFrameTimeNanos();
-            if (tick<=start) { schedule(); return; }
+            // start is rounded down to whole milliseconds by AnimationUtils.
+            // A sub-ms delta can be the original UI pulse, not a new step.
+            if (tick<=start || (paired && tick-start<1_000_000L)) { schedule(); return; }
             float elapsed=EntryPolicy.surfaceTime(offset,start,tick);
             float phase=Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL);
             float fade=reveal.sample(elapsed);

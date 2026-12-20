@@ -75,9 +75,9 @@ final class SideBridge {
         void watch(Bundle options,Display display,int x,int y,int w,int h,Context relay) {
             if (marker!=null || display==null || display.getDisplayId()!=0 ||
                     display.getRotation()!=rotation || (plan!=null && !plan.target(x,y,w,h))) return;
-            boolean overlap=plan!=null && x<plan.px()+plan.pw() && x+w>plan.px();
+            SideArrival.Target expected=new SideArrival.Target(rotation,user,x,y,w,h,plan);
+            boolean overlap=expected.paired;
             if (relay==null && !overlap) return;
-            SideArrival.Target expected=new SideArrival.Target(rotation,user,x,y,w,h);
             long sent=SystemClock.elapsedRealtime();
             IBinder cookie=new Binder();
             if (!shell.post(()->{

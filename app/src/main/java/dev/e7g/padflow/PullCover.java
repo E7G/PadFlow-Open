@@ -39,7 +39,7 @@ final class PullCover extends View {
     private Runnable finished;
     private boolean closed;
     private PullSurface surface;
-    private boolean preparing,prepared,running,tried,readyAtLaunch;
+    private boolean preparing,prepared,running,tried,readyAtLaunch,paired;
     private int switchedAt=-1;
     private int draws,icons,expansion;
     private int prompts;
@@ -181,7 +181,7 @@ final class PullCover extends View {
                         ValueAnimator.getDurationScale()==1)) return;
         tried=true;
         running=surface.start(host.getRootSurfaceControl(),elapsed,position,opacity,
-                shell,reveal,start,from,end);
+                shell,reveal,start,from,end,paired);
         if (running) {
             switchedAt=Math.round(elapsed);
             invalidate(); // erase the View in the same shade buffer that shows its child
@@ -191,6 +191,7 @@ final class PullCover extends View {
     void launch(Rect end,SideArrival.Target target,Handler shell,Source source,Runnable done) {
         finished=done;
         readyAtLaunch=prepared;
+        paired=target!=null && target.paired;
         if (!valid() || box.isEmpty() || end.isEmpty() || end.left<0 || end.top<0 ||
                 end.right>getWidth() || end.bottom>getHeight() ||
                 !main.postDelayed(timeout,360)) { close(); return; }

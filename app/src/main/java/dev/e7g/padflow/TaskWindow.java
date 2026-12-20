@@ -1450,7 +1450,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // OPEN can still carry a snapshot of the old task's origin. Keep the
     // last submitted pose in the same finish transaction, not a later frame.
-    void preservePreview(Object incoming,SurfaceControl.Transaction finish) {
+    void preservePreview(Object incoming,SurfaceControl.Transaction finish,boolean isolated) {
         if (grabbed!=null && grabbed.matches(incoming)) {
             preserveGrab(finish,"open");
             return;
@@ -1461,6 +1461,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 viewport.adjusted || m.fit.active() || slots.keyboardTop()!=Integer.MAX_VALUE ||
                 !matchesPreview(previewPlan) || locked() || !liveBounds(lastFocused)) return;
         int displayRotation=context.getDisplay().getRotation();
+        // No peer geometry in this finish. Let the same queue send the
+        // tail, without racing it with an older position from Shell.
+        // A DOWN still revokes immediately, and the organizer alone
+        // confirms focus/commits bounds. Never do this for sidebar CLOSE.
+        if (isolated && releasePicker==null && displayRotation==rotation &&
+                driver!=null && canPositionLinked()) {
+            previewEvent("keep driver");
+            return;
+        }
         // Serialize the last submitted position with Shell's finish write.
         if (driver!=null) { stopDriver(); request(); }
         if (displayRotation==rotation) finish.setPosition(task,m.x,m.y);

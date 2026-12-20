@@ -13,9 +13,15 @@ final class SideArrival {
     // it cannot start or move a task. A centered launch has no peer plan.
     static final class Target {
         final int rotation,user,x,y,w,h;
+        final boolean paired;
         volatile boolean committed;
         Target(int rotation,int user,int x,int y,int w,int h) {
+            this(rotation,user,x,y,w,h,null);
+        }
+        Target(int rotation,int user,int x,int y,int w,int h,SideLanding.Plan plan) {
             this.rotation=rotation; this.user=user;
+            paired=plan!=null && plan.user()==user && plan.rotation()==rotation &&
+                    plan.target(x,y,w,h) && x<plan.px()+plan.pw() && x+w>plan.px();
             this.x=x; this.y=y; this.w=w; this.h=h;
         }
         boolean exact(int start,int end,int left,int top,int width,int height) {
@@ -31,6 +37,14 @@ final class SideArrival {
             return gate;
         }
     }
+    // The old task is not a participant in a standalone notification OPEN.
+    // Never infer that from the number of visible windows alone.
+    static boolean isolatedOpen(int type,int flags,int roots,int changes,boolean topLevel,
+                                int from,int to) {
+        return type==1 && flags==0 && roots==1 && changes==1 && topLevel &&
+                from>=0 && from<=3 && from==to;
+    }
+
     // Activity exit and preview cleanup are independent. Only a linked
     // commit may start closing the activity before the preview fades.
     static final class Exit {
