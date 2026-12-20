@@ -16,11 +16,13 @@ import static de.robv.android.xposed.XposedHelpers.callMethod;
 /** One decorative child of the shade, without an input window. The icon
  * is an installed launcher icon, never the source row or its contents. */
 final class PullSurface implements Choreographer.VsyncCallback {
-    private final Handler shell;
-    private final EntryPolicy.Reveal reveal;
-    private final float initial;
-    private final RectF from;
-    private final Rect end;
+    // Preparation knows neither the launch destination nor its clock.
+    // Bind both on the UI thread, before publishing to the animation queue.
+    private Handler shell;
+    private EntryPolicy.Reveal reveal;
+    private float initial;
+    private RectF from;
+    private Rect end;
     private final Rect crop=new Rect();
     private SurfaceControl card,image;
     private SurfaceControl.Transaction frame;
@@ -31,14 +33,6 @@ final class PullSurface implements Choreographer.VsyncCallback {
     private volatile boolean cancelled;
     volatile boolean failed;
     volatile int pulses;
-
-    PullSurface(Handler shell,EntryPolicy.Reveal reveal,float initial,RectF from,Rect end) {
-        this.shell=shell;
-        this.reveal=reveal;
-        this.initial=initial;
-        this.from=new RectF(from);
-        this.end=new Rect(end);
-    }
 
     // Worker: create only hidden, unparented surfaces. No waits on
     // the shade input loop or Shell's window management thread.
@@ -71,8 +65,15 @@ final class PullSurface implements Choreographer.VsyncCallback {
 
     // UI: attach hidden first. The only deferred operation is visibility,
     // never a reparent, so a late host draw cannot resurrect a detached card.
-    boolean start(AttachedSurfaceControl root,float elapsed,float progress,float alpha) {
-        if (root==null || shell.getLooper()==Looper.myLooper() || cancelled) return false;
+    boolean start(AttachedSurfaceControl root,float elapsed,float progress,float alpha,
+                  Handler shell,EntryPolicy.Reveal reveal,float initial,RectF from,Rect end) {
+        if (root==null || shell.getLooper()==Looper.myLooper() || cancelled || this.shell!=null)
+            return false;
+        this.shell=shell;
+        this.reveal=reveal;
+        this.initial=initial;
+        this.from=new RectF(from);
+        this.end=new Rect(end);
         try (SurfaceControl.Transaction parent=root.buildReparentTransaction(card);
              SurfaceControl.Transaction show=new SurfaceControl.Transaction()) {
             if (parent==null) return false;

@@ -39,7 +39,7 @@ final class PullCover extends View {
     private Runnable finished;
     private boolean closed;
     private PullSurface surface;
-    private boolean preparing,prepared,running,tried;
+    private boolean preparing,prepared,running,tried,readyAtLaunch;
     private int switchedAt=-1;
     private int draws,icons,expansion;
     private int prompts;
@@ -117,6 +117,7 @@ final class PullCover extends View {
                                 !EntryPolicy.acceptIcon(view.phase)) return;
                         if (view.flight!=null && view.glyphDrawn) view.arrival=view.phase;
                         view.icon=result;
+                        view.stageIcon();
                         view.invalidate();
                     });
                 } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { /* glyph */ }
@@ -131,6 +132,7 @@ final class PullCover extends View {
         if (returning && opacity==0 && alpha==0) return;
         box.set(origin.left,origin.top+shift,origin.right,origin.bottom+EntryPolicy.bannerBottom(shift));
         opacity=alpha;
+        stageIcon();
         invalidate();
     }
 
@@ -140,28 +142,46 @@ final class PullCover extends View {
                 host.getHeight()==getHeight() && host.getWindowVisibility()==VISIBLE;
     }
 
+    private void stageIcon() {
+        if (icon==null || preparing || tried || returning || flight!=null || closed ||
+                !EntryPolicy.stageIcon(opacity,ValueAnimator.getDurationScale()==1,releaseOnly))
+            return;
+        prepareSurface();
+    }
+
+    // One attempt per gesture. The worker only receives icon pixels and
+    // colour; no row, launch token or destination. A reversal never attaches it.
+    private void prepareSurface() {
+        preparing=true;
+        Bitmap pixels=icon;
+        PullSurface next=surface=new PullSurface();
+        int color=fill;
+        float radius=22*d;
+        Handler ui=main;
+        WeakReference<PullCover> owner=new WeakReference<>(this);
+        try {
+            ForkJoinPool.commonPool().execute(()->{
+                if (!next.prepare(pixels,color,radius)) return;
+                if (!ui.post(()->{
+                    PullCover view=owner.get();
+                    if (view==null || view.closed || view.returning || view.surface!=next || view.phase>.55f)
+                        next.dispose();
+                    else view.prepared=true;
+                })) next.dispose();
+            });
+        } catch (RuntimeException busy) { tried=true; }
+    }
+
     private void compose(Handler shell,RectF from,Rect end,float start,float elapsed) {
         if (running || tried || shell==null || reveal==null || icon==null || phase>.55f ||
-                box.width()<icon.getWidth() || box.height()<icon.getHeight() ||
                 shell.getLooper()==Looper.getMainLooper()) return;
-        if (!preparing) {
-            preparing=true;
-            Bitmap pixels=icon;
-            PullSurface next=surface=new PullSurface(shell,reveal,start,from,end);
-            try {
-                ForkJoinPool.commonPool().execute(()->{
-                    if (!next.prepare(pixels,fill,22*d)) return;
-                    if (!main.post(()->{
-                        if (closed || surface!=next || phase>.55f) next.dispose();
-                        else prepared=true;
-                    })) next.dispose();
-                });
-            } catch (RuntimeException busy) { tried=true; }
-        }
-        if (!prepared || !EntryPolicy.transfer(phase,opacity,
-                arrival<0 ? 1 : EntryPolicy.iconMix(arrival,phase),ValueAnimator.getDurationScale()==1)) return;
+        if (!preparing) prepareSurface();
+        if (!prepared || !EntryPolicy.iconFits(box.width(),box.height(),icon.getWidth()) ||
+                !EntryPolicy.transfer(phase,opacity,arrival<0 ? 1 : EntryPolicy.iconMix(arrival,phase),
+                        ValueAnimator.getDurationScale()==1)) return;
         tried=true;
-        running=surface.start(host.getRootSurfaceControl(),elapsed,position,opacity);
+        running=surface.start(host.getRootSurfaceControl(),elapsed,position,opacity,
+                shell,reveal,start,from,end);
         if (running) {
             switchedAt=Math.round(elapsed);
             invalidate(); // erase the View in the same shade buffer that shows its child
@@ -170,6 +190,7 @@ final class PullCover extends View {
 
     void launch(Rect end,SideArrival.Target target,Handler shell,Source source,Runnable done) {
         finished=done;
+        readyAtLaunch=prepared;
         if (!valid() || box.isEmpty() || end.isEmpty() || end.left<0 || end.top<0 ||
                 end.right>getWidth() || end.bottom>getHeight() ||
                 !main.postDelayed(timeout,360)) { close(); return; }
@@ -227,7 +248,7 @@ final class PullCover extends View {
                 " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
                 " joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
                 " limited="+limited+" peakPermille="+Math.round(peak*1000)+
-                " switchMs="+switchedAt+" pulses="+(surface==null ? 0 : surface.pulses)+
+                " readyAtLaunch="+readyAtLaunch+" switchMs="+switchedAt+" pulses="+(surface==null ? 0 : surface.pulses)+
                 " fallback="+(surface!=null && surface.failed));
     }
 

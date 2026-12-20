@@ -89,8 +89,19 @@ final class EntryPolicy {
                 dy>4*Math.abs(dx) && dy-slop>32*d && dy>.80f*ms;
     }
 
+    // Only prebuild for a deliberate drag. This is not an opening threshold.
+    static boolean stageIcon(float travel,boolean normal,boolean releaseOnly) {
+        return normal && !releaseOnly && travel>=.6f && travel<=1;
+    }
+
+    static boolean iconFits(float width,float height,int side) {
+        // View uses a radius of min(24dp, 35% of the shorter edge).
+        // Never replace a reduced glyph with a full-size buffer.
+        return side>0 && Float.isFinite(width+height) && Math.min(width,height)*.7f>=side;
+    }
+
     static boolean transfer(float phase,float opacity,float mix,boolean normal) {
-        return normal && phase>=.08f && phase<=.55f && opacity>=.2f && opacity<=1 && mix==1;
+        return normal && phase>0 && phase<=.55f && opacity>=.2f && opacity<=1 && mix==1;
     }
 
     static float surfaceTime(float elapsed,long stamp,long pulse) {

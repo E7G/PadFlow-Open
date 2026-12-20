@@ -72,6 +72,29 @@ public class EntryPolicyTest {
         assertTrue(EntryPolicy.pullLaunch(88,release,1.75f,true,1920,1200));
     }
 
+    @Test public void preparingAnIconNeverQualifiesAsLaunching() {
+        assertFalse(EntryPolicy.stageIcon(.59f,true,false));
+        assertTrue(EntryPolicy.stageIcon(.6f,true,false));
+        assertFalse(EntryPolicy.pullLaunch(.6f*EntryPolicy.pullLimit(true,1.75f),0,1.75f,true,1920,1200));
+        assertFalse(EntryPolicy.stageIcon(.9f,false,false));
+        assertFalse(EntryPolicy.stageIcon(1,true,true));
+        assertFalse(EntryPolicy.stageIcon(Float.NaN,true,false));
+    }
+
+    @Test public void preparedIconCanJoinOnFirstAdvancingPulseWithoutGrowing() {
+        assertFalse(EntryPolicy.transfer(0,1,1,true));
+        for (int hz:new int[]{60,90,120,144}) {
+            float phase=1000f/(hz*EntryPolicy.Reveal.TRAVEL);
+            assertTrue(EntryPolicy.transfer(phase,1,1,true));
+            assertFalse(EntryPolicy.transfer(phase,1,.99f,true));
+        }
+        assertFalse(EntryPolicy.iconFits(640,119,84));
+        assertFalse(EntryPolicy.iconFits(119,640,84));
+        assertTrue(EntryPolicy.iconFits(640,120,84));
+        assertFalse(EntryPolicy.iconFits(Float.NaN,120,84));
+        assertFalse(EntryPolicy.iconFits(640,120,0));
+    }
+
     @Test public void takeoverNeedsASolidIconAndAnEarlyMatchingClock() {
         assertTrue(EntryPolicy.transfer(.1f,.67f,1,true));
         assertFalse(EntryPolicy.transfer(.1f,.67f,.99f,true));
