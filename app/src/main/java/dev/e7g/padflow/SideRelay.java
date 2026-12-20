@@ -15,12 +15,13 @@ final class SideRelay extends BroadcastReceiver {
     private static final String ACCESS="android.permission.MANAGE_ACTIVITY_TASKS";
     private static final String SHELL="com.android.systemui";
     private boolean installed;
-    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start) {}
+    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull) {}
     private Hint hint;
 
-    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start) {
+    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull) {
         Bundle extras=new Bundle();
         extras.putBinder(SideArrival.COOKIE,token);
+        if (pairedPull && icon==null) extras.putBoolean("pairedPull",true);
         if (icon!=null) {
             extras.putParcelable(SideTap.ICON,icon);
             extras.putLong(SideTap.START,start);
@@ -57,7 +58,8 @@ final class SideRelay extends BroadcastReceiver {
             Rect target=intent.getParcelableExtra("target",Rect.class);
             if (cookie==null || target==null || target.isEmpty()) return;
             Hint next=new Hint(cookie,target,intent.getIntExtra("rotation",-1),time,
-                    intent.getParcelableExtra(SideTap.ICON,Rect.class),intent.getLongExtra(SideTap.START,-1));
+                    intent.getParcelableExtra(SideTap.ICON,Rect.class),intent.getLongExtra(SideTap.START,-1),
+                    intent.getBooleanExtra("pairedPull",false));
             hint=next;
             new Handler(Looper.getMainLooper()).postDelayed(()->{
                 if (hint==next) hint=null;
@@ -89,6 +91,7 @@ final class SideRelay extends BroadcastReceiver {
                     display.width(),display.height(),h.start,SystemClock.uptimeMillis(),
                     android.animation.ValueAnimator.getDurationScale());
         }
-        return new DockLaunch(task.taskId,rotation,end.left,end.top,end.width(),end.height(),h.time,tap);
+        return new DockLaunch(task.taskId,rotation,end.left,end.top,end.width(),end.height(),h.time,tap,
+                h.pairedPull && h.icon==null && h.start==-1);
     }
 }

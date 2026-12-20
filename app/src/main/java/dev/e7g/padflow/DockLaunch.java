@@ -5,7 +5,7 @@ final class DockLaunch {
     final int task,rotation;
     final int left,top,width,height;
     final long issued;
-    final boolean expanding,fromCard;
+    final boolean expanding,fromCard,pairedPull;
     final SideTap tap;
     final float fromX,fromY,toX,toY,fromScale,toScale;
 
@@ -15,8 +15,13 @@ final class DockLaunch {
     }
 
     DockLaunch(int task,int rotation,int x,int y,int w,int h,long now,SideTap tap) {
+        this(task,rotation,x,y,w,h,now,tap,false);
+    }
+
+    DockLaunch(int task,int rotation,int x,int y,int w,int h,long now,SideTap tap,boolean pull) {
         this.task=task; this.rotation=rotation; issued=now;
         this.tap=tap;
+        pairedPull=pull && tap==null;
         left=x; top=y; width=w; height=h;
         expanding=false; fromCard=false;
         toScale=1; toX=x; toY=y;
@@ -44,6 +49,7 @@ final class DockLaunch {
     private DockLaunch(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,
                        int rotation,long now,CardOrigin source) {
         tap=null;
+        pairedPull=false;
         this.task=task; this.rotation=rotation; issued=now;
         left=x; top=y; width=w; height=h;
         expanding=side==-1;
@@ -78,6 +84,14 @@ final class DockLaunch {
     }
 
     boolean fresh(long now) { return now>=issued && now-issued<=80; }
+
+    // Only for an exact notification OPEN with an overlapping peer.
+    // Keep the host bounds animator alive for the whole 100 ms: it also
+    // submits the final opaque state. Never retime recents or a side tap.
+    long fadeDuration(long original,long alpha,float animationScale) {
+        return pairedPull && animationScale==1 && original==300 && alpha==100 &&
+                boundsDuration(original,alpha)==alpha ? 72 : alpha;
+    }
 
     // A swipe already landed on the live surface. The launcher still needs
     // the alpha animator and the matching frame transactions, not another

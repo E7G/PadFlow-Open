@@ -6,6 +6,24 @@ import static org.junit.Assert.*;
 public class DockLaunchTest {
     private final DockLaunch right=new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,1,1000);
 
+    @Test public void onlyExactPairedPullCanFinishAlphaBeforeTheCoverExits() {
+        DockLaunch pull=new DockLaunch(73,1,601,156,718,888,1000,null,true);
+        assertEquals(72,pull.fadeDuration(300,100,1));
+        assertEquals(100,pull.boundsDuration(300,100));
+        for (float scale:new float[]{0,.5f,1.5f,Float.NaN})
+            assertEquals(100,pull.fadeDuration(300,100,scale));
+        assertEquals(100,pull.fadeDuration(200,100,1));
+        assertEquals(120,pull.fadeDuration(300,120,1));
+        assertEquals(100,right.fadeDuration(300,100,1));
+        assertEquals(100,new DockLaunch(73,1,601,156,718,888,1000).fadeDuration(300,100,1));
+        EntryPolicy.Reveal reveal=new EntryPolicy.Reveal();
+        reveal.phase(120,true,true);
+        EntryPolicy.Exit exit=new EntryPolicy.Exit();
+        exit.confirm();
+        assertFalse(exit.take(reveal.sample(120+pull.fadeDuration(300,100,1))));
+        assertTrue(exit.take(reveal.sample(199)));
+    }
+
     @Test public void stationaryGeometryEndsWithItsOwnFadeOnly() {
         assertEquals(100,right.boundsDuration(300,100));
         assertEquals(300,right.boundsDuration(300,0));

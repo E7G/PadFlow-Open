@@ -195,8 +195,13 @@ final class RemoteDock {
                 bounds.isStarted() || alpha.isStarted() || bounds.getStartDelay()!=0 ||
                 alpha.getStartDelay()!=0 || bounds.getRepeatCount()!=0 || alpha.getRepeatCount()!=0) return;
         long original=bounds.getDuration();
-        long duration=pose.boundsDuration(original,alpha.getDuration());
+        long fade=alpha.getDuration();
+        long duration=pose.boundsDuration(original,fade);
         if (duration!=original) bounds.setDuration(duration);
+        if (pose.pairedPull) {
+            long adjusted=pose.fadeDuration(original,fade,ValueAnimator.getDurationScale());
+            if (adjusted!=fade) alpha.setDuration(adjusted);
+        }
     }
 
     private ValueAnimator bounds;
