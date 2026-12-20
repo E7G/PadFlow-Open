@@ -416,6 +416,12 @@ public class Picker extends Activity {
                 width=path.right()-previewLeft;
                 height=path.bottom()-previewTop;
             }
+            // Prepare the independent buffers in parallel with window
+            // attachment. The child stays hidden until the click and the
+            // first committed frame; a failed show also goes through close().
+            if (early && path!=null && emblem!=null)
+                surface=SideSurface.prepare(target.width(),target.height(),dp(52),
+                        shape,emblem.getDrawable());
             popup=new PopupWindow(root,width,height,false);
             popup.setTouchable(false);
             popup.setTouchModal(false);
@@ -460,8 +466,6 @@ public class Picker extends Activity {
             component=app;
             hint.setPivotX(0); hint.setPivotY(0);
             place(first,0);
-            if (early) surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                    hint.getBackground(),emblem.getDrawable());
             if (surface!=null) {
                 // The source row still shows its real icon until confirmation.
                 hint.setAlpha(0); emblem.setAlpha(0);
@@ -630,7 +634,7 @@ public class Picker extends Activity {
                 measured++;
                 android.util.Log.d("PadFlowSide","commit="+committed+
                         " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted)+
-                        " prepared="+early);
+                        " prepared="+early+" independent="+(surface!=null));
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
             int ms=committed ? SideArrival.FADE_MS : 120;

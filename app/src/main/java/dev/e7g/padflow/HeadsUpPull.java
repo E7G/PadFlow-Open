@@ -126,6 +126,8 @@ final class HeadsUpPull {
         findField(stack,"mWillExpand");
         findField(stack,"mHeadsUpChangeAnimations");
         findField(item,"row");
+        var update=findMethodExact(stack,"requestChildrenUpdate");
+        if (update.getReturnType()!=void.class) return;
         var enqueue=findMethodExact(controller,"generateHeadsUpAnimation",item,boolean.class);
         if (enqueue.getReturnType()!=void.class) return;
         XposedBridge.hookMethod(enqueue,new XC_MethodHook(){
@@ -143,6 +145,10 @@ final class HeadsUpPull {
                             !getBooleanField(view,"mIsExpanded") && !getBooleanField(view,"mWillExpand"),
                             queue.containsKey(current.row),
                             flying!=null && flying==current.endingCover && flying.valid())) {
+                        // Keep the stack's coalesced pre-draw. It also drains
+                        // the host's pending unpin work without an animation.
+                        // If unavailable, leave the whole original call intact.
+                        update.invoke(view);
                         p.setResult(null);
                         current.skippedExit=true;
                     }

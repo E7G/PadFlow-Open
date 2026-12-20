@@ -8,6 +8,9 @@ final class EntryPolicy {
         static final int TRAVEL=244, FADE=100, LIMIT=216;
         private volatile float start=-1;
         boolean joined;
+        // Published with start. The independent surface samples the same
+        // tail, but neither shortens it nor acknowledges the OPEN itself.
+        private int tail=FADE;
 
         float phase(float elapsed,boolean committed) {
             return phase(elapsed,committed,false);
@@ -19,7 +22,11 @@ final class EntryPolicy {
                 joined=committed && ms<=LIMIT;
                 // Only a confirmed moving peer needs the shade out of the
                 // way early. Never fade before full opacity or backdate an ack.
-                int earliest=joined && linked ? 100 : TRAVEL-FADE;
+                boolean moving=joined && linked;
+                int earliest=moving ? 100 : TRAVEL-FADE;
+                // Leave time for the destination to become opaque. A
+                // shorter tail can expose the launch layer mid-fade.
+                if (moving) tail=80;
                 start=Math.max(earliest,Math.min(ms,LIMIT));
             }
             return sample(ms);
@@ -29,8 +36,8 @@ final class EntryPolicy {
         // Ease the small outstanding distance into the same landing time.
         float travel(float elapsed) {
             float at=start;
-            if (at>=0 && at<TRAVEL-FADE && elapsed>at)
-                elapsed+=(TRAVEL-FADE-at)*smooth((elapsed-at)/FADE);
+            if (at>=0 && elapsed>at && at<TRAVEL-tail)
+                elapsed+=(TRAVEL-tail-at)*smooth((elapsed-at)/tail);
             return Math.min(1,Math.max(0,elapsed)/TRAVEL);
         }
 
@@ -38,9 +45,10 @@ final class EntryPolicy {
         // may sample it, but can never advance or confirm the launch.
         float sample(float ms) {
             float at=start;
+            int duration=at<0 ? FADE : tail;
             if (at<0) at=LIMIT;
             if (ms<=at) return Math.min(.4f,Math.max(0,ms)/TRAVEL);
-            return .4f+.6f*Math.min(1,(ms-at)/FADE);
+            return .4f+.6f*Math.min(1,(ms-at)/duration);
         }
     }
 
