@@ -55,6 +55,27 @@ final class OpenFocus {
         boolean fresh(long now) { return now>=start && now-start<540; }
     }
 
+    // One opportunity to bridge a missed pulse during the initial lift.
+    // No delayed work: only a real MOVE can spend the opportunity.
+    static final class Start {
+        private long start,last;
+        private boolean armed;
+        void begin(long now) { start=last=now; armed=true; }
+        void clear() { armed=false; }
+        boolean active() { return armed; }
+        void sent(long now) {
+            if (now<last || now-start>=100_000_000L) clear();
+            last=now;
+        }
+        boolean take(long now,boolean scheduled,boolean latched) {
+            if (!armed) return false;
+            if (now<last || now-start>=100_000_000L) { clear(); return false; }
+            if (!scheduled || latched || now-last<18_000_000L) return false;
+            clear();
+            return true;
+        }
+    }
+
     private Object front,back,third,fourth;
     private long start,appeared;
     private boolean gained,blurred;

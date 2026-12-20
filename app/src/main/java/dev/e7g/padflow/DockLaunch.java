@@ -90,7 +90,7 @@ final class DockLaunch {
     // submits the final opaque state. Never retime recents or a side tap.
     long fadeDuration(long original,long alpha,float animationScale) {
         return pairedPull && animationScale==1 && original==300 && alpha==100 &&
-                boundsDuration(original,alpha)==alpha ? 72 : alpha;
+                boundsDuration(original,alpha)==alpha ? 88 : alpha;
     }
 
     // A swipe already landed on the live surface. The launcher still needs

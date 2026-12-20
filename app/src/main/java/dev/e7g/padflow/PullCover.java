@@ -201,7 +201,7 @@ final class PullCover extends View {
         // Scaled animations keep their original clock and watchdog.
         boolean normal=ValueAnimator.getDurationScale()==1;
         if (target!=null && normal) reveal=new EntryPolicy.Reveal();
-        int duration=reveal==null ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.LIMIT+EntryPolicy.Reveal.FADE;
+        int duration=reveal==null ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.DEADLINE;
         flight.setDuration(duration);
         flight.setInterpolator(null);
         flight.addUpdateListener(a->{

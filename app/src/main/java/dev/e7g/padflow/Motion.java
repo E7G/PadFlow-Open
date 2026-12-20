@@ -839,7 +839,7 @@ final class Motion {
         private final boolean linked60;
         private final float from,to;
         private long linkedPulse=Long.MIN_VALUE,linkedElapsed;
-        private boolean resumeLinked,retired;
+        private boolean resumeLinked,retired,primed;
         private float fraction;
 
         Linked(long start,long duration,float hz,float from,float to) {
@@ -849,11 +849,23 @@ final class Motion {
             linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : FRAME_60;
         }
 
+        // One unlabelled position when a notification OPEN has already
+        // committed. Do not stack a second position on a bunched pulse.
+        synchronized boolean prime(long now,Writer writer) {
+            if (retired || !linked60 || linkedPulse!=Long.MIN_VALUE || now<startNs ||
+                    now-startNs>=durationNs) return false;
+            advance(now,writer,false);
+            primed=true;
+            return true;
+        }
+
         boolean submit(long now,Writer writer) { return submit(now,writer,false); }
 
         synchronized boolean submit(long now,Writer writer,boolean pending) {
             if (retired || fraction>=1) return false;
+            if (primed && now-linkedPulse<8_000_000L) return true;
             advance(now,writer,pending);
+            primed=false;
             return fraction<1;
         }
 

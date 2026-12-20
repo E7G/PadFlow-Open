@@ -87,6 +87,45 @@ public class SideLandingTest {
         return m;
     }
 
+    @Test public void notificationCommitGetsOneRealStepBeforeTheNextPulse() {
+        for (int offset=0;offset<=16;offset++) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            int[] count={0};
+            float[] last={601};
+            Motion.Linked.Writer writer=x->{
+                assertTrue(x<last[0] && last[0]-x<=56);
+                last[0]=x;
+                count[0]++;
+            };
+            assertTrue(track.prime(1,writer));
+            assertEquals(569,last[0],1);
+            assertFalse(track.prime(2,writer));
+            assertTrue(track.submit(1+offset*1_000_000L,writer));
+            assertEquals(offset<8 ? 1 : 2,count[0]);
+            for (int i=1;i<=10;i++) track.submit(1+offset*1_000_000L+i*16_666_667L,writer);
+            a.reclaim(track);
+            assertEquals(406,a.x,0);
+            assertFalse(a.animating());
+        }
+    }
+
+    @Test public void prematureRegrabKeepsOnlyTheSubmittedLead() {
+        Motion a=slide(60);
+        Motion.Linked track=a.horizontal();
+        float[] last={601};
+        assertTrue(track.prime(1,x->last[0]=x));
+        a.reclaim(track);
+        assertEquals(last[0],a.x,0);
+        assertFalse(track.submit(20_000_000,x->fail("stale pulse")));
+        assertFalse(track.prime(30_000_000,x->fail("stale lead")));
+        assertFalse(slide(120).horizontal().prime(1,x->fail("high refresh")));
+        assertFalse(slide(60).horizontal().prime(201_000_000,x->fail("timeout")));
+        Motion.Linked cancelled=slide(60).horizontal();
+        cancelled.revoke();
+        assertFalse(cancelled.prime(1,x->fail("already revoked")));
+    }
+
     @Test public void delegatedStepsResumeFromEverySubmittedPosition() {
         for (int release=0;release<=8;release++) {
             Motion a=slide(60),direct=slide(60);

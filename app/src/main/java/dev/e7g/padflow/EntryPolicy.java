@@ -6,6 +6,10 @@ final class EntryPolicy {
     // for the exact opening transaction, not for an app's first buffer.
     static final class Reveal {
         static final int TRAVEL=244, FADE=100, LIMIT=216;
+        // A linked launch starts fading earlier. Let its peer clear the
+        // overlap before the desktop's 88 ms fade and the banner exit.
+        static final int LINKED_FADE=112;
+        static final int DEADLINE=LIMIT+LINKED_FADE;
         private volatile float start=-1;
         boolean joined;
         // Published with start. The independent surface samples the same
@@ -26,7 +30,7 @@ final class EntryPolicy {
                 int earliest=moving ? 100 : TRAVEL-FADE;
                 // Leave time for the destination to become opaque. A
                 // shorter tail can expose the launch layer mid-fade.
-                if (moving) tail=96;
+                if (moving) tail=LINKED_FADE;
                 start=Math.max(earliest,Math.min(ms,LIMIT));
             }
             return sample(ms);

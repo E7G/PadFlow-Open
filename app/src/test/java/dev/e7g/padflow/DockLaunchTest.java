@@ -8,7 +8,7 @@ public class DockLaunchTest {
 
     @Test public void onlyExactPairedPullCanFinishAlphaBeforeTheCoverExits() {
         DockLaunch pull=new DockLaunch(73,1,601,156,718,888,1000,null,true);
-        assertEquals(72,pull.fadeDuration(300,100,1));
+        assertEquals(88,pull.fadeDuration(300,100,1));
         assertEquals(100,pull.boundsDuration(300,100));
         for (float scale:new float[]{0,.5f,1.5f,Float.NaN})
             assertEquals(100,pull.fadeDuration(300,100,scale));
@@ -21,7 +21,8 @@ public class DockLaunchTest {
         EntryPolicy.Exit exit=new EntryPolicy.Exit();
         exit.confirm();
         assertFalse(exit.take(reveal.sample(120+pull.fadeDuration(300,100,1))));
-        assertTrue(exit.take(reveal.sample(199)));
+        assertTrue(exit.take(reveal.sample(212)));
+        assertTrue(EntryPolicy.Reveal.DEADLINE+16<SideArrival.PULL_WAIT_MS);
     }
 
     @Test public void stationaryGeometryEndsWithItsOwnFadeOnly() {
