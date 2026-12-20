@@ -15,6 +15,7 @@ final class SideArrival {
         final int rotation,user,x,y,w,h;
         final boolean paired;
         volatile boolean committed;
+        boolean linked; // published by the committed write
         Target(int rotation,int user,int x,int y,int w,int h) {
             this(rotation,user,x,y,w,h,null);
         }

@@ -218,7 +218,6 @@ final class SideBridge {
             if (pending!=this) return;
             try {
                 if (!gate.commit(display.getRotation(),SystemClock.elapsedRealtime())) return;
-                if (target!=null) target.committed=true;
                 Messenger picker=reply;
                 boolean linked=false;
                 if (incoming!=null) {
@@ -228,6 +227,11 @@ final class SideBridge {
                     }
                     catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                 }
+                if (target!=null) {
+                    target.linked=target.paired && linked;
+                    target.committed=true;
+                }
+
                 if (picker!=null) picker.send(Message.obtain(null,linked ? SideArrival.LINKED : SideArrival.COMMITTED));
             } catch (RemoteException | RuntimeException ignored) { /* Picker already gone */ }
             finally { clear(); }

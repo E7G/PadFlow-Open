@@ -110,6 +110,38 @@ final class SideLanding {
         }
     }
 
+    // A DOWN delivered to the moving window's own header while its new
+    // bounds await WM. No event replay or focus request on acknowledgement.
+    static final class Press {
+        private final Plan plan;
+        private final int pointer;
+        private ResizePress held;
+        private boolean ready;
+
+        Press(Plan plan,int pointer,float x,float y,long down) {
+            this.plan=plan;
+            this.pointer=pointer;
+            held=ResizePress.start(Motion.Grip.MOVE,true,x,y,down,false);
+        }
+
+        boolean acknowledge(Plan actual) {
+            if (ready || actual==null || actual!=plan) held=null;
+            ready=held!=null;
+            return ready;
+        }
+
+        // Only a subsequent real MOVE can take the press. Discard a tap
+        // rather than opening a menu from an old or withdrawn gesture.
+        ResizePress move(int id,long down,float x,float y,int slop) {
+            if (id!=pointer || held==null || !held.track(true,down,x,y,slop))
+                held=null;
+            if (!ready || held==null || !held.moved) return null;
+            ResizePress result=held;
+            held=null;
+            return result;
+        }
+    }
+
     // Shell only. Retain an opaque lifetime key, never an Activity, task
     // reference or leash. Only hint() is safe to pass to the picker.
     record Plan(long time,int rotation,int sw,int sh,int w,int h,int x,

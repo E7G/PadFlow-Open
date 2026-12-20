@@ -124,7 +124,7 @@ final class PullSurface implements Choreographer.VsyncCallback {
             // A sub-ms delta can be the original UI pulse, not a new step.
             if (tick<=start || (paired && tick-start<1_000_000L)) { schedule(); return; }
             float elapsed=EntryPolicy.surfaceTime(offset,start,tick);
-            float phase=Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL);
+            float phase=reveal.travel(elapsed);
             float fade=reveal.sample(elapsed);
             if (fade>=1) { dispose(); return; }
             float p=Math.max(shown,EntryPolicy.coverStep(shown,phase));

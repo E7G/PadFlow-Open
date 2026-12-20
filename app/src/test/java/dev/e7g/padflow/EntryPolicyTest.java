@@ -210,6 +210,61 @@ public class EntryPolicyTest {
         assertFalse(exit.take(1));
     }
 
+    @Test public void onlyAnActualPeerMoveCanAdvanceTheCoverExit() {
+        for (int ack:new int[]{0,85,100,114,143,144,180,217,321}) {
+            EntryPolicy.Reveal normal=new EntryPolicy.Reveal(),pair=new EntryPolicy.Reveal();
+            float last=0;
+            int start=Math.max(100,Math.min(ack,216));
+            for (int ms=0;ms<=320;ms++) {
+                float old=normal.phase(ms,ms>=ack);
+                float phase=pair.phase(ms,ms>=ack,true);
+                assertEquals(phase,pair.sample(ms),0);
+                float travel=pair.travel(ms);
+                if (ms<=start || ack>=144) {
+                    assertEquals(old,phase,0);
+                    assertEquals(normal.travel(ms),travel,0);
+                }
+                assertTrue(travel>=last && travel-last<.007f);
+                assertEquals(ms>=start+100,phase==1);
+                if (ms>=start+100) assertEquals(1,travel,0);
+                last=travel;
+            }
+        }
+    }
+
+    @Test public void earlyFadeCannotJumpAtTheJoinOrRestartOnDuplicateSignals() {
+        EntryPolicy.Reveal pair=new EntryPolicy.Reveal();
+        assertEquals(.4f,pair.phase(98,false,true),0);
+        assertEquals(.4f,pair.phase(100,true,true),0);
+        float before=pair.travel(100)-pair.travel(99.99f);
+        assertEquals(before,pair.travel(100.01f)-pair.travel(100),.000001f);
+        assertEquals(.7f,pair.phase(150,true,false),.0001f);
+        assertEquals(1,pair.phase(200,false,false),0);
+        assertEquals(1,pair.travel(200),0);
+    }
+
+    @Test public void linkedExitStillRequiresDeliveryAndKeepsTheLastVisibleStepSmall() {
+        for (int hz:new int[]{60,90,120,144}) {
+            EntryPolicy.Reveal pair=new EntryPolicy.Reveal();
+            EntryPolicy.Exit exit=new EntryPolicy.Exit(),missing=new EntryPolicy.Exit();
+            exit.confirm();
+            boolean done=false;
+            for (int i=0;i<hz;i++) {
+                float ms=i*1000f/hz;
+                float phase=pair.phase(ms,ms>=80,true);
+                assertFalse(missing.take(phase));
+                if (exit.take(phase)) {
+                    assertFalse(done);
+                    assertTrue(ms>=180 && ms<=200);
+                    assertTrue(EntryPolicy.pullReturn(pair.travel(ms))<.001f);
+                    assertTrue(EntryPolicy.coverAlpha(1,phase,pair)<.02f);
+                    done=true;
+                }
+            }
+            assertTrue(done);
+        }
+    }
+
     @Test public void committedCoverIsFaintTwoFramesBeforeRemoval() {
         for (int commit:new int[]{0,144,166,199,216}) {
             EntryPolicy.Reveal clock=new EntryPolicy.Reveal();

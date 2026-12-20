@@ -207,12 +207,13 @@ final class PullCover extends View {
         flight.addUpdateListener(a->{
             if (!valid()) { close(); return; }
             float elapsed=a.getAnimatedFraction()*duration;
-            phase=Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL);
+            float fade=reveal==null ? Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL) :
+                    reveal.phase(elapsed,target.committed,target.linked);
+            phase=reveal==null ? fade : reveal.travel(elapsed);
             float p=normal ? EntryPolicy.coverStep(shown,phase) : 1-EntryPolicy.pullReturn(phase);
             position=p;
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
-            float fade=reveal==null ? phase : reveal.phase(elapsed,target.committed);
             opacity=EntryPolicy.coverAlpha(start,fade,reveal);
             source.frame(fade);
             if (fade>=1) close();

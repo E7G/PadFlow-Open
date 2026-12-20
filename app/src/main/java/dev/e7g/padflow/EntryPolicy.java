@@ -10,12 +10,28 @@ final class EntryPolicy {
         boolean joined;
 
         float phase(float elapsed,boolean committed) {
+            return phase(elapsed,committed,false);
+        }
+
+        float phase(float elapsed,boolean committed,boolean linked) {
             float ms=Math.max(0,elapsed);
             if (start<0 && (committed || ms>=LIMIT)) {
                 joined=committed && ms<=LIMIT;
-                start=Math.max(TRAVEL-FADE,Math.min(ms,LIMIT));
+                // Only a confirmed moving peer needs the shade out of the
+                // way early. Never fade before full opacity or backdate an ack.
+                int earliest=joined && linked ? 100 : TRAVEL-FADE;
+                start=Math.max(earliest,Math.min(ms,LIMIT));
             }
             return sample(ms);
+        }
+
+        // Keep the original position and velocity until the earlier fade.
+        // Ease the small outstanding distance into the same landing time.
+        float travel(float elapsed) {
+            float at=start;
+            if (at>=0 && at<TRAVEL-FADE && elapsed>at)
+                elapsed+=(TRAVEL-FADE-at)*smooth((elapsed-at)/FADE);
+            return Math.min(1,Math.max(0,elapsed)/TRAVEL);
         }
 
         // The shade owns the commit clock. A separate compositor pulse

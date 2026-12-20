@@ -51,6 +51,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean captionAfterDrop;
     private boolean acceptResizePress;
     private ResizePress resizePress;
+    private SideLanding.Press slidePress;
+    private static int slideContacts;
     private long dismissedDown=-1;
     private Motion.Grip grip;
     private Motion.Mode drawn;
@@ -177,7 +179,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
-            clearResizePress();
+            clearLayoutPress();
             captionAfterDrop=false;
             hideCaption();
             if (source==header && header!=null && (directTouch || titleDrop.waiting())) {
@@ -244,6 +246,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean resizeAck=header!=null && r==rotation && !entry.active() &&
                 pending.equals(next) && (bounds.width()!=next.width() || bounds.height()!=next.height());
         ResizePress held=resizeAck && focused && ox==0 && oy==0 ? resizePress : null;
+        SideLanding.Press arriving=slidePress!=null && r==rotation && ox==0 && oy==0 &&
+                pending.equals(next) && pending.equals(slideTo) && bounds.equals(slideFrom) &&
+                m.slotUser==getIntField(info,"userId") ? slidePress : null;
         if (rotation!=-1 && rotation!=r) cancelCorner();
         veil.layoutChanged(resizeAck);
         if (lead!=null) closeAnimation.cancel(info.taskId);
@@ -274,6 +279,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             } else slots.reopen.remember(info.taskId,token,m);
         }
         scheduleCorner(true);
+        if (arriving!=null && landed(sentPlan) && idle() && m.atHome() &&
+                slideContactAllowed() && arriving.acknowledge(sentPlan)) slidePress=arriving;
         if (held!=null && idle() && !locked() && m.mode==Motion.Mode.NORMAL &&
                 !viewport.adjusted && imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE) {
             if (held.moved || held.grip!=Motion.Grip.MOVE) veil.interruptDraw();
@@ -532,7 +539,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     boolean keyboardChanged(SurfaceControl.Transaction tx) {
         if (driver!=null) { stopDriver(); request(); }
-        clearResizePress();
+        clearLayoutPress();
         captionAfterDrop=false;
         hideCaption();
         if (closed || header==null || source!=null || entry.active() || !pending.isEmpty()) return false;
@@ -1579,9 +1586,67 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable failure) { fail(failure); return false; }
     }
 
-    private void clearResizePress() {
+    private void clearLayoutPress() {
         acceptResizePress=false;
         resizePress=null;
+        slidePress=null;
+    }
+
+    private boolean slideContactAllowed() {
+        int displayRotation=context.getDisplay().getRotation();
+        return sentPlan!=null && source==null && menu==null && barTransition==null &&
+                drawn==Motion.Mode.NORMAL && !m.fit.active() && !viewport.adjusted &&
+                !commit && !landing.pending() && !veil.visible() && imeCrop==0 &&
+                offsetX==0 && offsetY==0 && slots.keyboardTop()==Integer.MAX_VALUE &&
+                task.isValid() && !locked() && displayRotation==rotation;
+    }
+
+    private boolean slideFinger(GripLayer view,MotionEvent e) {
+        return view==header && e.getPointerCount()==1 && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+                e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER && e.getDownTime()!=dismissedDown;
+    }
+
+    private void holdSlidePress(GripLayer view,Motion.Grip start,MotionEvent e) {
+        if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+            if (slidePress==null && start==Motion.Grip.MOVE && slideFinger(view,e) &&
+                    pending.equals(slideTo) && bounds.equals(slideFrom) && slideContactAllowed() &&
+                    sentPlan.landed(placementKey,m.slotUser,rotation,slideSent,SystemClock.elapsedRealtime(),
+                            bounds.left,bounds.top,pending.left,pending.top,pending.width(),pending.height())) {
+                slidePress=new SideLanding.Press(sentPlan,e.getPointerId(0),e.getRawX(),e.getRawY(),e.getDownTime());
+                view.requestUnbufferedDispatch(e);
+                if (slideContacts++<8) android.util.Log.d("PadFlowPlace","pair title during layout");
+            } else slidePress=null;
+        } else if (slidePress!=null) {
+            if (e.getActionMasked()!=MotionEvent.ACTION_MOVE || !slideFinger(view,e)) slidePress=null;
+            else slidePress.move(e.getPointerId(0),e.getDownTime(),e.getRawX(),e.getRawY(),slop);
+        }
+    }
+
+    private boolean resumeSlidePress(GripLayer view,MotionEvent e) {
+        if (e.getActionMasked()!=MotionEvent.ACTION_MOVE || !slideFinger(view,e)) {
+            slidePress=null;
+            return false;
+        }
+        ResizePress held=slidePress.move(e.getPointerId(0),e.getDownTime(),e.getRawX(),e.getRawY(),slop);
+        if (held==null) return false;
+        slidePress=null;
+        if (!idle() || !m.atHome() || !slideContactAllowed() || !landed(sentPlan) ||
+                !sameBounds(liveVisibleTask())) return false;
+        cancelRotation();
+        cancelCorner();
+        focus();
+        if (!idle() || !m.atHome() || !slideContactAllowed() || !landed(sentPlan)) return false;
+        cancelTap();
+        beginGrip(header,Motion.Grip.MOVE);
+        downX=held.x;
+        downY=held.y;
+        tracking=true;
+        velocity.sample(held.down,downX,downY);
+        directTouch=lastFocused && movableTitle();
+        titleDrop.begin(m.displayWidth,m.displayHeight,m.density,held.down,downX,downY);
+        if (!lastFocused) titleDrop.waitForFocus();
+        if (slideContacts<=8) android.util.Log.d("PadFlowPlace","pair title resumed");
+        return true;
     }
 
     // Wait for WM to choose the new coordinate space. Only an uninterrupted
@@ -1592,10 +1657,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (action==MotionEvent.ACTION_DOWN) captionAfterDrop=false;
         if (e.getPointerCount()!=1 || (view!=header && view!=footer) ||
                 action==MotionEvent.ACTION_CANCEL || !lastFocused) {
-            clearResizePress();
+            clearLayoutPress();
         } else if (action==MotionEvent.ACTION_DOWN) {
             if (resizePress!=null || locked() || e.getDownTime()==dismissedDown) {
-                clearResizePress();
+                clearLayoutPress();
                 return;
             }
             resizePress=ResizePress.start(start,view==header,e.getRawX(),e.getRawY(),
@@ -1603,7 +1668,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } else if (resizePress!=null) {
             if ((action!=MotionEvent.ACTION_MOVE && action!=MotionEvent.ACTION_UP) ||
                     !resizePress.track(view==header,e.getDownTime(),e.getRawX(),e.getRawY(),slop)) {
-                clearResizePress();
+                clearLayoutPress();
             } else if (action==MotionEvent.ACTION_UP) {
                 captionAfterDrop=resizePress.tap();
                 resizePress=null;
@@ -1650,9 +1715,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed || entry.active() || header==null) return false;
         try {
             if (!pending.isEmpty()) {
-                holdResizePress(view,startGrip,e);
+                if (acceptResizePress) holdResizePress(view,startGrip,e);
+                else if (slidePress!=null || (slideSent>=0 && sentPlan!=null))
+                    holdSlidePress(view,startGrip,e);
                 return false;
             }
+            boolean continued=slidePress!=null && resumeSlidePress(view,e);
             int a=e.getActionMasked();
             if (a==MotionEvent.ACTION_DOWN) {
                 captionAfterDrop=false;
@@ -1712,7 +1780,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             }
 
             float dx=x-downX, dy=y-downY;
-            boolean crossed=!dragged && dx*dx+dy*dy>slop*slop;
+            boolean crossed=!dragged && (continued || dx*dx+dy*dy>slop*slop);
             if (crossed) {
                 dragged=true;
                 if (grip==Motion.Grip.MOVE) veil.interruptDraw();
@@ -2363,7 +2431,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         clearPreview();
         releaseSidebar();
         slide=null;
-        clearResizePress();
+        clearLayoutPress();
         if (veilAlarm!=0) handler.removeCallbacks(resumeVeil);
         veilAlarm=0;
         endBarPose();

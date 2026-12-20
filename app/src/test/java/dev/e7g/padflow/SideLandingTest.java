@@ -29,6 +29,57 @@ public class SideLandingTest {
         assertFalse(plan.landed(key,0,3,450,620,601,156,406,156,718,888));
     }
 
+    private SideLanding.Press press() {
+        return new SideLanding.Press(plan,3,765,177,403);
+    }
+
+    @Test public void realMovementCanCrossTheLayoutGapOnlyOnce() {
+        SideLanding.Press contact=press();
+        assertNull(contact.move(3,403,744,181,14));
+        assertTrue(contact.acknowledge(plan));
+        ResizePress held=contact.move(3,403,740,184,14);
+        assertNotNull(held);
+        assertEquals(765,held.x,0);
+        assertEquals(177,held.y,0);
+        assertFalse(held.tap());
+        assertNull(contact.move(3,403,690,184,14));
+        assertFalse(contact.acknowledge(plan));
+    }
+
+    @Test public void layoutAndJitterCannotInitiateADrag() {
+        SideLanding.Press contact=press();
+        assertTrue(contact.acknowledge(plan));
+        assertNull(contact.move(3,403,751,177,14));
+        assertNotNull(contact.move(3,403,751,178,14));
+        contact=press();
+        assertNull(contact.move(3,403,720,177,14));
+        assertTrue(contact.acknowledge(plan));
+        assertNotNull(contact.move(3,403,765,177,14));
+    }
+
+    @Test public void changedOrRepeatedLandingCannotResumeTheOldContact() {
+        SideLanding.Press contact=press();
+        SideLanding.Plan other=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
+                key,0,601,156,718,888);
+        assertFalse(contact.acknowledge(other));
+        assertFalse(contact.acknowledge(plan));
+        contact=press();
+        assertTrue(contact.acknowledge(plan));
+        assertFalse(contact.acknowledge(plan));
+        assertNull(contact.move(3,403,727,178,14));
+    }
+
+    @Test public void foreignOrInvalidSamplesPermanentlyDisarmThePress() {
+        for (boolean acknowledged:new boolean[]{true,false}) for (int i=0;i<4;i++) {
+            SideLanding.Press contact=press();
+            if (acknowledged) assertTrue(contact.acknowledge(plan));
+            assertNull(contact.move(i==0?2:3,i==1?407:403,i==2?Float.NaN:710,
+                    i==3?Float.POSITIVE_INFINITY:183,14));
+            if (!acknowledged) assertFalse(contact.acknowledge(plan));
+            assertNull(contact.move(3,403,730,180,14));
+        }
+    }
+
     private Motion slide(float rate) {
         Motion m=new Motion(1.75f);
         m.sync(0,49,1920,1130,718,888,601,156,1920,1200);
