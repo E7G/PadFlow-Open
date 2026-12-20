@@ -566,7 +566,13 @@ public class Picker extends Activity {
                     if (m.what==SideArrival.RELEASE) {
                         if (exit.release()) endHandoff();
                     } else if (!fading && (m.what==SideArrival.COMMITTED || m.what==SideArrival.LINKED)) {
-                        if (m.what==SideArrival.LINKED) exit.link();
+                        if (m.what==SideArrival.LINKED) {
+                            exit.link();
+                            // Avoid taking focus back during fade-out. The system
+                            // may still withhold input until this activity is gone.
+                            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                        }
                         fade(true);
                     }
                     return true;

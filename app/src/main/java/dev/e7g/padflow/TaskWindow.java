@@ -70,6 +70,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean dragged,scheduled,commit,closed,transformed;
     private SlideBatch slide;
     private Object previewToken;
+    private OpenFocus.Grab grabbed;
     private static int linkedSamples;
     private int linkedDraws,linkedMoves;
     private long linkedLast,linkedGap;
@@ -309,7 +310,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean liveBounds(boolean front) {
-        RunningTaskInfo live=liveTask(front);
+        return sameBounds(liveTask(front));
+    }
+
+    private boolean sameBounds(RunningTaskInfo live) {
         return live!=null && bounds.equals(callMethod(getObjectField(getObjectField(live,"configuration"),
                 "windowConfiguration"),"getBounds"));
     }
@@ -660,6 +664,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (id>=0) frame.setFrameTimeline(id);
         }
         frame.apply();
+        if (grabbed!=null && changeTask)
+            grabbed.submitted(m.lift.left(m.x,m.w*m.scaleX())+offsetX,viewport.y+offsetY,sx,sy);
         if (corner && changeTask && !viewport.adjusted && imeCrop==0 && m.lift.factor==1)
             m.submittedResize();
         long wake=veil.wakeAt();
@@ -962,8 +968,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         for (int i=0;i<windows.size();i++) {
             TaskWindow other=windows.valueAt(i);
             if (other.m!=peer) continue;
-            if (newTask && windows.size()==2 && token.equals(other.previewToken) &&
-                    other.confirmPreview(this)) return;
+            if (newTask && windows.size()==2 && token.equals(other.previewToken)) {
+                // A press during OPEN can temporarily return focus to the old
+                // window. Do not rewind a valid visual slide and run it again.
+                if ((other.lastFocused || !lastFocused) && other.previewMatches(this) &&
+                        slots.openFocus.awaitPreview(placementKey,other.placementKey,appearedAt,
+                                now,lastFocused,other.lastFocused,other.previewPlan)) {
+                    other.previewEvent("await focus");
+                    return; // original preview watchdog remains armed
+                }
+                if (other.confirmPreview(this)) return;
+            }
             if (!compatible(other)) return;
             if (lastFocused && !other.lastFocused) placePair(other);
             else if (newTask && windows.size()==2 && slots.keyboardTop()==Integer.MAX_VALUE) {
@@ -1046,8 +1061,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (windows.size()>=3 && normalGroup(windows)) { placeGroup(windows,true); return; }
         if (windows.size()!=2) { slots.openFocus.cancel(); return; }
         TaskWindow other=windows.valueAt(windows.valueAt(0)==this ? 1 : 0);
+        SideLanding.Plan waiting=slots.openFocus.preview();
         if (!slots.openFocus.take(placementKey,other.placementKey,SystemClock.elapsedRealtime(),
                 lastFocused,other.lastFocused)) return;
+        if (waiting!=null) {
+            if (waiting==other.previewPlan && token.equals(other.previewToken)) {
+                if (placementCandidate() && !locked()) other.confirmPreview(this);
+                else other.cancelPreview();
+            }
+            return;
+        }
         if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
             android.util.Log.d("PadFlowPlace","focusArrived="+(placementCandidate() && compatible(other)));
         // The pair may have moved, hidden, or been reconfigured since OPEN.
@@ -1094,7 +1117,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Let every leash paint its last frame before the first synchronous WM
     // call. Only collect finished slides; never wait for an interrupted peer.
     private static final class SlideBatch implements Runnable {
-        boolean linked;
+        // OPEN may be confirmed several frames before the peer settles.
+        // Retain the geometry for a grip, never the right to replay OPEN.
+        SideLanding.Plan linked;
         private final TaskWindow[] ready=new TaskWindow[4];
         private int size;
 
@@ -1291,19 +1316,33 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 bounds.left,bounds.top,bounds.width(),bounds.height());
     }
 
-    private boolean confirmPreview(TaskWindow front) {
+    private boolean previewMatches(TaskWindow front) {
         Rect end=front.bounds;
-        if (lastFocused || !front.lastFocused || !commit || source!=null || closed || header==null ||
-                !task.isValid() || barTransition!=null || viewport.adjusted || !matchesPreview(previewPlan) ||
-                !previewPlan.target(end.left,end.top,end.width(),end.height()) ||
-                m.slotUser!=front.m.slotUser || rotation!=front.rotation || !EdgeSlots.sameLayout(m,front.m) ||
-                front.m.fit.active() || !liveBounds(false) || !front.liveBounds(true)) {
+        return previewPlan!=null && commit && source==null && !closed && header!=null &&
+                task.isValid() && barTransition==null && !viewport.adjusted && matchesPreview(previewPlan) &&
+                previewPlan.target(end.left,end.top,end.width(),end.height()) &&
+                m.slotUser==front.m.slotUser && rotation==front.rotation && EdgeSlots.sameLayout(m,front.m) &&
+                !front.m.fit.active() && slots.keyboardTop()==Integer.MAX_VALUE;
+    }
+
+    private static int previewEvents;
+    private void previewEvent(String stage) {
+        if (previewEvents<20 && previewToken!=null) {
+            previewEvents++;
+            android.util.Log.d("PadFlowPlace","pair "+stage+" moving="+m.animating()+" focus="+lastFocused);
+        }
+    }
+
+    private boolean confirmPreview(TaskWindow front) {
+        if (lastFocused || !front.lastFocused || !previewMatches(front) ||
+                !liveBounds(false) || !front.liveBounds(true)) {
             cancelPreview();
             return false;
         }
-        clearPreview();
+        previewEvent("confirm");
         slide=new SlideBatch();
-        slide.linked=true;
+        slide.linked=previewPlan;
+        clearPreview();
         if (m.animating()) request();
         else slide.queue(this);
         return true;
@@ -1312,6 +1351,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void clearPreview() {
         if (previewToken==null) return;
         handler.removeCallbacks(previewTimeout);
+        slots.openFocus.retire(previewPlan);
         previewToken=null;
         previewPlan=null;
     }
@@ -1325,12 +1365,48 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     void abortPreview(Object incoming) {
+        if (grabbed!=null && grabbed.matches(incoming)) grabbed=null;
         if (previewToken!=null && previewToken.equals(incoming)) cancelPreview();
+    }
+
+    // The reorder requested on DOWN can arrive after OPEN finished.
+    // A same-bounds CHANGE can still reset the leash at BOTH ends.
+    void reorderGrab(RunningTaskInfo info,Object change,SurfaceControl.Transaction tx,boolean end) {
+        if (grabbed==null || tx==null || !token.equals(getObjectField(info,"token")) ||
+                !ShellEntry.eligible(info) || callMethod(change,"getParent")!=null ||
+                !bounds.equals(callMethod(change,"getStartAbsBounds")) ||
+                !bounds.equals(callMethod(change,"getEndAbsBounds")) ||
+                (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation")) return;
+        preserveGrab(tx,end ? "front end" : "front start");
+        if (end) grabbed=null;
+    }
+
+    private void preserveGrab(SurfaceControl.Transaction finish,String phase) {
+        OpenFocus.Grab last=grabbed;
+        int displayRotation=context.getDisplay().getRotation();
+        if (finish!=null && !closed && header!=null && source==header && grip==Motion.Grip.MOVE &&
+                !commit && task.isValid() && pending.isEmpty() && barTransition==null &&
+                offsetX==0 && offsetY==0 && !viewport.adjusted && !m.fit.active() && imeCrop==0 &&
+                drawn==Motion.Mode.NORMAL && slots.keyboardTop()==Integer.MAX_VALUE &&
+                last.fresh(SystemClock.elapsedRealtime()) && matchesPreview(last.plan) && !locked() &&
+                // DOWN itself requests focus. Both the old and the new focus
+                // values are valid here; task identity and geometry must match.
+                displayRotation==rotation && sameBounds(liveVisibleTask())) {
+            finish.setScale(task,last.sx,last.sy).setPosition(task,last.x,last.y);
+            if (previewEvents<20) {
+                previewEvents++;
+                android.util.Log.d("PadFlowPlace","pair preserve grab "+phase+" focus="+lastFocused);
+            }
+        }
     }
 
     // OPEN can still carry a snapshot of the old task's origin. Keep the
     // last submitted pose in the same finish transaction, not a later frame.
     void preservePreview(Object incoming,SurfaceControl.Transaction finish) {
+        if (grabbed!=null && grabbed.matches(incoming)) {
+            preserveGrab(finish,"open");
+            return;
+        }
         if (previewToken==null || !previewToken.equals(incoming) || finish==null ||
                 closed || header==null || !commit || source!=null ||
                 !pending.isEmpty() || !task.isValid() || barTransition!=null || offsetX!=0 || offsetY!=0 ||
@@ -1344,6 +1420,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void cancelPreview() {
         if (previewToken==null) return;
+        previewEvent("cancel");
         clearFirstStep();
         clearPreview();
         releaseSidebar();
@@ -1360,10 +1437,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private RunningTaskInfo liveTask(boolean focused) {
+        RunningTaskInfo live=liveVisibleTask();
+        return live!=null && getBooleanField(live,"isFocused")==focused ? live : null;
+    }
+
+    private RunningTaskInfo liveVisibleTask() {
         RunningTaskInfo live=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",currentInfo.taskId);
         return live!=null && live.taskId==currentInfo.taskId && ShellEntry.eligible(live) &&
                 token.equals(getObjectField(live,"token")) && getBooleanField(live,"isVisible") &&
-                getBooleanField(live,"isFocused")==focused && !(boolean)callMethod(live,"hasParentTask") &&
+                !(boolean)callMethod(live,"hasParentTask") &&
                 getIntField(live,"userId")==getIntField(currentInfo,"userId") ? live : null;
     }
 
@@ -1445,7 +1527,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void beginGrip(GripLayer view,Motion.Grip start) {
+        previewEvent("grab");
         clearFirstStep();
+        SideLanding.Plan plan=slide==null ? previewPlan : slide.linked;
+        if (plan!=null && commit && view==header && start==Motion.Grip.MOVE &&
+                drawn==Motion.Mode.NORMAL && !m.fit.active() && !viewport.adjusted && matchesPreview(plan))
+            grabbed=new OpenFocus.Grab(previewToken,plan,SystemClock.elapsedRealtime(),m.x,m.y);
         clearPreview();
         releaseSidebar();
         slide=null;
@@ -1741,6 +1828,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // resetTask must clear it on detach or handoff.
             transformed=m.lift.factor!=1 || m.fit.active() || samples.x!=bounds.left || samples.y!=bounds.top;
             frame.apply();
+            if (grabbed!=null) {
+                float scale=m.scale*m.lift.factor;
+                grabbed.submitted(m.lift.left(samples.x,m.w*m.scale),samples.y,scale,scale);
+            }
         } catch (Throwable failure) { fail(failure); }
     }
 
@@ -1800,7 +1891,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // A layout commit, including a timeout fallback, still belongs to
         // the organizer. A stale callback cannot complete another opening.
         if (closed || header==null || !commit || source!=null || !pending.isEmpty() ||
-                (previewToken==null && (slide==null || !slide.linked))) return;
+                (previewToken==null && (slide==null || slide.linked==null))) return;
         // The final position is already submitted. Do not issue a ninth
         // identical frame just to wait for the WM bounds acknowledgement.
         if (!pure || m.animating()) request();
@@ -1899,7 +1990,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             long id=beat.take(System.nanoTime());
             if (id<0 || closed || header==null || entry.active() || barPose!=null ||
                     !pending.isEmpty() || !task.isValid() ||
-                    (previewToken==null && (slide==null || !slide.linked))) return;
+                    (previewToken==null && (slide==null || slide.linked==null))) return;
             try {
                 if (!canPositionLinked()) return;
                 m.stepLinked(beat.frame);
@@ -1941,7 +2032,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (!task.isValid()) { detach.run(); return; }
             if (source==null && m.followSlot() && m.slotRightEdge && caption!=null)
                 caption.keyboardFrame(frame);
-            boolean linked=previewToken!=null || (slide!=null && slide.linked);
+            boolean linked=previewToken!=null || (slide!=null && slide.linked!=null);
             if (driver!=null) {
                 if (linked && canPositionLinked()) return;
                 stopDriver();
@@ -2112,6 +2203,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void recycle() {
+        grabbed=null;
         clearBar();
         titleDrop.clear();
         if (pullTarget.active()) pullTarget.release();
@@ -2140,6 +2232,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void stopGesture() {
+        previewEvent("stop");
         clearFirstStep();
         clearPreview();
         releaseSidebar();

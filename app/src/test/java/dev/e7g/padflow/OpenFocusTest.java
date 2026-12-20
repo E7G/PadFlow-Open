@@ -7,6 +7,76 @@ public class OpenFocusTest {
     private final OpenFocus gate=new OpenFocus();
     private final Object a=new Object(),b=new Object();
 
+    private SideLanding.Plan plan() {
+        return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
+    }
+
+    @Test public void grabbedPoseTracksOnlySubmittedFramesForMatchingOpen() {
+        SideLanding.Plan pending=plan();
+        OpenFocus.Grab g=new OpenFocus.Grab(a,pending,200,420,156);
+        assertFalse(g.matches(b));
+        assertTrue(g.matches(a));
+        assertSame(pending,g.plan);
+        assertEquals(420,g.x,0);
+        assertEquals(1,g.sx,0);
+        g.submitted(399,162,1.02f,1.03f);
+        assertEquals(399,g.x,0);
+        assertEquals(162,g.y,0);
+        assertEquals(1.02f,g.sx,0);
+        assertEquals(1.03f,g.sy,0);
+    }
+
+    @Test public void confirmedSlideKeepsGeometryButNoOpenIdentity() {
+        SideLanding.Plan pending=plan();
+        OpenFocus.Grab g=new OpenFocus.Grab(null,pending,320,407,156);
+        assertFalse(g.matches(null));
+        assertFalse(g.matches(a));
+        assertSame(pending,g.plan);
+        assertTrue(g.plan.current(b,0,1,350,601,156,718,888));
+        assertFalse(g.plan.current(b,0,1,350,406,156,718,888));
+        assertEquals(407,g.x,0);
+    }
+
+    @Test public void submittingFramesDoesNotRenewTheGrabDeadline() {
+        OpenFocus.Grab g=new OpenFocus.Grab(a,plan(),200,420,156);
+        assertFalse(g.fresh(199));
+        assertTrue(g.fresh(200));
+        assertTrue(g.fresh(739));
+        g.submitted(400,160,1,1);
+        assertFalse(g.fresh(740));
+    }
+
+    @Test public void aLateFocusClaimBelongsToTheExactOpenOnly() {
+        SideLanding.Plan pending=plan();
+        assertTrue(gate.awaitPreview(a,b,100,310,false,true,pending));
+        assertFalse(gate.take(a,b,322,false,false));
+        gate.retire(plan());
+        assertSame(pending,gate.preview());
+        assertTrue(gate.take(a,b,355,true,false));
+        assertNull(gate.preview());
+        assertFalse(gate.take(a,b,356,true,false));
+    }
+
+    @Test public void regrabOrExpiryCannotReplayADeferredSlide() {
+        SideLanding.Plan pending=plan();
+        assertTrue(gate.awaitPreview(a,b,100,310,true,true,pending));
+        gate.retire(pending);
+        assertNull(gate.preview());
+        assertFalse(gate.take(a,b,344,true,false));
+        assertTrue(gate.awaitPreview(a,b,100,310,false,true,pending));
+        assertFalse(gate.take(a,b,811,true,false));
+        assertNull(gate.preview());
+        assertFalse(gate.awaitPreview(a,b,100,310,true,false,pending));
+        assertFalse(gate.awaitPreview(a,a,100,310,false,true,pending));
+    }
+
+    @Test public void normalFocusRequestNeverInheritsAnOldPreview() {
+        assertTrue(gate.awaitPreview(a,b,100,310,false,true,plan()));
+        gate.await(a,b,200,400,false,true);
+        assertNull(gate.preview());
+        assertTrue(gate.take(a,b,420,true,false));
+    }
+
     @Test public void coldPickerFirstLosesOldFocusThenAcquiresNewFocus() {
         gate.await(a,b,0,390,false,true);
         assertTrue(gate.isFront(a));

@@ -82,6 +82,8 @@ final class BarBridge {
                 owner.arrivals.observeAnimator(p.thisObject);
                 if (!owner.available()) return;
                 scope=null;
+                try { owner.reorderGrab(p.args[1],(SurfaceControl.Transaction)p.args[2]); }
+                catch (Throwable failure) { ShellEntry.report(failure); }
                 try { scope=match(p.args[0],p.args[1]); }
                 catch (Throwable failure) { ShellEntry.report(failure); }
             }

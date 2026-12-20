@@ -4,11 +4,57 @@ package dev.e7g.padflow;
  * only. Keys identify individual listener lifetimes, never task numbers or
  * references to windows. No timer, no rearming on an ordinary focus change. */
 final class OpenFocus {
+    // A DOWN retires placement, but OPEN may still write the old origin.
+    // Hold only the last submitted transform, never a future drag target.
+    static final class Grab {
+        private final Object incoming;
+        final SideLanding.Plan plan;
+        private final long start;
+        float x,y,sx,sy;
+
+        Grab(Object token,SideLanding.Plan plan,long now,float x,float y) {
+            incoming=token;
+            this.plan=plan;
+            start=now;
+            submitted(x,y,1,1);
+        }
+
+        void submitted(float left,float top,float scaleX,float scaleY) {
+            x=left; y=top; sx=scaleX; sy=scaleY;
+        }
+
+        boolean matches(Object token) { return incoming!=null && incoming.equals(token); }
+
+        boolean fresh(long now) { return now>=start && now-start<540; }
+    }
+
     private Object front,back,third,fourth;
     private long start,appeared;
     private boolean gained,blurred;
 
-    void cancel() { front=back=third=fourth=null; }
+    private SideLanding.Plan preview;
+
+    void cancel() {
+        front=back=third=fourth=null;
+        preview=null;
+    }
+
+    // A preview which has already displaced its peer must not become a
+    // second generic placement request if focus arrives after a new grab.
+    boolean awaitPreview(Object target,Object peer,long birth,long now,boolean focused,
+                         boolean peerFocused,SideLanding.Plan plan) {
+        if (plan==null || plan.key()!=peer) return false;
+        await(target,peer,birth,now,focused,peerFocused);
+        if (!waiting()) return false;
+        preview=plan;
+        return true;
+    }
+
+    SideLanding.Plan preview() { return preview; }
+
+    void retire(SideLanding.Plan plan) {
+        if (plan!=null && preview==plan) cancel();
+    }
     boolean waiting() { return front!=null; }
     boolean isFront(Object key) { return front!=null && front==key; }
 

@@ -64,6 +64,18 @@ final class ShellHandoff {
         return reply;
     }
 
+    // Only a single-task TO_FRONT can be the focus request for a grab.
+    void reorderGrab(Object info,SurfaceControl.Transaction start) {
+        if ((int)callMethod(info,"getType")!=3 || (int)callMethod(info,"getRootCount")!=1) return;
+        List<?> changes=(List<?>)callMethod(info,"getChanges");
+        if (changes.size()!=1) return;
+        Object change=changes.get(0);
+        if ((int)callMethod(change,"getMode")!=6) return;
+        RunningTaskInfo task=(RunningTaskInfo)callMethod(change,"getTaskInfo");
+        TaskWindow w=task==null ? null : windows.get(task.taskId);
+        if (w!=null) w.reorderGrab(task,change,start,false);
+    }
+
     // DefaultTransitionHandler has submitted the start state, possibly
     // replacing an already projected task with its native WM rectangle.
     // Restore compact geometry underneath the display's rotation cover,
@@ -264,6 +276,9 @@ final class ShellHandoff {
             }
             if (!aborted && mode!=1 && mode!=3 && mode!=6) continue;
             if (w!=null) w.transitionFinished(task,aborted,tx,ticket,mode==6 ? change : null);
+            if (!aborted && tx!=null && w!=null && mode==6 && changes.size()==1 &&
+                    (int)callMethod(info,"getType")==3 && (int)callMethod(info,"getRootCount")==1)
+                w.reorderGrab(task,change,tx,true);
             if (!aborted && w!=null && (mode==3 || mode==6))
                 w.finishSlide(tx,task,change,false);
             // The observer is called before finishTransition. The organizer
