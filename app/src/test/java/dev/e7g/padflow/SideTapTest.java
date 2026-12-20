@@ -4,6 +4,55 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void layerBudgetIsBoundedAndHonorsAnimationSettings() {
+        assertTrue(SideTap.Paint.supported(718,888,91,1));
+        assertTrue(SideTap.Paint.supported(718,1033,91,1));
+        assertFalse(SideTap.Paint.supported(2048,2048,91,1));
+        assertFalse(SideTap.Paint.supported(Integer.MAX_VALUE,2048,91,1));
+        assertFalse(SideTap.Paint.supported(56,888,91,1));
+        assertFalse(SideTap.Paint.supported(718,888,0,1));
+        for (float rate:new float[]{0,.5f,1.5f,2,Float.NaN})
+            assertFalse(SideTap.Paint.supported(718,888,91,rate));
+    }
+
+    @Test public void childCompensatesForParentZoomAndPopupOffset() {
+        for (int left:new int[]{601,1159}) {
+            SideTap tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+            SideTap.Path path=tap.path(left,156,718,888,1920,1200,91);
+            SideTap.Paint pose=new SideTap.Paint();
+            pose.init(718,888,91,path.left(),path.top());
+            for (int t=0;t<=SideTap.MS;t++) {
+                float p=tap.progress(t);
+                pose.place(tap,left,156,p,0,0);
+                float diameter=pose.child*pose.scale*91;
+                assertEquals(60+31*p,diameter,.0001);
+                assertEquals(1477+(left+359-1477)*p,
+                        path.left()+pose.x+pose.u*pose.scale+diameter/2,.001);
+                assertEquals(454+146*p,path.top()+pose.y+pose.v*pose.scale+diameter/2,.001);
+                assertTrue(pose.x>=0 && pose.y>=0 && pose.u>=-.001 && pose.v>=-.001);
+                assertEquals(1,pose.alpha*pose.iconAlpha,0);
+            }
+        }
+    }
+
+    @Test public void iconFadesOnceEvenWhenItsParentFadesLater() {
+        SideTap.Paint pose=new SideTap.Paint();
+        SideTap tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        pose.init(718,888,91,1157,154);
+        for (int duration:new int[]{120,SideArrival.FADE_MS}) {
+            float last=1;
+            for (int age=-1;age<=duration+17;age++) {
+                pose.place(tap,1159,156,.8f,age,duration);
+                assertTrue(pose.alpha<=last && pose.alpha>=0);
+                assertTrue(pose.iconAlpha>=0 && pose.iconAlpha<=1);
+                double expected=.5+.5*Math.cos(Math.PI*Math.max(0,Math.min(100,age))/100);
+                assertEquals(expected,pose.alpha*pose.iconAlpha,.00001);
+                last=pose.alpha;
+            }
+            assertEquals(0,last,0);
+        }
+    }
+
     @Test public void shortReleaseReturnsToItsOwnRowWithoutJumpOrOvershoot() {
         for (int hz:new int[]{60,90,120,144}) {
             SideTap.Drag d=new SideTap.Drag();

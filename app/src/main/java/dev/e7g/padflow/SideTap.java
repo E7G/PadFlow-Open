@@ -4,6 +4,40 @@ package dev.e7g.padflow;
  * No application identity, views or callbacks travel with the geometry. */
 final class SideTap {
     static final int MS=280, FRAME_LIMIT=72;
+    static final class Paint {
+        private int w,h,size,px,py;
+        float x,y,scale,u,v,child,alpha,iconAlpha;
+
+        static boolean supported(int w,int h,int size,float speed) {
+            return speed==1 && size>0 && size<=256 && size<=Math.min(w,h) &&
+                    (long)w*h<=1_048_576;
+        }
+
+        void init(int w,int h,int size,int px,int py) {
+            this.w=w; this.h=h; this.size=size; this.px=px; this.py=py;
+        }
+
+        private static float opacity(long age,int duration) {
+            if (age<=0 || duration<=0) return 1;
+            if (age>=duration) return 0;
+            return (float)(.5+.5*Math.cos(Math.PI*age/duration));
+        }
+
+        void place(SideTap tap,float left,float top,float progress,long age,int duration) {
+            scale=tap.scale+(1-tap.scale)*progress;
+            x=tap.x+(left-tap.x)*progress-px;
+            y=tap.y+(top-tap.y)*progress-py;
+            // The icon inherits both scale and opacity. Express its desired
+            // on-screen size and earlier fade relative to the parent.
+            float first=tap.scale*Math.min(w,h);
+            child=(first+(size-first)*progress)/(size*scale);
+            u=(w-size*child)*.5f;
+            v=(h-size*child)*.5f;
+            alpha=opacity(age,duration);
+            iconAlpha=alpha>0 ? Math.min(1,opacity(age,100)/alpha) : 0;
+        }
+    }
+
     // Display geometry only. Neither the return nor a new catch can
     // contribute distance to the actual drop test.
     static final class Drag {

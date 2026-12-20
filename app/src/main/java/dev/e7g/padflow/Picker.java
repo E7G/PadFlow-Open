@@ -353,6 +353,7 @@ public class Picker extends Activity {
         Rect iconRect;
         int previewLeft,previewTop;
         SideTap flight;
+        SideSurface surface;
         final SideTap.Gate gate=new SideTap.Gate();
         TextView pressed;
         ComponentName component;
@@ -459,6 +460,12 @@ public class Picker extends Activity {
             component=app;
             hint.setPivotX(0); hint.setPivotY(0);
             place(first,0);
+            if (early) surface=SideSurface.prepare(target.width(),target.height(),dp(52),
+                    hint.getBackground(),emblem.getDrawable());
+            if (surface!=null) {
+                // The source row still shows its real icon until confirmation.
+                hint.setAlpha(0); emblem.setAlpha(0);
+            }
             ready=()->{
                 if (preparing!=this) return;
                 preparing=null;
@@ -470,6 +477,16 @@ public class Picker extends Activity {
                 }
                 flight=pose(android.os.SystemClock.uptimeMillis());
                 if (flight==null || !popup.isShowing()) { close(); submit(app,row,null); return; }
+                if (surface!=null) {
+                    if (surface.attach(popup.getContentView(),flight,target.left,target.top,
+                            previewLeft,previewTop)) {
+                        submit(app,row,this);
+                        return;
+                    }
+                    surface.cancel();
+                    surface=null;
+                    hint.setAlpha(1); emblem.setAlpha(1);
+                }
                 expansion=android.animation.ValueAnimator.ofFloat(0,1);
                 expansion.setDuration(SideTap.MS);
                 expansion.addUpdateListener(a->place(flight,a.getAnimatedFraction()>=1 ? 1 :
@@ -596,8 +613,10 @@ public class Picker extends Activity {
             mainHandler.postDelayed(handoffTimeout,480);
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,0,0);
             // Preserve the measured icon position; don't relayout the popup on UP.
-            hint.setTextColor(0);
-            hint.setShadowLayer(0,0,0,0);
+            if (surface==null) {
+                hint.setTextColor(0);
+                hint.setShadowLayer(0,0,0,0);
+            }
             if (waiting) mainHandler.postDelayed(fallback,Math.max(0,SideArrival.WAIT_MS-
                     (android.os.SystemClock.elapsedRealtime()-submitted)));
             else fade(false);
@@ -614,21 +633,31 @@ public class Picker extends Activity {
                         " prepared="+early);
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
+            int ms=committed ? SideArrival.FADE_MS : 120;
+            if (surface!=null) {
+                surface.fade(ms);
+                mainHandler.postDelayed(hidden,ms);
+                return;
+            }
             if (emblem!=null) emblem.animate().alpha(0).setDuration(100).start();
-            hint.animate().alpha(0).setDuration(committed ? SideArrival.FADE_MS : 120).withEndAction(()->{
-                if (handoff!=this) return;
-                if (exit.faded()) endHandoff();
-                else {
-                    // Never leave a transparent touch target over the old task.
-                    if (popup!=null) popup.dismiss();
-                    getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-                }
-            }).start();
+            hint.animate().alpha(0).setDuration(ms).withEndAction(hidden).start();
         }
+
+        final Runnable hidden=()->{
+            if (handoff!=this) return;
+            if (exit.faded()) endHandoff();
+            else {
+                // Never leave a transparent touch target over the old task.
+                if (popup!=null) popup.dismiss();
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+            }
+        };
 
         void close() {
             mainHandler.removeCallbacks(fallback);
             gate.cancel();
+            mainHandler.removeCallbacks(hidden);
+            if (surface!=null) { surface.cancel(); surface=null; }
             mainHandler.removeCallbacks(frame);
             mainHandler.removeCallbacks(expire);
             if (expansion!=null) expansion.cancel();
