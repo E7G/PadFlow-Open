@@ -11,6 +11,25 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void resumedFocusIsSingleUseEvenAfterSubmission() {
+        OpenFocus.Resume request=new OpenFocus.Resume(a,7,b);
+        assertSame(b,request.take(a,7));
+        assertNull(request.take(a,7));
+    }
+
+    @Test public void newRootCannotInheritOrReviveAResumedRequest() {
+        OpenFocus.Resume request=new OpenFocus.Resume(a,7,b);
+        assertNull(request.take(new Object(),7));
+        assertNull(request.take(a,7));
+        assertNull(new OpenFocus.Resume(a,7,b).take(a,8));
+        assertNull(new OpenFocus.Resume(a,-1,b).take(a,-1));
+        assertNull(new OpenFocus.Resume(null,7,b).take(null,7));
+    }
+
+    @Test public void shellFallbackNeverRequestsFocusAgain() {
+        assertNull(new OpenFocus.Resume(a,7,null).take(a,7));
+    }
+
     @Test public void focusPairRequiresDistinctRootsInOneVisibleLayout() {
         for (int rotation=0;rotation<4;rotation++)
             assertTrue(OpenFocus.directPair(2,3,4,10,10,rotation,rotation,rotation,false,false));

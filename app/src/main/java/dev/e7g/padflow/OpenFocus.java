@@ -24,6 +24,26 @@ final class OpenFocus {
         return end!=plan.px() && x==end && y==plan.py();
     }
 
+    // Local to the MOVE that resumed a held press. Never posted or saved
+    // on the task. A stale target discards the request, even on id reuse.
+    static final class Resume {
+        private final Object token;
+        private final int id;
+        private Object service;
+
+        Resume(Object token,int id,Object service) {
+            this.token=token;
+            this.id=id;
+            this.service=service;
+        }
+
+        Object take(Object current,int taskId) {
+            Object request=service;
+            service=null;
+            return token!=null && token==current && id>=0 && id==taskId ? request : null;
+        }
+    }
+
     // A DOWN retires placement, but OPEN may still write the old origin.
     // Hold only the last submitted transform, never a future drag target.
     static final class Grab {

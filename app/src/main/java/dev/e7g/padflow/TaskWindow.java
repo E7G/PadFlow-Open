@@ -789,22 +789,27 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 (pinned!=null && (boolean)callMethod(pinned,"isPinned",id));
     }
 
+    private Object directTitleService() {
+        try { return titleFocusService(); }
+        catch (RuntimeException | LinkageError unavailable) { return null; }
+    }
+
+    private void focusTitle(Object service) {
+        // No second request after dispatch. Wait for the organizer's
+        // real focus event before enabling title targets or lift.
+        long then=System.nanoTime();
+        callMethod(service,"setFocusedTask",currentInfo.taskId);
+        if (pairFocusSamples++<12)
+            android.util.Log.d("PadFlowPlace",(commit ? "parked" : "title")+
+                    " focus us="+(System.nanoTime()-then)/1000);
+    }
+
     private void focus(boolean titleFinger) {
         if (getBooleanField(currentInfo,"isFocused")) return;
-        if (titleFinger) {
-            Object service=null;
-            try { service=titleFocusService(); }
-            catch (RuntimeException | LinkageError unavailable) { /* native path below */ }
-            if (service!=null) {
-                // No second request after dispatch. Wait for the organizer's
-                // real focus event before enabling title targets or lift.
-                long then=System.nanoTime();
-                callMethod(service,"setFocusedTask",currentInfo.taskId);
-                if (pairFocusSamples++<12)
-                    android.util.Log.d("PadFlowPlace",(commit ? "parked" : "title")+
-                            " focus us="+(System.nanoTime()-then)/1000);
-                return;
-            }
+        Object service=titleFinger ? directTitleService() : null;
+        if (service!=null) {
+            focusTitle(service);
+            return;
         }
         Class<?> reason=findClass("com.android.wm.shell.desktopmode.DesktopModeEventLogger$Companion$UnminimizeReason",
                 decor.getClass().getClassLoader());
@@ -1710,20 +1715,23 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
-    private boolean resumeSlidePress(GripLayer view,MotionEvent e) {
+    private OpenFocus.Resume resumeSlidePress(GripLayer view,MotionEvent e) {
         if (e.getActionMasked()!=MotionEvent.ACTION_MOVE || !slideFinger(view,e)) {
             slidePress=null;
-            return false;
+            return null;
         }
         ResizePress held=slidePress.move(e.getPointerId(0),e.getDownTime(),e.getRawX(),e.getRawY(),slop);
-        if (held==null) return false;
+        if (held==null) return null;
         slidePress=null;
         if (!idle() || !m.atHome() || !slideContactAllowed() || !landed(sentPlan) ||
-                !sameBounds(liveVisibleTask())) return false;
+                !sameBounds(liveVisibleTask())) return null;
         cancelRotation();
         cancelCorner();
-        focus(true);
-        if (!idle() || !m.atHome() || !slideContactAllowed() || !landed(sentPlan)) return false;
+        // Check both roots while still idle. Only the synchronous focus IPC
+        // may move behind this same MOVE's first position, never the checks.
+        Object service=lastFocused || getBooleanField(currentInfo,"isFocused") ? null : directTitleService();
+        if (service==null) focus(false);
+        if (!idle() || !m.atHome() || !slideContactAllowed() || !landed(sentPlan)) return null;
         cancelTap();
         beginGrip(header,Motion.Grip.MOVE);
         downX=held.x;
@@ -1734,7 +1742,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         titleDrop.begin(m.displayWidth,m.displayHeight,m.density,held.down,downX,downY);
         if (!lastFocused) titleDrop.waitForFocus();
         if (slideContacts<=8) android.util.Log.d("PadFlowPlace","pair title resumed");
-        return true;
+        return new OpenFocus.Resume(token,currentInfo.taskId,service);
     }
 
     // Wait for WM to choose the new coordinate space. Only an uninterrupted
@@ -1808,7 +1816,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     holdSlidePress(view,startGrip,e);
                 return false;
             }
-            boolean continued=slidePress!=null && resumeSlidePress(view,e);
+            OpenFocus.Resume handoff=slidePress==null ? null : resumeSlidePress(view,e);
+            boolean continued=handoff!=null;
             int a=e.getActionMasked();
             if (a==MotionEvent.ACTION_DOWN) {
                 captionAfterDrop=false;
@@ -1916,6 +1925,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (a==MotionEvent.ACTION_MOVE) {
                 if (crossed && (grabbed!=null || settledGrab!=null)) firstTitlePosition(e.getEventTimeNanos());
                 else if (titleStart.active()) bridgeTitlePosition(e.getEventTimeNanos());
+                if (continued && !lastFocused && !getBooleanField(currentInfo,"isFocused")) {
+                    Object service=handoff.take(token,currentInfo.taskId);
+                    if (service!=null && validGrab()) focusTitle(service);
+                }
                 if (dragged && !lastFocused && titleDrop.waiting() &&
                         grabbed!=null && grabbed.takeFront(SystemClock.elapsedRealtime()) &&
                         !finishTitleFocus()) titleDrop.clear();
