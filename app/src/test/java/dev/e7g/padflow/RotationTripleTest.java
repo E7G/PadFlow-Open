@@ -96,6 +96,128 @@ public class RotationTripleTest {
         assertFalse(slots.rotationOrder(a,c,b));
     }
 
+    private static void four(Home[] result) {
+        assertNotNull(result);
+        assertEquals(4,result.length);
+        for (int i=0;i<4;i++) {
+            Home h=result[i];
+            Layout area=h.layout();
+            assertTrue(h.x()>=area.left() && h.y()>=area.top() &&
+                    h.x()+h.w()<=area.right() && h.y()+h.h()<=area.bottom());
+            for (int j=0;j<i;j++) reachable(result[j],h);
+        }
+    }
+
+    @Test public void fourRoundTripUsesProjectedPositionsNotClampedOrigins() {
+        int[] x={1048,621,753,0},y={198,198,156,156};
+        LiveRotation[] plans=new LiveRotation[4];
+        Hop[] hops=new Hop[4];
+        Home[] start=new Home[4];
+        EdgeSlots slots=new EdgeSlots();
+        for (int i=0;i<4;i++) {
+            Motion m=new Motion(D);
+            sync(m,L,x[i],y[i],718,888);
+            plans[i]=new LiveRotation();
+            hops[i]=plans[i].preview(m,1,P,true);
+            start[i]=hops[i].start();
+        }
+        four(start);
+        Home[] portrait=slots.placeFour(hops,D);
+        four(portrait);
+        assertEquals(hops[0].end(),portrait[0]);
+        for (int i=0;i<4;i++) {
+            Motion m=new Motion(D);
+            Home h=portrait[i];
+            plans[i].remember(start[i],h);
+            sync(m,P,h.x(),h.y(),h.w(),h.h());
+            hops[i]=plans[i].preview(m,0,L,true);
+            assertTrue(hops[i].reverse());
+        }
+        assertArrayEquals(start,slots.placeFour(hops,D));
+    }
+
+    @Test public void fourAcrossUseTwoRowsInsteadOfCoveringEachOther() {
+        int[] x={962,1443,481,0};
+        Hop[] hops=new Hop[4];
+        for (int i=0;i<4;i++) {
+            Motion m=new Motion(D);
+            sync(m,L,x[i],260,446,680);
+            hops[i]=new LiveRotation().preview(m,1,P,true);
+        }
+        Home[] result=new EdgeSlots().placeFour(hops,D);
+        four(result);
+        for (int i=0;i<4;i++) {
+            assertEquals(446,result[i].w());
+            assertEquals(680,result[i].h());
+            for (int j=0;j<i;j++) assertFalse(result[i].overlaps(result[j]));
+        }
+    }
+
+    @Test public void fourRowReserveOnlyWhenNeeded() {
+        Home h=new Home(L,0,49,1920,927);
+        Hop a=new Hop(h,h);
+        EdgeSlots slots=new EdgeSlots();
+        Home[] result=slots.placeFour(new Hop[]{a,a,a,a},D);
+        four(result);
+        for (int i=0;i<4;i++) assertEquals(49+(3-i)*42,result[i].y());
+        Home full=new Home(L,0,49,1920,1053);
+        Hop b=new Hop(h,full);
+        assertNull(slots.placeFour(new Hop[]{b,b,b,b},D));
+    }
+
+    @Test public void fourRejectsLateChangesAndCanReuseScratch() {
+        Home h=new Home(P,10,50,410,440);
+        Hop a=new Hop(h,h);
+        EdgeSlots slots=new EdgeSlots();
+        assertNull(slots.placeFour(new Hop[]{a,a,a,null},D));
+        assertNull(slots.placeFour(new Hop[]{a,a,a,a},Float.NaN));
+        assertNull(slots.placeFour(new Hop[]{a,a,a,new Hop(h,h.offset(0,-2))},D));
+        assertNull(slots.placeFour(new Hop[]{a,a,a,new Hop(new Home(L,0,49,600,400),h)},D));
+        Hop[] spread={a,new Hop(h.offset(440,0),h),new Hop(h.offset(0,480),h),
+                new Hop(h.offset(440,480),h)};
+        Home[] result=slots.placeFour(spread,D);
+        four(result);
+        for (int i=0;i<4;i++)
+            for (int j=0;j<i;j++) assertFalse(result[i].overlaps(result[j]));
+    }
+
+    @Test public void fourOrderTracksRefocusAndRejectsForeignOrMissingMembers() {
+        EdgeSlots slots=new EdgeSlots();
+        Motion a=new Motion(D),b=new Motion(D),c=new Motion(D),d=new Motion(D);
+        for (Motion w:new Motion[]{a,b,c,d}) slots.show(w,true);
+        assertArrayEquals(new Motion[]{d,c,b,a},slots.rotationFour(d,c));
+        slots.show(b,true);
+        assertArrayEquals(new Motion[]{b,d,c,a},slots.rotationFour(b,d));
+        assertNull(slots.rotationFour(d,c));
+        a.slotUser++;
+        assertNull(slots.rotationFour(b,d));
+        a.slotUser--;
+        c.slotRotation++;
+        assertNull(slots.rotationFour(b,d));
+        c.slotRotation--;
+        a.mode=Motion.Mode.MINI;
+        assertNull(slots.rotationFour(b,d));
+        slots.hide(a);
+        assertNull(slots.rotationFour(b,d));
+    }
+
+    @Test public void fourMixedBodiesReachableWhenEnoughTitleRowsFit() {
+        Random random=new Random(150);
+        EdgeSlots slots=new EdgeSlots();
+        Hop[] hops=new Hop[4];
+        for (int n=0;n<1600;n++) {
+            Layout l=(n&1)==0 ? L : P;
+            for (int i=0;i<4;i++) {
+                int w=320+random.nextInt(l.right()-319);
+                int h=370+random.nextInt(l.bottom()-l.top()-126-369);
+                Home a=new Home(l,random.nextInt(l.right()-w+1),
+                        l.top()+random.nextInt(l.bottom()-l.top()-h+1),w,h);
+                hops[i]=new Hop(a,a);
+            }
+            four(slots.placeFour(hops,D));
+        }
+    }
+
     @Test public void mixedSizesKeepEveryRearHandleAccessible() {
         Random random=new Random(63);
         Hop[] hops=new Hop[3];

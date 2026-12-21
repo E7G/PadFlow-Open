@@ -315,6 +315,29 @@ final class SideTap {
     // One missed first pulse must not leave the original icon stationary
     // for two refreshes. No replay after the next frame has begun.
     static final int FIRST_MS=10;
+
+    // A single timer per flight, never an alternate frame clock. Only
+    // bridge a missed pulse during the initial fast part of a paired tap.
+    static final class PulseGap {
+        private long due=-1;
+        private boolean pending,used;
+
+        long book(long age) {
+            if (used || age<0 || age>86) { due=-1; return -1; }
+            due=age+20;
+            if (pending) return -1;
+            pending=true;
+            return due;
+        }
+
+        long wake(long age) {
+            pending=false;
+            if (used || due<0 || age<0 || age>110 || age>due+5) return -1;
+            if (age<due) { pending=true; return due; }
+            used=true;
+            return 0;
+        }
+    }
     boolean canPrime(boolean paired,float hz) {
         return paired && hz>=59 && hz<=61 && speed==1;
     }

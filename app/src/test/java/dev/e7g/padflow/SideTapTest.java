@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void retireIsBoundToShellAndShortFlight() {
+        assertTrue(SideArrival.acceptRetire(42,42,100,340));
+        assertFalse(SideArrival.acceptRetire(42,42,100,341));
+        assertFalse(SideArrival.acceptRetire(42,41,100,111));
+        assertFalse(SideArrival.acceptRetire(-1,-1,100,111));
+        assertFalse(SideArrival.acceptRetire(42,42,111,100));
+        assertFalse(SideArrival.acceptRetire(42,42,-1,0));
+    }
+
     @Test public void pairedFadeLearnsOneRealSampleAndKeepsTheFinalUpdate() {
         for (int duration=116;duration<=240;duration++) {
             var gate=new SideTap.Opacity();
@@ -727,6 +736,29 @@ public class SideTapTest {
         assertFalse(r.take(42,341,true));
         assertFalse(new SideArrival.Receipt(42,100).take(42,341,false));
         assertFalse(new SideArrival.Receipt(-1,100).take(-1,110,false));
+    }
+
+    @Test public void aSingleWakeFollowsRegularFramesWithoutExtraSamples() {
+        var gap=new SideTap.PulseGap();
+        assertEquals(34,gap.book(14));
+        assertEquals(-1,gap.book(31));
+        assertEquals(51,gap.wake(34));
+        assertEquals(-1,gap.book(48));
+        assertEquals(68,gap.wake(51));
+        assertEquals(0,gap.wake(70));
+        assertEquals(-1,gap.book(81));
+        assertEquals(-1,gap.wake(99));
+    }
+
+    @Test public void noCatchUpBurstOrLateBridgeAtHandoff() {
+        var gap=new SideTap.PulseGap();
+        assertEquals(-1,gap.book(-1));
+        assertEquals(36,gap.book(16));
+        assertEquals(-1,gap.wake(42));
+        assertEquals(98,gap.book(78));
+        assertEquals(-1,gap.book(95));
+        assertEquals(-1,gap.wake(98));
+        assertEquals(-1,gap.book(111));
     }
 
     @Test public void primeIsBoundedToOneShortWindowAndUsesRealTime() {

@@ -389,6 +389,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (peer.slotUser!=m.slotUser ||
                     callMethod(wct,"getTaskFragmentOrganizer")!=null ||
                     callMethod(wct,"getErrorCallbackToken")!=null) return false;
+            if (windows.size()==4) return rotateFour(owner,from,next,wct,windows,peer);
             if (windows.size()==3) return rotateThree(owner,from,next,wct,windows,peer);
             if (windows.size()!=2) return false;
             TaskWindow back=windows.valueAt(windows.valueAt(0)==this ? 1 : 0);
@@ -409,6 +410,34 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
         if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
             android.util.Log.d("PadFlowPlace","rotate="+from+"->"+to+" pair="+(peer!=null)+" joined=true");
+        return true;
+    }
+
+    private boolean rotateFour(Object owner,int from,LiveRotation.Layout next,Object wct,
+                               SparseArray<TaskWindow> windows,Motion peer) {
+        Motion[] order=slots.rotationFour(m,peer);
+        if (order==null) return false;
+        TaskWindow[] group=new TaskWindow[4];
+        LiveRotation.Hop[] hops=new LiveRotation.Hop[4];
+        for (int i=0;i<4;i++) {
+            TaskWindow w=null;
+            for (int j=0;j<4;j++)
+                if (windows.valueAt(j).m==order[i]) w=windows.valueAt(j);
+            if (w==null || w.slots!=slots || w.organizer!=organizer ||
+                    (i==0 ? w!=this : !w.rotationReady(owner,from,wct,false))) return false;
+            for (int j=0;j<i;j++)
+                if (group[j].token.equals(w.token) || group[j].currentInfo.taskId==w.currentInfo.taskId)
+                    return false;
+            group[i]=w;
+            hops[i]=w.liveRotation.preview(w.m,from,next,true);
+            if (hops[i]==null) return false;
+        }
+        LiveRotation.Home[] moves=slots.placeFour(hops,m.density);
+        if (moves==null) return false;
+        Object changes=newInstance(wct.getClass());
+        for (int i=0;i<4;i++) group[i].appendRotation(changes,moves[i]);
+        callMethod(wct,"merge",changes,true);
+        for (int i=0;i<4;i++) group[i].liveRotation.remember(hops[i].start(),moves[i]);
         return true;
     }
 

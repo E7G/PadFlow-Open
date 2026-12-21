@@ -65,6 +65,25 @@ final class EdgeSlots {
         return null;
     }
 
+    Motion[] rotationFour(Motion front,Motion second) {
+        if (imeTop!=Integer.MAX_VALUE || visible.size()!=4 ||
+                visible.get(3)!=front || visible.get(2)!=second) return null;
+        Motion[] order=new Motion[4];
+        for (int i=0;i<4;i++) {
+            Motion w=visible.get(3-i);
+            if (w.mode!=Motion.Mode.NORMAL || w.slotUser!=front.slotUser ||
+                    w.slotRotation!=front.slotRotation ||
+                    !sameLayout(w,front) || w.displayWidth!=front.displayWidth ||
+                    w.displayHeight!=front.displayHeight) return null;
+            order[i]=w;
+        }
+        return order;
+    }
+
+    LiveRotation.Home[] placeFour(LiveRotation.Hop[] hops,float density) {
+        return vacant.rotateFour(hops,density,restore);
+    }
+
     boolean rotationOrder(Motion front,Motion middle,Motion back) {
         return visible.size()==3 && visible.get(2)==front && visible.get(1)==middle &&
                 visible.get(0)==back && front.slotUser==middle.slotUser && front.slotUser==back.slotUser &&

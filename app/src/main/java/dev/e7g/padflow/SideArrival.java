@@ -9,6 +9,10 @@ final class SideArrival {
     static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;
 
+    static boolean acceptRetire(int shell,int sender,long sent,long now) {
+        return shell>=0 && sender==shell && sent>=0 && now>=sent && now-sent<=WAIT_MS;
+    }
+
     // One ephemeral mailbox per launch. A clock reversal, an old
     // acknowledgement or an unclaimed offer cannot stop the local preview.
     static final class Receipt {

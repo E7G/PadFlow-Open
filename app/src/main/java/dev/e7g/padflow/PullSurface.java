@@ -131,10 +131,13 @@ final class PullSurface implements Choreographer.VsyncCallback {
             place(frame,p,EntryPolicy.coverAlpha(initial,fade,reveal));
             long id=pulse.getPreferredFrameTimeline().getVsyncId();
             if (id>=0) frame.setFrameTimeline(id);
+            // Book the next pulse before a potentially blocking submit.
+            // Both callbacks run on this Looper; disposal removes the booking.
+            schedule();
+            if (frame==null || cancelled) return;
             frame.apply();
             pulses++;
             shown=p;
-            schedule();
         } catch (RuntimeException | LinkageError unavailable) {
             failed=true;
             dispose();

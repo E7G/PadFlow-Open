@@ -27,9 +27,11 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     private float hz;
     private volatile boolean attached,retired;
     private volatile long firstTick=Long.MIN_VALUE;
-    private float initial;
+    private float published;
     private boolean advanced;
     private volatile boolean primed;
+    private final SideTap.PulseGap gap=new SideTap.PulseGap();
+    private final Runnable checkGap=this::bridgeGap;
 
     boolean primed() { return primed; }
 
@@ -164,8 +166,8 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             pose.init(w,h,size,px,py);
             // Publish exactly once. A late worker update must never undo a
             // visibility switch made by the host in its bounds transaction.
-            initial=tap.progress(SystemClock.uptimeMillis());
-            pose.place(tap,x,y,initial,0,0);
+            published=tap.progress(SystemClock.uptimeMillis());
+            pose.place(tap,x,y,published,0,0);
             draw(parent,card,icon,pose);
             parent.setVisibility(card,true).apply();
             attached=true;
@@ -182,8 +184,25 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
 
     // Three disposable decorations only. No host parent, task surface,
     // input token, screenshots or application buffers leave the Picker.
-    void offer(Bundle request) {
-        if (!closed && twin!=null) Linked.write(request,card,twin,badge,size);
+    static final String RETIRE_TO="tap.retireTo";
+
+    void offer(Bundle request,int shell) {
+        if (closed || twin==null) return;
+        Linked.write(request,card,twin,badge,size);
+        // Only Shell gets this one-flight endpoint. Its authenticated
+        // commit receipt need not queue behind Picker's teardown on main.
+        Handler h=queue;
+        if (shell<0 || h==null) return;
+        long sent=SystemClock.elapsedRealtime();
+        var endpoint=Handler.createAsync(h.getLooper(),message->{
+            if (message.what==SideArrival.RETIRE && !closed && !retired &&
+                    SideArrival.acceptRetire(shell,message.sendingUid,sent,SystemClock.elapsedRealtime())) {
+                retire();
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PF.tap.retire",1);
+            }
+            return true;
+        });
+        request.putParcelable(RETIRE_TO,new android.os.Messenger(endpoint));
     }
 
     static final class Linked implements AutoCloseable {
@@ -244,13 +263,31 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         long now=SystemClock.uptimeMillis();
         if (!tap.prime(now,advanced,fade>=0)) return;
         float p=tap.progress(now);
-        if (p<=initial) return;
+        if (p<=published) return;
         try {
             pose.place(tap,left,top,p,0,0);
             draw(tx,card,icon,pose);
             tx.apply();
-            initial=p;
+            published=p;
             primed=true;
+        } catch (RuntimeException | LinkageError unavailable) { dispose(); }
+    }
+
+    private void bridgeGap() {
+        if (closed || retired || !attached || !scheduled || fade>=0) return;
+        long now=SystemClock.uptimeMillis();
+        long wake=gap.wake(now-tap.start);
+        if (wake>0) { queue.postAtTime(checkGap,tap.start+wake); return; }
+        if (wake!=0) return;
+        float p=tap.progress(now);
+        if (p<=published) return;
+        try {
+            // No borrowed timeline ID, no prediction or replay on a late pulse.
+            pose.place(tap,left,top,p,0,0);
+            draw(tx,card,icon,pose);
+            tx.apply();
+            published=p;
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PF.tap.bridge",now-tap.start);
         } catch (RuntimeException | LinkageError unavailable) { dispose(); }
     }
 
@@ -261,18 +298,29 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             long now=pulse.getFrameTimeNanos()/1_000_000L;
             if (firstTick==Long.MIN_VALUE) firstTick=now-tap.start;
             float p=tap.progress(tap.previewTime(now,paired,hz));
-            if (p<=initial && fade<0) {
+            if (p<=published && fade<0) {
                 if (p<1) request();
-                return; // do not replay or rewind the pose published at attach
+                return; // never replay an already committed sample
             }
+            p=Math.max(published,p);
             advanced=true;
             pose.place(tap,left,top,p,fade<0 ? 0 : now-fade,duration);
             if (pose.alpha<=0) { dispose(); return; }
             draw(tx,card,icon,pose);
             long id=pulse.getPreferredFrameTimeline().getVsyncId();
             if (id>=0) tx.setFrameTimeline(id);
-            tx.apply();
             if (p<1 || fade>=0) request();
+            if (fade<0 && tap.canPrime(paired,hz)) {
+                long wake=gap.book(now-tap.start);
+                if (wake>0) queue.postAtTime(checkGap,tap.start+wake);
+            }
+            if (android.os.Trace.isEnabled()) {
+                android.os.Trace.setCounter("PF.tap.tick",now-tap.start);
+                android.os.Trace.beginSection("PF.tap.apply");
+                try { tx.apply(); }
+                finally { android.os.Trace.endSection(); }
+            } else tx.apply();
+            published=p;
         } catch (RuntimeException | LinkageError unavailable) { dispose(); }
     }
 

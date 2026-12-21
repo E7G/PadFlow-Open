@@ -840,7 +840,7 @@ public class Picker extends Activity {
                 if (flight!=null) {
                     request.getData().putParcelable(SideTap.ICON,iconRect);
                     request.getData().putLong(SideTap.START,flight.start);
-                    if (surface!=null) surface.offer(request.getData());
+                    if (surface!=null) surface.offer(request.getData(),sender);
                 }
                 // Keep the reply stream FIFO on the UI thread. The exact
                 // paired surface need not wait behind a traversal barrier.

@@ -38,7 +38,8 @@ final class SideRelay extends BroadcastReceiver {
         if (art!=null) {
             try {
                 int home=context.getPackageManager().getPackageUid(HOME,0);
-                Offer offer=new Offer(home,art,picker);
+                Messenger worker=decorations.getParcelable(SideSurface.RETIRE_TO,Messenger.class);
+                Offer offer=new Offer(home,art,worker!=null ? worker : picker);
                 if (offer.postDelayed(offer,SideArrival.WAIT_MS)) extras.putParcelable(OFFER,new Messenger(offer));
                 else offer.run();
             } catch (Exception unavailable) { art.close(); }

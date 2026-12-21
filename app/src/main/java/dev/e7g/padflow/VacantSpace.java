@@ -2,6 +2,8 @@ package dev.e7g.padflow;
 
 import java.util.ArrayList;
 
+import static dev.e7g.padflow.LiveRotation.*;
+
 /** A second pass only when the first choice covers another task. Never
  * reorder the neighbours. Retain the original candidate if no clear slot
  * exists. All scratch space belongs to one display, not to the frame loop. */
@@ -85,8 +87,65 @@ final class VacantSpace {
         b[i]=Math.round(m.y)+(body ? height : Math.min(height,Math.round(24*m.density)))+padding;
     }
 
+    // Place in focus order. Try not to fold a disjoint set; otherwise
+    // protect each rear handle against every already placed body. No
+    // mutation of live motions or a partial result on a failed pass.
+    Home[] rotateFour(Hop[] hops,float d,RestoreSpace out) {
+        if (hops==null || hops.length!=4 || !(d>0 && Float.isFinite(d))) return null;
+        boolean separate=true,reverse=true;
+        for (int i=0;i<4;i++) {
+            Hop hop=hops[i];
+            if (hop==null || !inside(hop.start()) || !inside(hop.end()) ||
+                    !hops[0].start().layout().equals(hop.start().layout()) ||
+                    !hops[0].end().layout().equals(hop.end().layout())) return null;
+            reverse&=hop.reverse();
+            for (int j=0;j<i;j++) separate&=!hop.start().overlaps(hops[j].start());
+        }
+        Home[] placed=new Home[4];
+        if (separate && !reverse && (project(hops,placed,d,out,true,false) ||
+                pack.rotate(hops,placed,d))) return placed;
+        if (project(hops,placed,d,out,false,false)) return placed;
+        // A front window at the top can leave no legal grip below it.
+        // Reserve one title row per remaining task, then retry once.
+        return project(hops,placed,d,out,false,true) ? placed : null;
+    }
+
+    private static boolean inside(Home h) {
+        if (h==null || h.layout()==null) return false;
+        Layout a=h.layout();
+        return a.fits(h.w(),h.h()) && h.x()>=a.left() && h.y()>=a.top() &&
+                h.x()<=a.right()-h.w() && h.y()<=a.bottom()-h.h();
+    }
+
+    private boolean project(Hop[] hops,Home[] placed,float d,RestoreSpace out,
+                            boolean body,boolean reserve) {
+        Layout a=hops[0].end().layout();
+        int row=Math.max(1,Math.round(24*d));
+        for (int i=0;i<4;i++) {
+            Home h=hops[i].end();
+            int side=body ? 0 : Math.max(0,(h.w()-Math.round(76*d))/2-1);
+            int height=body ? h.h() : Math.min(h.h(),row);
+            int top=a.top()+(reserve ? (3-i)*row : 0);
+            if (top>a.bottom()-h.h()) return false;
+            count=i;
+            for (int j=0;j<i;j++) {
+                Home f=placed[j];
+                l[j]=f.x()-h.w()+side; r[j]=f.x()+f.w()-side;
+                t[j]=f.y()-height; b[j]=f.y()+f.h();
+            }
+            out.x=h.x(); out.y=Math.max(top,h.y());
+            if (!clear(out.x,out.y) && !search(out,a.left(),top,a.right()-h.w(),a.bottom()-h.h()))
+                return false;
+            placed[i]=out.x==h.x() && out.y==h.y() ? h : h.offset(out.x-h.x(),out.y-h.y());
+        }
+        return true;
+    }
+
     private boolean nearest(RestoreSpace result,int left,int top,int right,int bottom) {
-        if (count<2 || clear(result.x,result.y)) return false;
+        return count>=2 && !clear(result.x,result.y) && search(result,left,top,right,bottom);
+    }
+
+    private boolean search(RestoreSpace result,int left,int top,int right,int bottom) {
 
         // A nearest free rectangle touches an obstacle or display edge
         // on each displaced axis. Include combinations for diagonal gaps.

@@ -33,6 +33,27 @@ final class OpenPack {
         return true;
     }
 
+    // Rotation has no incoming task. Index the foremost window last
+    // for the existing focus-weighted solver. Only write the projection;
+    // the caller still owns the single display transaction.
+    boolean rotate(LiveRotation.Hop[] hops,LiveRotation.Home[] result,float d) {
+        count=hops.length;
+        if (count!=MAX || result.length!=MAX) return false;
+        for (int i=0;i<count;i++) {
+            var h=hops[count-1-i].end();
+            var area=h.layout();
+            int pad=area.pad(h.w(),d);
+            if (!axis(i,area.left()+pad,area.right()-pad,h.x(),h.w()) ||
+                    !axis(i+MAX,area.top(),area.bottom(),h.y(),h.h())) return false;
+        }
+        if (!solve(Math.round(20*d)) && !solve(0)) return false;
+        for (int i=0;i<count;i++) {
+            int j=count-1-i;
+            result[j]=hops[j].end().offset(best[i]-pos[i],best[i+MAX]-pos[i+MAX]);
+        }
+        return true;
+    }
+
     private boolean axis(int k,float a,float b,float x,float w) {
         start[k]=Math.round(a);
         size[k]=Math.round(w);
