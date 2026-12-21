@@ -199,6 +199,75 @@ public class SideLandingTest {
         assertTrue(m.x>441 && m.animating());
     }
 
+    @Test public void sidebarFirstStepRepaysOnlyActualWaitUpToCruise() {
+        for (long wait:new long[]{-1,0,250_000,2_000_000,4_500_000,10_000_000,42_000_000}) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            long now=50_000_000;
+            float[] sent={601};
+            assertTrue(track.primeSidebar(now,now-wait,x->sent[0]=x));
+            double seconds=(16_666_667L+Math.min(4_500_000,Math.max(0,wait)))*1e-9;
+            assertEquals(601-195*DockPose.linkedPosition(seconds),sent[0],.001);
+            assertTrue(sent[0]>555 && sent[0]<570);
+            assertFalse(track.primeSidebar(now+1,1,x->fail("repeat")));
+            a.reclaim(track);
+            assertEquals(sent[0],a.x,0);
+            assertFalse(track.submit(now+20_000_000,x->fail("revoked")));
+        }
+        assertFalse(slide(90).horizontal().primeSidebar(5,1,x->fail("not 60 Hz")));
+    }
+
+    @Test public void deliberatelySkippedPulseIsNotAlsoAMiss() {
+        for (int kind=0;kind<5;kind++) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            float[] sent={601};
+            Motion.Linked.Writer writer=x->sent[0]=x;
+            long start=10_000_000;
+            if (kind==0) assertTrue(track.prime(start,writer));
+            else assertTrue(track.primeSidebar(start,start,writer));
+            float first=sent[0];
+            if (kind!=1) assertTrue(track.submit(start+(kind==2 ? -1 : 7_500_000),x->fail("bunched")));
+            assertTrue(track.submit(start+(kind==3 ? 25_000_001 : 24_166_667),writer));
+            assertEquals(kind==4,track.spaced());
+            assertEquals(kind==4 ? 48 : 28,first-sent[0],1);
+            a.reclaim(track);
+            assertEquals(sent[0],a.x,0);
+        }
+    }
+
+    @Test public void correctedLeadSurvivesPressureAndQueueReturn() {
+        for (int ms=0;ms<17;ms++) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            float[] sent={601};
+            Motion.Linked.Writer writer=x->{
+                assertTrue(x>=406 && x<sent[0] && sent[0]-x<=56);
+                sent[0]=x;
+            };
+            assertTrue(track.primeSidebar(6_000_000,1,writer));
+            for (int i=0;i<=2;i++) track.submit(6_000_000L+ms*1_000_000L+i*16_666_667L,writer,i==2);
+            a.reclaim(track);
+            assertEquals(sent[0],a.x,0);
+            for (int i=3;i<12;i++) {
+                a.stepLinked(6_000_000L+ms*1_000_000L+i*16_666_667L);
+                assertTrue(a.x<=sent[0] && sent[0]-a.x<=56);
+                sent[0]=a.x;
+            }
+            assertEquals(406,a.x,0);
+        }
+    }
+
+    @Test public void failedSidebarPrimeDoesNotLeakCompensation() {
+        Motion a=slide(60);
+        Motion.Linked track=a.horizontal();
+        assertThrows(IllegalStateException.class,()->track.primeSidebar(8_000_000,0,
+                x->{throw new IllegalStateException("gone");}));
+        a.reclaim(track);
+        a.stepLinked(12_000_000);
+        assertEquals(569,a.x,1);
+    }
+
     @Test public void immediateHandbackStillSpacesTheFirstTwoPositions() {
         Motion a=slide(60);
         Motion.Linked track=a.horizontal();

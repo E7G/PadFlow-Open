@@ -27,6 +27,7 @@ final class DockPose {
     // the early travel; rejoin the untouched spring at 70 ms. Integrate
     // the ramp, cruise and braking segments once, not per display tick.
     private static final double RAMP=.009, BRAKE=.060, JOIN=.070;
+    static final long RAMP_LOSS_NS=Math.round(.5*RAMP*1e9);
     private static final double JOIN_SPEED=MOVE_W*MOVE_W/MOVE_FREQ*
             Math.exp(-MOVE_DECAY*JOIN)*Math.sin(MOVE_FREQ*JOIN);
     private static final double CRUISE=(2*approach(JOIN)-JOIN_SPEED*(JOIN-BRAKE))/

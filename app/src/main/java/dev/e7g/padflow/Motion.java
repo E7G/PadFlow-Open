@@ -839,7 +839,7 @@ final class Motion {
         private final boolean linked60;
         private final float from,to;
         private long linkedPulse=Long.MIN_VALUE,linkedElapsed;
-        private boolean resumeLinked,retired,primed;
+        private boolean resumeLinked,retired,primed,sidebar,skipped,spaced;
         private float fraction;
 
         Linked(long start,long duration,float hz,float from,float to) {
@@ -851,10 +851,25 @@ final class Motion {
 
         // One unlabelled position when a matched paired OPEN has already
         // committed. Do not stack a second position on a bunched pulse.
-        synchronized boolean prime(long now,Writer writer) {
+        boolean prime(long now,Writer writer) {
+            return prime(now,writer,false,0);
+        }
+
+        // The callback can sit behind the closing sidebar. Repay at most
+        // the ramp's half-width, so the first displacement never exceeds
+        // one normal cruise step. No change to deadlines or pulse spacing.
+        boolean primeSidebar(long now,long stamp,Writer writer) {
+            long delay=stamp>=0 && stamp<=now ? now-stamp : 0;
+            return prime(now,writer,true,Math.min(delay,DockPose.RAMP_LOSS_NS));
+        }
+
+        synchronized boolean spaced() { return spaced; }
+
+        private synchronized boolean prime(long now,Writer writer,boolean side,long delay) {
             if (retired || !linked60 || linkedPulse!=Long.MIN_VALUE || now<startNs ||
                     now-startNs>=durationNs) return false;
-            advance(now,writer,false);
+            advance(now,writer,false,delay);
+            sidebar=side;
             primed=true;
             return true;
         }
@@ -869,8 +884,11 @@ final class Motion {
         // Also used on Shell after the lease is reclaimed. The first
         // follow-up pulse has the same spacing, even if post() failed.
         private boolean pulse(long now,Writer writer,boolean pending) {
-            if (primed && now-linkedPulse<8_000_000L) return true;
-            advance(now,writer,pending);
+            if (primed && now-linkedPulse<8_000_000L) {
+                if (sidebar && now>=linkedPulse) skipped=true;
+                return true;
+            }
+            advance(now,writer,pending,0);
             primed=false;
             return fraction<1;
         }
@@ -880,15 +898,19 @@ final class Motion {
             return fraction;
         }
 
-        private void advance(long now,Writer writer,boolean pending) {
-            long elapsed=linkedElapsed;
+        private void advance(long now,Writer writer,boolean pending,long lead) {
+            long elapsed=linkedElapsed+lead;
+            boolean intentional=false;
             boolean resume=resumeLinked;
             if (linkedPulse!=Long.MIN_VALUE) {
                 if (now<=linkedPulse) return;
                 // Limit merged peak writes. On a stable next pulse recover only
                 // the unused fraction of one interval, never the missed time.
                 long gap=now-linkedPulse;
-                boolean missed=gap>=24_000_000L && linkedElapsed<60_000_000L;
+                // A deliberately skipped pulse at +7.5 ms can put the
+                // next regular one at +24.2 ms. Don't penalize it twice.
+                intentional=primed && skipped && gap>=24_000_000L && gap<=25_000_000L;
+                boolean missed=!intentional && gap>=24_000_000L && linkedElapsed<60_000_000L;
                 long step=missed ? (linked60 ? LINKED_MISS : 10_000_000L) : Math.min(gap,18_000_000L);
                 // If the first two writes might still be in flight, do not
                 // stack another full-speed step. Still submit this pulse.
@@ -911,6 +933,7 @@ final class Motion {
             linkedPulse=now;
             linkedElapsed=elapsed;
             resumeLinked=resume;
+            spaced|=intentional;
         }
     }
 

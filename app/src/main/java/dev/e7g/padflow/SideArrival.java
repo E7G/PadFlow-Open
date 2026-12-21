@@ -147,6 +147,18 @@ final class SideArrival {
                 start>=0 && now>=start && now-start<=WAIT_MS;
     }
 
+    // A matched token is necessary but not enough. Only the real
+    // committed listener publishes the timestamp, never the READY path.
+    private volatile long confirmed=-1;
+    void confirm(long stamp) { confirmed=stamp; }
+
+    long beforeGrips(Object expected,Object current,int owner,int orientation,long now) {
+        long stamp=confirmed;
+        if (stamp<0 || pull || !matched || now<matchedAt || !live(orientation,now) ||
+                owner!=user || expected==null || !expected.equals(current)) return -1;
+        return stamp;
+    }
+
     boolean commit(int orientation,long now) {
         if (!matched || now<matchedAt || !live(orientation,now)) return false;
         done=true;

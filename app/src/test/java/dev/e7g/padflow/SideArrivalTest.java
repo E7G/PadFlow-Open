@@ -4,6 +4,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void onlyTheConfirmedIncomingRootCanStartDuringRegistration() {
+        Object front=new Object();
+        SideArrival watcher=new SideArrival(42,1,0,1000);
+        assertTrue(watcher.arm(42,1,1100));
+        assertTrue(watcher.match(1,0,1,true,1120));
+        assertEquals(-1,watcher.beforeGrips(front,front,0,1,1122));
+        watcher.confirm(450000);
+        assertEquals(-1,watcher.beforeGrips(front,new Object(),0,1,1122));
+        assertEquals(-1,watcher.beforeGrips(null,null,0,1,1122));
+        assertEquals(-1,watcher.beforeGrips(front,front,2,1,1122));
+        assertEquals(-1,watcher.beforeGrips(front,front,0,2,1122));
+        assertEquals(-1,watcher.beforeGrips(front,front,0,1,1119));
+        assertEquals(450000,watcher.beforeGrips(front,front,0,1,1122));
+        assertTrue(watcher.commit(1,1122));
+        assertEquals(-1,watcher.beforeGrips(front,front,0,1,1123));
+        assertFalse(watcher.commit(1,1123));
+    }
+
+    @Test public void earlyCheckCannotReviveOrStealAnArrival() {
+        Object front=new Object();
+        SideArrival watcher=new SideArrival(42,1,0,1000);
+        assertTrue(watcher.arm(42,1,1100));
+        watcher.confirm(1);
+        assertEquals(-1,watcher.beforeGrips(front,front,0,1,1110));
+        assertTrue(watcher.match(1,0,1,true,1120));
+        assertEquals(-1,watcher.beforeGrips(front,front,0,1,1341));
+        assertFalse(watcher.commit(1,1341));
+        SideArrival pull=new SideArrival.Target(1,0,12,20,300,400,null).observe(1,1000,1050,null);
+        assertTrue(pull.match(1,0,1,true,1100));
+        pull.confirm(5);
+        assertEquals(-1,pull.beforeGrips(front,front,0,1,1101));
+        assertTrue(pull.commit(1,1101));
+    }
+
     @Test public void lateRefreshCannotReviveAnExpiredWatch() {
         SideArrival gate=new SideArrival(42,1,0,1000);
         assertFalse(gate.requestReplacement(42,1,999));

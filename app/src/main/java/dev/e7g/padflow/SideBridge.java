@@ -170,6 +170,24 @@ final class SideBridge {
         }));
     }
 
+    private int leadSamples;
+
+    // Only while installing the exact new freeform root on Shell. Do
+    // not wait for the callback, force a focus change or dequeue work.
+    void beforeGrips(RunningTaskInfo info,Object token,int rotation,Rect bounds) {
+        Pending w=pending;
+        if (w==null || w.reply==null || w.plan==null || w.incoming==null ||
+                Looper.myLooper()!=w.shell.getLooper() ||
+                !w.plan.target(bounds.left,bounds.top,bounds.width(),bounds.height())) return;
+        try {
+            long now=SystemClock.elapsedRealtime();
+            long stamp=w.gate.beforeGrips(w.incoming,token,getIntField(info,"userId"),rotation,now);
+            if (stamp<0 || !w.plan.valid(rotation,now) || (boolean)callMethod(info,"hasParentTask") ||
+                    w.display.getRotation()!=rotation || !ShellEntry.eligible(info)) return;
+            w.committed(stamp,true);
+        } catch (RuntimeException | LinkageError unavailable) { /* queued callback still owns it */ }
+    }
+
     private final class Pending implements Runnable {
         final Handler shell;
         final Display display;
@@ -204,7 +222,13 @@ final class SideBridge {
                     if (root && from==to && plan!=null && plan.target(end.left,end.top,end.width(),end.height()))
                         incoming=getObjectField(task,"token");
                 }
-                start.addTransactionCommittedListener(shell::post,this::committed);
+                // Timestamp the actual confirmation, not READY. Keep all
+                // validation and task access on the original Shell queue.
+                start.addTransactionCommittedListener(Runnable::run,()->{
+                    long stamp=System.nanoTime();
+                    gate.confirm(stamp);
+                    shell.post(()->committed(stamp,false));
+                });
                 // An exact cookie-matched OPEN has its own transition now.
                 // Picker can request normal dismissal, but neither the peer
                 // nor its preview may move on this advisory message.
@@ -221,19 +245,22 @@ final class SideBridge {
             catch (RemoteException | RuntimeException ignored) { /* Picker already gone */ }
         }
 
-        void committed() {
+        void committed(long stamp,boolean beforeGrips) {
             if (pending!=this) return;
+            long wait=System.nanoTime()-stamp;
             try {
                 if (!gate.commit(display.getRotation(),SystemClock.elapsedRealtime())) return;
                 Messenger picker=reply;
                 boolean linked=false;
                 if (incoming!=null) {
                     try {
-                        linked=TaskWindow.previewSlide(windows,plan,incoming,animator,
+                        linked=TaskWindow.previewSlide(windows,plan,incoming,animator,stamp,
                                 picker==null ? null : ()->release(picker));
                     }
                     catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                 }
+                if (linked && picker!=null && leadSamples++<12)
+                    android.util.Log.d("PadFlowPlace","beforeGrips="+beforeGrips+" dispatchUs="+wait/1000);
                 if (target!=null) {
                     target.linked=target.paired && linked;
                     target.committed=true;

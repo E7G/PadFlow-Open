@@ -191,7 +191,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 header.reusable(m) && footer.reusable(m);
     }
 
-    boolean update(RunningTaskInfo info) {
+    boolean update(RunningTaskInfo info) { return update(info,null); }
+
+    boolean update(RunningTaskInfo info,SideBridge arrivals) {
         if (closed || !ShellEntry.eligible(info) || !task.isValid()) return false;
         Object current=getObjectField(info,"token");
         if (current==null || (token!=null && !current.equals(token))) return false;
@@ -283,6 +285,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         m.slotUser=getIntField(info,"userId");
         m.slotRotation=r;
         if (header==null) {
+            // The old task may already have a confirmed paired OPEN.
+            // Give it the interval occupied by creating the two new hosts.
+            if (arrivals!=null && ox==0 && oy==0 && barTransition==null)
+                arrivals.beforeGrips(info,token,r,bounds);
             header=new GripLayer(context,this,false,task);
             header.updateDots(info.taskDescription,night,focused);
             footer=new GripLayer(context,this,true,task);
@@ -1503,7 +1509,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Start only the old task's visual motion when the exact new OPEN has
     // committed its first transaction. No bounds change until afterOpen.
     static boolean previewSlide(SparseArray<TaskWindow> all,SideLanding.Plan plan,Object incoming,
-                                Handler animator,Runnable release) {
+                                Handler animator,long stamp,Runnable release) {
         if (!ValueAnimator.areAnimatorsEnabled()) return false;
         boolean pull=release==null;
         TaskWindow peer=null;
@@ -1539,7 +1545,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         peer.commit=true;
         peer.releasePicker=release;
         if (rate>=59 && rate<=61) {
-            if (peer.driveSlide(animator)) return true;
+            if (peer.driveSlide(animator,stamp)) return true;
             peer.firstStep=peer.new FirstStep();
         }
         peer.request();
@@ -2349,7 +2355,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Only a verified resting parent can travel without a grip/layout
     // update. Keep the animation transaction separate from the Shell one.
-    private boolean driveSlide(Handler animator) {
+    private boolean driveSlide(Handler animator,long stamp) {
         if (animator==null || animator.getLooper()==handler.getLooper() ||
                 animator.getLooper()==Looper.getMainLooper() || !canPositionLinked()) return false;
         Motion.Linked track=m.horizontal();
@@ -2363,7 +2369,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // No other thread can touch the transaction until post().
                 if (releasePicker!=null) {
                     long now=System.nanoTime();
-                    next.primed=track.prime(now,next);
+                    next.confirmDelay=now-stamp;
+                    next.primed=track.primeSidebar(now,stamp,next);
                     if (next.primed) {
                         transformed=true;
                         next.primeCost=next.last-now;
@@ -2391,7 +2398,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             android.util.Log.d("PadFlowPlace","animation positions="+old.count+
                     " primed="+old.primed+" pendingFirst="+old.pending+" applyGapUs="+old.longest/1000+
                     " complete="+!m.animating()+" shellLeadUs="+old.primeCost/1000+
-                    " queueUs="+old.queueDelay/1000);
+                    " queueUs="+old.queueDelay/1000+" confirmToLeadUs="+old.confirmDelay/1000+
+                    " spaced="+old.track.spaced());
         }
     }
 
@@ -2420,7 +2428,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         private final Motion.Linked.Receipt receipt=new Motion.Linked.Receipt();
         private boolean pending;
         private boolean primed;
-        private long id=-1,last,longest,primeCost;
+        private long id=-1,last,longest,primeCost,confirmDelay=-1000;
         private volatile long queueDelay=-1000;
         private int count;
 
