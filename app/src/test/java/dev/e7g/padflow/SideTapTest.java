@@ -4,6 +4,45 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void outwardSwipeCannotClickEvenIfTheFingerReturnsToTheRow() {
+        var c=new SideTap.Contact();
+        for (int dir:new int[]{-1,1}) {
+            c.begin(4,200,50);
+            assertTrue(c.within(4,1,200+dir*12,50,12));
+            assertFalse(c.within(4,1,200+dir*140,50,12));
+            assertFalse(c.within(4,1,200,50,12));
+        }
+    }
+
+    @Test public void batchedMotionScrollAndRecyclingDisarmTheClick() {
+        var c=new SideTap.Contact();
+        assertFalse(c.within(0,1,0,0,12));
+        c.begin(0,10,10);
+        assertTrue(c.within(0,1,17,18,12));
+        assertFalse(c.within(0,1,19,19,12));
+        assertFalse(c.within(0,1,10,10,12));
+        c.begin(0,10,10);
+        assertFalse(c.within(0,1,10,24,12));
+        c.begin(0,10,10);
+        c.cancel();
+        assertFalse(c.within(0,1,10,10,12));
+        c.begin(0,10,10);
+        assertTrue(c.within(0,1,10,10,12));
+    }
+
+    @Test public void aSecondOrInvalidContactCannotConfirmTheFirstOne() {
+        var c=new SideTap.Contact();
+        c.begin(1,0,0);
+        assertFalse(c.within(1,2,0,0,12));
+        assertFalse(c.within(1,1,0,0,12));
+        c.begin(1,0,0);
+        assertFalse(c.within(2,1,0,0,12));
+        c.begin(1,0,0);
+        assertFalse(c.within(1,1,Float.NaN,0,12));
+        c.begin(1,Float.POSITIVE_INFINITY,0);
+        assertFalse(c.within(1,1,0,0,12));
+    }
+
     @Test public void clippedIconFitsTheActualVisibleRowNotItsOldSlot() {
         // 102 px row with its first 53 px scrolled under the header.
         assertEquals(new SideTap.Path(1463,403,1491,431),

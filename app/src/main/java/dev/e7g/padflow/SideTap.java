@@ -146,7 +146,27 @@ final class SideTap {
             return result;
         }
     }
-    // ListView confirms clicks after its pressed state. A frame or timer alone
+    // A wide clickable row can still be pressed after a long outward
+    // swipe. Once the finger leaves tap slop the row cannot click again
+    // until a fresh DOWN, even if it comes back to the origin.
+    static final class Contact {
+        private int pointer=-1;
+        private float x,y;
+
+        void begin(int id,float left,float top) {
+            pointer=Float.isFinite(left) && Float.isFinite(top) ? id : -1;
+            x=left; y=top;
+        }
+        void cancel() { pointer=-1; }
+        boolean within(int id,int pointers,float left,float top,int slop) {
+            float dx=left-x,dy=top-y;
+            if (pointer<0 || id!=pointer || pointers!=1 || slop<=0 ||
+                    !(dx*dx+dy*dy<=(float)slop*slop)) cancel();
+            return pointer>=0;
+        }
+    }
+
+    // Only a real row or list click confirms. A frame or timer alone
     // must never be enough to turn a canceled or scrolling gesture into a launch.
     static final class Gate {
         private boolean clicked,rendered,done;

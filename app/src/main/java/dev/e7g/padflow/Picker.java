@@ -267,7 +267,7 @@ public class Picker extends Activity {
                     public Entry getItem(int i){ return visible.get(i); }
                     public long getItemId(int i){ return i; }
                     public View getView(int i,View old,ViewGroup parent) {
-                        TextView row=old==null ? (side ? new IconRow() : new TextView(Picker.this)) : (TextView)old;
+                        TextView row=old==null ? (side ? new IconRow((SideList)parent) : new TextView(Picker.this)) : (TextView)old;
                         Entry item=getItem(i);
                         row.setText(side && pins.contains(item.component.flattenToString()) ?
                                 "★  "+item.name : item.name);
@@ -348,7 +348,72 @@ public class Picker extends Activity {
     @android.annotation.SuppressLint({"ViewConstructor","AppCompatCustomView"})
     private final class IconRow extends TextView {
         final SideTap.Load<ComponentName> load=new SideTap.Load<>();
-        IconRow() { super(Picker.this); }
+        private boolean cancelSent;
+        final SideTap.Contact contact=new SideTap.Contact();
+        private final int slop;
+        IconRow(SideList list) {
+            super(Picker.this);
+            slop=list.slop;
+            if (arrivals==null || landingHint==null || sender<0) return;
+            // A real View click is posted on release instead of waiting for
+            // ListView to clear its pressed selector. ListView still handles
+            // scroll interception, keyboard selection and non-row touches.
+            setFocusable(false);
+            setFilterTouchesWhenObscured(true);
+            android.util.TypedValue bg=new android.util.TypedValue();
+            if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground,bg,true) &&
+                    bg.resourceId!=0) setBackgroundResource(bg.resourceId);
+            setOnClickListener(v->{
+                int i=selected(list);
+                if (i>=0) launch((ComponentName)getTag(),this,null);
+            });
+            setOnLongClickListener(v->{
+                int i=selected(list);
+                var listener=list.getOnItemLongClickListener();
+                if (i>=0 && listener!=null)
+                    listener.onItemLongClick(list,this,i,list.getItemIdAtPosition(i));
+                // A stale hold must never turn back into a short tap.
+                return true;
+            });
+        }
+
+        // Cancel only this child's pressed state. The parent continues
+        // to own scroll interception and can still take an inward drag.
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            if (!isClickable()) return super.dispatchTouchEvent(e);
+            int action=e.getActionMasked();
+            if (action==MotionEvent.ACTION_CANCEL) {
+                contact.cancel();
+                return super.dispatchTouchEvent(e);
+            }
+            int id=e.getPointerId(0),count=e.getPointerCount();
+            if (action==MotionEvent.ACTION_DOWN) {
+                cancelSent=false;
+                contact.begin(id,e.getX(),e.getY());
+            } else if (cancelSent) return true;
+            for (int i=0;i<e.getHistorySize();i++)
+                if (!contact.within(id,count,e.getHistoricalX(i),e.getHistoricalY(i),slop)) break;
+            boolean tap=contact.within(id,count,e.getX(),e.getY(),slop);
+            if (action==MotionEvent.ACTION_UP) contact.cancel();
+            if (tap) return super.dispatchTouchEvent(e);
+            cancelSent=true;
+            MotionEvent cancel=MotionEvent.obtainNoHistory(e);
+            try {
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+            } finally { cancel.recycle(); }
+            return true;
+        }
+
+        private int selected(SideList list) {
+            if (!hasWindowFocus() || !isShown() || isFinishing() || isDestroyed() ||
+                    launchPending || getParent()!=list || !list.isEnabled() || !isEnabled()) return -1;
+            int i=list.getPositionForView(this);
+            if (i<0 || list.getChildAt(i-list.getFirstVisiblePosition())!=this ||
+                    !(list.getItemAtPosition(i) instanceof Entry entry) ||
+                    !entry.component.equals(getTag())) return -1;
+            return i;
+        }
     }
 
     // The first loaded row queues this behind the existing icon work.
@@ -372,6 +437,13 @@ public class Picker extends Activity {
 
     private void icon(IconRow row,ComponentName app) {
         if (app.equals(row.getTag()) || loader.isShutdown()) return;
+        if (row.isClickable() && row.getTag()!=null) {
+            // A posted View click belongs only to its original binding.
+            row.contact.cancel();
+            row.cancelPendingInputEvents();
+            row.cancelLongPress();
+            row.setPressed(false);
+        }
         row.setTag(app);
         row.setCompoundDrawablePadding(dp(12));
         var cached=icons.get(app);
