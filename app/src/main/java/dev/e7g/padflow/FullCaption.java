@@ -72,8 +72,61 @@ final class FullCaption {
                 } catch (Throwable failure) { ShellEntry.report(failure); }
             }
         });
+        if ("clover".equals(android.os.Build.DEVICE)) {
+            try { installSplitHandoff(loader); }
+            catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+        }
         try { installTint(loader); }
         catch (Throwable failure) { ShellEntry.report(failure); }
+    }
+
+    // Split selection has two independent starts on clover: the launcher
+    // reads a Rect from the select request, while Shell moves the original
+    // task under a remote-animation parent. Keep both at the last live pose.
+    private void installSplitHandoff(ClassLoader loader) {
+        final String shell="com.android.wm.shell.";
+        findAndHookMethod(shell+"recents.RecentsTransitionHandler",loader,"startAnimation",
+                android.os.IBinder.class,"android.window.TransitionInfo",SurfaceControl.Transaction.class,
+                SurfaceControl.Transaction.class,shell+"transition.Transitions$TransitionFinishCallback",
+                new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Session s=current;
+                if (s!=null && Looper.myLooper()==s.shell.getLooper() && s.splitPosition>=0 &&
+                        s.waiting!=null && s.recents==null) {
+                    s.recents=p.args[1];
+                    p.setObjectExtra("pfSplit",s);
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.getObjectExtra("pfSplit") instanceof Session s) s.recents=null;
+            }
+        });
+        findAndHookMethod(shell+"shared.TransitionUtil",loader,"newTarget","android.window.TransitionInfo$Change",
+                int.class,boolean.class,"android.window.TransitionInfo",SurfaceControl.Transaction.class,
+                android.util.ArrayMap.class,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Session s=current;
+                if (s==null || Looper.myLooper()!=s.shell.getLooper() || s.recents==null ||
+                        s.recents!=p.args[3] || s.waiting==null || p.hasThrowable() || p.getResult()==null) return;
+                try {
+                    Object c=p.args[0];
+                    if ((int)callMethod(c,"getMode")!=4 ||
+                            !(callMethod(c,"getTaskInfo") instanceof RunningTaskInfo info) || !s.matches(info) ||
+                            (int)callMethod(c,"getStartRotation")!=(int)callMethod(c,"getEndRotation") ||
+                            !s.area.equals(callMethod(c,"getStartAbsBounds")) ||
+                            !s.area.equals(callMethod(c,"getEndAbsBounds")) ||
+                            !(callMethod(c,"getLeash") instanceof SurfaceControl task) || !task.isValid() ||
+                            !s.leash.isValid() || !(boolean)callMethod(task,"isSameSurface",s.leash)) return;
+                    // newTarget zeroes the child's position but not the
+                    // existing scale or crop. Fix only that one write, in
+                    // the same transaction. Do not apply it here.
+                    BarPose.Follow pose=s.waiting.pose;
+                    ((SurfaceControl.Transaction)p.args[4]).setPosition(task,pose.x,pose.y);
+                    s.recents=null;
+                    android.util.Log.d("PadFlowBar","split reparent");
+                } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+            }
+        });
     }
 
     // Reuse the bar's own icon policy, including region boundaries. Observe
@@ -248,6 +301,8 @@ final class FullCaption {
         final BarPose.Follow pose=new BarPose.Follow();
         final Rect clip=new Rect();
         final SurfaceControl task,back;
+        private SurfaceControl pane;
+        private int paintedZone=Motion.FREE;
         final int width,height;
         boolean dirty,closed;
 
@@ -259,9 +314,48 @@ final class FullCaption {
         private int lastX,lastY;
         private float lastFraction;
 
+        Rect visibleRect() {
+            return new Rect(lastX,lastY,lastX+Math.round(pose.width*pose.zoom),
+                    lastY+Math.round(pose.height*pose.zoom));
+        }
+
+        // Prepare once on Shell, before the first MOVE. The target is a
+        // child of the inputless background, never above the application.
+        void preparePane(BarPolicy.Pull plan,SplitTarget split,float density) {
+            if (split==null) return;
+            try (var tx=new SurfaceControl.Transaction()) {
+                var builder=new SurfaceControl.Builder().setParent(back).setName("PadFlow/bar-split");
+                callMethod(builder,"setColorLayer");
+                pane=builder.build();
+                callMethod(tx,"setColor",pane,new float[]{.22f,.49f,.95f});
+                TaskCurve.apply(tx,pane,20*density);
+                tx.setLayer(pane,1).setVisibility(pane,false).apply();
+                plan.route(split);
+            } catch (Throwable unsupported) {
+                PullTarget.dispose(pane);
+                pane=null;
+            }
+        }
+
+        private void preview(SurfaceControl.Transaction tx,BarPolicy.Pull p,float d) {
+            if (TitleDrop.side(p.zone)) {
+                int inset=Math.round(10*d);
+                int x=p.zone==TitleDrop.RIGHT ? width/2 : p.left;
+                int y=p.zone==TitleDrop.BOTTOM ? height/2 : p.top;
+                int r=p.zone==TitleDrop.LEFT ? width/2 : p.right;
+                int b=p.zone==TitleDrop.TOP ? height/2 : p.bottom;
+                clip.set(0,0,r-x-2*inset,b-y-2*inset);
+                tx.setPosition(pane,x+inset,y+inset).setCrop(pane,clip)
+                        .setAlpha(pane,.72f).setVisibility(pane,true);
+            } else tx.setVisibility(pane,false);
+            paintedZone=p.zone;
+        }
+
         boolean paint(SurfaceControl.Transaction tx,BarPolicy.Pull p,float y,float d) {
             float f=p.fraction(y);
-            if (dirty && lastX==p.x && lastY==p.y && lastFraction==f) return false;
+            boolean changed=p.zone!=paintedZone;
+            if (changed) preview(tx,p,d);
+            if (dirty && lastX==p.x && lastY==p.y && lastFraction==f) return changed;
             lastX=p.x; lastY=p.y; lastFraction=f;
             pose.set(width,height,p.x,p.y,p.width,p.height,f);
             clip.set(pose.left,0,pose.left+pose.width,pose.height);
@@ -285,7 +379,10 @@ final class FullCaption {
                 }
                 tx.apply();
             } catch (Throwable failure) { ShellEntry.report(failure); }
-            finally { back.release(); }
+            finally {
+                if (pane!=null) pane.release();
+                back.release();
+            }
         }
     }
 
@@ -392,6 +489,16 @@ final class FullCaption {
         private boolean pendingFrame;
         private final Runnable timeout=this::endPress;
         private final Runnable hold=this::prepare;
+        private final Runnable settle=()->{
+            BarPolicy.Pull p=pull;
+            if (p!=null && p.settle(SystemClock.uptimeMillis())) schedulePaint();
+        };
+        private void schedulePaint() {
+            if (!pendingFrame) {
+                pendingFrame=true;
+                Choreographer.getInstance().postVsyncCallback(paint);
+            }
+        }
         private void prepare() {
             Session s=held;
             if (!valid(s) || !unlocked(getContext()) ||
@@ -406,7 +513,7 @@ final class FullCaption {
                     if (work==null) return;
                     var plan=new BarPolicy.Pull(rotation,s.area.width(),s.area.height(),s.d,
                             work.left,work.top,work.right,work.bottom,x,y,slop,at);
-                    Follow candidate=s.prepareFollow();
+                    Follow candidate=s.prepareFollow(plan);
                     if (!main.post(()->arm(s,key,plan,candidate)) && candidate!=null) candidate.release(s.area);
                 } catch (Throwable failure) { ShellEntry.report(failure); }
             });
@@ -432,6 +539,7 @@ final class FullCaption {
 
         private void endPress() {
             main.removeCallbacks(hold);
+            main.removeCallbacks(settle);
             main.removeCallbacks(timeout);
             if (pendingFrame) Choreographer.getInstance().removeVsyncCallback(paint);
             if (pull!=null && getParent()!=null) getParent().requestDisallowInterceptTouchEvent(false);
@@ -520,6 +628,7 @@ final class FullCaption {
             float x=e.getRawX(),y=e.getRawY();
             BarPolicy.Pull p=pull;
             if (p!=null) {
+                long due=p.due;
                 if (!p.sample(e.getEventTime(),x,y)) { endPress(); return true; }
                 if (p.moved) {
                     if (a==MotionEvent.ACTION_UP) {
@@ -535,10 +644,11 @@ final class FullCaption {
                         }
                     } else {
                         lastY=y;
-                        if (!pendingFrame) {
-                            pendingFrame=true;
-                            Choreographer.getInstance().postVsyncCallback(paint);
+                        if (due!=p.due) {
+                            main.removeCallbacks(settle);
+                            if (p.due>0) main.postAtTime(settle,p.due);
                         }
+                        schedulePaint();
                     }
                     return true;
                 }
@@ -818,6 +928,8 @@ final class FullCaption {
 
         private TargetFade exit;
         private Follow waiting;
+        private int splitPosition=-1;
+        private Object recents;
         private final Runnable resetPull=this::releasePull;
 
         private boolean idleDisplay() {
@@ -825,7 +937,7 @@ final class FullCaption {
             return ((java.util.Map<?,?>)getObjectField(transitions,"mKnownTransitions")).isEmpty();
         }
 
-        private Follow prepareFollow() {
+        private Follow prepareFollow(BarPolicy.Pull plan) {
             if (!BarBridge.installed || !"clover".equals(android.os.Build.DEVICE) ||
                     windows.size()!=0 || waiting!=null || !android.animation.ValueAnimator.areAnimatorsEnabled())
                 return null;
@@ -849,7 +961,9 @@ final class FullCaption {
                     callMethod(tx,"setColor",back,new float[]{.10f,.13f,.18f});
                     tx.setCrop(back,area).setVisibility(back,false).apply();
                 }
-                return new Follow(leash,back,area);
+                Follow candidate=new Follow(leash,back,area);
+                candidate.preparePane(plan,CaptionSplit.fromBar(decor,info),d);
+                return candidate;
             } catch (Throwable unsupported) {
                 PullTarget.dispose(back);
                 return null;
@@ -861,6 +975,8 @@ final class FullCaption {
             shell.removeCallbacks(resetPull);
             Follow done=waiting;
             waiting=null;
+            splitPosition=-1;
+            recents=null;
             Rect target=area;
             try {
                 RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
@@ -885,10 +1001,15 @@ final class FullCaption {
                 if (info==null) return;
                 if (moving!=null) {
                     if (waiting!=null || !idleDisplay() || windows.size()!=0 || moving.task!=leash) return;
+                    boolean split=TitleDrop.side(p.zone);
+                    if (split && (p.split==null || !p.split.matches(CaptionSplit.fromBar(decor,info)))) return;
                     if (!shell.postDelayed(resetPull,900)) return;
                     waiting=moving;
                     moving=null;
-                    toWindow(info,target,false);
+                    if (split) {
+                        splitPosition=TitleDrop.first(p.zone) ? 0 : 1;
+                        if (!CaptionSplit.selectAt(decor,info,splitPosition,waiting.visibleRect())) releasePull();
+                    } else toWindow(info,target,false);
                     return;
                 }
                 if (exit!=null) exit.run();

@@ -6,6 +6,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.graphics.Rect;
 import android.os.Bundle;
 import java.util.Set;
 import de.robv.android.xposed.XC_MethodHook;
@@ -129,6 +130,25 @@ final class CaptionSplit {
         // The fullscreen task has regained focus. Shell can reuse a matching
         // recent task or send the picker's immutable launch in the split WCT.
         callMethod(split,"startIntent",action,getIntField(source,"userId"),null,position,new Bundle(),null);
+    }
+
+    // clover's requestSplit reads the task's fullscreen configuration.
+    // During a live pull that is NOT the launcher's visual start rect.
+    // Preserve the controller's density policy and send an independent
+    // selection rect; do not edit the task, or intercept other split calls.
+    static boolean selectAt(Object decor,RunningTaskInfo source,int position,Rect origin) {
+        if (origin.isEmpty() || position<0 || position>1) return false;
+        Object ctrl=getObjectField(decor,"mDesktopTasksController");
+        Object split=getObjectField(ctrl,"splitScreenController");
+        Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+        if (getBooleanField(getObjectField(ctrl,"desktopConfig"),"useDesktopOverrideDensity")) {
+            Context ctx=(Context)getObjectField(ctrl,"context");
+            callMethod(wct,"setDensityDpi",getObjectField(source,"token"),
+                    ctx.getResources().getDisplayMetrics().densityDpi);
+        }
+        boolean accepted=(boolean)callMethod(split,"requestEnterSplitSelect",source,position,origin,true,wct);
+        if (accepted) android.util.Log.d("PadFlowBar","split origin");
+        return accepted;
     }
 
     static void launch(Object decor,RunningTaskInfo source,SplitTarget target,boolean first) {

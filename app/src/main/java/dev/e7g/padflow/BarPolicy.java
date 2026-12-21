@@ -34,6 +34,66 @@ final class BarPolicy {
         boolean moved,ready;
         private boolean shown,reached;
         private int shownX,shownY;
+        private ReleaseVelocity speed;
+        SplitTarget split;
+        int zone=Motion.FREE;
+        private int candidate=Motion.FREE;
+        private boolean departed;
+        long due;
+
+        void route(SplitTarget target) {
+            if (target==null || target.route!=SplitTarget.Route.SELECT || moved) return;
+            split=target;
+            speed=new ReleaseVelocity();
+            speed.sample(down,grabX,grabY);
+        }
+
+        private int edge(float px,float py) {
+            if (!ready) return Motion.FREE;
+            if (split.axis==SplitTarget.Axis.HORIZONTAL) {
+                int w=right-left;
+                if (px<left+Math.round(w*(zone==TitleDrop.LEFT ? .14f : .044f))) return TitleDrop.LEFT;
+                if (px>=right-Math.round(w*(zone==TitleDrop.RIGHT ? .14f : .044f))) return TitleDrop.RIGHT;
+            } else {
+                // DOWN is already at the top. Only a deliberate return
+                // from the middle of the display can select the upper half.
+                int h=bottom-top;
+                if (py>=top+h*.22f) departed=true;
+                if (departed && py<top+h*(zone==TitleDrop.TOP ? .16f : .10f)) return TitleDrop.TOP;
+                if (py>=bottom-h*.22f) return TitleDrop.BOTTOM;
+            }
+            return Motion.FREE;
+        }
+
+        private void select(int next) {
+            if (zone!=next) shown=false; // never drop into an unseen half
+            zone=next;
+        }
+
+        private void updateEdge(long time,float px,float py) {
+            boolean fast=speed.fastDrag(time,Math.round(px),Math.round(py),1000);
+            int next=edge(px,py);
+            if (next!=candidate) {
+                candidate=next;
+                due=0;
+            }
+            if (next!=Motion.FREE && next!=zone && fast) {
+                select(Motion.FREE);
+                // A stationary finger after a fling generates no more MOVE.
+                if (due==0) due=time+96;
+            } else {
+                select(next);
+                due=0;
+            }
+        }
+
+        boolean settle(long now) {
+            if (due==0 || now<due || cancelled || !ready || now-down>LIMIT) return false;
+            due=0;
+            select(candidate);
+            return true;
+        }
+
 
         void submitted() {
             shown=ready;
@@ -107,6 +167,7 @@ final class BarPolicy {
                 x=Math.max(left,Math.min(right-width,Math.round(px-width*.5f)));
                 y=Math.max(top,Math.min(bottom-height,Math.round(py-12*density)));
                 ready=py>=top+(ready ? 40 : 64)*density;
+                if (split!=null) updateEdge(time,px,py);
                 if (ready) reached=true;
                 else {
                     shown=false;

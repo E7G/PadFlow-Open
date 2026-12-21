@@ -11,6 +11,96 @@ public class BarPolicyTest {
         return new BarPolicy.Pull(1,1920,1200,1.75f,0,49,1920,1102,960,24,14,100);
     }
 
+    private BarPolicy.Pull routed(boolean horizontal) {
+        var p=horizontal ? drag() : new BarPolicy.Pull(0,1200,1920,1.75f,0,49,1200,1822,600,24,14,100);
+        p.route(SplitTarget.fullscreen(3,first,horizontal));
+        assertTrue(p.sample(410,horizontal ? 960 : 600,180));
+        assertEquals(Motion.FREE,p.zone);
+        p.submitted();
+        return p;
+    }
+
+    @Test public void horizontalEnterExitBandsAndVisibleSideAreIndependent() {
+        var p=routed(true);
+        assertTrue(p.sample(600,84,250));
+        assertEquals(Motion.FREE,p.zone);
+        assertTrue(p.sample(630,83,250));
+        assertEquals(TitleDrop.LEFT,p.zone);
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.sample(840,268,250));
+        assertEquals(TitleDrop.LEFT,p.zone);
+        assertTrue(p.sample(900,269,250));
+        assertEquals(Motion.FREE,p.zone);
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.sample(1140,1836,250));
+        assertEquals(TitleDrop.RIGHT,p.zone);
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.sample(1150,1838,250));
+        assertTrue(p.finish());
+    }
+
+    @Test public void flingNeedsAQuietEdgeAndACommittedFrame() {
+        var p=routed(true);
+        assertTrue(p.sample(450,30,225));
+        assertEquals(Motion.FREE,p.zone);
+        assertEquals(546,p.due);
+        assertFalse(p.settle(545));
+        assertTrue(p.settle(546));
+        assertEquals(TitleDrop.LEFT,p.zone);
+        assertFalse(p.settle(547));
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.sample(590,30,225));
+        assertTrue(p.finish());
+    }
+
+    @Test public void leavingBeforeTheTimerCancelsEvenAtTheSameClampedWindowPosition() {
+        var p=routed(true);
+        assertTrue(p.sample(450,30,225));
+        int x=p.x;
+        assertTrue(p.sample(472,120,225));
+        assertEquals(x,p.x);
+        assertFalse(p.settle(550));
+        assertEquals(Motion.FREE,p.zone);
+        assertTrue(p.sample(490,1880,240));
+        assertFalse(p.sample(500,1920,230));
+        assertFalse(p.settle(650));
+        assertFalse(p.finish());
+    }
+
+    @Test public void stackedTopRequiresDepartureAndReturnAndNeverOverridesRetreat() {
+        var p=routed(false);
+        assertTrue(p.sample(650,600,175));
+        assertEquals(Motion.FREE,p.zone);
+        assertTrue(p.sample(860,600,500));
+        assertTrue(p.sample(1070,600,180));
+        assertEquals(TitleDrop.TOP,p.zone);
+        p.submitted();
+        assertTrue(p.sample(1150,600,80));
+        assertEquals(Motion.FREE,p.zone);
+        assertFalse(p.finish());
+        assertTrue(p.sample(1460,600,1670));
+        assertEquals(TitleDrop.BOTTOM,p.zone);
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.finish());
+    }
+
+    @Test public void noSelectionRouteOrNewTokenNeverAuthorizesSplit() {
+        var p=drag();
+        p.route(SplitTarget.replace(4,0,true,5,0,first,6,0,new Object()));
+        assertTrue(p.sample(425,960,240));
+        p.route(SplitTarget.fullscreen(5,first,true));
+        assertTrue(p.sample(875,20,400));
+        assertEquals(Motion.FREE,p.zone);
+        assertNull(p.split);
+        assertFalse(routed(true).split.matches(SplitTarget.fullscreen(3,new Object(),true)));
+        assertFalse(routed(true).split.matches(SplitTarget.fullscreen(3,first,false)));
+    }
+
     @Test public void holdDoesNotClaimDirectShadeSwipeOrTurnStationaryTapIntoDrop() {
         var p=drag();
         assertFalse(p.arm(369));
