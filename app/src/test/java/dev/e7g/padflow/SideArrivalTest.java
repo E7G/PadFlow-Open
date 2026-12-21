@@ -4,6 +4,75 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void latePairUsesOriginalClickClockAndOneCommit() {
+        for (int mode:new int[]{1,3}) {
+            var gate=new SideArrival(34,1,0,50);
+            assertTrue(gate.arm(34,1,110));
+            assertEquals(410,gate.pair(100));
+            assertEquals(410,gate.pair(110));
+            assertFalse(gate.match(mode,0,1,true,385));
+            assertFalse(gate.advise(mode,0,1,false,390));
+            assertFalse(gate.advise(mode,1,1,true,390));
+            assertFalse(gate.advise(mode,0,2,true,390));
+            assertTrue(gate.advise(mode,0,1,true,400));
+            assertFalse(gate.match(mode,0,1,false,410));
+            assertTrue(gate.match(mode,0,1,true,410));
+            assertFalse(gate.commit(2,420));
+            assertTrue(gate.commit(1,520));
+            assertFalse(gate.commit(1,520));
+        }
+    }
+
+    @Test public void pairCannotRenewAnExpiredOfferOrAcceptDelayedCommit() {
+        for (int sent:new int[]{-1,9,59,301}) {
+            var gate=new SideArrival(34,1,0,10);
+            assertTrue(gate.arm(34,1,300));
+            assertEquals(240,gate.pair(sent));
+            assertFalse(gate.paired());
+            assertFalse(gate.advise(3,0,1,true,310));
+            assertFalse(gate.match(1,0,1,true,541));
+        }
+        var gate=new SideArrival(34,1,0,50);
+        assertTrue(gate.arm(34,1,120));
+        assertEquals(400,gate.pair(100));
+        assertTrue(gate.advise(1,0,1,true,400));
+        assertTrue(gate.match(1,0,1,true,515));
+        assertFalse(gate.commit(1,521));
+        assertFalse(SideArrival.acceptRetire(34,34,100,341));
+    }
+
+    @Test public void exactOpenCanContainBringingThePreviousTaskForward() {
+        for (int mode:new int[]{1,3}) {
+            assertTrue(SideArrival.pairedRoot(1,0,mode,true,true,1,1,1,true));
+            for (int i=0;i<8;i++)
+                assertFalse(SideArrival.pairedRoot(i==0?3:1,i==1?2:0,i==2?6:mode,i!=3,
+                        i!=4,1,i==5?0:1,i==6?0:1,i!=7));
+        }
+    }
+
+    @Test public void existingTaskRequiresAnActiveSidebarPreviewOfThatToken() {
+        Object token=new Object();
+        assertTrue(SideArrival.finishPair(3,true,token,token));
+        assertFalse(SideArrival.finishPair(3,false,token,token));
+        assertFalse(SideArrival.finishPair(3,true,token,new Object()));
+        assertFalse(SideArrival.finishPair(3,true,null,null));
+        assertFalse(SideArrival.finishPair(6,true,token,token));
+        assertTrue(SideArrival.finishPair(1,false,token,token));
+        assertFalse(SideArrival.finishPair(1,true,token,null));
+    }
+
+    @Test public void stationaryLateHandoffCannotReplaceANormalClickOrDrag() {
+        assertFalse(SideArrival.stationary(true,1,true,1,1,100,340));
+        assertTrue(SideArrival.stationary(true,1,true,1,1,100,341));
+        assertTrue(SideArrival.stationary(true,3,true,1,1,100,520));
+        assertFalse(SideArrival.stationary(true,3,true,1,1,100,521));
+        assertFalse(SideArrival.stationary(false,3,true,1,1,100,390));
+        assertFalse(SideArrival.stationary(true,1,false,1,1,100,390));
+        assertFalse(SideArrival.stationary(true,1,true,1,2,100,390));
+        assertFalse(SideArrival.stationary(true,1,true,1,1,100,99));
+        assertFalse(SideArrival.stationary(true,6,true,1,1,100,390));
+    }
+
     @Test public void requestOnlySuppliesAnEmptyTransactionForThisExactLaunch() {
         Object id=new Object(),owner=new Object();
         var r=new SideArrival.Request(200);

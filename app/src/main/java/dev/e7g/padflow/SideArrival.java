@@ -6,6 +6,33 @@ final class SideArrival {
     static final String COOKIE="android.activity.launchCookie";
     static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4, REFRESH=5, READY=6, RETIRE=7;
     static final long WAIT_MS=240;
+    // A paired click can cause the system to change a background task's
+    // mode before starting OPEN. Retain only the exact landing, never
+    // lengthen the capability for exchanging decoration handles.
+    static final String LANDING_SENT="dev.e7g.padflow.side.sent";
+    static final long PAIR_MS=420;
+    static long pairWindow(long sent,long now) {
+        return sent>=0 && now>=sent && now-sent<=WAIT_MS ? PAIR_MS-(now-sent) : WAIT_MS;
+    }
+
+    static boolean pairedRoot(int type,int flags,int mode,boolean root,boolean exact,
+                              int rotation,int from,int to,boolean cookie) {
+        return type==1 && flags==0 && (mode==1 || mode==3) && root && exact && cookie &&
+                rotation>=0 && rotation<=3 && from==rotation && to==rotation;
+    }
+
+    // A TO_FRONT change inside OPEN may finish an existing sidebar slide,
+    // but is never by itself permission to start a new placement.
+    static boolean finishPair(int mode,boolean sidebar,Object preview,Object incoming) {
+        return (mode==1 || (mode==3 && sidebar)) && preview!=null && preview.equals(incoming);
+    }
+
+    static boolean stationary(boolean pair,int mode,boolean exact,int expected,int actual,
+                              long sent,long now) {
+        return pair && (mode==1 || mode==3) && exact && expected==actual && actual>=0 && actual<=3 &&
+                sent>=0 && now>=sent && now-sent<=PAIR_MS && (mode==3 || now-sent>WAIT_MS);
+    }
+
     static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;
 
@@ -192,9 +219,19 @@ final class SideArrival {
         return true;
     }
 
+    private long pairSent=-1;
+    long pair(long sent) {
+        if (!pull && !matched && !advised && !done && pairSent<0 && opened>=0 && sent>=opened &&
+                selected>=sent && selected-sent<=WAIT_MS) pairSent=sent;
+        return pairSent>=0 ? pairWindow(pairSent,selected) : WAIT_MS;
+    }
+
+    boolean paired() { return pairSent>=0; }
+    boolean late(long now) { return paired() && now-pairSent>WAIT_MS; }
+
     private boolean live(int orientation,long now) {
         return !done && selected>=0 && orientation==rotation && now>=selected &&
-                now-selected<=(pull ? PULL_WAIT_MS : WAIT_MS);
+                (paired() ? now-pairSent<=PAIR_MS : now-selected<=(pull ? PULL_WAIT_MS : WAIT_MS));
     }
 
     // Only the sidebar can leave early. An advisory never consumes the
@@ -202,7 +239,7 @@ final class SideArrival {
     private boolean advised;
 
     boolean advise(int mode,int taskUser,int orientation,boolean cookie,long now) {
-        if (advised || matched || pull || mode!=1 || taskUser!=user || !cookie ||
+        if (advised || matched || pull || (mode!=1 && !(paired() && mode==3)) || taskUser!=user || !cookie ||
                 !live(orientation,now)) return false;
         advised=true;
         return true;
@@ -213,6 +250,7 @@ final class SideArrival {
     boolean match(int mode,int taskUser,int orientation,boolean cookie,long now) {
         if (!cookie || matched || (mode!=1 && (pull || mode!=3)) || taskUser!=user || !live(orientation,now))
             return false;
+        if (late(now) && !advised) return false;
         matched=true;
         matchedAt=now;
         return true;

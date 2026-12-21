@@ -576,7 +576,7 @@ public class Picker extends Activity {
         android.animation.ValueAnimator expansion;
         boolean waiting,fading;
         final SideArrival.Exit exit=new SideArrival.Exit();
-        long submitted;
+        long submitted,waitMs=SideArrival.WAIT_MS;
         final Runnable fallback=()->fade(false);
 
         DropPreview() {
@@ -886,6 +886,15 @@ public class Picker extends Activity {
                 request.replyTo=new Messenger(flight!=null && surface!=null && landingHint!=null ?
                         Handler.createAsync(main,response) : new Handler(main,response));
                 submitted=android.os.SystemClock.elapsedRealtime();
+                WindowInsets current=pressed==null ? null : pressed.getRootWindowInsets();
+                if (surface!=null && flight!=null && android.os.Build.VERSION.SDK_INT==37 &&
+                        "clover".equals(android.os.Build.DEVICE) &&
+                        SideLanding.finishWithLaunch(landingHint,submitted,rotation,area.width(),area.height(),
+                                target.width(),target.height(),target.left,current==null || current.isVisible(WindowInsets.Type.ime())) &&
+                        request.getData().containsKey(SideSurface.RETIRE_TO)) {
+                    request.getData().putLong(SideArrival.LANDING_SENT,submitted);
+                    waitMs=SideArrival.PAIR_MS;
+                }
                 arrivals.send(request);
                 options.putBinder(SideArrival.COOKIE,cookie);
                 waiting=true;
@@ -897,14 +906,14 @@ public class Picker extends Activity {
                 close(); finish(); return;
             }
             handoff=this;
-            mainHandler.postDelayed(handoffTimeout,480);
+            mainHandler.postDelayed(handoffTimeout,waitMs+240);
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,0,0);
             // Preserve the measured icon position; don't relayout the popup on UP.
             if (surface==null) {
                 hint.setTextColor(0);
                 hint.setShadowLayer(0,0,0,0);
             }
-            if (waiting) mainHandler.postDelayed(fallback,Math.max(0,SideArrival.WAIT_MS-
+            if (waiting) mainHandler.postDelayed(fallback,Math.max(0,waitMs-
                     (android.os.SystemClock.elapsedRealtime()-submitted)));
             else fade(false);
         }

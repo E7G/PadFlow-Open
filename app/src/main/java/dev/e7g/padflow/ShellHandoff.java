@@ -372,7 +372,8 @@ final class ShellHandoff {
                 seen.put(task.taskId,true);
             }
             int mode=(int)callMethod(change,"getMode");
-            if (mode==1 && (aborted || (tx!=null && ShellEntry.eligible(task)))) {
+            if ((mode==1 || (mode==3 && (int)callMethod(info,"getType")==1)) &&
+                    (aborted || (tx!=null && ShellEntry.eligible(task)))) {
                 Object incoming=getObjectField(task,"token");
                 boolean isolated=!aborted && changes.size()==1 && SideArrival.isolatedOpen(
                         (int)callMethod(info,"getType"),(int)callMethod(info,"getFlags"),
@@ -381,6 +382,7 @@ final class ShellHandoff {
                         (int)callMethod(change,"getStartRotation"),(int)callMethod(change,"getEndRotation"));
                 for (int j=0;j<windows.size();j++) {
                     TaskWindow peer=windows.valueAt(j);
+                    if (mode==3 && !peer.pairedReturn(incoming)) continue;
                     if (aborted) peer.abortPreview(incoming);
                     else peer.preservePreview(incoming,tx,isolated);
                 }
@@ -400,10 +402,11 @@ final class ShellHandoff {
                 // Skip the registration grace period only for a ready OPEN
                 // group. Focus itself may arrive later, in either callback order.
                 boolean early=mode==1 && w!=null && w.placementRegistered(windows);
+                int openingMode=mode==1 || (int)callMethod(info,"getType")==1 ? mode : 0;
                 afterFinish.postDelayed(()->{
                     TaskWindow current=windows.get(id);
                     if (current==null || (w!=null && w!=current)) return;
-                    try { current.afterOpen(expected,windows,mode==1,early); }
+                    try { current.afterOpen(expected,windows,openingMode,early); }
                     catch (Throwable e) { ShellEntry.report(e); }
                 },early ? 0 : 64);
             }

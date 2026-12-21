@@ -17,7 +17,7 @@ final class SideRelay extends BroadcastReceiver {
     private static final String OFFER="tap.offer";
     private static final String SHELL="com.android.systemui";
     private boolean installed;
-    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull) {}
+    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull,long sent) {}
     private Hint hint;
     private SideSurface.Linked linked;
 
@@ -36,6 +36,8 @@ final class SideRelay extends BroadcastReceiver {
         }
         SideSurface.Linked art=SideSurface.Linked.read(decorations);
         if (art!=null) {
+            long sent=decorations.getLong(SideArrival.LANDING_SENT,-1);
+            if (sent>=0 && icon!=null) extras.putLong(SideArrival.LANDING_SENT,sent);
             try {
                 int home=context.getPackageManager().getPackageUid(HOME,0);
                 Messenger worker=decorations.getParcelable(SideSurface.RETIRE_TO,Messenger.class);
@@ -165,12 +167,12 @@ final class SideRelay extends BroadcastReceiver {
             if (cookie==null || target==null || target.isEmpty()) return;
             Hint next=new Hint(cookie,target,intent.getIntExtra("rotation",-1),time,
                     intent.getParcelableExtra(SideTap.ICON,Rect.class),intent.getLongExtra(SideTap.START,-1),
-                    intent.getBooleanExtra("pairedPull",false));
+                    intent.getBooleanExtra("pairedPull",false),intent.getLongExtra(SideArrival.LANDING_SENT,-1));
             discard();
             hint=next;
             new Handler(Looper.getMainLooper()).postDelayed(()->{
                 if (hint==next) discard();
-            },SideArrival.WAIT_MS-age);
+            },SideArrival.pairWindow(next.sent,time)-age);
             if (next.icon!=null) {
                 Messenger mailbox=intent.getParcelableExtra(OFFER,Messenger.class);
                 if (mailbox!=null) request(mailbox,next,getSentFromUid());
@@ -196,8 +198,15 @@ final class SideRelay extends BroadcastReceiver {
         var screen=ctx.getSystemService(DisplayManager.class).getDisplay(0);
         if (screen==null) return null;
         int rotation=screen.getRotation();
-        if (!SideArrival.anchor((int)callMethod(change,"getMode"),true,h.rect.equals(end),
-                h.rotation,rotation,h.time,SystemClock.elapsedRealtime())) return null;
+        int mode=(int)callMethod(change,"getMode");
+        long now=SystemClock.elapsedRealtime();
+        if (h.sent>=0 && Trace.isEnabled()) Trace.setCounter("PF.side.desktop",h.rect.equals(end) ? mode : -mode);
+        // After the icon flight has landed, a second 300 ms restart would
+        // move the app away from the preview. Keep the host alpha animator.
+        if (SideArrival.stationary(h.icon!=null,mode,h.rect.equals(end),h.rotation,rotation,h.sent,now) &&
+                (int)callMethod(change,"getEndRotation")==rotation)
+            return new DockLaunch(task.taskId,rotation,end.left,end.top,end.width(),end.height(),h.time);
+        if (!SideArrival.anchor(mode,true,h.rect.equals(end),h.rotation,rotation,h.time,now)) return null;
         SideTap tap=null;
         if (h.icon!=null) {
             Rect icon=h.icon;

@@ -1249,7 +1249,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Only a newly appeared task, not every focus change or user drag.
     // Run after Shell applies its finish transaction and recheck both owners.
-    void afterOpen(Object expected,SparseArray<TaskWindow> windows,boolean newTask,boolean early) {
+    void afterOpen(Object expected,SparseArray<TaskWindow> windows,int openingMode,boolean early) {
+        boolean newTask=openingMode==1;
         if (reopening && handler.getLooper()==Looper.myLooper() && token.equals(expected)) {
             restoreHome(false);
             return;
@@ -1273,7 +1274,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         for (int i=0;i<windows.size();i++) {
             TaskWindow other=windows.valueAt(i);
             if (other.m!=peer) continue;
-            if (newTask && windows.size()==2 && token.equals(other.previewToken)) {
+            if (windows.size()==2 && SideArrival.finishPair(openingMode,
+                    other.releasePicker!=null,other.previewToken,token)) {
                 // A touch on content (not the grip) may have already
                 // returned focus. Keep the completed layout, not the focus.
                 if (other.acceptReturnedFocus(this)) return;
@@ -1848,6 +1850,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         Runnable callback=releasePicker;
         releasePicker=null;
         if (callback!=null) callback.run();
+    }
+
+    boolean pairedReturn(Object incoming) {
+        return SideArrival.finishPair(3,releasePicker!=null,previewToken,incoming);
     }
 
     void abortPreview(Object incoming) {

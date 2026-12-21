@@ -267,7 +267,11 @@ final class SideBridge {
                     if (latest!=null && m.getData().containsKey(SideTap.ICON) &&
                             latest.target(rect.left,rect.top,rect.width(),rect.height())) w.plan=latest;
                     pending=w;
-                    if (!shell.postDelayed(w,SideArrival.WAIT_MS)) w.clear();
+                    long sent=m.getData().getLong(SideArrival.LANDING_SENT,-1);
+                    long wait=w.plan!=null && latest.valid(display.getRotation(),SystemClock.elapsedRealtime())
+                            && m.getData().containsKey(SideSurface.RETIRE_TO) ? gate.pair(sent) : SideArrival.WAIT_MS;
+                    if (!gate.paired()) m.getData().remove(SideArrival.LANDING_SENT);
+                    if (!shell.postDelayed(w,wait)) w.clear();
                     else SideRelay.send(ctx,cookie,rect,display.getRotation(),
                             m.getData().getParcelable(SideTap.ICON,Rect.class),
                             m.getData().getLong(SideTap.START,-1),false,w.plan!=null ? m.getData() : null,m.replyTo,animator);
@@ -311,6 +315,8 @@ final class SideBridge {
         }
 
         private long earlyReady;
+        private Object pairedToken;
+        private int pairedMode;
         SideArrival.Request request;
         private SideLanding.Plan requestPlan;
         private Object requestRoot;
@@ -351,21 +357,29 @@ final class SideBridge {
         }
 
         void advise(Object info) {
-            if ((int)callMethod(info,"getType")!=1 || (int)callMethod(info,"getRootCount")!=1 ||
-                    (int)callMethod(info,"getFlags")!=0 || display.getDisplayId()!=0) return;
+            int type=(int)callMethod(info,"getType"),flags=(int)callMethod(info,"getFlags");
+            if (type!=1 || flags!=0 || (int)callMethod(info,"getRootCount")!=1 || display.getDisplayId()!=0) return;
             int rotation=display.getRotation();
             for (Object change:(List<?>)callMethod(info,"getChanges")) {
-                if ((int)callMethod(change,"getMode")!=1 || (int)callMethod(change,"getEndDisplayId")!=0 ||
+                int mode=(int)callMethod(change,"getMode");
+                if ((int)callMethod(change,"getEndDisplayId")!=0 ||
                         !(callMethod(change,"getTaskInfo") instanceof RunningTaskInfo task) ||
-                        !ShellEntry.eligible(task) || !(boolean)callMethod(task,"containsLaunchCookie",cookie))
-                    continue;
+                        !ShellEntry.eligible(task)) continue;
+                boolean cookieMatch=(boolean)callMethod(task,"containsLaunchCookie",cookie);
+                if (gate.paired() && Trace.isEnabled())
+                    Trace.setCounter("PF.side.mode",cookieMatch ? mode : -mode);
+                if (!cookieMatch || (mode!=1 && !(gate.paired() && mode==3))) continue;
                 Rect end=(Rect)callMethod(change,"getEndAbsBounds");
-                if (end==null || callMethod(change,"getParent")!=null || (boolean)callMethod(task,"hasParentTask") ||
-                        getObjectField(task,"token")==null || (int)callMethod(change,"getStartRotation")!=rotation ||
-                        (int)callMethod(change,"getEndRotation")!=rotation ||
-                        !plan.target(end.left,end.top,end.width(),end.height())) return;
+                Object token=getObjectField(task,"token");
+                if (end==null || token==null || !SideArrival.pairedRoot(type,flags,mode,
+                        callMethod(change,"getParent")==null && !(boolean)callMethod(task,"hasParentTask"),
+                        plan.target(end.left,end.top,end.width(),end.height()),rotation,
+                        (int)callMethod(change,"getStartRotation"),(int)callMethod(change,"getEndRotation"),
+                        cookieMatch)) return;
                 long now=SystemClock.elapsedRealtime();
-                if (plan.valid(rotation,now) && gate.advise(1,getIntField(task,"userId"),rotation,true,now)) {
+                if (plan.valid(rotation,now) && gate.advise(mode,getIntField(task,"userId"),rotation,true,now)) {
+                    pairedToken=token;
+                    pairedMode=mode;
                     earlyReady=SystemClock.elapsedRealtimeNanos();
                     ready(earlyReady);
                 }
@@ -387,15 +401,18 @@ final class SideBridge {
                 if ((mode!=1 && mode!=3) || (int)callMethod(change,"getEndDisplayId")!=0 ||
                         !(callMethod(change,"getTaskInfo") instanceof RunningTaskInfo task) ||
                         !ShellEntry.eligible(task)) continue;
+                long observed=SystemClock.elapsedRealtime();
+                boolean exact=pairedToken!=null && pairedMode==mode && pairedToken.equals(getObjectField(task,"token"));
+                if (gate.paired() && (mode==3 || gate.late(observed)) && !exact) continue;
                 if (!gate.match(mode,getIntField(task,"userId"),display.getRotation(),
-                        (boolean)callMethod(task,"containsLaunchCookie",cookie),SystemClock.elapsedRealtime()))
+                        (boolean)callMethod(task,"containsLaunchCookie",cookie),observed))
                     continue;
                 if (request!=null && (!target.placed || !getObjectField(task,"token").equals(requestRoot))) {
                     reportRequest("default");
                     clear();
                     return;
                 }
-                if (mode==1 && (plan!=null || target!=null)) {
+                if ((mode==1 || exact) && (plan!=null || target!=null)) {
                     Rect end=(Rect)callMethod(change,"getEndAbsBounds");
                     int from=(int)callMethod(change,"getStartRotation"),to=(int)callMethod(change,"getEndRotation");
                     boolean root=callMethod(change,"getParent")==null && !(boolean)callMethod(task,"hasParentTask");
