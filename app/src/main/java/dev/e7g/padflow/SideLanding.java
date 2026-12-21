@@ -5,6 +5,25 @@ final class SideLanding {
     static final String HINT="dev.e7g.padflow.side.landing";
     private static final long MAX_AGE=8000;
 
+    static boolean systemPlacement(boolean multiple,boolean exact) {
+        return multiple && !exact;
+    }
+
+    // Geometry only. This is not a task handle or an instruction to
+    // foreground a window. The original PendingIntent still decides.
+    record Reuse(long stamp,int rotation,int sw,int sh,int user,int x,int y,int w,int h) {
+        boolean valid(long now,int orientation,int width,int height,int owner,boolean keyboard) {
+            return !keyboard && stamp>=0 && now>=stamp && now-stamp<=500 &&
+                    rotation>=0 && rotation<=3 && rotation==orientation && user>=0 && user==owner &&
+                    sw==width && sh==height && sw>0 && sh>0 && w>0 && h>0 &&
+                    x>=0 && y>=0 && w<=sw-x && h<=sh-y;
+        }
+
+        static boolean matches(Object target,Object top,Object base,int owner,int user) {
+            return target!=null && owner>=0 && user==owner && target.equals(top) && target.equals(base);
+        }
+    }
+
     // A fresh layout can only come from the same opening and the
     // same task. Never renew a timestamp locally or poll while idle.
     static boolean needsRefresh(long[] hint,int orientation,long now) {

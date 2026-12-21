@@ -333,6 +333,8 @@ final class HeadsUpPull {
                 } finally { cancel.recycle(); }
                 owned=true;
                 showBadge(releaseOnly);
+                if (!up && hint!=null)
+                    NotificationWindow.resolve(handoff,hint,action,rotation,panel.getWidth(),panel.getHeight());
             }
             float travel=dy-slop;
             float offset=dy-e.getY();
@@ -692,7 +694,7 @@ final class HeadsUpPull {
             if (streams<8) {
                 streams++;
                 android.util.Log.d("PadFlowPull","stream readyMs="+readyMs+" firstMoveMs="+firstMoveMs+
-                        " releaseMs="+releaseMs+" owned="+owned);
+                        " releaseMs="+releaseMs+" owned="+owned+" geometry="+(hint==null ? -1 : hint.stage));
             }
         }
     }

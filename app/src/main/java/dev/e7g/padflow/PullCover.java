@@ -188,7 +188,18 @@ final class PullCover extends View {
         }
     }
 
-    void launch(Rect end,SideArrival.Target target,Handler shell,Source source,Runnable done) {
+    void launch(Rect destination,SideArrival.Target target,Handler shell,Source source,Runnable done) {
+        // No resolved multi-window destination: fade at the release pose.
+        Rect end=destination;
+        if (end==null) {
+            end=new Rect();
+            box.round(end);
+            if (!end.intersect(0,0,getWidth(),getHeight())) end.setEmpty();
+        }
+        fly(end,target,shell,source,done);
+    }
+
+    private void fly(Rect end,SideArrival.Target target,Handler shell,Source source,Runnable done) {
         finished=done;
         readyAtLaunch=prepared;
         paired=target!=null && target.paired;

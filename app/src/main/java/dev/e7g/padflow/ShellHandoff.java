@@ -48,7 +48,11 @@ final class ShellHandoff {
 
     // Never wait on the organizer from the notification input thread. Only
     // geometry and a one-shot observer cross threads, not notification data.
-    static final class PullHint { volatile SideBridge.Pull landing; }
+    static final class PullHint {
+        volatile SideBridge.Pull landing;
+        // Anonymous progress only. Never log the component, task or intent.
+        volatile int stage;
+    }
     PullHint predictPull(int rotation,int width,int height,float density) {
         Handler shell=afterFinish;
         if (shell==null) return null;
@@ -58,10 +62,30 @@ final class ShellHandoff {
                 int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
                 SideLanding.Plan plan=width>height && available() ?
                         TaskWindow.sideLanding(windows,user,rotation,width,height,density) : null;
-                reply.landing=arrivals.new Pull(shell,plan,rotation,user);
+                reply.landing=arrivals.new Pull(shell,plan,rotation,user,null,
+                        available() && TaskWindow.multipleWindows(windows));
             } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         });
         return reply;
+    }
+
+    // Only a resolved component goes to Shell, not the PendingIntent
+    // or notification. Each lookup owns a single gesture-local reply.
+    void reusePull(PullHint reply,android.content.ComponentName target,int rotation,int width,int height) {
+        Handler shell=afterFinish;
+        if (shell==null || reply==null || target==null) return;
+        shell.post(()->{
+            try {
+                if (!available() || reply.landing==null) return;
+                int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
+                var existing=TaskWindow.reusePull(windows,target,user,rotation,width,height);
+                if (existing!=null) {
+                    reply.landing=arrivals.new Pull(shell,null,rotation,user,existing,
+                            TaskWindow.multipleWindows(windows));
+                    reply.stage=4;
+                }
+            } catch (Throwable unavailable) { /* optional host lookup; ordinary placement */ }
+        });
     }
 
     // Only a single-task TO_FRONT can be the focus request for a grab.

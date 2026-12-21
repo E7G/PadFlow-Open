@@ -1561,6 +1561,40 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private RunningTaskInfo focusedTask() { return liveTask(true); }
 
+    static boolean multipleWindows(SparseArray<TaskWindow> all) {
+        return all.size()>1 && visibleForOpen(all).size()>1;
+    }
+
+    // Match only one existing visible root. A duplicate instance,
+    // a different top activity or an unsettled layout makes it ambiguous.
+    static SideLanding.Reuse reusePull(SparseArray<TaskWindow> all,android.content.ComponentName target,
+                                      int user,int rotation,int width,int height) {
+        TaskWindow found=null;
+        for (int i=0;i<all.size();i++) {
+            TaskWindow w=all.valueAt(i);
+            RunningTaskInfo info=w.currentInfo;
+            if (w.header==null || info==null || !getBooleanField(info,"isVisible") ||
+                    w.m.slotUser!=user || (!target.equals(info.topActivity) && !target.equals(info.baseActivity)))
+                continue;
+            if (found!=null || !SideLanding.Reuse.matches(target,info.topActivity,info.baseActivity,
+                    user,getIntField(info,"userId"))) return null;
+            found=w;
+        }
+        if (found==null || found.rotation!=rotation || found.m.displayWidth!=width ||
+                found.m.displayHeight!=height || found.m.mode!=Motion.Mode.NORMAL ||
+                found.drawn!=Motion.Mode.NORMAL || found.m.fit.active() || found.barTransition!=null) return null;
+        if (found.slots.keyboardTop()!=Integer.MAX_VALUE || found.imeCrop!=0 ||
+                !found.placementCandidate() || found.locked()) return null;
+        // The shade may temporarily take focus. Check the real task and
+        // bounds, not ownership of keyboard focus, for a geometry-only hint.
+        RunningTaskInfo live=found.liveVisibleTask();
+        if (!found.sameBounds(live) || !SideLanding.Reuse.matches(target,live.topActivity,
+                live.baseActivity,user,getIntField(live,"userId"))) return null;
+        Rect r=found.bounds;
+        return new SideLanding.Reuse(SystemClock.elapsedRealtime(),rotation,width,height,user,
+                r.left,r.top,r.width(),r.height());
+    }
+
     static SideLanding.Plan sideLanding(SparseArray<TaskWindow> all,int user,int rotation,int width,int height,float d) {
         SparseArray<TaskWindow> visible=visibleForOpen(all);
         if (visible.size()!=1 || width<=height) return null;
@@ -2310,6 +2344,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         traceGrip(0);
         if (!titleStart.first(System.nanoTime(),event,rate,m.x,m.y)) return;
         frame.setPosition(task,m.x,m.y).apply();
+        titleStart.firstApplied(System.nanoTime());
         transformed=m.x!=bounds.left || m.y!=bounds.top;
         traceGrip(1);
         g.submitted(m.x,m.y,1,1);
@@ -2326,7 +2361,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !titleStart.take(System.nanoTime(),event,scheduled,latch.armed(),m.x,m.y)) return;
         float left=m.lift.left(m.x,m.w);
         frame.setPosition(task,left,m.y).apply();
-        traceGrip(2);
+        traceGrip(titleStart.early() ? 6 : 2);
         transformed=m.lift.factor!=1 || m.x!=bounds.left || m.y!=bounds.top;
         if (grabbed!=null) grabbed.submitted(left,m.y,m.lift.factor,m.lift.factor);
         samples.reset();

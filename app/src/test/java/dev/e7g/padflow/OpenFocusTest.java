@@ -195,6 +195,61 @@ public class OpenFocusTest {
         assertTrue(s.take(38_000_000,37_000_000,true,false,394,163));
     }
 
+    @Test public void oneFreshMoveCanFollowTheFirstTranslationDespiteScaleOnlyPaint() {
+        var s=new OpenFocus.Start();
+        assertTrue(s.first(41_485_000,41_000_000,60,400,160));
+        s.firstApplied(41_816_000);
+        s.sent(44_050_000,400,160);
+        assertTrue(s.take(50_579_000,49_000_000,false,false,397,161));
+        assertTrue(s.early());
+        assertFalse(s.take(58_600_000,true,false,394,162));
+        assertTrue(s.take(62_579_000,true,false,393,163));
+        assertFalse(s.early());
+        assertFalse(s.take(80_000_000,true,false,390,164));
+    }
+
+    @Test public void earlyMoveStillNeedsTimeDistanceAndAnUnclaimedPulse() {
+        var s=new OpenFocus.Start();
+        s.first(0,0,60,400,160);
+        s.firstApplied(1_000_000);
+        assertFalse(s.take(6_999_999,true,false,398,160));
+        assertFalse(s.take(7_000_000,true,true,398,160));
+        assertFalse(s.take(7_000_000,true,false,399,161));
+        assertFalse(s.take(9_000_000,0,true,false,398,160));
+        assertTrue(s.take(9_000_000,8_000_000,true,false,398,160));
+        assertTrue(s.early());
+    }
+
+    @Test public void firstApplyCannotCrossGesturesOrARealTranslation() {
+        var s=new OpenFocus.Start();
+        s.first(0,0,60,400,160);
+        s.firstApplied(300_000);
+        s.clear();
+        assertFalse(s.take(8_000_000,true,false,397,161));
+        s.first(10_000_000,10_000_000,60,400,160);
+        assertFalse(s.take(18_000_000,true,false,397,161));
+        s.first(20_000_000,20_000_000,60,400,160);
+        s.firstApplied(20_500_000);
+        s.sent(21_000_000,396,161);
+        assertFalse(s.take(28_000_000,true,false,392,163));
+    }
+
+    @Test public void onlyTheFreshSixtyHzStartMayFollowEarly() {
+        var s=new OpenFocus.Start();
+        assertFalse(s.first(10_000_000,0,60,0,0));
+        s.firstApplied(11_000_000);
+        assertTrue(s.take(12_000_000,true,false,10,1));
+        assertFalse(s.take(19_000_000,true,false,14,2));
+        s.first(0,0,120,0,0);
+        s.firstApplied(1);
+        assertFalse(s.take(8_000_000,true,false,4,2));
+        s.first(0,0,60,0,0);
+        s.firstApplied(1);
+        assertFalse(s.take(12_000_000,false,false,4,2));
+        assertTrue(s.take(12_000_000,true,false,4,2));
+        assertFalse(s.early());
+    }
+
     @Test public void pairedCorrectionsAreSpacedBoundedAndNeverStealALatch() {
         var s=new OpenFocus.Start();
         assertTrue(s.first(8_000_000,0,60,400,160));

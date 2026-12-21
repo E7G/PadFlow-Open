@@ -161,6 +161,16 @@ final class OpenFocus {
         private float x,y;
         private boolean armed,paired,awaiting;
         private int remaining;
+        // One fresh follow-up can replace the initial pose before the
+        // next pulse. No callback: apply returning is not presentation.
+        private long applied=-1;
+        private boolean early;
+        void firstApplied(long now) {
+            if (paired && !awaiting && remaining==2 && applied<0 && last==start &&
+                    current(now,x,y)) applied=now;
+        }
+        boolean early() { return early; }
+
         private static final long PAIR_INTERVAL=12_000_000L;
         private static boolean recent(long now,long event) {
             return event>=0 && now>=event && now-event<=8_000_000L;
@@ -173,13 +183,18 @@ final class OpenFocus {
             return armed && !awaiting;
         }
         void begin(long now,float px,float py) {
+            applied=-1;
+            early=false;
             start=last=now;
             paired=awaiting=false;
             remaining=1;
             x=px; y=py;
             armed=Float.isFinite(x) && Float.isFinite(y);
         }
-        void clear() { armed=paired=awaiting=false; }
+        void clear() {
+            applied=-1;
+            early=armed=paired=awaiting=false;
+        }
         boolean active() { return armed; }
         private boolean current(long now,float px,float py) {
             if (!armed) return false;
@@ -196,6 +211,7 @@ final class OpenFocus {
             boolean first=awaiting;
             awaiting=false;
             if (!first && px==x && py==y) return;
+            applied=-1;
             x=px; y=py; last=now;
         }
         // A scale-only pulse shortly after the title was positioned can
@@ -219,14 +235,20 @@ final class OpenFocus {
             return take(now,now,scheduled,latched,px,py);
         }
         boolean take(long now,long event,boolean scheduled,boolean latched,float px,float py) {
-            if (!current(now,px,py) || remaining==0 || !scheduled || latched || (paired && !recent(now,event))) return false;
+            early=false;
+            if (!current(now,px,py) || remaining==0 || latched || (paired && !recent(now,event))) return false;
+            // A scale-only paint may already have consumed the vsync request.
+            // The MOVE caller still schedules the next pulse after this step.
+            boolean follow=applied>=0 && now-applied>=6_000_000L && now-last<PAIR_INTERVAL;
+            if (!scheduled && !follow) return false;
             if (awaiting) {
                 sent(now,px,py);
                 return true;
             }
-            if (now-last<(paired ? PAIR_INTERVAL : 18_000_000L)) return false;
+            if (!follow && now-last<(paired ? PAIR_INTERVAL : 18_000_000L)) return false;
             float dx=px-x,dy=py-y;
-            if (dx*dx+dy*dy<1) return false;
+            if (dx*dx+dy*dy<(follow ? 4 : 1)) return false;
+            early=follow;
             sent(now,px,py);
             // Spending the last bridge must not also forget the last
             // translation. Vsync still needs it through the sampling ramp.

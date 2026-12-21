@@ -11,6 +11,43 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
+    @Test public void ambiguousMultiWindowMustNotForceCenterBounds() {
+        assertTrue(SideLanding.systemPlacement(true,false));
+        assertFalse(SideLanding.systemPlacement(true,true));
+        assertFalse(SideLanding.systemPlacement(false,false));
+        assertFalse(SideLanding.systemPlacement(false,true));
+    }
+
+    @Test public void existingWindowRequiresTheSameRootTopAndUser() {
+        Object target=new Object(),other=new Object();
+        assertTrue(SideLanding.Reuse.matches(target,target,target,0,0));
+        assertFalse(SideLanding.Reuse.matches(target,other,target,0,0));
+        assertFalse(SideLanding.Reuse.matches(target,target,other,0,0));
+        assertFalse(SideLanding.Reuse.matches(null,null,null,0,0));
+        assertFalse(SideLanding.Reuse.matches(target,target,target,0,10));
+        assertFalse(SideLanding.Reuse.matches(target,target,target,-1,-1));
+    }
+
+    @Test public void reuseHintIsLocalToTheCurrentShortPullAndDisplay() {
+        var r=new SideLanding.Reuse(200,1,1920,1200,0,1159,156,718,888);
+        assertTrue(r.valid(700,1,1920,1200,0,false));
+        assertFalse(r.valid(701,1,1920,1200,0,false));
+        assertFalse(r.valid(199,1,1920,1200,0,false));
+        assertFalse(r.valid(220,1,1920,1200,0,true));
+        assertFalse(r.valid(220,3,1920,1200,0,false));
+        assertFalse(r.valid(220,1,1920,1199,0,false));
+        assertFalse(r.valid(220,1,1920,1200,10,false));
+    }
+
+    @Test public void rejectOffScreenAndInvalidReuseGeometry() {
+        for (int x:new int[]{-1,1203,Integer.MAX_VALUE})
+            assertFalse(new SideLanding.Reuse(1,1,1920,1200,0,x,156,718,888)
+                    .valid(2,1,1920,1200,0,false));
+        for (int h:new int[]{0,1045,Integer.MAX_VALUE})
+            assertFalse(new SideLanding.Reuse(1,1,1920,1200,0,1159,156,718,h)
+                    .valid(2,1,1920,1200,0,false));
+    }
+
     @Test public void onlyLivePairedTargetCanCloseWithTheLaunch() {
         long[] hint=plan.hint();
         assertTrue(SideLanding.finishWithLaunch(hint,8200,1,1920,1200,718,888,1159,false));

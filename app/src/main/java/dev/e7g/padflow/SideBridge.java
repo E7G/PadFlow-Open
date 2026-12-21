@@ -67,12 +67,20 @@ final class SideBridge {
     final class Pull {
         private final Handler shell;
         private final SideLanding.Plan plan;
-        private final int rotation,user;
+        private final int rotation;
+        final int user;
         final long[] hint;
         private IBinder marker;
         SideArrival.Target target;
 
-        Pull(Handler shell,SideLanding.Plan plan,int rotation,int user) {
+        final SideLanding.Reuse reuse;
+
+        final boolean multiple;
+
+        Pull(Handler shell,SideLanding.Plan plan,int rotation,int user,SideLanding.Reuse reuse,
+             boolean multiple) {
+            this.multiple=multiple;
+            this.reuse=reuse;
             this.shell=shell; this.plan=plan; hint=plan==null ? null : plan.hint();
             this.rotation=rotation; this.user=user;
         }

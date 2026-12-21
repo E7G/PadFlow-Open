@@ -33,6 +33,32 @@ final class NotificationWindow {
     // on the synchronous PendingIntent IPC. No retry or alternate intent.
     private static final ThreadPoolExecutor sender=new ThreadPoolExecutor(0,1,10,TimeUnit.SECONDS,
             new SynchronousQueue<>(),r->new Thread(r,"PadFlowPull"));
+    // Keep this optional lookup separate from delivery. Never delay a
+    // release behind a package query or read the underlying Intent/extras.
+    private static final ThreadPoolExecutor lookup=new ThreadPoolExecutor(0,1,6,TimeUnit.SECONDS,
+            new SynchronousQueue<>(),r->new Thread(r,"PadFlow-resolve"));
+
+    static void resolve(ShellHandoff handoff,ShellHandoff.PullHint hint,PendingIntent action,
+                        int rotation,int width,int height) {
+        try {
+            lookup.execute(()->{
+                try {
+                    if (!action.isImmutable()) return;
+                    hint.stage=1;
+                    Object items=callMethod(action,"queryIntentComponents",new Class<?>[]{int.class},0);
+                    hint.stage=2;
+                    if (!(items instanceof java.util.List<?> list) || list.size()!=1 ||
+                            !(list.get(0) instanceof android.content.pm.ResolveInfo match)) return;
+                    var info=match.activityInfo;
+                    if (info==null || info.packageName==null || info.name==null) return;
+                    hint.stage=3;
+                    handoff.reusePull(hint,android.content.ComponentName.createRelative(info.packageName,info.name),
+                            rotation,width,height);
+                } catch (Throwable unavailable) { /* optional host lookup; no fallback send */ }
+            });
+        } catch (RuntimeException busy) { /* launch remains independent */ }
+    }
+
     static void install(ClassLoader loader,ShellHandoff handoff) {
         try { new HeadsUpPull(handoff).install(loader); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
@@ -165,17 +191,32 @@ final class NotificationWindow {
         int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
         int x=area.centerX()-w/2,y=area.centerY()-h/2;
         int center=x;
+        boolean reused=false;
         if (pull!=null && source.getDisplay()!=null) {
             android.view.WindowInsets insets=source.getRootWindowInsets();
-            x=SideLanding.select(pull.hint,android.os.SystemClock.elapsedRealtime(),source.getDisplay().getRotation(),
-                    area.width(),area.height(),w,h,x,insets==null || insets.isVisible(android.view.WindowInsets.Type.ime()));
+            boolean keyboard=insets==null || insets.isVisible(android.view.WindowInsets.Type.ime());
+            int rotation=source.getDisplay().getRotation();
+            long now=android.os.SystemClock.elapsedRealtime();
+            SideLanding.Reuse reuse=pull.reuse;
+            if (reuse!=null && reuse.valid(now,rotation,area.width(),area.height(),
+                    pull.user,keyboard)) {
+                reused=true;
+                x=reuse.x(); y=reuse.y(); w=reuse.w(); h=reuse.h();
+            } else {
+                x=SideLanding.select(pull.hint,now,rotation,area.width(),area.height(),w,h,x,keyboard);
+            }
         }
-        Rect destination=new Rect(x,y,x+w,y+h);
-        Bundle options=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
-                .setLaunchBounds(destination)
+        // Multiple roots and no exact match: let WM retain its own bounds.
+        // Do not send a centre rectangle or animate to a guessed window.
+        boolean automatic=SideLanding.systemPlacement(pull!=null && pull.multiple,reused);
+        Rect destination=automatic ? null : new Rect(x,y,x+w,y+h);
+        ActivityOptions launch=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
                 .setPendingIntentBackgroundActivityStartMode(
-                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE).toBundle();
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE);
+        if (destination!=null) launch.setLaunchBounds(destination);
+        Bundle options=launch.toBundle();
         options.putInt("android.activity.windowingMode",5);
+        if (automatic) return new Launch(null,options,null);
         if (pull!=null && (covered || x!=center))
             pull.watch(options,source.getDisplay(),x,y,w,h,covered ? ctx.getApplicationContext() : null);
         return new Launch(destination,options,pull);
