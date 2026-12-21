@@ -171,7 +171,9 @@ final class SideRelay extends BroadcastReceiver {
                 (int)callMethod(change,"getEndDisplayId")!=0 || callMethod(change,"getParent")!=null ||
                 (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation")) return null;
         Rect end=(Rect)callMethod(change,"getEndAbsBounds");
-        int rotation=ctx.getSystemService(DisplayManager.class).getDisplay(0).getRotation();
+        var screen=ctx.getSystemService(DisplayManager.class).getDisplay(0);
+        if (screen==null) return null;
+        int rotation=screen.getRotation();
         if (!SideArrival.anchor((int)callMethod(change,"getMode"),true,h.rect.equals(end),
                 h.rotation,rotation,h.time,SystemClock.elapsedRealtime())) return null;
         SideTap tap=null;
@@ -188,7 +190,7 @@ final class SideRelay extends BroadcastReceiver {
                 SideTap.Path path=tap.path(end.left,end.top,end.width(),end.height(),display.width(),
                         display.height(),linked.size);
                 if (path!=null) {
-                    scope.offer(linked,path);
+                    scope.offer(linked,path,screen.getRefreshRate());
                     linked=null;
                 }
             }

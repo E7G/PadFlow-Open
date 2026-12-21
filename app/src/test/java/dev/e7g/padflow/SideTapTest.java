@@ -4,6 +4,56 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void pairedLandingMatchesCurrentSpringAndBrakesWithoutAnotherPeak() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        for (int age=0;age<164;age++) {
+            long now=50+age;
+            var tail=tap.landing(now,60,tap.remaining(now),100);
+            assertNotNull(tail);
+            assertEquals(Math.max(240,age+116)+50L,tail.end());
+            assertTrue(tail.end()-now>=116);
+            for (long tick=50;tick<=tail.at();tick++)
+                assertEquals(tap.progress(tick),tail.progress(tick),0);
+            float previous=tap.progress(tail.at())-tap.progress(tail.at()-1);
+            for (long tick=tail.at()+1;tick<=tail.end();tick++) {
+                float delta=tail.progress(tick)-tail.progress(tick-1);
+                if (tick==tail.at()+1) assertEquals(previous,delta,.00006);
+                assertTrue(delta>=0 && delta<=previous+.0000002);
+                previous=delta;
+            }
+            assertTrue(previous<.0001);
+            assertEquals(1,tail.progress(tail.end()+17),0);
+        }
+    }
+
+    @Test public void missedPulsesDoNotRestartTheLandingOrCutTheFade() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        for (float hz:new float[]{59,60,61}) {
+            var tail=tap.landing(170,hz,164,100);
+            assertNotNull(tail);
+            assertEquals(tap.progress(170),tail.progress(170),0);
+            assertTrue(tail.progress(210)>tap.progress(210));
+            assertTrue(tail.progress(250)>tail.progress(210));
+            assertEquals(1,tail.progress(290),0);
+            assertTrue(tap.progress(290)<1);
+        }
+    }
+
+    @Test public void lateOrUnknownClocksAndOtherAnimatorsKeepTheirTiming() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        for (float hz:new float[]{0,58,62,90,120,Float.NaN})
+            assertNull(tap.landing(150,hz,180,100));
+        for (float speed:new float[]{.5f,2})
+            assertNull(SideTap.from(1477,454,60,718,888,1920,1200,50,50,speed)
+                    .landing(150,60,180,100));
+        assertNull(tap.landing(49,60,280,100));
+        assertNull(tap.landing(214,60,116,100));
+        assertNull(tap.landing(150,60,180,88));
+        assertNull(tap.landing(150,60,189,100));
+        assertNull(tap.landing(150,60,100,100));
+        assertNull(tap.landing(150,60,300,100));
+    }
+
     @Test public void fallbackRequiresBothClickAndFrameAndTheOriginalIcon() {
         Object icon=new Object();
         for (boolean frameFirst:new boolean[]{true,false}) {

@@ -323,6 +323,36 @@ final class SideTap {
         return (float)(1-r*r*(GAP*(3-2*r)-SLOPE*(1-r)));
     }
 
+    // Only after the launcher has matched the exact pair and can update
+    // both surfaces together. The CLOSE behind OPEN often lands during the
+    // next drag. Fit the braking segment to the host's remaining crossfade
+    // instead of scaling the whole spring, restarting it or clipping its end.
+    record Landing(SideTap source,long at,long end,double gap,double slope) {
+        float progress(long tick) {
+            if (tick<=at) return source.progress(tick);
+            if (tick>=end) return 1;
+            double r=(double)(end-tick)/(end-at);
+            return (float)(1-r*r*(gap*(3-2*r)-slope*(1-r)));
+        }
+    }
+
+    Landing landing(long now,float hz,long duration,long fade) {
+        if (speed!=1 || !(hz>=59 && hz<=61) || fade!=100 || now<start ||
+                now-start>=MS-116 || start>Long.MAX_VALUE-MS ||
+                duration<116 || duration>MS || Math.abs(duration-(MS-(now-start)))>8) return null;
+        long at=Math.max(start+JOIN_MS,now);
+        long end=Math.max(start+240,now+116);
+        if (end-now>=duration) return null;
+        double r=(double)(start+MS-at)/(MS-JOIN_MS);
+        double gap=r*r*(GAP*(3-2*r)-SLOPE*(1-r));
+        // Derivative of the original Hermite polynomial, per millisecond.
+        double velocity=r*(6*GAP*(1-r)-SLOPE*(2-3*r))/(MS-JOIN_MS);
+        double slope=velocity*(end-at);
+        // This cubic must decelerate monotonically all the way to rest.
+        if (!(slope>=1.5*gap && slope<=3*gap)) return null;
+        return new Landing(this,at,end,gap,slope);
+    }
+
     // Keep the original parallel opacity animator running to its own end.
     long remaining(long now) {
         return Math.max(100,MS-Math.round(Math.max(0,now-start)/speed));

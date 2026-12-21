@@ -93,6 +93,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // CLOSE and TO_FRONT can each carry the same obsolete origin. The
     // first correction must not consume the second one's geometry check.
     private long sidebarSent=-1;
+    private Object sidebarPartner;
     private SideLanding.Plan sentPlan;
     private final Rect slideFrom=new Rect(),slideTo=new Rect();
     private boolean lastFocused,acceptLateHint=true;
@@ -903,6 +904,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
+    // Same gesture as the preview path, but the layout callback narrowly
+    // won the race. Both live roots have already passed titleFocusService.
+    private boolean placedTitleOrder() {
+        if (sidebarSent<0 || sidebarPartner==null || !OrderWriter.supported(organizer) ||
+                group.size()!=2 || !pending.isEmpty() || !m.atHome() || !landed(sentPlan) ||
+                previewToken!=null || releasePicker!=null || !normalForPlacement(false)) return false;
+        TaskWindow front=group.valueAt(group.valueAt(0)==this ? 1 : 0);
+        Rect r=front.bounds;
+        return front.lastFocused && OpenFocus.justPlaced(sentPlan,sidebarPartner,front.placementKey,
+                sidebarSent,slideSent,SystemClock.elapsedRealtime(),r.left,r.top,r.width(),r.height()) &&
+                OpenFocus.orderOnly(sentPlan,true,false,m.x,m.y,m.w,m.h) &&
+                sentPlan.destination(Math.round(m.left),Math.round(m.right),(int)(20*m.density))==m.x;
+    }
+
     private OpenFocus.Dispatch focusTitle(Object service,boolean down) {
         // No second request after dispatch. Wait for the organizer's
         // real focus event before enabling title targets or lift.
@@ -910,9 +925,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // this branch with commit still set. Reorder the verified root
         // without opening a second animated TO_FRONT during Picker CLOSE.
         Object order=null;
-        if (commit && previewToken!=null && m.scale==1 && m.lift.factor==1 &&
+        boolean placed=down && !commit && placedTitleOrder();
+        if (m.scale==1 && m.lift.factor==1 && (placed || (commit && previewToken!=null &&
                 OpenFocus.orderOnly(previewPlan,releasePicker!=null,!pending.isEmpty(),
-                        m.x,m.y,m.w,m.h)) {
+                        m.x,m.y,m.w,m.h)))) {
             try {
                 Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
                 callMethod(wct,"reorder",token,true);
@@ -920,7 +936,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             } catch (RuntimeException | LinkageError unsupported) { /* not submitted */ }
         }
         if (order!=null && down && OrderWriter.supported(organizer))
-            return OrderWriter.offer(organizer,order,m.animating() ? "catch" : "order",pairFocusSamples++<12);
+            return OrderWriter.offer(organizer,order,placed ? "landed" : m.animating() ? "catch" : "order",pairFocusSamples++<12);
         long then=System.nanoTime();
         if (order!=null) callMethod(organizer,"applyTransaction",order);
         else callMethod(service,"setFocusedTask",currentInfo.taskId);
@@ -1446,6 +1462,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // OPEN may be confirmed several frames before the peer settles.
         // Retain the geometry for a grip, never the right to replay OPEN.
         SideLanding.Plan linked;
+        Object partner;
         private final TaskWindow[] ready=new TaskWindow[4];
         private int size;
 
@@ -1712,7 +1729,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean acceptReturnedFocus(TaskWindow front) {
         if (!returnedPeer(front,false)) return false;
         previewEvent("retain");
-        commitPreview();
+        commitPreview(null);
         return true;
     }
 
@@ -1762,13 +1779,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             return false;
         }
         previewEvent("confirm");
-        commitPreview();
+        commitPreview(releasePicker!=null && previewToken!=null && previewToken.equals(front.token) ? front.placementKey : null);
         return true;
     }
 
-    private void commitPreview() {
+    private void commitPreview(Object partner) {
         slide=new SlideBatch();
         slide.linked=previewPlan;
+        slide.partner=partner;
         clearPreview();
         if (m.animating()) request();
         else slide.queue(this);
@@ -2052,6 +2070,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void beginGrip(GripLayer view,Motion.Grip start) {
         previewEvent("grab");
         sidebarSent=-1;
+        sidebarPartner=null;
         clearFirstStep();
         SideLanding.Plan plan=slide==null ? previewPlan : slide.linked;
         if (view==header && start==Motion.Grip.MOVE && drawn==Motion.Mode.NORMAL &&
@@ -2817,6 +2836,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void finish(Motion.Action action,boolean upward,Object batch) {
         // batch is the WM transaction, not the slide owner.
         SideLanding.Plan linked=slide==null ? null : slide.linked;
+        Object partner=slide==null ? null : slide.partner;
         slide=null;
         commit=false;
         if (locked()) { recover(); return; }
@@ -2873,7 +2893,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 slideTo.set(pending);
                 sentPlan=linked;
                 long submitted=SystemClock.elapsedRealtime();
-                if (sidebar) sidebarSent=submitted;
+                if (sidebar) {
+                    sidebarSent=submitted;
+                    sidebarPartner=partner;
+                }
                 slideSent=lastFocused ? -1 : submitted;
             } else slideSent=-1;
             callMethod(wct,"setBounds",token,pending);

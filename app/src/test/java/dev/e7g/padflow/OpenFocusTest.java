@@ -11,6 +11,26 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void recentPlacementRequiresTheSamePeerAndSameSidebarWrite() {
+        var p=plan();
+        assertTrue(OpenFocus.justPlaced(p,a,a,300,300,300,1159,156,718,888));
+        assertTrue(OpenFocus.justPlaced(p,a,a,300,300,420,1159,156,718,888));
+        assertFalse(OpenFocus.justPlaced(p,a,a,300,300,421,1159,156,718,888));
+        assertFalse(OpenFocus.justPlaced(p,a,a,300,300,299,1159,156,718,888));
+        assertFalse(OpenFocus.justPlaced(p,a,b,300,300,310,1159,156,718,888));
+        assertFalse(OpenFocus.justPlaced(p,null,null,300,300,310,1159,156,718,888));
+        assertFalse(OpenFocus.justPlaced(p,a,a,-1,-1,1,1159,156,718,888));
+        assertFalse(OpenFocus.justPlaced(p,a,a,300,301,310,1159,156,718,888));
+    }
+
+    @Test public void noOrderHintIfTheIncomingRootMovedOrChangedSize() {
+        assertFalse(OpenFocus.justPlaced(null,a,a,300,300,310,1159,156,718,888));
+        assertFalse(OpenFocus.justPlaced(plan(),a,a,300,300,310,1158,156,718,888));
+        assertFalse(OpenFocus.justPlaced(plan(),a,a,300,300,310,1159,157,718,888));
+        assertFalse(OpenFocus.justPlaced(plan(),a,a,300,300,310,1159,156,717,888));
+        assertFalse(OpenFocus.justPlaced(plan(),a,a,300,300,310,1159,156,718,889));
+    }
+
     @Test public void snapshotBelongsToTheIncomingRootNotItsTaskNumber() {
         assertTrue(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,true,true,true,1159,156,718,888));
         assertFalse(OpenFocus.confirmedRoot(plan(),a,7,b,7,0,0,true,true,true,1159,156,718,888));

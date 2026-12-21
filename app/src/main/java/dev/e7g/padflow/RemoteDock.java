@@ -177,7 +177,7 @@ final class RemoteDock {
                     finally {
                         if (scope.transfer!=null) scope.transfer.stop();
                         if (scope.art!=null) scope.art.close();
-                        scope.art=null; scope.path=null; scope.transaction=null;
+                        scope.art=null; scope.path=null; scope.transaction=null; scope.hz=0;
                         scope.transfer=null;
                         scope.change=null;
                         scope.bounds=null;
@@ -212,8 +212,9 @@ final class RemoteDock {
     private SideTap.Path path;
     private SurfaceControl.Transaction transaction;
 
-    void offer(SideSurface.Linked linked,SideTap.Path origin) {
-        art=linked; path=origin;
+    private float hz;
+    void offer(SideSurface.Linked linked,SideTap.Path origin,float rate) {
+        art=linked; path=origin; hz=rate;
     }
 
     // Only this exact, unstarted animator. A normal addUpdateListener would
@@ -227,10 +228,28 @@ final class RemoteDock {
         if (!(list instanceof java.util.ArrayList<?> updates) || updates.size()!=1 ||
                 !updates.get(0).getClass().getName().equals(ANIM+"$createBoundsAnimator$1$1") ||
                 getObjectField(updates.get(0),"$transaction")!=transaction) return false;
+        fitLanding(set);
         Follow link=new Follow(art,pose,path,transaction);
         bounds.addListener(link);
         ((java.util.ArrayList<ValueAnimator.AnimatorUpdateListener>)updates).add(0,link);
         return true;
+    }
+
+    private void fitLanding(AnimatorSet set) {
+        if (set.getStartDelay()!=0 || set.getDuration()!=-1 || bounds.getStartDelay()!=0 ||
+                ValueAnimator.getDurationScale()!=1) return;
+        java.util.List<Animator> pair=set.getChildAnimations();
+        if (pair.size()!=2 || pair.get(0)!=bounds || pair.get(1)==bounds ||
+                !(pair.get(1) instanceof ValueAnimator alpha) || alpha.isStarted() ||
+                alpha.getStartDelay()!=0 || alpha.getRepeatCount()!=0) return;
+        long now=SystemClock.uptimeMillis();
+        SideTap.Landing tail=pose.tap.landing(now,hz,bounds.getDuration(),alpha.getDuration());
+        if (tail==null) return;
+        bounds.setInterpolator(u->u>=1 ? 1 : tail.progress(
+                android.view.animation.AnimationUtils.currentAnimationTimeMillis()));
+        bounds.setDuration(tail.end()-now);
+        if (android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.landingMs",tail.end()-pose.tap.start);
     }
 
     private static final class Follow extends android.animation.AnimatorListenerAdapter

@@ -63,6 +63,15 @@ final class OpenFocus {
                 plan.target(x,y,w,h);
     }
 
+    // Once WM acknowledges the pair, the original preview is gone. Retain
+    // only the incoming window's lifetime key, not a token, task or grant.
+    // A fresh direct-title check on DOWN is still mandatory.
+    static boolean justPlaced(SideLanding.Plan plan,Object partner,Object front,
+                              long sidebar,long sent,long now,int x,int y,int w,int h) {
+        return partner!=null && partner==front && plan!=null && sidebar>=0 &&
+                sidebar==sent && now>=sent && now-sent<=120 && plan.target(x,y,w,h);
+    }
+
     // A single already-authorized order, never a deferred right to
     // inspect the task or choose a target. At the end of DOWN the Shell
     // consumes the job itself unless the worker already claimed it.
