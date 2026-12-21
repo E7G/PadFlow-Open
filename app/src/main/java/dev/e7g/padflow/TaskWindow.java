@@ -733,14 +733,27 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private static int pairFocusSamples;
 
+    // A sidebar OPEN can hold the layout commit for several frames after
+    // the peer finished sliding. Only admit its settled pose on a title DOWN.
+    private boolean parkedPeer(TaskWindow front) {
+        return handler.getLooper()==Looper.myLooper() && !lastFocused && pending.isEmpty() &&
+                menu==null && !entry.active() && !landing.pending() && driver==null && slide==null &&
+                !m.animating() && m.translationOnly() && m.lift.factor==1 && m.scale==1 &&
+                offsetX==0 && offsetY==0 && getBooleanField(currentInfo,"isVisible") &&
+                !(boolean)callMethod(currentInfo,"hasParentTask") && previewMatches(front) &&
+                OpenFocus.parked(previewToken,front.token,previewPlan,Math.round(m.left),
+                        Math.round(m.right),(int)(20*m.density),m.x,m.y);
+    }
+
     // Do not replace launch, unminimize, or desktop hierarchy changes.
     // Resolve both live organizer records on the original Shell thread.
     private Object titleFocusService() {
-        if (group.size()!=2 || group.get(currentInfo.taskId)!=this || !normalForPlacement(false) ||
+        if (group.size()!=2 || group.get(currentInfo.taskId)!=this ||
                 drawn!=Motion.Mode.NORMAL || m.fit.active() || barTransition!=null || veil.visible() ||
                 imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE) return null;
         TaskWindow front=group.valueAt(group.valueAt(0)==this ? 1 : 0);
-        if (!front.normalForPlacement(true) || front.drawn!=Motion.Mode.NORMAL ||
+        if ((!normalForPlacement(false) && !parkedPeer(front)) ||
+                !front.normalForPlacement(true) || front.drawn!=Motion.Mode.NORMAL ||
                 front.m.fit.active() || front.barTransition!=null || front.veil.visible() ||
                 front.imeCrop!=0 || !EdgeSlots.sameLayout(m,front.m) ||
                 m.slotUser!=front.m.slotUser || !liveBounds(false) || !front.liveBounds(true)) return null;
@@ -773,7 +786,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 long then=System.nanoTime();
                 callMethod(service,"setFocusedTask",currentInfo.taskId);
                 if (pairFocusSamples++<12)
-                    android.util.Log.d("PadFlowPlace","title focus us="+(System.nanoTime()-then)/1000);
+                    android.util.Log.d("PadFlowPlace",(commit ? "parked" : "title")+
+                            " focus us="+(System.nanoTime()-then)/1000);
                 return;
             }
         }
@@ -1437,7 +1451,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         peer.commit=true;
         peer.releasePicker=release;
         if (rate>=59 && rate<=61) {
-            if (peer.driveSlide(animator,pull)) return true;
+            if (peer.driveSlide(animator)) return true;
             peer.firstStep=peer.new FirstStep();
         }
         peer.request();
@@ -1885,8 +1899,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 lastZone=hint;
             }
             if (a==MotionEvent.ACTION_MOVE) {
-                if (crossed && (grabbed!=null || settledGrab!=null)) firstTitlePosition();
-                else if (titleStart.active()) bridgeTitlePosition();
+                if (crossed && (grabbed!=null || settledGrab!=null)) firstTitlePosition(e.getEventTimeNanos());
+                else if (titleStart.active()) bridgeTitlePosition(e.getEventTimeNanos());
                 if (dragged && !lastFocused && titleDrop.waiting() &&
                         grabbed!=null && grabbed.takeFront(SystemClock.elapsedRealtime()) &&
                         !finishTitleFocus()) titleDrop.clear();
@@ -2016,15 +2030,19 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // The paired OPEN can still occupy Shell at the first drag pulse.
     // Give the compositor the real translation before focus arbitration;
     // vsync still owns lift and grip geometry.
-    private void firstTitlePosition() {
+    private void firstTitlePosition(long event) {
         OpenFocus.Grab g=grabbed!=null ? grabbed : settledGrab;
         settledGrab=null;
         if (g==null || m.lift.factor!=1 || !g.canTranslate(SystemClock.elapsedRealtime(),m.x,m.y) ||
                 !directPositionReady() || !(matchesPreview(g.plan) || landed(g.plan))) return;
+        // A slow focus handoff can queue several old MOVE events. Keep
+        // processing the gesture but let the next fresh MOVE or vsync
+        // publish the newest position. No timer or synthetic input.
+        float rate=context.getDisplay().getRefreshRate();
+        if (!titleStart.first(System.nanoTime(),event,rate,m.x,m.y)) return;
         frame.setPosition(task,m.x,m.y).apply();
         transformed=m.x!=bounds.left || m.y!=bounds.top;
         g.submitted(m.x,m.y,1,1);
-        titleStart.begin(System.nanoTime(),m.x,m.y);
         if (firstPositions<8) {
             firstPositions++;
             android.util.Log.d("PadFlowPlace",grabbed==null ? "pair step after focus" : "pair step during focus");
@@ -2033,9 +2051,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Do not advance lift, sample a future position or steal a pending
     // deadline. Move the entire parent with its already submitted scale.
-    private void bridgeTitlePosition() {
-        if (!titleStart.take(System.nanoTime(),scheduled,latch.armed(),m.x,m.y)) return;
-        if (!directPositionReady()) return;
+    private void bridgeTitlePosition(long event) {
+        if (!directPositionReady() ||
+                !titleStart.take(System.nanoTime(),event,scheduled,latch.armed(),m.x,m.y)) return;
         float left=m.lift.left(m.x,m.w);
         frame.setPosition(task,left,m.y).apply();
         transformed=m.lift.factor!=1 || m.x!=bounds.left || m.y!=bounds.top;
@@ -2137,13 +2155,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Only a verified resting parent can travel without a grip/layout
     // update. Keep the animation transaction separate from the Shell one.
-    private boolean driveSlide(Handler animator,boolean pull) {
+    private boolean driveSlide(Handler animator) {
         if (animator==null || animator.getLooper()==handler.getLooper() ||
                 animator.getLooper()==Looper.getMainLooper() || !canPositionLinked()) return false;
         Motion.Linked track=m.horizontal();
         if (track==null) return false;
         try {
-            SlideDriver next=new SlideDriver(track,task,m.y,handler,pull,this::slideReturned);
+            SlideDriver next=new SlideDriver(track,task,m.y,handler,this::slideReturned);
             driver=next;
             if (handler.postDelayed(next.returnToShell,212) && animator.post(next)) {
                 transformed=true;
@@ -2164,7 +2182,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (linkedSamples<12) {
             linkedSamples++;
             android.util.Log.d("PadFlowPlace","animation positions="+old.count+
-                    " pendingFirst="+old.pending+" applyGapUs="+old.longest/1000+" complete="+!m.animating());
+                    " primed="+old.primed+" pendingFirst="+old.pending+" applyGapUs="+old.longest/1000+" complete="+!m.animating());
         }
     }
 
@@ -2192,13 +2210,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         private Choreographer clock;
         private final Motion.Linked.Receipt receipt=new Motion.Linked.Receipt();
         private boolean pending;
-        private final boolean pull;
+        private boolean primed;
         private long id=-1,last,longest;
         private int count;
 
-        SlideDriver(Motion.Linked track,SurfaceControl task,float y,Handler shell,boolean pull,
+        SlideDriver(Motion.Linked track,SurfaceControl task,float y,Handler shell,
                     java.util.function.Consumer<SlideDriver> returned) {
-            this.pull=pull;
             this.track=track; this.task=task; this.y=y; this.shell=shell;
             returnToShell=()->returned.accept(this);
         }
@@ -2206,7 +2223,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         @Override public void run() {
             try {
                 clock=Choreographer.getInstance();
-                if (pull) track.prime(System.nanoTime(),this);
+                // Both routes are entered from the matching OPEN commit.
+                // Let the old window clear the target before it turns opaque.
+                primed=track.prime(System.nanoTime(),this);
                 clock.postVsyncCallback(this);
             } catch (RuntimeException | LinkageError unavailable) { shell.post(returnToShell); }
         }

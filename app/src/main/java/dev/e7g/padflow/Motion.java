@@ -849,7 +849,7 @@ final class Motion {
             linkedElapsed=Float.isFinite(hz) && hz>60 ? Math.round(1e9/hz) : FRAME_60;
         }
 
-        // One unlabelled position when a notification OPEN has already
+        // One unlabelled position when a matched paired OPEN has already
         // committed. Do not stack a second position on a bunched pulse.
         synchronized boolean prime(long now,Writer writer) {
             if (retired || !linked60 || linkedPulse!=Long.MIN_VALUE || now<startNs ||

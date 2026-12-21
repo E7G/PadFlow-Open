@@ -15,6 +15,15 @@ final class OpenFocus {
                 !managedBack && !managedFront;
     }
 
+    // The preview only qualifies while still paired to this exact front
+    // root and already at its horizontal destination. It never grants focus.
+    static boolean parked(Object expected,Object front,SideLanding.Plan plan,
+                          int left,int right,int gap,float x,float y) {
+        if (expected==null || !expected.equals(front) || plan==null || gap<0) return false;
+        int end=plan.destination(left,right,gap);
+        return end!=plan.px() && x==end && y==plan.py();
+    }
+
     // A DOWN retires placement, but OPEN may still write the old origin.
     // Hold only the last submitted transform, never a future drag target.
     static final class Grab {
@@ -66,18 +75,32 @@ final class OpenFocus {
         boolean fresh(long now) { return now>=start && now-start<540; }
     }
 
-    // One opportunity to bridge a missed pulse during the initial lift.
+    // Bridge an overdue position during the initial lift. At 60 Hz a
+    // backlog after focus must not turn into a burst of obsolete positions.
     // No delayed work: only a real MOVE can spend the opportunity.
     static final class Start {
         private long start,last;
         private float x,y;
-        private boolean armed;
+        private boolean armed,paired,awaiting;
+        private int remaining;
+        private static boolean recent(long now,long event) {
+            return event>=0 && now>=event && now-event<=8_000_000L;
+        }
+        boolean first(long now,long event,float rate,float px,float py) {
+            begin(now,px,py);
+            paired=rate>=59 && rate<=61;
+            remaining=paired ? 2 : 1;
+            awaiting=paired && !recent(now,event);
+            return armed && !awaiting;
+        }
         void begin(long now,float px,float py) {
             start=last=now;
+            paired=awaiting=false;
+            remaining=1;
             x=px; y=py;
             armed=Float.isFinite(x) && Float.isFinite(y);
         }
-        void clear() { armed=false; }
+        void clear() { armed=paired=awaiting=false; }
         boolean active() { return armed; }
         private boolean current(long now,float px,float py) {
             if (!armed) return false;
@@ -88,15 +111,28 @@ final class OpenFocus {
         // Coordinates before the visual scale correction: a frame changing
         // only width, height or corner radius has not moved the title pivot.
         void sent(long now,float px,float py) {
-            if (!current(now,px,py) || (px==x && py==y)) return;
+            if (!current(now,px,py)) return;
+            // Even a vsync carrying the original slop point has consumed
+            // the deferred first submission. Never replay it afterwards.
+            boolean first=awaiting;
+            awaiting=false;
+            if (!first && px==x && py==y) return;
             x=px; y=py; last=now;
         }
         boolean take(long now,boolean scheduled,boolean latched,float px,float py) {
-            if (!current(now,px,py) || !scheduled || latched || now-last<18_000_000L) return false;
-            // One real, visible correction, after a missed 60 Hz interval.
+            return take(now,now,scheduled,latched,px,py);
+        }
+        boolean take(long now,long event,boolean scheduled,boolean latched,float px,float py) {
+            if (!current(now,px,py) || !scheduled || latched || (paired && !recent(now,event))) return false;
+            if (awaiting) {
+                sent(now,px,py);
+                return true;
+            }
+            if (now-last<(paired ? 12_000_000L : 18_000_000L)) return false;
             float dx=px-x,dy=py-y;
             if (dx*dx+dy*dy<1) return false;
-            clear();
+            sent(now,px,py);
+            if (--remaining==0) clear();
             return true;
         }
     }

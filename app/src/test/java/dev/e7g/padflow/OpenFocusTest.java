@@ -32,6 +32,60 @@ public class OpenFocusTest {
         assertFalse(OpenFocus.directPair(2,3,4,0,0,1,1,1,false,true));
     }
 
+    @Test public void directFocusDuringOpenRequiresThePairedDestinationAndToken() {
+        assertTrue(OpenFocus.parked(a,a,plan(),0,1920,35,406,156));
+        assertFalse(OpenFocus.parked(a,b,plan(),0,1920,35,406,156));
+        assertFalse(OpenFocus.parked(null,null,plan(),0,1920,35,406,156));
+        assertFalse(OpenFocus.parked(a,a,null,0,1920,35,406,156));
+        assertFalse(OpenFocus.parked(a,a,plan(),0,1920,35,406.5f,156));
+        assertFalse(OpenFocus.parked(a,a,plan(),0,1920,35,406,157));
+        assertFalse(OpenFocus.parked(a,a,plan(),0,1920,35,601,156));
+        assertFalse(OpenFocus.parked(a,a,plan(),600,1920,35,406,156));
+    }
+
+    @Test public void queuedMovesPublishOnlyTheFreshestFirstContact() {
+        var s=new OpenFocus.Start();
+        assertFalse(s.first(30_000_000,3_000_000,60,400,160));
+        assertFalse(s.take(31_000_000,12_000_000,true,false,396,162));
+        assertFalse(s.take(32_000_000,32_000_001,true,false,395,162));
+        assertFalse(s.take(32_000_000,29_000_000,true,true,395,162));
+        assertTrue(s.take(32_000_000,29_000_000,true,false,394,163));
+        assertFalse(s.take(34_000_000,33_000_000,true,false,392,164));
+    }
+
+    @Test public void pulseRetiresBacklogEvenAtIdenticalPosition() {
+        var s=new OpenFocus.Start();
+        assertFalse(s.first(20_000_000,0,59.94f,400,160));
+        s.sent(26_000_000,400,160);
+        assertFalse(s.take(33_000_000,32_000_000,true,false,396,161));
+        assertTrue(s.take(38_000_000,37_000_000,true,false,394,163));
+    }
+
+    @Test public void pairedCorrectionsAreSpacedBoundedAndNeverStealALatch() {
+        var s=new OpenFocus.Start();
+        assertTrue(s.first(8_000_000,0,60,400,160));
+        assertFalse(s.take(19_999_999,19_000_000,true,false,398,161));
+        assertFalse(s.take(20_000_000,10_000_000,true,false,397,162));
+        assertFalse(s.take(20_000_000,19_000_000,true,true,397,162));
+        assertTrue(s.take(20_000_000,19_000_000,true,false,397,162));
+        assertFalse(s.take(28_000_000,27_000_000,true,false,394,163));
+        assertTrue(s.take(32_000_000,31_000_000,true,false,393,163));
+        assertFalse(s.take(50_000_000,49_000_000,true,false,390,165));
+    }
+
+    @Test public void cancelledAndUnsupportedRefreshDoNotUsePairedTiming() {
+        var s=new OpenFocus.Start();
+        assertFalse(s.first(20_000_000,0,60,400,160));
+        s.clear();
+        assertFalse(s.take(22_000_000,21_000_000,true,false,395,161));
+        for (float rate:new float[]{Float.NaN,0,50,90,120}) {
+            assertTrue(s.first(20_000_000,0,rate,400,160));
+            assertFalse(s.take(33_000_000,32_000_000,true,false,396,161));
+            assertTrue(s.take(38_000_000,37_000_000,true,false,395,162));
+            assertFalse(s.active());
+        }
+    }
+
     @Test public void onlyOneOverdueUnlatchedMoveCanBridgeTheLift() {
         OpenFocus.Start start=new OpenFocus.Start();
         assertFalse(start.take(20_000_000,true,false,5,7));
