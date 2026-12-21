@@ -12,10 +12,12 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private final LiftCue cue=new LiftCue();
     private View root;
     private int width,radius,rotation;
-    private boolean queued;
+    private boolean queued,drawn;
+    boolean drewTargets() { return drawn; }
 
     void show(View host,SwipeLift lift) {
         remove();
+        drawn=false;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
         cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale());
@@ -71,6 +73,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     @Override public void draw(Canvas c) {
         if (root==null || cue.alpha<=0) return;
+        drawn=true;
         float r=radius;
         p.setTextAlign(Paint.Align.CENTER);
         p.setStrokeCap(Paint.Cap.ROUND);

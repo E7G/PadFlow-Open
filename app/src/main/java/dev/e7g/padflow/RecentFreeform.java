@@ -153,6 +153,31 @@ final class RecentFreeform implements View.OnClickListener {
         } catch (Throwable error) { ShellEntry.report(error); }
         if (early!=null) early.abortStage();
     }
+    private long selection;
+    private Object host;
+    private int orientation;
+
+    // Only after Quickstep's own task-id launch returned success. Its
+    // freeform shortcut restores the workspace without starting HOME
+    // over the new task. A later interaction invalidates this receipt.
+    private void workspace() {
+        try {
+            if (!(host instanceof android.app.Activity owner) || owner.isDestroyed() ||
+                    owner.isFinishing() || !(overview instanceof View grid) ||
+                    !grid.isAttachedToWindow() || grid.getDisplay()==null ||
+                    grid.getDisplay().getDisplayId()!=0 || grid.getDisplay().getRotation()!=orientation ||
+                    grid.getRootView()!=owner.getWindow().getDecorView().getRootView()) return;
+            Class<?> states=findClass("com.android.launcher3.LauncherState",host.getClass().getClassLoader());
+            Object recents=getStaticObjectField(states,"OVERVIEW");
+            Object manager=callMethod(host,"getStateManager");
+            if (!OverviewGate.leaveGrid(selection,RemoteDock.selection(),SystemClock.uptimeMillis()-start,
+                    callMethod(manager,"getState")==recents,callMethod(manager,"getCurrentStableState")==recents,
+                    (boolean)callMethod(overview,"isSplitSelectionActive"),OverviewEntry.isModal(overview),
+                    (boolean)callMethod(overview,"isGestureActive"))) return;
+            callMethod(host,"returnToHomescreenAfterFreeformShortcut");
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
     private void open() {
         try {
             if (!valid(true)) return;
@@ -171,6 +196,9 @@ final class RecentFreeform implements View.OnClickListener {
             Object manager=callStaticMethod(wrapper,"getInstance");
             DockLaunch launch=RemoteDock.arm(task,side,width,height,d,l,t,w,h,
                     card.getDisplay().getRotation(),source);
+            selection=RemoteDock.selection();
+            orientation=card.getDisplay().getRotation();
+            host=callMethod(card,"getContainer");
             if (launch!=null) {
                 // A synchronous Binder call can stall the very frame that
                 // covers the live tile. Keep view and selection work on main.
@@ -186,7 +214,7 @@ final class RecentFreeform implements View.OnClickListener {
             if (!(boolean)callMethod(manager,"startActivityFromRecents",task,options)) {
                 RemoteDock.clear();
                 Toast.makeText(card.getContext(),"系统未允许该任务以小窗打开",Toast.LENGTH_SHORT).show();
-            }
+            } else workspace();
         } catch (Throwable error) { RemoteDock.clear(); ShellEntry.report(error); }
         finally {
             if (early!=null) early.abortStage();
@@ -200,7 +228,10 @@ final class RecentFreeform implements View.OnClickListener {
             if (launch.fresh(SystemClock.elapsedRealtime())) {
                 // Don't leave a landing hint for a cancelled or expired launch.
                 if (!launch.expanding) CornerRelay.send(context,launch.task,side,true);
-                if ((boolean)callMethod(manager,"startActivityFromRecents",launch.task,options)) return;
+                if ((boolean)callMethod(manager,"startActivityFromRecents",launch.task,options)) {
+                    main.post(this::workspace);
+                    return;
+                }
             }
         } catch (Throwable failure) { ShellEntry.report(failure); }
         main.post(()->{

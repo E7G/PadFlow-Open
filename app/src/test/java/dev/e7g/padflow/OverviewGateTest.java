@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void returnOnlyForCurrentStableOverviewAndRecentReceipt() {
+        assertTrue(OverviewGate.leaveGrid(4,4,220,true,true,false,false,false));
+        assertFalse(OverviewGate.leaveGrid(4,5,220,true,true,false,false,false));
+        for (long age:new long[]{-1,901})
+            assertFalse(OverviewGate.leaveGrid(4,4,age,true,true,false,false,false));
+        for (int i=0;i<5;i++)
+            assertFalse(OverviewGate.leaveGrid(4,4,220,i!=0,i!=1,i==2,i==3,i==4));
+    }
+
     private final OverviewGate card=new OverviewGate();
 
     @Test public void animationConsumerCanForwardOnlyToResumedGrid() {

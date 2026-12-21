@@ -5,6 +5,50 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SwipeLiftTest {
+    @Test public void uninterruptedDiagonalCrossesBeforeThePause() {
+        for (int w:new int[]{1200,1920}) for (boolean right:new boolean[]{false,true}) {
+            int h=3120-w;
+            var path=new SwipeLift.Approach();
+            path.start(w/2f,h-5);
+            float end=right ? w-82 : 82;
+            assertFalse(path.sample(w/2f,h-30,w,h,1.75f,45));
+            assertTrue(path.sample((end+w/2f)*.5f,h*.54f,w,h,1.75f,237));
+            assertTrue(path.y>h*.7f);
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(4,w,h,1.75f,path.x,path.y));
+            lift.move(end,86,490);
+            assertTrue(lift.project(4,0,0,w,h,498));
+            assertFalse(lift.ready(620));
+            lift.pause(true);
+            assertTrue(lift.ready(620));
+            lift.release(640);
+            assertTrue(lift.settle(4,true,890));
+            assertEquals(right?1:0,lift.take(4,true,900));
+        }
+    }
+
+    @Test public void lateBindingAtTheDestinationStillHasAnUpwardOrigin() {
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertTrue(path.sample(1838,86,1920,1200,1.75f,385));
+        assertEquals(960,path.y,0);
+        assertTrue(path.x>960 && path.x<1200);
+        assertFalse(path.sample(88,80,1200,1920,1.75f,480));
+        path.start(960,1195);
+        assertFalse(path.crossed);
+    }
+
+    @Test public void horizontalSwitchAndShortCentralFlingAreNotEarlyPreviews() {
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertFalse(path.sample(1530,942,1920,1200,1.75f,200));
+        assertFalse(path.crossed);
+        assertFalse(path.sample(958,789,1920,1200,1.75f,102));
+        assertTrue(path.sample(960,765,1920,1200,1.75f,202));
+        path.start(970,600);
+        assertFalse(path.sample(975,150,1920,1200,1.75f,242));
+    }
+
     private final SwipeLift g=new SwipeLift();
 
     @Test public void secondSimulatorOnlyAfterRecentsDecisionForOriginalTask() {

@@ -1,7 +1,38 @@
 package dev.e7g.padflow;
 
-/** A continuation of a paused system swipe, never a recognizer for DOWN by itself. */
+/** A continuation of a system swipe. Quickstep still owns the final target. */
 final class SwipeLift {
+    // Remember the first upward crossing, not the late pause position.
+    // This is geometry only; it does not grant a corner or a launch.
+    static final class Approach {
+        private float downX,downY;
+        private int width,height;
+        float x,y;
+        boolean crossed;
+        void start(float px,float py) {
+            downX=px; downY=py;
+            crossed=false;
+        }
+        boolean sample(float px,float py,int w,int h,float d,long age) {
+            if (w<=0 || h<=0 || !(d>0) || age<0 ||
+                    !Float.isFinite(px+py+downX+downY+d) || px<0 || px>=w || py<0 || py>=h ||
+                    downY<h*.85f || downY>h || downX<0 || downX>=w) return false;
+            if (crossed && (width!=w || height!=h)) return false;
+            float rise=downY-py,side=Math.abs(px-downX);
+            if (rise<Math.min(128*d,.19f*h) || side>rise*1.32f) return false;
+            if (!crossed) {
+                // Even with a late remote target, start at the point where
+                // this stroke crossed the working band, not inside a corner.
+                float band=Math.min(.80f*h,downY-Math.min(128*d,.19f*h));
+                y=Math.max(py,band);
+                x=downX+(px-downX)*(downY-y)/rise;
+                width=w; height=h;
+                crossed=true;
+            }
+            return age>=85 && (side>=Math.min(42*d,w*.065f) || age>=165);
+        }
+    }
+
     static final int LANDING_MS=160;
     private int id=-1;
     int width,height,radius,corner=-1;

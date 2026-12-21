@@ -40,7 +40,11 @@ final class RemoteDock {
         pending=null; submitted=0; generation++;
         return phase;
     }
-    static void clear() { consume(); }
+    // Consuming the matching animator advances generation but does not
+    // supersede the launch. New input, another request or an abort does.
+    private static long selection;
+    static long selection() { return selection; }
+    static void clear() { selection++; consume(); }
 
     static boolean idle() {
         return installed && pending==null && preview.get()==null;
@@ -65,6 +69,7 @@ final class RemoteDock {
 
     static DockLaunch arm(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,
                           int rotation,CardOrigin source) {
+        selection++;
         stopPreview();
         submitted=0;
         pending=installed ? DockLaunch.plan(task,side,sw,sh,d,x,y,w,h,rotation,

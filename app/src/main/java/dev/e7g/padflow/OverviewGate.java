@@ -8,6 +8,14 @@ final class OverviewGate {
         return enabled && visible && resumed && (animation || finishing);
     }
 
+    // A successful freeform launch can leave the launcher itself in
+    // OVERVIEW. Never send HOME (that would minimize the new window).
+    static boolean leaveGrid(long request,long current,long age,boolean active,boolean stable,
+                             boolean split,boolean modal,boolean gesturing) {
+        return request==current && age>=0 && age<=900 && active && stable &&
+                !split && !modal && !gesturing;
+    }
+
     private int bound=-1;
     private long next;
     private float progress;

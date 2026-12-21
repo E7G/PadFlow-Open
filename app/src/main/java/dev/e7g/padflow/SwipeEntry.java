@@ -19,6 +19,10 @@ final class SwipeEntry {
     private static final String Q="com.android.quickstep.";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final SwipeLift lift=new SwipeLift();
+    private final SwipeLift.Approach approach=new SwipeLift.Approach();
+    private long nextTry;
+    private int retries,samples;
+    private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
     private final LiftSnapshot snapshot=new LiftSnapshot();
     private final RectF mapped=new RectF();
@@ -108,7 +112,8 @@ final class SwipeEntry {
                     if (owner==getObjectField(consumer,"mInteractionHandler") &&
                             getBooleanField(owner,"mHasMotionEverBeenPaused")) {
                         paused=true;
-                        attach(owner);
+                        if (!connect(owner,SystemClock.uptimeMillis()) && retries==0)
+                            main.postDelayed(retry,24);
                     }
                 } catch (Throwable e) { fail(e); }
             }
@@ -309,6 +314,9 @@ final class SwipeEntry {
             if (OverviewEntry.singleTouch(e)) {
                 consumer=owner; down=e.getDownTime();
                 lastX=e.getRawX(); lastY=e.getRawY();
+                approach.start(lastX,lastY);
+                nextTry=down+72;
+                retries=0;
                 main.postDelayed(idle,8000);
             }
             return;
@@ -317,23 +325,51 @@ final class SwipeEntry {
         if (e.getPointerCount()!=1 || e.getDownTime()!=down ||
                 (a!=MotionEvent.ACTION_MOVE && a!=MotionEvent.ACTION_UP)) { clear(); return; }
         lastX=e.getRawX(); lastY=e.getRawY();
-        if (!paused) {
-            if (a==MotionEvent.ACTION_UP) clear();
-            return;
-        }
+        if (handler==null && a==MotionEvent.ACTION_UP) { clear(); return; }
+        if (handler==null && e.getEventTime()<nextTry) return;
         Object current=getObjectField(owner,"mInteractionHandler");
         if (handler==null) {
-            if (a==MotionEvent.ACTION_UP) { clear(); return; }
-            if (current==null || !getBooleanField(current,"mHasMotionEverBeenPaused") ||
-                    !attach(current)) clear();
+            nextTry=e.getEventTime()+24;
+            if (current!=null) connect(current,e.getEventTime());
             return;
         }
         if (current!=handler || !valid()) { clear(); return; }
-        boolean change=lift.move(lastX,lastY,e.getEventTime());
+        update(e.getEventTime(),a==MotionEvent.ACTION_UP);
+    }
+
+    // A pause can precede the running card or the remote handle, and a
+    // stationary finger may not deliver another MOVE. Retry only briefly.
+    private void retryAttach() {
+        if (consumer==null || handler!=null || !paused || finishing) return;
+        try {
+            Object current=getObjectField(consumer,"mInteractionHandler");
+            if (current!=null && getBooleanField(current,"mHasMotionEverBeenPaused") &&
+                    !connect(current,SystemClock.uptimeMillis()) && ++retries<8)
+                main.postDelayed(retry,24);
+        } catch (Throwable failure) { fail(failure); }
+    }
+
+    private boolean connect(Object current,long time) {
+        View grid=(View)getObjectField(current,"mRecentsView");
+        if (grid==null || !grid.isAttachedToWindow()) return false;
+        View host=grid.getRootView();
+        boolean rising=approach.sample(lastX,lastY,host.getWidth(),host.getHeight(),
+                host.getResources().getDisplayMetrics().density,time-down);
+        if (!paused && !rising) return false;
+        if (!attach(current)) return false;
+        main.removeCallbacks(retry);
+        update(time,false);
+        return true;
+    }
+
+    private void update(long time,boolean up) {
+        boolean change=lift.move(lastX,lastY,time);
         if (!lift.live()) { clear(); return; }
-        if (a==MotionEvent.ACTION_UP) {
-            lift.pause(getBooleanField(current,"mIsMotionPaused"));
-            lift.release(e.getEventTime());
+        if (up) {
+            lift.pause(getBooleanField(handler,"mIsMotionPaused"));
+            lift.release(time);
+            if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
+                    " ready="+signalled+" drop="+lift.corner);
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);
@@ -346,7 +382,7 @@ final class SwipeEntry {
         if (change) {
             signalled=false;
             main.removeCallbacks(dwell);
-            if (lift.corner>=0) main.postAtTime(dwell,e.getEventTime()+90);
+            if (lift.corner>=0) main.postAtTime(dwell,time+90);
         }
         hint.point(lastX,lastY,lift,signalled);
         if (lift.mix>0 || wasFollowing) {
@@ -379,7 +415,8 @@ final class SwipeEntry {
         if (rotation!=(int)callMethod(state,"getDisplayRotation") ||
                 rotation!=(int)callMethod(state,"getRecentsActivityRotation")) return false;
         if (!lift.begin(task,root.getWidth(),root.getHeight(),
-                root.getResources().getDisplayMetrics().density,lastX,lastY)) return false;
+                root.getResources().getDisplayMetrics().density,
+                approach.crossed ? approach.x : lastX,approach.crossed ? approach.y : lastY)) return false;
         lift.pause(getBooleanField(current,"mIsMotionPaused"));
         matrix=(Matrix)getObjectField(candidate,"mMatrix");
         crop=(Rect)getObjectField(candidate,"mTmpCropRect");
@@ -490,6 +527,7 @@ final class SwipeEntry {
         preparation=null; preparingController=null; attempted=false;
         main.removeCallbacks(idle);
         main.removeCallbacks(check);
+        main.removeCallbacks(retry);
         if (root!=null) root.removeCallbacks(check);
         stopTracking();
         hint.remove();
