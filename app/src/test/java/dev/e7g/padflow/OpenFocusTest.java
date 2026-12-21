@@ -11,6 +11,27 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void focusPairRequiresDistinctRootsInOneVisibleLayout() {
+        for (int rotation=0;rotation<4;rotation++)
+            assertTrue(OpenFocus.directPair(2,3,4,10,10,rotation,rotation,rotation,false,false));
+        for (int n:new int[]{0,1,3,4})
+            assertFalse(OpenFocus.directPair(n,3,4,10,10,1,1,1,false,false));
+        assertFalse(OpenFocus.directPair(2,3,3,10,10,1,1,1,false,false));
+        assertFalse(OpenFocus.directPair(2,-1,4,10,10,1,1,1,false,false));
+        assertFalse(OpenFocus.directPair(2,3,-1,10,10,1,1,1,false,false));
+        assertFalse(OpenFocus.directPair(2,3,4,10,0,1,1,1,false,false));
+        assertFalse(OpenFocus.directPair(2,3,4,-1,-1,1,1,1,false,false));
+    }
+
+    @Test public void changingOrientationAndManagedTasksKeepDesktopRouting() {
+        assertFalse(OpenFocus.directPair(2,3,4,0,0,1,0,1,false,false));
+        assertFalse(OpenFocus.directPair(2,3,4,0,0,1,1,0,false,false));
+        assertFalse(OpenFocus.directPair(2,3,4,0,0,-1,-1,-1,false,false));
+        assertFalse(OpenFocus.directPair(2,3,4,0,0,4,4,4,false,false));
+        assertFalse(OpenFocus.directPair(2,3,4,0,0,1,1,1,true,false));
+        assertFalse(OpenFocus.directPair(2,3,4,0,0,1,1,1,false,true));
+    }
+
     @Test public void onlyOneOverdueUnlatchedMoveCanBridgeTheLift() {
         OpenFocus.Start start=new OpenFocus.Start();
         assertFalse(start.take(20_000_000,true,false));

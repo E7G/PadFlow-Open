@@ -4,6 +4,17 @@ package dev.e7g.padflow;
  * only. Keys identify individual listener lifetimes, never task numbers or
  * references to windows. No timer, no rearming on an ordinary focus change. */
 final class OpenFocus {
+    // Request focus, not another launch, only for two ordinary roots.
+    // This policy grants neither focus nor a license to operate on a new task.
+    static boolean directPair(int count,int backId,int frontId,int user,int frontUser,
+                              int rotation,int frontRotation,int displayRotation,
+                              boolean managedBack,boolean managedFront) {
+        return count==2 && backId>=0 && frontId>=0 && backId!=frontId &&
+                user>=0 && user==frontUser && rotation>=0 && rotation<=3 &&
+                rotation==frontRotation && rotation==displayRotation &&
+                !managedBack && !managedFront;
+    }
+
     // A DOWN retires placement, but OPEN may still write the old origin.
     // Hold only the last submitted transform, never a future drag target.
     static final class Grab {

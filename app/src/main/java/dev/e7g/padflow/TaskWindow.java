@@ -723,12 +723,56 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !grabbed.accepts(front.token,front.m.slotUser,front.rotation,front.bounds.left,
                         front.bounds.top,front.bounds.width(),front.bounds.height()) ||
                 !validGrab() || !front.liveBounds(true) || !liveBounds(false)) return false;
-        focus();
+        focus(false);
         return true;
     }
 
-    private void focus() {
+    private static int pairFocusSamples;
+
+    // Do not replace launch, unminimize, or desktop hierarchy changes.
+    // Resolve both live organizer records on the original Shell thread.
+    private Object titleFocusService() {
+        if (group.size()!=2 || group.get(currentInfo.taskId)!=this || !normalForPlacement(false) ||
+                drawn!=Motion.Mode.NORMAL || m.fit.active() || barTransition!=null || veil.visible() ||
+                imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE) return null;
+        TaskWindow front=group.valueAt(group.valueAt(0)==this ? 1 : 0);
+        if (!front.normalForPlacement(true) || front.drawn!=Motion.Mode.NORMAL ||
+                front.m.fit.active() || front.barTransition!=null || front.veil.visible() ||
+                front.imeCrop!=0 || !EdgeSlots.sameLayout(m,front.m) ||
+                m.slotUser!=front.m.slotUser || !liveBounds(false) || !front.liveBounds(true)) return null;
+        Object controller=getObjectField(decor,"mDesktopTasksController");
+        Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",m.slotUser);
+        Object pinned=getObjectField(decor,"mPinnedLayerController");
+        if (!OpenFocus.directPair(group.size(),currentInfo.taskId,front.currentInfo.taskId,
+                m.slotUser,front.m.slotUser,rotation,front.rotation,context.getDisplay().getRotation(),
+                managedRoot(repo,pinned,currentInfo.taskId),
+                managedRoot(repo,pinned,front.currentInfo.taskId))) return null;
+        Object service=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+        if (service!=null) findMethodExact(service.getClass(),"setFocusedTask",int.class);
+        return service;
+    }
+
+    private static boolean managedRoot(Object repo,Object pinned,int id) {
+        return callMethod(repo,"getDeskIdForTask",id)!=null ||
+                (pinned!=null && (boolean)callMethod(pinned,"isPinned",id));
+    }
+
+    private void focus(boolean titleFinger) {
         if (getBooleanField(currentInfo,"isFocused")) return;
+        if (titleFinger) {
+            Object service=null;
+            try { service=titleFocusService(); }
+            catch (RuntimeException | LinkageError unavailable) { /* native path below */ }
+            if (service!=null) {
+                // No second request after dispatch. Wait for the organizer's
+                // real focus event before enabling title targets or lift.
+                long then=System.nanoTime();
+                callMethod(service,"setFocusedTask",currentInfo.taskId);
+                if (pairFocusSamples++<12)
+                    android.util.Log.d("PadFlowPlace","title focus us="+(System.nanoTime()-then)/1000);
+                return;
+            }
+        }
         Class<?> reason=findClass("com.android.wm.shell.desktopmode.DesktopModeEventLogger$Companion$UnminimizeReason",
                 decor.getClass().getClassLoader());
         callMethod(getObjectField(decor,"mDesktopTasksController"),"moveTaskToFront",
@@ -1645,7 +1689,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !sameBounds(liveVisibleTask())) return false;
         cancelRotation();
         cancelCorner();
-        focus();
+        focus(true);
         if (!idle() || !m.atHome() || !slideContactAllowed() || !landed(sentPlan)) return false;
         cancelTap();
         beginGrip(header,Motion.Grip.MOVE);
@@ -1743,7 +1787,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // A menu tap isn't a new resize. Let the old buffer stay
                 // covered until its actual commit, even on a slow redraw.
                 if (startGrip!=Motion.Grip.MOVE) veil.interruptDraw();
-                focus();
+                focus(startGrip==Motion.Grip.MOVE && slideFinger(view,e));
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
