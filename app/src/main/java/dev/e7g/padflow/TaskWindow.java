@@ -173,6 +173,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return new CompactOrder.Node(m.slotUser,rotation,root.rank(),compactCandidate(),lastFocused);
     }
 
+    // Reuse only our own confirmed pure translation. updateDots already
+    // handles contrast and focus; don't interrupt its fade with layoutFor.
+    private boolean reuseGrips(Rect next,int r,int ox,int oy,int user) {
+        return drawn==Motion.Mode.NORMAL && header!=null && footer!=null && source==null &&
+                pending.equals(next) && !bounds.equals(next) && rotation==r && user==m.slotUser &&
+                next.width()==bounds.width() && next.height()==bounds.height() &&
+                ox==0 && oy==0 && offsetX==0 && offsetY==0 && !entry.active() &&
+                !landing.pending() && barTransition==null && barPose==null && lead==null &&
+                imeCrop==0 && !viewport.adjusted && slots.keyboardTop()==Integer.MAX_VALUE &&
+                stable.left==m.left && stable.top==m.top && stable.right==m.right && stable.bottom==m.bottom &&
+                m.translationOnly() && !m.fit.active() && grips.nativeAt(next.width(),next.height()) &&
+                header.reusable(m) && footer.reusable(m);
+    }
+
     boolean update(RunningTaskInfo info) {
         if (closed || !ShellEntry.eligible(info) || !task.isValid()) return false;
         Object current=getObjectField(info,"token");
@@ -242,6 +256,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE) && !locked()) request();
             return true;
         }
+        boolean reuse=reuseGrips(next,r,ox,oy,getIntField(info,"userId"));
         boolean firstVisible=header==null;
         cancelReopen();
         boolean wasTransformed=transformed;
@@ -271,7 +286,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         m.sync(stable.left,stable.top,stable.right,stable.bottom,
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
                 getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
-        drawn=null;
+        if (!reuse || !m.atHome() || m.fit.active()) drawn=null;
         if (resizeAck) {
             localCrop.set(0,0,bounds.width(),bounds.height());
             frame.setCrop(task,localCrop);
@@ -846,7 +861,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed || header==null || !task.isValid()) return;
         try {
             drawn=null;
-            if (reserved) m.followSlot();
+            if (reserved && slots.followForRail(m) && caption!=null) caption.keyboardFrame(frame);
             paint(reserved);
             scheduleCorner(false);
         } catch (Throwable failure) { fail(failure); }
@@ -1018,7 +1033,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // Only append to a simple matching finish; Shell alone submits it.
         if (locked()) return;
         if (finish!=null) {
-            if (m.followSlot() && m.slotRightEdge && caption!=null) caption.keyboardFrame(finish);
+            if (slots.followForRail(m) && caption!=null) caption.keyboardFrame(finish);
             finish.setScale(task,m.scaleX(),m.scale).setPosition(task,m.x+offsetX,m.y+offsetY);
             TaskCurve.apply(finish,task,m.bufferRadius(false));
             transformed=true;
@@ -2345,7 +2360,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed || header==null || entry.active() || barPose!=null || !pending.isEmpty()) return;
         try {
             if (!task.isValid()) { detach.run(); return; }
-            if (source==null && m.followSlot() && m.slotRightEdge && caption!=null)
+            if (source==null && slots.followForRail(m) && caption!=null)
                 caption.keyboardFrame(frame);
             boolean linked=previewToken!=null || (slide!=null && slide.linked!=null);
             if (driver!=null) {

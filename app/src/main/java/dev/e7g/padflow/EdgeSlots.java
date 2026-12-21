@@ -29,6 +29,12 @@ final class EdgeSlots {
         return rail.place(visible,imeTop,width,height,rotation,left,center);
     }
 
+    // Consume every pending compact projection. Only a pane on the
+    // handle's current side needs to move the strip in its transaction.
+    boolean followForRail(Motion m) {
+        return m.followSlot() && rail.sharesEdge(m.slotRightEdge);
+    }
+
     int railForKeyboard() { return rail.reflow(visible,imeTop); }
 
     void show(Motion m,boolean focused) {

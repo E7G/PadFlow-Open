@@ -69,6 +69,12 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         }
     }
 
+    boolean reusable(Motion ownerMotion) {
+        return motion==ownerMotion && mode==Motion.Mode.NORMAL && layer!=null && layer.isValid() &&
+                hover==null && !settlingMouse && !pressedTitle && pressedCorner==null &&
+                zone==Motion.FREE && visibility==1;
+    }
+
     boolean rightSide() { return rightSide; }
 
     void updateDots(android.app.ActivityManager.TaskDescription task,boolean night,boolean focus) {

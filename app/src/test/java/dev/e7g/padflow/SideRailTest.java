@@ -117,6 +117,39 @@ public class SideRailTest {
         if (y>=0) assertTrue(y+130+11<=m.y+.01f || y+.01f>=m.y+888*m.scale+11);
     }
 
+    @Test public void projectedMiniJoinsTheHandleOnEitherEdge() {
+        for (boolean right:new boolean[]{false,true}) {
+            rail();
+            assertTrue(slots.placeRail(1920,1200,1,!right,432));
+            Motion m=task(601,156,718,888);
+            m.mode=Motion.Mode.MINI;
+            m.scale=277f/888;
+            assertTrue(slots.place(m,right,804,70,804,21,false));
+            slots.keyboard(622);
+            assertEquals(367,slots.railForKeyboard());
+            assertTrue(slots.followForRail(m));
+            assertEquals(171,slots.railForKeyboard());
+            assertFalse(slots.followForRail(m));
+            slots.keyboard(Integer.MAX_VALUE);
+            assertTrue(slots.followForRail(m));
+            assertEquals(367,slots.railForKeyboard());
+            m.hide();
+        }
+    }
+
+    @Test public void oppositePaneStillConsumesItsProjectionAfterHandleCrosses() {
+        Motion m=bottomMini();
+        rail();
+        slots.keyboard(622);
+        assertTrue(m.projectionPending);
+        assertTrue(slots.placeRail(1920,1200,1,true,432));
+        assertFalse(slots.followForRail(m));
+        assertFalse(m.projectionPending);
+        assertEquals(m.projectedY,m.y,0);
+        assertTrue(m.y<804);
+        assertEquals(367,slots.railForKeyboard());
+    }
+
     @Test public void hideDoesNotSendRailOneTickAheadOfMini() {
         Motion m=bottomMini();
         assertEquals(367,rail());

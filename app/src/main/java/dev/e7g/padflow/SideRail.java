@@ -22,8 +22,10 @@ final class SideRail {
     static boolean valid(int value) { return value>-10000 && value<10000; }
     void restore(int value) { if (valid(value)) position=value; }
 
+    boolean sharesEdge(boolean right) { return right!=left(); }
+
     boolean blocks(Motion m,boolean right,float x,float end) {
-        return top>=0 && sameScreen(m) && right!=left() &&
+        return top>=0 && sameScreen(m) && sharesEdge(right) &&
                 (left() ? x<strip+gap : end>width-strip-gap);
     }
 
@@ -133,7 +135,7 @@ final class SideRail {
         if (!sameScreen(m)) return false;
         if (m.mode==Motion.Mode.NORMAL)
             return left() ? m.finalX()<strip+gap : m.finalX()+m.finalWidth()>width-strip-gap;
-        if (m.slotRightEdge==left()) return false;
+        if (!sharesEdge(m.slotRightEdge)) return false;
         float x=m.projectionPending ? m.x : m.projectedX;
         return left() ? x<strip+gap :
                 x+(m.mode==Motion.Mode.TAB ? m.h : m.w)*scale(m)>width-strip-gap;

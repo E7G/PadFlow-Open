@@ -9,6 +9,13 @@ final class GripProjection {
     private float lastX,lastY,lastWidth;
     private int lastBottom,headWidth,headHeight,footWidth,footHeight;
 
+    // Only native-size, unscaled buffers survive a position-only WM ack.
+    // A live resize or a cropped footer must still restore both child layers.
+    boolean nativeAt(int width,int height) {
+        return headWidth>0 && footWidth>0 && lastWidth==width && lastBottom==height &&
+                lastX==1 && lastY==1;
+    }
+
     int update(float width,int bottom,float sx,float sy,int hw,int hh,int fw,int fh,boolean reset) {
         if (!(width>0 && Float.isFinite(width) && bottom>0 && sx>0 && sy>0 &&
                 Float.isFinite(sx) && Float.isFinite(sy)) || hw<=0 || hh<=0 || fw<=0 || fh<=0)

@@ -22,6 +22,24 @@ public class GripProjectionTest {
         assertEquals(bottom*sy,(p.bottomY+56*p.vertical)*sy,.001);
     }
 
+    @Test public void onlyAConfirmedNativePairMayReuseBothBuffers() {
+        assertFalse(p.nativeAt(0,0));
+        assertFalse(p.nativeAt(631,888));
+        pose(1,1,888,true);
+        assertTrue(p.nativeAt(631,888));
+        assertFalse(p.nativeAt(630,888));
+        assertFalse(p.nativeAt(631,887));
+        pose(.99f,1,888,false);
+        assertFalse(p.nativeAt(631,888));
+        pose(1,1.01f,888,false);
+        assertFalse(p.nativeAt(631,888));
+        pose(1,1,602,false);
+        assertFalse(p.nativeAt(631,888));
+        pose(1,1,888,false);
+        assertTrue(p.nativeAt(631,888));
+        assertEquals(0,pose(1,1,888,false));
+    }
+
     @Test public void measuredWideAndNarrowPickerFrames() {
         for(float[] step:new float[][]{{994,658},{398,736},{631,1053}}) {
             float sx=step[0]/631,sy=step[1]/1053;
