@@ -644,7 +644,18 @@ public class Picker extends Activity {
                 request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),m->{
                     if (m.sendingUid!=sender || handoff!=this || getDisplay()==null ||
                             rotation!=getDisplay().getRotation()) return true;
-                    if (m.what==SideArrival.RELEASE) {
+                    if (m.what==SideArrival.READY) {
+                        // Wait until Shell has actually matched this OPEN.
+                        // Finishing in startActivity can merge CLOSE into it
+                        // and delay the peer. The commit still owns the fade.
+                        if (waiting && !fading && flight!=null && surface!=null &&
+                                !isFinishing() && !isDestroyed()) {
+                            var insets=getWindow().getDecorView().getRootWindowInsets();
+                            if (SideLanding.finishWithLaunch(landingHint,android.os.SystemClock.elapsedRealtime(),
+                                    rotation,area.width(),area.height(),target.width(),target.height(),target.left,
+                                    insets==null || insets.isVisible(WindowInsets.Type.ime()))) finish();
+                        }
+                    } else if (m.what==SideArrival.RELEASE) {
                         if (exit.release()) endHandoff();
                     } else if (!fading && (m.what==SideArrival.COMMITTED || m.what==SideArrival.LINKED)) {
                         boolean leave=m.what==SideArrival.LINKED && exit.link();

@@ -11,6 +11,52 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
+    @Test public void onlyLivePairedTargetCanCloseWithTheLaunch() {
+        long[] hint=plan.hint();
+        assertTrue(SideLanding.finishWithLaunch(hint,8200,1,1920,1200,718,888,1159,false));
+        assertFalse(SideLanding.finishWithLaunch(hint,8201,1,1920,1200,718,888,1159,false));
+        assertFalse(SideLanding.finishWithLaunch(hint,201,1,1920,1200,718,888,1159,true));
+        assertFalse(SideLanding.finishWithLaunch(hint,201,3,1920,1200,718,888,1159,false));
+        assertFalse(SideLanding.finishWithLaunch(hint,201,1,1920,1200,718,888,1158,false));
+        assertFalse(SideLanding.finishWithLaunch(null,201,1,1920,1200,718,888,-1,false));
+        hint[6]=601;
+        assertFalse(SideLanding.finishWithLaunch(hint,201,1,1920,1200,718,888,601,false));
+    }
+
+    @Test public void reclaimBeforeFocusStaysOnSubmittedPointAndCannotMoveAgain() {
+        int eligible=0,overlap=0;
+        for (int n=1;n<=7;n++) {
+            Motion m=slide(60);
+            Motion.Linked writer=m.horizontal();
+            float[] pos={601};
+            for (int i=0;i<n;i++) writer.submit(1+i*16_666_667L,x->pos[0]=x);
+            m.reclaim(writer);
+            assertEquals(pos[0],m.x,0);
+            assertTrue(m.animating());
+            boolean clear=m.x+m.w<=plan.x();
+            assertEquals(clear,OpenFocus.catching(key,key,plan,0,1920,35,
+                    m.x,m.y,m.w,m.h,m.finalX(),m.finalY()));
+            if (clear) eligible++; else overlap++;
+            assertFalse(writer.submit(160_000_000L,x->fail("late animator write")));
+            m.beginMove(true);
+            m.drag(Motion.Grip.MOVE,-10,12);
+            assertEquals(pos[0]-10,m.x,.01);
+            assertEquals(168,m.y,.01);
+        }
+        assertTrue(eligible>0 && overlap>0);
+    }
+
+    @Test public void closeAndFocusMayCorrectOnlyTheSameFreshLayout() {
+        for (long now:new long[]{450,501,1200})
+            assertTrue(plan.repair(key,0,1,450,now,601,156,406,156,718,888,0,1920,35));
+        assertFalse(plan.repair(key,0,1,450,1201,601,156,406,156,718,888,0,1920,35));
+        assertFalse(plan.repair(key,0,1,450,502,601,156,407,156,718,888,0,1920,35));
+        assertFalse(plan.repair(key,0,1,450,502,602,156,406,156,718,888,0,1920,35));
+        assertFalse(plan.repair(key,0,1,450,502,601,156,406,156,718,888,0,1920,34));
+        assertFalse(plan.repair(key,0,2,450,502,601,156,406,156,718,888,0,1920,35));
+        assertFalse(plan.repair(new Object(),0,1,450,502,601,156,406,156,718,888,0,1920,35));
+    }
+
     @Test public void aLateSidebarGripNeedsTheActualHorizontalLanding() {
         assertTrue(plan.landed(key,0,1,450,620,601,156,406,156,718,888));
         assertFalse(plan.landed(key,0,1,450,620,601,156,601,156,718,888));

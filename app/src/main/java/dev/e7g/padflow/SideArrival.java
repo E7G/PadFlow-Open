@@ -4,7 +4,7 @@ package dev.e7g.padflow;
 final class SideArrival {
     static final String BRIDGE="dev.e7g.padflow.side.arrival";
     static final String COOKIE="android.activity.launchCookie";
-    static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4, REFRESH=5;
+    static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4, REFRESH=5, READY=6;
     static final long WAIT_MS=240;
     static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;

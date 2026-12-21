@@ -11,6 +11,29 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void aContentTapMayOnlyKeepTheSubmittedLandingOfThisPair() {
+        assertTrue(OpenFocus.returned(a,a,plan(),0,1920,35,406,156,718,888));
+        assertFalse(OpenFocus.returned(a,b,plan(),0,1920,35,406,156,718,888));
+        assertFalse(OpenFocus.returned(a,a,null,0,1920,35,406,156,718,888));
+        assertFalse(OpenFocus.returned(a,a,plan(),0,1920,35,411,156,718,888));
+        assertFalse(OpenFocus.returned(a,a,plan(),0,1920,35,601,156,718,888));
+        assertFalse(OpenFocus.returned(a,a,plan(),0,1920,35,406,156,720,888));
+        assertFalse(OpenFocus.returned(a,a,plan(),0,1920,35,406,156,718,889));
+    }
+
+    @Test public void catchingRequiresTheOriginalPathAndARealClearance() {
+        assertTrue(OpenFocus.catching(a,a,plan(),0,1920,35,441,156,718,888,406,156));
+        assertFalse(OpenFocus.catching(a,b,plan(),0,1920,35,415,156,718,888,406,156));
+        assertFalse(OpenFocus.catching(a,a,plan(),0,1920,35,441.1f,156,718,888,406,156));
+        assertFalse(OpenFocus.catching(a,a,plan(),0,1920,35,405,156,718,888,406,156));
+        assertFalse(OpenFocus.catching(a,a,plan(),0,1920,35,415,156,718,888,407,156));
+        assertFalse(OpenFocus.catching(a,a,plan(),0,1920,35,415,156,718,888,406,157));
+        var reverse=new SideLanding.Plan(100,1,1920,1200,718,888,43,b,0,601,156,718,888);
+        assertTrue(OpenFocus.catching(a,a,reverse,0,1920,35,776,156,718,888,796,156));
+        assertFalse(OpenFocus.catching(a,a,reverse,0,1920,35,760,156,718,888,796,156));
+        assertFalse(OpenFocus.catching(a,a,reverse,0,1920,35,797,156,718,888,796,156));
+    }
+
     @Test public void onlyClosingPickerCanUseOrderWithoutAnotherTransition() {
         assertTrue(OpenFocus.orderOnly(plan(),true,false,406,156,718,888));
         assertFalse(OpenFocus.orderOnly(plan(),false,false,406,156,718,888));

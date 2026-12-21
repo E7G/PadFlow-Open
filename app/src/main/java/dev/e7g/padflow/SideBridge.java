@@ -205,6 +205,13 @@ final class SideBridge {
                         incoming=getObjectField(task,"token");
                 }
                 start.addTransactionCommittedListener(shell::post,this::committed);
+                // An exact cookie-matched OPEN has its own transition now.
+                // Picker can request normal dismissal, but neither the peer
+                // nor its preview may move on this advisory message.
+                if (incoming!=null && reply!=null) {
+                    try { reply.send(Message.obtain(null,SideArrival.READY)); }
+                    catch (RemoteException | RuntimeException gone) { /* commit still owns the result */ }
+                }
                 return;
             }
         }

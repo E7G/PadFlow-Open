@@ -24,8 +24,26 @@ final class OpenFocus {
         return end!=plan.px() && x==end && y==plan.py();
     }
 
-    // Additional restriction after directPair and parked: the sidebar is
-    // closing and both task buffers fit at their final, disjoint positions.
+    // Unlike a moving grip, a content tap has no right to stop the
+    // animation or choose a new origin. Both task edges must be clear.
+    static boolean returned(Object expected,Object front,SideLanding.Plan plan,
+                            int left,int right,int gap,float x,float y,float w,float h) {
+        return parked(expected,front,plan,left,right,gap,x,y) &&
+                orderOnly(plan,true,false,x,y,w,h);
+    }
+
+    // A horizontal slide may be caught after the visible buffers have
+    // cleared each other, but before the final animation pulse. Check the
+    // actual submitted point and the destination, never snap to the latter.
+    static boolean catching(Object expected,Object front,SideLanding.Plan plan,
+                            int left,int right,int gap,float x,float y,float w,float h,
+                            float endX,float endY) {
+        if (!parked(expected,front,plan,left,right,gap,endX,endY) ||
+                !orderOnly(plan,true,false,x,y,w,h)) return false;
+        return endX<plan.px() ? x>=endX && x<plan.px() : x<=endX && x>plan.px();
+    }
+
+    // The sidebar must be closing and the current task buffers disjoint.
     // A pending layout, ordinary focus tap or notification has no such lease.
     static boolean orderOnly(SideLanding.Plan plan,boolean closingPicker,boolean pending,
                              float left,float top,float width,float height) {

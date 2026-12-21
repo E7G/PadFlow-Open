@@ -164,6 +164,16 @@ final class SideLanding {
                     current(peer,owner,orientation,now,oldX,oldY,width,height);
         }
 
+        // The request is position-only and both ends must belong to
+        // this exact path. Never extend the existing landing lifetime.
+        boolean repair(Object peer,int owner,int orientation,long sent,long now,
+                       int oldX,int oldY,int left,int top,int width,int height,
+                       int start,int end,int gap) {
+            return landed(peer,owner,orientation,sent,now,oldX,oldY,left,top,width,height) &&
+                    left==destination(start,end,gap) &&
+                    (left+width<=x || left>=x+w);
+        }
+
         boolean valid(int orientation,long now) {
             return key!=null && user>=0 && rotation==orientation && time>=0 &&
                     now>=time && now-time<=MAX_AGE;
@@ -200,6 +210,13 @@ final class SideLanding {
         if (peerRight<=last) return Math.min(last,peerRight+gap);
         if (peerLeft>=left+width) return Math.max(left,peerLeft-width-gap);
         return peerLeft<=screenWidth-peerRight ? last : left;
+    }
+
+    // Early exit is limited to the live, off-centre target from Shell.
+    static boolean finishWithLaunch(long[] hint,long now,int rotation,int width,int height,
+                                int w,int h,int target,boolean keyboard) {
+        return target>=0 && target!=width/2-w/2 && w>0 && h>0 && h<=height &&
+                select(hint,now,rotation,width,height,w,h,-1,keyboard)==target;
     }
 
     static int select(long[] hint,long now,int rotation,int width,int height,
