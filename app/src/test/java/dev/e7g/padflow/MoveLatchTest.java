@@ -12,6 +12,49 @@ public class MoveLatchTest {
         return latch.plan(id,F,F+elapsed,F+budget,F+48*MS,MoveLatch.MAX_WAIT_NS);
     }
 
+    @Test public void liftConsumesOneTimelineEvenWithoutFurtherInput() {
+        assertEquals(6,latch.planLift(1,F,F+2*MS,F+18*MS,F+48*MS));
+        assertTrue(latch.lifting());
+        assertTrue(latch.needsCatchUp());
+        assertEquals(1,latch.take(F+8*MS));
+        assertFalse(latch.lifting());
+        assertFalse(latch.dirty());
+        assertEquals(-1,latch.take(F+9*MS));
+    }
+
+    @Test public void joinedMoveDoesNotInterpolateBehindTheLastGrip() {
+        MoveSample sample=new MoveSample();
+        latch.input();
+        assertEquals(7,latch.planLift(8,F,F+MS,F+18*MS,F+48*MS));
+        sample.add(F-10*MS,10,0);
+        sample.add(F-2*MS,14,0);
+        sample.add(F+6*MS,18,0);
+        latch.input();
+        assertEquals(8,latch.take(F+8*MS));
+        assertEquals(0,sample.sample(latch.sampleTime(),18,0,1));
+        assertEquals(18,sample.x,0);
+        plan(9,MS,18*MS);
+        assertFalse(latch.lifting());
+    }
+
+    @Test public void liftPassesThroughTightFramesAndCannotLeakPastRelease() {
+        assertEquals(0,latch.planLift(1,F,F+5*MS,F+30*MS,F+48*MS));
+        assertEquals(0,latch.planLift(1,F,F+MS,F+9*MS,F+48*MS));
+        assertFalse(latch.dirty());
+        assertEquals(4,latch.planLift(2,F,F+MS,F+10*MS,F+48*MS));
+        assertEquals(-1,latch.take(F+10*MS));
+        assertTrue(latch.needsCatchUp());
+        latch.reset();
+        assertFalse(latch.needsCatchUp());
+        assertTrue(latch.planLift(3,F,F+MS,F+18*MS,F+48*MS)>0);
+        assertEquals(3,latch.takeRelease(F+3*MS));
+        assertFalse(latch.lifting());
+        assertEquals(-1,latch.take(F+8*MS));
+        latch.planLift(4,F,F+MS,F+18*MS,F+48*MS);
+        latch.reset();
+        assertEquals(-1,latch.takeRelease(F+3*MS));
+    }
+
     @Test public void releaseUsesTenMillisecondsFromFrameStartNotFromCallback() {
         assertEquals(8,latch.plan(21,F,F+2*MS,F+19*MS,F+48*MS,MoveLatch.WAIT_NS));
         assertEquals(F+MS,latch.sampleTime());

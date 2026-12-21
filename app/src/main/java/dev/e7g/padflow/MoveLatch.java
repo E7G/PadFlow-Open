@@ -7,7 +7,7 @@ final class MoveLatch {
     private static final long RESERVE_NS=5_000_000L;
     private static final long MIN_WAIT_NS=4_000_000L;
     private long id=-1,deadline,sampleTime;
-    private boolean updated,expired;
+    private boolean updated,expired,lift;
 
     void input() { updated=true; }
     boolean armed() { return id>=0; }
@@ -17,6 +17,7 @@ final class MoveLatch {
     // Leave room for dispatch and never try to use the previous timeline.
     long plan(long token,long frame,long now,long limit,long presentation,long wait) {
         id=-1;
+        lift=false;
         if (token<0 || frame<0 || now<frame || now-frame>7_000_000L ||
                 limit<=now || presentation<=limit || presentation-now<28_000_000L ||
                 presentation-now>60_000_000L || wait<MIN_WAIT_NS) return 0;
@@ -29,6 +30,19 @@ final class MoveLatch {
         sampleTime=frame+Math.min(MAX_WAIT_NS,wait)-9_000_000L;
         return until/1_000_000L;
     }
+
+    // No translation is due. Reuse only the first 8 ms of this timeline
+    // to combine the pending scale with the latest real position. The scale
+    // still has to advance when the finger has come to a complete stop.
+    long planLift(long token,long frame,long now,long limit,long presentation) {
+        long delay=plan(token,frame,now,limit,presentation,8_000_000L);
+        if (delay>0) {
+            updated=lift=true;
+            sampleTime=0; // do not interpolate back across an immediate submission
+        }
+        return delay;
+    }
+    boolean lifting() { return armed() && lift; }
 
     long take(long now) {
         long token=id;
@@ -59,6 +73,6 @@ final class MoveLatch {
 
     void reset() {
         id=-1;
-        updated=expired=false;
+        updated=expired=lift=false;
     }
 }

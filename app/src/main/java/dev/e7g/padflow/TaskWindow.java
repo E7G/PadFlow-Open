@@ -78,7 +78,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private SlideBatch slide;
     private Object previewToken;
     private OpenFocus.Grab grabbed,settledGrab;
-    private static int firstPositions,bridges;
+    private static int firstPositions,bridges,liftReports;
+    private int heldLifts,joinedLifts;
     private final OpenFocus.Start titleStart=new OpenFocus.Start();
     private static int linkedSamples;
     private int linkedDraws,linkedMoves;
@@ -2107,12 +2108,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!directTouch) return false;
         if (latch.armed()) motionQueue.removeCallbacks(publishMove);
         if (!latch.needsCatchUp() && dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
-                simpleMove() && (!m.lift.rising() || latch.dirty())) {
-            Choreographer.FrameTimeline target=pulse.getPreferredFrameTimeline();
-            long time=pulse.getFrameTimeNanos();
-            long delay=latch.plan(target.getVsyncId(),time,System.nanoTime(),
-                    target.getDeadlineNanos(),target.getExpectedPresentationTimeNanos(),m.lift.sampleBudget(time));
-            if (delay>0 && motionQueue.postDelayed(publishMove,delay)) return true;
+                simpleMove()) {
+            long now=System.nanoTime();
+            boolean hold=m.lift.rising() && titleStart.liftOnly(now,m.x,m.y) && directPositionReady();
+            if (hold || !m.lift.rising() || latch.dirty()) {
+                Choreographer.FrameTimeline target=pulse.getPreferredFrameTimeline();
+                long time=pulse.getFrameTimeNanos(),id=target.getVsyncId();
+                long end=target.getDeadlineNanos(),present=target.getExpectedPresentationTimeNanos();
+                long delay=hold ? latch.planLift(id,time,now,end,present) :
+                        latch.plan(id,time,now,end,present,m.lift.sampleBudget(time));
+                if (delay>0 && motionQueue.postDelayed(publishMove,delay)) return true;
+            }
         }
         latch.reset();
         samples.reset();
@@ -2123,6 +2129,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // before this callback can still update the very same display frame.
     private void publishMove() {
         if (!latch.armed()) return;
+        boolean lift=latch.lifting();
         long id=latch.take(System.nanoTime());
         if (closed || header==null || !directTouch || source==null ||
                 entry.active() || !pending.isEmpty()) return;
@@ -2133,6 +2140,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             }
             if (!simpleMove() || TitleDrop.target(lastZone) || pullTarget.withdrawing()) { request(); return; }
             if (!task.isValid()) { detach.run(); return; }
+            if (lift) {
+                if (!directPositionReady()) { request(); return; }
+                samples.reset();
+            }
             long back=samples.sample(latch.sampleTime(),m.x,m.y,m.density);
             if (back>0) {
                 latch.input();
@@ -2157,6 +2168,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // resetTask must clear it on detach or handoff.
             transformed=m.lift.factor!=1 || m.fit.active() || samples.x!=bounds.left || samples.y!=bounds.top;
             frame.apply();
+            if (lift) {
+                heldLifts++;
+                if (titleStart.changed(samples.x,samples.y)) joinedLifts++;
+            }
             if (titleStart.active()) titleStart.sent(System.nanoTime(),samples.x,samples.y);
             if (grabbed!=null) {
                 float scale=m.scale*m.lift.factor;
@@ -2550,6 +2565,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void recycle() {
         grabbed=settledGrab=null;
+        if (heldLifts!=0) {
+            if (liftReports++<12) android.util.Log.d("PadFlowPlace",
+                    "pair lift joined="+joinedLifts+" held="+heldLifts);
+            heldLifts=joinedLifts=0;
+        }
         titleStart.clear();
         clearBar();
         titleDrop.clear();

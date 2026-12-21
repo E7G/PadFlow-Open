@@ -129,6 +129,37 @@ public class OpenFocusTest {
         assertFalse(start.active());
     }
 
+    @Test public void combineOnlyRecentlySubmittedStationaryPivotAtSixtyHz() {
+        OpenFocus.Start start=new OpenFocus.Start();
+        for (float hz:new float[]{30,58,62,90,120,Float.NaN}) {
+            assertTrue(start.first(0,0,hz,10,20));
+            assertFalse(start.liftOnly(1,10,20));
+        }
+        assertTrue(start.first(0,0,60,10,20));
+        assertTrue(start.liftOnly(19_999_999,10,20));
+        assertFalse(start.liftOnly(19_999_999,10.01f,20));
+        assertFalse(start.liftOnly(19_999_999,10,20.01f));
+        start.sent(19_999_999,10,20);
+        assertFalse(start.liftOnly(20_000_000,10,20));
+        assertTrue(start.changed(11,20));
+        start.sent(21_000_000,11,20);
+        assertFalse(start.changed(11,20));
+        assertTrue(start.liftOnly(22_000_000,11,20));
+        start.clear();
+        assertFalse(start.liftOnly(23_000_000,11,20));
+    }
+
+    @Test public void noLiftWindowForQueuedSlopOrOutsideTheLaunch() {
+        OpenFocus.Start start=new OpenFocus.Start();
+        assertFalse(start.first(9_000_000,0,60,0,0));
+        assertFalse(start.liftOnly(10_000_000,0,0));
+        start.sent(13_000_000,0,0);
+        assertTrue(start.liftOnly(14_000_000,0,0));
+        start.sent(102_000_000,1,0);
+        assertFalse(start.liftOnly(109_000_000,1,0));
+        assertFalse(start.active());
+    }
+
     @Test public void lateCancelledOrReversedClockCannotRestartLift() {
         OpenFocus.Start start=new OpenFocus.Start();
         start.begin(0,1,1);

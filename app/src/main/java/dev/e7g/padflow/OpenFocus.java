@@ -139,6 +139,16 @@ final class OpenFocus {
             if (!first && px==x && py==y) return;
             x=px; y=py; last=now;
         }
+        // A scale-only pulse shortly after the title was positioned can
+        // share its deadline with a new MOVE. Never wait on an unsent pose.
+        boolean liftOnly(long now,float px,float py) {
+            return paired && !awaiting && current(now,px,py) && now-last<20_000_000L &&
+                    x==px && y==py;
+        }
+        boolean changed(float px,float py) {
+            return armed && !awaiting && (x!=px || y!=py);
+        }
+
         boolean take(long now,boolean scheduled,boolean latched,float px,float py) {
             return take(now,now,scheduled,latched,px,py);
         }
