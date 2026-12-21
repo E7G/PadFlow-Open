@@ -7,6 +7,95 @@ public class BarPolicyTest {
     private final Object first=new Object();
     private final BarPolicy tap=new BarPolicy();
 
+    private BarPolicy.Pull drag() {
+        return new BarPolicy.Pull(1,1920,1200,1.75f,0,49,1920,1102,960,24,14,100);
+    }
+
+    @Test public void holdDoesNotClaimDirectShadeSwipeOrTurnStationaryTapIntoDrop() {
+        var p=drag();
+        assertFalse(p.arm(369));
+        assertTrue(p.arm(370));
+        assertFalse(p.arm(601));
+        assertTrue(p.sample(390,964,29));
+        assertFalse(p.moved);
+        assertFalse(p.ready);
+        p=drag();
+        assertFalse(p.sample(280,960,155));
+        assertFalse(p.arm(383));
+        assertFalse(p.sample(412,960,270));
+    }
+
+    @Test public void downPullTracksTitleAndRetreatRevokesDrop() {
+        var p=drag();
+        assertTrue(p.sample(381,970,63));
+        assertTrue(p.moved);
+        assertFalse(p.ready);
+        assertTrue(p.sample(434,1100,187));
+        assertTrue(p.ready);
+        assertEquals(741,p.x);
+        assertEquals(166,p.y);
+        assertTrue(p.sample(461,1100,130));
+        assertTrue(p.ready);
+        assertTrue(p.sample(484,1100,118));
+        assertFalse(p.ready);
+        assertTrue(p.sample(490,960,30));
+        assertTrue(p.moved);
+        assertFalse(p.ready);
+    }
+
+    @Test public void pullNeverMovesBeyondDesktopOrRearmsAfterAbort() {
+        var p=drag();
+        assertTrue(p.sample(400,960,170));
+        assertTrue(p.sample(470,1900,910));
+        assertEquals(1920,p.x+p.width);
+        assertEquals(1102,p.y+p.height);
+        assertTrue(p.sample(500,20,192));
+        assertEquals(0,p.x);
+        assertFalse(p.sample(499,30,187));
+        assertFalse(p.ready);
+        assertFalse(p.sample(601,960,230));
+        assertFalse(drag().sample(5200,960,250));
+        assertFalse(drag().sample(400,Float.NaN,220));
+        assertFalse(drag().sample(400,1300,32));
+    }
+
+    @Test public void matchLastSubmittedGripWithoutDiscardingRealLastTravel() {
+        var p=drag();
+        assertTrue(p.sample(394,1101,191));
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.sample(410,1100,187));
+        assertTrue(p.finish());
+        assertEquals(742,p.x);
+        assertEquals(170,p.y);
+        assertFalse(p.finish());
+        p=drag();
+        assertTrue(p.sample(394,1100,190));
+        p.submitted();
+        assertTrue(p.sample(410,1160,190));
+        assertTrue(p.finish());
+        assertEquals(801,p.x);
+    }
+
+    @Test public void returningFromCancelNeedsAnotherVisibleReadyFrame() {
+        var p=drag();
+        assertTrue(p.sample(394,1101,191));
+        p.submitted();
+        assertTrue(p.sample(412,1101,65));
+        assertTrue(p.sample(435,1101,191));
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.finish());
+    }
+
+    @Test public void portraitAndUnavailableWorkspace() {
+        var p=new BarPolicy.Pull(0,1200,1920,1.75f,0,49,1200,1822,600,24,14,10);
+        assertTrue(p.sample(365,600,465));
+        assertEquals(241,p.x); assertEquals(444,p.y);
+        assertEquals(1033,p.height);
+        assertFalse(new BarPolicy.Pull(0,1200,1920,1.75f,0,49,1200,900,600,24,14,10).arm(320));
+    }
+
     @Test public void unrelatedAppearanceCannotTakeTheHold() {
         BarLaunch bar=new BarLaunch();
         Object transition=new Object();

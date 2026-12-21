@@ -21,6 +21,86 @@ final class BarPolicy {
 
     void cancel() { origin=null; }
 
+    // A hold reserves just this dot stream. A direct swipe still belongs
+    // to the shade; a stationary release remains an ordinary menu tap.
+    static final class Pull {
+        static final int HOLD=270, LIMIT=5000;
+        final int rotation,width,height,left,top,right,bottom;
+        private final float density,grabX,grabY;
+        private final int slop;
+        private final long down;
+        private long last;
+        private boolean cancelled;
+        boolean moved,ready;
+        private boolean shown;
+        private int shownX,shownY;
+
+        void submitted() {
+            shown=ready;
+            shownX=x; shownY=y;
+        }
+
+        // INPUT resampling can put the last visible MOVE a few pixels
+        // ahead of a stationary UP. Match the displayed outline, but do
+        // not suppress a genuine last movement or accept an unseen drop.
+        boolean finish() {
+            if (!ready || !shown || cancelled) return false;
+            shown=false;
+            int tolerance=Math.min(slop,Math.round(4*density));
+            if (Math.abs(x-shownX)<=tolerance && Math.abs(y-shownY)<=tolerance) {
+                x=shownX;
+                y=shownY;
+            }
+            return true;
+        }
+        int x,y;
+
+        Pull(int rotation,int sw,int sh,float d,int l,int t,int r,int b,
+             float px,float py,int slop,long down) {
+            this.rotation=rotation;
+            width=DockCrop.taskWidth(sw,d);
+            height=DockCrop.taskHeight(sh,d);
+            left=l; top=t; right=r; bottom=b;
+            density=d; grabX=px; grabY=py; this.slop=slop;
+            this.down=last=down;
+            cancelled=rotation<0 || rotation>3 || !(d>0 && d<=10) ||
+                    width<1 || height<1 || slop<0 || down<0 ||
+                    l<0 || t<0 || r>sw || b>sh || r-l<width || b-t<height ||
+                    !(px>=l && px<r && py>=0 && py<t+slop);
+        }
+
+        boolean arm(long now) {
+            return !cancelled && now>=down && now-down>=HOLD && now-down<=500;
+        }
+
+        boolean sample(long time,float px,float py) {
+            if (cancelled || time<last || time-down>LIMIT ||
+                    !(px>=left && px<right && py>=0 && py<bottom)) {
+                cancelled=true;
+                ready=false;
+                return false;
+            }
+            last=time;
+            float dx=px-grabX,dy=py-grabY;
+            if (!moved && dx*dx+dy*dy>(float)slop*slop) {
+                if (time-down<HOLD || dy<=0 || Math.abs(dx)>dy*2) {
+                    cancelled=true;
+                    return false;
+                }
+                moved=true;
+            }
+            if (moved) {
+                // Keep the new title centred under the finger, not the
+                // middle of a full-height card. Retreat cancels the drop.
+                x=Math.max(left,Math.min(right-width,Math.round(px-width*.5f)));
+                y=Math.max(top,Math.min(bottom-height,Math.round(py-12*density)));
+                ready=py>=top+(ready ? 40 : 64)*density;
+                if (!ready) shown=false;
+            }
+            return true;
+        }
+    }
+
     boolean accepts(Object current,long time,float px,float py,int slop) {
         float dx=px-x,dy=py-y;
         if (current==null || current!=origin || time<down || time-down>500 || slop<0 ||

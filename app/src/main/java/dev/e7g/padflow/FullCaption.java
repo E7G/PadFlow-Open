@@ -282,14 +282,12 @@ final class FullCaption {
             if (visibility!=VISIBLE && dots==this) dismiss();
         }
         private void dismiss() {
-            press.cancel();
-            setPressed(false);
+            endPress();
             Session s=current;
             if (s!=null) s.shell.post(s::hide);
         }
         void refresh() {
-            press.cancel();
-            setPressed(false);
+            endPress();
             setVisibility(current==null ? GONE : VISIBLE);
         }
         @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom) {
@@ -324,27 +322,164 @@ final class FullCaption {
         @Override protected void onDraw(Canvas c) {
             if (current==null || !fits()) return;
             float x=getWidth()*.5f,y=getHeight()*.5f;
-            CaptionDots.draw(c,ink,x,y,d,light,true,isPressed() || isHovered(),true);
+            if (pull!=null) {
+                ink.setStyle(Paint.Style.FILL);
+                ink.setColor(0xd63b77d9);
+                c.drawRoundRect(x-17*d,y-8*d,x+17*d,y+8*d,8*d,8*d,ink);
+            }
+            CaptionDots.draw(c,ink,x,y,d,pull!=null || light,true,isPressed() || isHovered(),true);
         }
         @Override protected void drawableStateChanged() {
             super.drawableStateChanged();
             invalidate();
         }
+        private Session held;
+        private long started;
+        private float startX,startY,lastY;
+        private int startRotation;
+        private Object ticket;
+        private BarPolicy.Pull pull;
+        private SurfaceControl plate;
+        private SurfaceControl.Transaction frame;
+        private boolean pendingFrame;
+        private final Runnable timeout=this::endPress;
+        private final Runnable hold=this::prepare;
+        private void prepare() {
+            Session s=held;
+            if (!valid(s) || !unlocked(getContext()) ||
+                    !press.accepts(s,SystemClock.uptimeMillis(),startX,startY,slop)) return;
+            Object key=ticket;
+            int rotation=startRotation;
+            long at=started;
+            float x=startX,y=startY;
+            s.shell.post(()->{
+                try {
+                    Rect work=s.dragArea(rotation);
+                    if (work==null) return;
+                    var plan=new BarPolicy.Pull(rotation,s.area.width(),s.area.height(),s.d,
+                            work.left,work.top,work.right,work.bottom,x,y,slop,at);
+                    main.post(()->arm(s,key,plan));
+                } catch (Throwable failure) { ShellEntry.report(failure); }
+            });
+        }
+
+        private boolean valid(Session s) {
+            return s!=null && current==s && dots==this && isShown() && getWindowVisibility()==VISIBLE &&
+                    getDisplay()!=null && startRotation==getDisplay().getRotation() && fits();
+        }
+
+        private void arm(Session s,Object key,BarPolicy.Pull plan) {
+            if (ticket!=key || held!=s || !valid(s) || !plan.arm(SystemClock.uptimeMillis()) ||
+                    !unlocked(getContext()) || getParent()==null) return;
+            pull=plan;
+            getParent().requestDisallowInterceptTouchEvent(true);
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            invalidate();
+        }
+
+        private void endPress() {
+            main.removeCallbacks(hold);
+            main.removeCallbacks(timeout);
+            if (pendingFrame) Choreographer.getInstance().removeVsyncCallback(paint);
+            if (pull!=null && getParent()!=null) getParent().requestDisallowInterceptTouchEvent(false);
+            pendingFrame=false;
+            held=null;
+            ticket=null;
+            pull=null;
+            press.cancel();
+            setPressed(false);
+            if (frame!=null) { frame.close(); frame=null; }
+            PullTarget.dispose(plate);
+            plate=null;
+        }
+
+        // One decorative child of the original task only. No input
+        // monitor, application pixels, snapshot, or live leash transform.
+        private final Choreographer.VsyncCallback paint=this::paintFrame;
+        private void paintFrame(Choreographer.FrameData pulse) {
+            pendingFrame=false;
+            BarPolicy.Pull p=pull;
+            if (p==null) return;
+            if (!valid(held) || !held.leash.isValid()) { endPress(); return; }
+            try {
+                if (plate==null) {
+                    var builder=new SurfaceControl.Builder().setName("PadFlow/bar-target").setParent(held.leash);
+                    callMethod(builder,"setColorLayer");
+                    plate=builder.build();
+                    frame=new SurfaceControl.Transaction();
+                    callMethod(frame,"setColor",plate,new float[]{.22f,.49f,.95f});
+                    frame.setCrop(plate,new Rect(0,0,p.width,p.height)).setLayer(plate,Integer.MAX_VALUE);
+                    TaskCurve.apply(frame,plate,20*d);
+                }
+                float progress=Math.min(1,Math.max(0,(lastY-p.top)/(64*d)));
+                float scale=p.ready ? 1 : .72f+.28f*progress;
+                float x=p.x+(1-scale)*p.width*.5f;
+                frame.setPosition(plate,x,p.y).setScale(plate,scale,scale)
+                        .setAlpha(plate,p.ready ? .35f : .15f).setVisibility(plate,true);
+                long id=pulse.getPreferredFrameTimeline().getVsyncId();
+                if (id>=0) frame.setFrameTimeline(id);
+                frame.apply();
+                p.submitted();
+            } catch (Throwable failure) { endPress(); ShellEntry.report(failure); }
+        }
+
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a=e.getActionMasked();
             if (a==MotionEvent.ACTION_DOWN) {
-                if (current==null || !fits() ||
+                endPress();
+                Session s=current;
+                if (s==null || !fits() || e.getPointerCount()!=1 ||
                         !GripPointer.primary(e.isFromSource(InputDevice.SOURCE_MOUSE),e.getButtonState()))
                     return false;
-                press.begin(current,e.getEventTime(),e.getX(),e.getY());
+                held=s;
+                started=e.getEventTime();
+                startRotation=getDisplay().getRotation();
+                startX=e.getRawX(); startY=e.getRawY();
+                press.begin(s,started,startX,startY);
                 setPressed(true);
-            } else if (e.getPointerCount()!=1 || a==MotionEvent.ACTION_CANCEL ||
-                    !press.accepts(current,e.getEventTime(),e.getX(),e.getY(),slop)) {
-                press.cancel();
-                setPressed(false);
-            } else if (a==MotionEvent.ACTION_UP) {
-                press.cancel();
-                setPressed(false);
+                if (e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER &&
+                        e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+                        Math.abs(startX-getRootView().getWidth()*.5f)<=18*d) {
+                    ticket=new Object();
+                    main.postAtTime(hold,started+BarPolicy.Pull.HOLD);
+                }
+                main.postAtTime(timeout,started+BarPolicy.Pull.LIMIT);
+                return true;
+            }
+            if (held==null) return true;
+            if (e.getPointerCount()!=1 || (a!=MotionEvent.ACTION_UP && a!=MotionEvent.ACTION_MOVE) ||
+                    !valid(held)) {
+                endPress();
+                return true;
+            }
+            float x=e.getRawX(),y=e.getRawY();
+            BarPolicy.Pull p=pull;
+            if (p!=null) {
+                if (!p.sample(e.getEventTime(),x,y)) { endPress(); return true; }
+                if (p.moved) {
+                    if (a==MotionEvent.ACTION_UP) {
+                        Session s=held;
+                        boolean drop=plate!=null && p.finish() && unlocked(getContext());
+                        SurfaceControl outgoing=plate;
+                        if (drop) plate=null;
+                        endPress();
+                        if (drop && !s.shell.post(()->s.drop(p,outgoing))) PullTarget.dispose(outgoing);
+                    } else {
+                        lastY=y;
+                        if (!pendingFrame) {
+                            pendingFrame=true;
+                            Choreographer.getInstance().postVsyncCallback(paint);
+                        }
+                    }
+                    return true;
+                }
+                if (a==MotionEvent.ACTION_MOVE) return true;
+            }
+            if (!press.accepts(held,e.getEventTime(),x,y,slop)) endPress();
+            else if (a==MotionEvent.ACTION_UP) {
+                Session s=held;
+                endPress();
+                if (s!=current) return true;
                 down=e.getDownTime();
                 try { performClick(); } finally { down=-1; }
             }
@@ -600,6 +735,48 @@ final class FullCaption {
             RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
             return available(info) && getBooleanField(info,"isFocused") && matches(info) ? info : null;
         }
+        Rect dragArea(int rotation) {
+            if (menu!=null || slots.keyboardTop()!=Integer.MAX_VALUE || live()==null ||
+                    area.left!=0 || area.top!=0 || ctx.getDisplay().getRotation()!=rotation) return null;
+            Object layout=callMethod(getObjectField(decor,"mDisplayController"),"getDisplayLayout",0);
+            if (layout==null || getIntField(layout,"mRotation")!=rotation ||
+                    getIntField(layout,"mWidth")!=area.width() ||
+                    getIntField(layout,"mHeight")!=area.height()) return null;
+            Rect work=new Rect();
+            callMethod(layout,"getStableBoundsForDesktopMode",work);
+            return work;
+        }
+
+        private TargetFade exit;
+
+        void drop(BarPolicy.Pull p,SurfaceControl outgoing) {
+            try {
+                Rect work=dragArea(p.rotation);
+                if (work==null || !p.ready || work.left!=p.left || work.top!=p.top ||
+                        work.right!=p.right || work.bottom!=p.bottom) return;
+                Rect target=new Rect(p.x,p.y,p.x+p.width,p.y+p.height);
+                if (!work.contains(target)) return;
+                RunningTaskInfo info=live();
+                if (info==null) return;
+                // Only the indicator changes opacity. Never delay the
+                // CHANGE, or follow a new task with an old decoration.
+                if (exit!=null) exit.run();
+                exit=new TargetFade(id);
+                exit.start(outgoing,.35f,decor);
+                outgoing=null;
+                toWindow(info,target,false);
+            } catch (Throwable failure) { hide(); ShellEntry.report(failure); }
+            finally { PullTarget.dispose(outgoing); }
+        }
+
+        private void toWindow(RunningTaskInfo info,Rect target,boolean mini) {
+            Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            callMethod(wct,"setBounds",token,target);
+            callMethod(wct,"setWindowingMode",token,5);
+            Object transition=callMethod(getObjectField(decor,"mTransitions"),"startTransition",6,wct,null);
+            launches.sent(id,getIntField(info,"userId"),token,transition,mini,SystemClock.elapsedRealtime());
+        }
+
         void toggle(int width,int bar,long tapped) {
             try {
                 if (menu!=null) { hide(); return; }
@@ -616,6 +793,7 @@ final class FullCaption {
             } catch (Throwable failure) { hide(); ShellEntry.report(failure); }
         }
         void hide() {
+            if (exit!=null) { exit.run(); exit=null; }
             CaptionMenu old=menu;
             menu=null;
             if (old!=null) old.release();
@@ -642,12 +820,7 @@ final class FullCaption {
                 if (choice!=CaptionPlan.Choice.SMALL && choice!=CaptionPlan.Choice.MINI) return;
                 int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
                 int x=(area.width()-w)/2,y=(area.height()-h)/2;
-                Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
-                callMethod(wct,"setBounds",token,new Rect(x,y,x+w,y+h));
-                callMethod(wct,"setWindowingMode",token,5);
-                Object transition=callMethod(getObjectField(decor,"mTransitions"),"startTransition",6,wct,null);
-                launches.sent(id,getIntField(info,"userId"),token,transition,
-                        choice==CaptionPlan.Choice.MINI,SystemClock.elapsedRealtime());
+                toWindow(info,new Rect(x,y,x+w,y+h),choice==CaptionPlan.Choice.MINI);
             } catch (Throwable failure) { ShellEntry.report(failure); }
         }
     }
