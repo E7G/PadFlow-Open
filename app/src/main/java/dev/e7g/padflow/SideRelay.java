@@ -9,16 +9,24 @@ import android.os.*;
 import de.robv.android.xposed.XC_MethodHook;
 import static de.robv.android.xposed.XposedHelpers.*;
 
-/** Short-lived geometry hint to the launcher, not a launch or control channel. */
+/** Short-lived launch geometry and optional popup decorations. No task handles. */
 final class SideRelay extends BroadcastReceiver {
     private static final String ACTION="dev.e7g.padflow.SIDE_PREVIEW";
     private static final String ACCESS="android.permission.MANAGE_ACTIVITY_TASKS";
+    private static final String HOME="com.android.launcher3";
+    private static final String OFFER="tap.offer";
     private static final String SHELL="com.android.systemui";
     private boolean installed;
     private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull) {}
     private Hint hint;
+    private SideSurface.Linked linked;
 
-    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull) {
+    private void discard() {
+        if (linked!=null) linked.close();
+        linked=null; hint=null;
+    }
+
+    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull,Bundle decorations) {
         Bundle extras=new Bundle();
         extras.putBinder(SideArrival.COOKIE,token);
         if (pairedPull && icon==null) extras.putBoolean("pairedPull",true);
@@ -26,11 +34,63 @@ final class SideRelay extends BroadcastReceiver {
             extras.putParcelable(SideTap.ICON,icon);
             extras.putLong(SideTap.START,start);
         }
-        Intent intent=new Intent(ACTION).setPackage("com.android.launcher3")
+        SideSurface.Linked art=SideSurface.Linked.read(decorations);
+        if (art!=null) {
+            try {
+                int home=context.getPackageManager().getPackageUid(HOME,0);
+                Offer offer=new Offer(home,art);
+                if (offer.postDelayed(offer,SideArrival.WAIT_MS)) extras.putParcelable(OFFER,new Messenger(offer));
+                else offer.run();
+            } catch (Exception unavailable) { art.close(); }
+        }
+        Intent intent=new Intent(ACTION).setPackage(HOME)
                 .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtras(extras).putExtra("target",target).putExtra("rotation",rotation)
                 .putExtra("time",SystemClock.elapsedRealtime());
         context.sendBroadcast(intent,ACCESS,BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
+    }
+
+    // Broadcast history can retain parceled handles after a popup is gone.
+    // Only send a short-lived mailbox through it. Neither the shell nor the
+    // launcher waits for a reply; a late reply cannot change a running launch.
+    private static final class Offer extends Handler implements Runnable {
+        private final int home;
+        private final long start=SystemClock.elapsedRealtime();
+        private SideSurface.Linked art;
+
+        Offer(int home,SideSurface.Linked art) {
+            super(Looper.myLooper());
+            this.home=home; this.art=art;
+        }
+        @Override public void handleMessage(Message m) {
+            if (art==null || m.sendingUid!=home || m.replyTo==null) return;
+            try {
+                if (SystemClock.elapsedRealtime()-start>SideArrival.WAIT_MS) return;
+                Message reply=Message.obtain();
+                SideSurface.Linked.write(reply.getData(),art.local,art.panel,art.mark,art.size);
+                m.replyTo.send(reply);
+            } catch (RemoteException | RuntimeException gone) { /* geometry only */ }
+            finally { run(); }
+        }
+        @Override public void run() {
+            if (art!=null) art.close();
+            art=null;
+        }
+    }
+
+    private void request(Messenger mailbox,Hint next,int shell) {
+        Message ask=Message.obtain();
+        ask.replyTo=new Messenger(new Handler(Looper.getMainLooper(),m->{
+            if (m.sendingUid!=shell) return true;
+            SideSurface.Linked incoming=SideSurface.Linked.read(m.getData());
+            if (incoming!=null) {
+                if (hint==next && linked==null) linked=incoming;
+                else incoming.close();
+            }
+            return true;
+        }));
+        try { mailbox.send(ask); }
+        catch (RemoteException | RuntimeException gone) { /* geometry only */ }
     }
 
     void install(ClassLoader loader) {
@@ -60,19 +120,28 @@ final class SideRelay extends BroadcastReceiver {
             Hint next=new Hint(cookie,target,intent.getIntExtra("rotation",-1),time,
                     intent.getParcelableExtra(SideTap.ICON,Rect.class),intent.getLongExtra(SideTap.START,-1),
                     intent.getBooleanExtra("pairedPull",false));
+            discard();
             hint=next;
             new Handler(Looper.getMainLooper()).postDelayed(()->{
-                if (hint==next) hint=null;
+                if (hint==next) discard();
             },SideArrival.WAIT_MS-age);
+            if (next.icon!=null) {
+                Messenger mailbox=intent.getParcelableExtra(OFFER,Messenger.class);
+                if (mailbox!=null) request(mailbox,next,getSentFromUid());
+            }
         } catch (Exception failure) { ShellEntry.report(failure); }
     }
 
     boolean waiting() { return hint!=null; }
 
-    DockLaunch take(Context ctx,Object change,RunningTaskInfo task) {
+    DockLaunch take(Context ctx,Object change,RunningTaskInfo task,RemoteDock scope) {
         Hint h=hint;
         if (h==null || !(boolean)callMethod(task,"containsLaunchCookie",h.cookie)) return null;
-        hint=null;
+        try { return match(ctx,change,task,h,scope); }
+        finally { discard(); }
+    }
+
+    private DockLaunch match(Context ctx,Object change,RunningTaskInfo task,Hint h,RemoteDock scope) {
         if (!ShellEntry.eligible(task) || (boolean)callMethod(task,"hasParentTask") ||
                 getIntField(task,"userId")!=(int)callStaticMethod(UserHandle.class,"myUserId") ||
                 (int)callMethod(change,"getEndDisplayId")!=0 || callMethod(change,"getParent")!=null ||
@@ -90,6 +159,15 @@ final class SideRelay extends BroadcastReceiver {
             tap=SideTap.from(icon.centerX(),icon.centerY(),icon.width(),end.width(),end.height(),
                     display.width(),display.height(),h.start,SystemClock.uptimeMillis(),
                     android.animation.ValueAnimator.getDurationScale());
+            if (tap!=null && linked!=null && SideTap.Paint.supported(end.width(),end.height(),
+                    linked.size,android.animation.ValueAnimator.getDurationScale())) {
+                SideTap.Path path=tap.path(end.left,end.top,end.width(),end.height(),display.width(),
+                        display.height(),linked.size);
+                if (path!=null) {
+                    scope.offer(linked,path);
+                    linked=null;
+                }
+            }
         }
         return new DockLaunch(task.taskId,rotation,end.left,end.top,end.width(),end.height(),h.time,tap,
                 h.pairedPull && h.icon==null && h.start==-1);

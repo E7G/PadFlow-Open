@@ -104,6 +104,7 @@ final class RemoteDock {
                 try {
                     animator.setObjectValues(new PointF(a.fromX,a.fromY),new PointF(a.toX,a.toY));
                     scope.bounds=animator;
+                    scope.transaction=(SurfaceControl.Transaction)p.args[3];
                     if (a.tap!=null) {
                         SideTap tap=a.tap;
                         animator.setDuration(tap.remaining(SystemClock.uptimeMillis()));
@@ -132,7 +133,7 @@ final class RemoteDock {
                     if (getObjectField(p.thisObject,"launchType")!=unminimize ||
                             !(callMethod(item,"getTaskInfo") instanceof RunningTaskInfo info)) return;
                     if (side.waiting()) {
-                        DockLaunch landed=side.take((Context)getObjectField(p.thisObject,"context"),item,info);
+                        DockLaunch landed=side.take((Context)getObjectField(p.thisObject,"context"),item,info,scope);
                         if (landed!=null) {
                             scope.pose=landed;
                             scope.change=item;
@@ -165,6 +166,7 @@ final class RemoteDock {
                     try {
                         if (!p.hasThrowable() && p.getResult() instanceof AnimatorSet set) {
                             scope.trimStationaryBounds(set);
+                            if (scope.art!=null && scope.join(set)) scope.art=null;
                             if (scope.transfer!=null && scope.bounds!=null &&
                                     set.getChildAnimations().contains(scope.bounds)) {
                                 scope.transfer.follow(scope.bounds);
@@ -174,6 +176,8 @@ final class RemoteDock {
                     } catch (Throwable e) { ShellEntry.report(e); }
                     finally {
                         if (scope.transfer!=null) scope.transfer.stop();
+                        if (scope.art!=null) scope.art.close();
+                        scope.art=null; scope.path=null; scope.transaction=null;
                         scope.transfer=null;
                         scope.change=null;
                         scope.bounds=null;
@@ -202,6 +206,83 @@ final class RemoteDock {
             long adjusted=pose.fadeDuration(original,fade,ValueAnimator.getDurationScale());
             if (adjusted!=fade) alpha.setDuration(adjusted);
         }
+    }
+
+    private SideSurface.Linked art;
+    private SideTap.Path path;
+    private SurfaceControl.Transaction transaction;
+
+    void offer(SideSurface.Linked linked,SideTap.Path origin) {
+        art=linked; path=origin;
+    }
+
+    // Only this exact, unstarted animator. A normal addUpdateListener would
+    // run AFTER the host applies its transaction, shifting the art one frame.
+    @SuppressWarnings("unchecked")
+    private boolean join(AnimatorSet set) {
+        if (pose.tap==null || bounds==null || transaction==null || set.isStarted() ||
+                bounds.isStarted() || bounds.getDuration()<100 || bounds.getRepeatCount()!=0 ||
+                !set.getChildAnimations().contains(bounds)) return false;
+        Object list=getObjectField(bounds,"mUpdateListeners");
+        if (!(list instanceof java.util.ArrayList<?> updates) || updates.size()!=1 ||
+                !updates.get(0).getClass().getName().equals(ANIM+"$createBoundsAnimator$1$1") ||
+                getObjectField(updates.get(0),"$transaction")!=transaction) return false;
+        Follow link=new Follow(art,pose,path,transaction);
+        bounds.addListener(link);
+        ((java.util.ArrayList<ValueAnimator.AnimatorUpdateListener>)updates).add(0,link);
+        return true;
+    }
+
+    private static final class Follow extends android.animation.AnimatorListenerAdapter
+            implements ValueAnimator.AnimatorUpdateListener {
+        private final SideTap.Join fade=new SideTap.Join();
+        private final SideTap.Paint paint=new SideTap.Paint();
+        private final DockLaunch launch;
+        private SideSurface.Linked art;
+        private SurfaceControl.Transaction transaction;
+        private boolean switched;
+
+        Follow(SideSurface.Linked art,DockLaunch launch,SideTap.Path path,SurfaceControl.Transaction tx) {
+            this.art=art; this.launch=launch; transaction=tx;
+            paint.init(launch.width,launch.height,art.size,path.left(),path.top());
+        }
+
+        @Override public void onAnimationUpdate(ValueAnimator animator) {
+            if (art==null) return;
+            try {
+                float progress=animator.getAnimatedFraction();
+                long now=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+                if ((!switched && (now-launch.tap.start>SideArrival.WAIT_MS ||
+                        ValueAnimator.getDurationScale()!=1)) ||
+                        !fade.advance(progress,now,animator.getDuration())) {
+                    if (switched) transaction.setVisibility(art.panel,false);
+                    release();
+                    return;
+                }
+                fade.place(paint,launch.tap,launch.toX,launch.toY,progress);
+                SideSurface.draw(transaction,art.panel,art.mark,paint);
+                if (!switched) {
+                    transaction.setVisibility(art.local,false).setVisibility(art.panel,true);
+                    switched=true;
+                }
+                // The next listener stamps and applies this same transaction.
+            } catch (RuntimeException | LinkageError detached) { finish(); }
+        }
+
+        private void release() {
+            art.close(); art=null; transaction=null;
+        }
+        private void finish() {
+            if (art==null) return;
+            if (switched) {
+                try (SurfaceControl.Transaction hide=new SurfaceControl.Transaction()) {
+                    hide.setVisibility(art.panel,false).apply();
+                } catch (RuntimeException | LinkageError detached) { /* popup also detaches on exit */ }
+            }
+            release();
+        }
+        @Override public void onAnimationEnd(Animator animator) { finish(); }
+        @Override public void onAnimationCancel(Animator animator) { finish(); }
     }
 
     private ValueAnimator bounds;

@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.hardware.HardwareBuffer;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -21,7 +22,8 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     private final int stroke,radius;
     private boolean reused;
     private Drawable plate,mark;
-    private SurfaceControl card,icon;
+    private SurfaceControl card,icon,twin,badge;
+    private boolean paired;
     private SurfaceControl.Transaction tx;
     private Choreographer clock;
     private volatile Handler queue;
@@ -42,7 +44,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     }
 
     static SideSurface prepare(int w,int h,int size,Drawable plate,Drawable mark,
-                               SideTap.Plate<Bitmap> spare,int stroke,int radius) {
+                               SideTap.Plate<Bitmap> spare,int stroke,int radius,boolean paired) {
         if (!SideTap.Paint.supported(w,h,size,android.animation.ValueAnimator.getDurationScale()) ||
                 plate==null || mark==null) return null;
         try {
@@ -50,6 +52,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             if (bg==null || image==null) return null;
             SideSurface result=new SideSurface(w,h,size,bg.newDrawable().mutate(),
                     image.newDrawable().mutate(),spare,stroke,radius);
+            result.paired=paired;
             result.start();
             return result;
         } catch (RuntimeException | LinkageError unavailable) { return null; }
@@ -83,10 +86,11 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         } finally { cpu.recycle(); }
     }
 
-    private void bind(SurfaceControl surface,Bitmap upload) {
+    private void bind(SurfaceControl surface,SurfaceControl alternate,Bitmap upload) {
         try (HardwareBuffer buffer=upload.getHardwareBuffer()) {
             if (buffer==null) throw new IllegalStateException("no buffer");
             tx.setBuffer(surface,buffer);
+            if (alternate!=null) tx.setBuffer(alternate,buffer);
         } finally { upload.recycle(); }
     }
 
@@ -101,8 +105,14 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
                     .setParent(card).build();
             Bitmap cached=spare.take(w,h,stroke,radius);
             reused=cached!=null;
-            bind(card,reused ? cached : render(plate,w,h));
-            bind(icon,render(mark,size,size));
+            if (paired) {
+                twin=new SurfaceControl.Builder().setName("PadFlow/tap-linked-card").setBufferSize(w,h).build();
+                badge=new SurfaceControl.Builder().setName("PadFlow/tap-linked-icon").setBufferSize(size,size)
+                        .setParent(twin).build();
+                tx.setLayer(twin,1).setVisibility(twin,false).setLayer(badge,1).setVisibility(badge,true);
+            }
+            bind(card,twin,reused ? cached : render(plate,w,h));
+            bind(icon,badge,render(mark,size,size));
             tx.setLayer(card,1).setVisibility(card,false).setLayer(icon,1).setVisibility(icon,true).apply();
             ready=true;
         } catch (RuntimeException | LinkageError unavailable) {
@@ -120,12 +130,64 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         if (host==null || actual[0]!=px || actual[1]!=py) return false;
         try (SurfaceControl.Transaction parent=host.buildReparentTransaction(card)) {
             if (parent==null) return false;
-            parent.apply();
+            if (twin!=null) {
+                try (SurfaceControl.Transaction extra=host.buildReparentTransaction(twin)) {
+                    if (extra==null) return false;
+                    parent.merge(extra);
+                }
+            }
             tap=flight;
             left=x; top=y;
             pose.init(w,h,size,px,py);
+            // Publish exactly once. A late worker update must never undo a
+            // visibility switch made by the host in its bounds transaction.
+            pose.place(tap,x,y,tap.progress(SystemClock.uptimeMillis()),0,0);
+            draw(parent,card,icon,pose);
+            parent.setVisibility(card,true).apply();
             return queue.post(this::request);
         } catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
+
+    static void draw(SurfaceControl.Transaction tx,SurfaceControl panel,SurfaceControl mark,SideTap.Paint pose) {
+        tx.setScale(panel,pose.scale,pose.scale).setPosition(panel,pose.x,pose.y).setAlpha(panel,pose.alpha);
+        tx.setScale(mark,pose.child,pose.child).setPosition(mark,pose.u,pose.v).setAlpha(mark,pose.iconAlpha);
+    }
+
+    // Three disposable decorations only. No host parent, task surface,
+    // input token, screenshots or application buffers leave the Picker.
+    void offer(Bundle request) {
+        if (!closed && twin!=null) Linked.write(request,card,twin,badge,size);
+    }
+
+    static final class Linked implements AutoCloseable {
+        final SurfaceControl local,panel,mark;
+        final int size;
+        private Linked(SurfaceControl local,SurfaceControl panel,SurfaceControl mark,int size) {
+            this.local=local; this.panel=panel; this.mark=mark; this.size=size;
+        }
+        static void write(Bundle b,SurfaceControl local,SurfaceControl panel,SurfaceControl mark,int size) {
+            b.putParcelable("tap.local",local);
+            b.putParcelable("tap.panel",panel);
+            b.putParcelable("tap.mark",mark);
+            b.putInt("tap.size",size);
+        }
+        static Linked read(Bundle b) {
+            if (b==null || !b.containsKey("tap.local")) return null;
+            SurfaceControl a=null,c=null,d=null;
+            try {
+                a=b.getParcelable("tap.local",SurfaceControl.class);
+                c=b.getParcelable("tap.panel",SurfaceControl.class);
+                d=b.getParcelable("tap.mark",SurfaceControl.class);
+                int size=b.getInt("tap.size");
+                if (a!=null && c!=null && d!=null && a.isValid() && c.isValid() && d.isValid()
+                        && size>0 && size<=256) return new Linked(a,c,d,size);
+            } catch (RuntimeException invalid) { /* geometry-only handoff */ }
+            if (a!=null) a.release();
+            if (c!=null) c.release();
+            if (d!=null) d.release();
+            return null;
+        }
+        public void close() { local.release(); panel.release(); mark.release(); }
     }
 
     private void request() {
@@ -151,10 +213,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             float p=tap.progress(now);
             pose.place(tap,left,top,p,fade<0 ? 0 : now-fade,duration);
             if (pose.alpha<=0) { dispose(); return; }
-            tx.setScale(card,pose.scale,pose.scale).setPosition(card,pose.x,pose.y)
-                    .setAlpha(card,pose.alpha).setVisibility(card,true);
-            tx.setScale(icon,pose.child,pose.child).setPosition(icon,pose.u,pose.v)
-                    .setAlpha(icon,pose.iconAlpha);
+            draw(tx,card,icon,pose);
             long id=pulse.getPreferredFrameTimeline().getVsyncId();
             if (id>=0) tx.setFrameTimeline(id);
             tx.apply();
@@ -174,11 +233,14 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         if (tx!=null) { tx.close(); tx=null; }
         if (card!=null) {
             try (SurfaceControl.Transaction hide=new SurfaceControl.Transaction()) {
+                if (twin!=null) hide.setVisibility(twin,false).reparent(twin,null);
                 hide.setVisibility(card,false).reparent(card,null).apply();
             } catch (RuntimeException | LinkageError detached) { /* host already gone */ }
             card.release(); card=null;
         }
         if (icon!=null) { icon.release(); icon=null; }
+        if (badge!=null) { badge.release(); badge=null; }
+        if (twin!=null) { twin.release(); twin=null; }
         Looper.myLooper().quitSafely();
     }
 }

@@ -4,6 +4,37 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void joinedBoundsFollowHostFractionNotLocalTime() {
+        SideTap tap=SideTap.from(900,240,60,400,540,1200,800,0,50,1);
+        SideTap.Path path=tap.path(100,110,400,540,1200,800,90);
+        var paint=new SideTap.Paint();
+        paint.init(400,540,90,path.left(),path.top());
+        var join=new SideTap.Join();
+        assertTrue(join.advance(.7f,50,180));
+        join.place(paint,tap,100,110,.7f);
+        assertEquals(tap.x+(100-tap.x)*.7f,paint.x+path.left(),.001);
+        assertEquals(tap.y+(110-tap.y)*.7f,paint.y+path.top(),.001);
+        assertEquals(tap.scale+(1-tap.scale)*.7f,paint.scale,.00001);
+        assertEquals(1,paint.alpha,0);
+    }
+
+    @Test public void joinedFadeDoesNotRestartAfterTimeReversal() {
+        var join=new SideTap.Join();
+        assertTrue(join.advance(.5f,30,220));
+        assertTrue(join.advance(.8f,141,220));
+        assertFalse(join.advance(.9f,142,220));
+        assertFalse(join.advance(.9f,40,220));
+    }
+
+    @Test public void invalidJoinDoesNotConsumeFade() {
+        var join=new SideTap.Join();
+        assertFalse(join.advance(Float.NaN,0,120));
+        assertFalse(join.advance(0,-1,120));
+        assertFalse(join.advance(.5f,10,99));
+        assertTrue(join.advance(.9f,200,100));
+        assertFalse(join.advance(1,300,100));
+    }
+
     @Test public void backgroundIsConsumedOnceWithExactSizeAndStyle() {
         Object image=new Object();
         SideTap.Plate<Object> slot=new SideTap.Plate<>();

@@ -448,7 +448,7 @@ public class Picker extends Activity {
             // first committed frame; a failed show also goes through close().
             if (early && path!=null && emblem!=null)
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                        shape,emblem.getDrawable(),plate,dp(2),dp(22));
+                        shape,emblem.getDrawable(),plate,dp(2),dp(22),landingHint!=null);
             popup=new PopupWindow(root,width,height,false);
             popup.setTouchable(false);
             popup.setTouchModal(false);
@@ -610,6 +610,7 @@ public class Picker extends Activity {
                 if (flight!=null) {
                     request.getData().putParcelable(SideTap.ICON,iconRect);
                     request.getData().putLong(SideTap.START,flight.start);
+                    if (surface!=null) surface.offer(request.getData());
                 }
                 request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),m->{
                     if (m.sendingUid!=sender || handoff!=this || getDisplay()==null ||
@@ -633,7 +634,7 @@ public class Picker extends Activity {
                 arrivals.send(request);
                 options.putBinder(SideArrival.COOKIE,cookie);
                 waiting=true;
-            } catch (android.os.RemoteException ignored) { /* local fade */ }
+            } catch (android.os.RemoteException | RuntimeException ignored) { /* local fade */ }
         }
 
         void handOff() {

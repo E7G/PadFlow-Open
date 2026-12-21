@@ -67,6 +67,25 @@ final class SideTap {
         }
     }
 
+    // A matched host can take over once. An animator may seek or repeat a
+    // timestamp; neither case should bring a faded decoration back.
+    static final class Join {
+        private long first=-1,age;
+        private int duration;
+        boolean advance(float progress,long now,long total) {
+            if (now<0 || total<100 || !(progress>=0 && progress<=1)) return false;
+            if (first<0) {
+                first=now;
+                duration=(int)Math.min(112,total);
+            }
+            age=Math.max(age,now-first);
+            return age<duration;
+        }
+        void place(Paint pose,SideTap tap,float x,float y,float progress) {
+            pose.place(tap,x,y,progress,age,duration);
+        }
+    }
+
     // Display geometry only. Neither the return nor a new catch can
     // contribute distance to the actual drop test.
     static final class Drag {
