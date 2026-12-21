@@ -4,6 +4,57 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void catchingAReboundStartsAtTheCurrentDrawing() {
+        for (int ms:new int[]{0,16,48,100,159,250,282}) {
+            float shift=30*EntryPolicy.Rebound.position(ms);
+            float fade=.7f*EntryPolicy.Rebound.opacity(ms);
+            assertEquals(shift,EntryPolicy.Rebound.caught(0,shift,42,0,14),0);
+            assertEquals(fade,EntryPolicy.Rebound.caught(0,fade,1,0,14),0);
+        }
+    }
+
+    @Test public void caughtVisualJoinsTheNormalCurveWithoutCrossingItsLimit() {
+        for (boolean wide:new boolean[]{true,false}) {
+            float limit=EntryPolicy.pullLimit(wide,1.75f);
+            int w=wide ? 1920 : 1200,h=wide ? 1200 : 1920;
+            float cap=EntryPolicy.bannerShift(limit,limit,w,h);
+            for (float start:new float[]{.25f,cap/2,cap-.1f,cap}) {
+                float prev=0;
+                for (int px=-14;px<=limit+1;px++) {
+                    float base=EntryPolicy.bannerShift(px,limit,w,h);
+                    float next=EntryPolicy.Rebound.caught(base,start,cap,px,14);
+                    assertTrue(next>=base && next>=prev-.00001f && next<=cap);
+                    if (px>=limit) assertEquals(base,next,0);
+                    prev=next;
+                }
+            }
+        }
+    }
+
+    @Test public void reversingTheNewPullErasesBothResiduals() {
+        assertEquals(9,EntryPolicy.Rebound.caught(0,18,42,-7,14),0);
+        assertEquals(.2f,EntryPolicy.Rebound.caught(0,.4f,1,-7,14),0);
+        for (int px:new int[]{-14,-20}) {
+            assertEquals(0,EntryPolicy.Rebound.caught(0,18,42,px,14),0);
+            assertEquals(0,EntryPolicy.Rebound.caught(0,.4f,1,px,14),0);
+        }
+    }
+
+    @Test public void catchingCannotBorrowTravelToQualifyAFling() {
+        float cap=EntryPolicy.bannerShift(88,88,1920,1200);
+        float small=EntryPolicy.bannerShift(5,88,1920,1200);
+        assertTrue(EntryPolicy.bannerGrowth(EntryPolicy.Rebound.caught(small,30,cap,5,14))>15*1.75f);
+        assertFalse(EntryPolicy.pullLaunch(5,2000,1.75f,true,1920,1200));
+        assertFalse(EntryPolicy.pullLaunch(70,0,1.75f,true,1920,1200));
+        assertTrue(EntryPolicy.pullLaunch(88,0,1.75f,true,1920,1200));
+    }
+
+    @Test public void ordinaryPullDoesNotChangeWhenCarryIsMissing() {
+        for (float bad:new float[]{0,-2,Float.NaN,Float.POSITIVE_INFINITY})
+            assertEquals(11,EntryPolicy.Rebound.caught(11,bad,42,23,14),0);
+        assertEquals(11,EntryPolicy.Rebound.caught(11,23,42,23,0),0);
+    }
+
     @Test public void cancellingBannerRestoresContentBeforeGeometryFinishes() {
         assertEquals(1,EntryPolicy.Rebound.position(0),0);
         assertEquals(1,EntryPolicy.Rebound.opacity(0),0);

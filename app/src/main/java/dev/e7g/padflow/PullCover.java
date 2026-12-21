@@ -31,7 +31,7 @@ final class PullCover extends View {
     private final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable timeout=this::close;
-    private Bitmap icon;
+    private Bitmap icon,deferred;
     private float opacity,phase,arrival=-1;
     private boolean glyphDrawn,returning;
     private ValueAnimator flight;
@@ -116,9 +116,10 @@ final class PullCover extends View {
                     result.prepareToDraw();
                     ui.post(()->{
                         PullCover view=owner.get();
-                        if (view==null || view.returning || !view.valid() ||
+                        if (view==null || !view.valid() ||
                                 !EntryPolicy.acceptIcon(view.phase)) return;
                         if (view.flight!=null && view.glyphDrawn) view.arrival=view.phase;
+                        if (view.returning) { view.deferred=result; return; }
                         view.icon=result;
                         view.stageIcon();
                         view.invalidate();
@@ -129,6 +130,16 @@ final class PullCover extends View {
     }
 
     void returning() { returning=true; }
+
+    boolean matches(int left,int top,int width,int height) {
+        return returning && !releaseOnly && flight==null && valid() &&
+                origin.left==left && origin.top==top && origin.width()==width && origin.height()==height;
+    }
+
+    void resumeDrag() {
+        returning=false;
+        if (deferred!=null) { icon=deferred; deferred=null; }
+    }
 
     void track(float shift,float alpha) {
         // After the fade only the system row still moves.
@@ -167,7 +178,7 @@ final class PullCover extends View {
                 if (!next.prepare(pixels,color,radius)) return;
                 if (!ui.post(()->{
                     PullCover view=owner.get();
-                    if (view==null || view.closed || view.returning || view.surface!=next || view.phase>.55f)
+                    if (view==null || view.closed || view.surface!=next || view.phase>.55f)
                         next.dispose();
                     else view.prepared=true;
                 })) next.dispose();
@@ -299,7 +310,7 @@ final class PullCover extends View {
             if (prepared && switchedAt<0) surface.dispose();
         }
         host.getOverlay().remove(this);
-        icon=null;
+        icon=deferred=null;
         if (finished!=null) finished.run();
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
                 " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+

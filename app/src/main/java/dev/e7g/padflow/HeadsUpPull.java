@@ -69,7 +69,16 @@ final class HeadsUpPull {
                 MotionEvent e=(MotionEvent)p.args[0];
                 if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
                     if (flying!=null) flying.close();
-                    if (settling!=null) settling.stopReturn();
+                    // Let the original dispatcher hit-test the unmodified row.
+                    // No drawing occurs between the two hooks on the UI thread.
+                    Pull old=settling;
+                    if (old!=null) {
+                        if (old.panel==p.thisObject && safe(e) && old.cover!=null &&
+                                old.displaced && old.stretch.equals(old.row.getAnimationMatrix())) {
+                            old.row.setAnimationMatrix(null);
+                            old.displaced=false;
+                        } else old.stopReturn();
+                    }
                 }
                 Pull a=active;
                 if (a==null || a.panel!=p.thisObject) return;
@@ -84,6 +93,21 @@ final class HeadsUpPull {
                     a.run();
                     ShellEntry.report(failure);
                 }
+            }
+
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Pull old=settling;
+                if (old==null || ((MotionEvent)p.args[0]).getActionMasked()!=MotionEvent.ACTION_DOWN) return;
+                try {
+                    Pull next=active;
+                    if (!p.hasThrowable() && next!=null && next.matchesReturn(old) &&
+                            old.row.getAnimationMatrix()==null && old.atOrigin()) {
+                        old.row.setAnimationMatrix(old.stretch);
+                        old.displaced=true;
+                        return;
+                    }
+                } catch (Throwable unavailable) { /* discard the old drawing */ }
+                old.stopReturn();
             }
         });
         findAndHookMethod(helper,"onInterceptTouchEvent",MotionEvent.class,new XC_MethodHook(){
@@ -277,7 +301,7 @@ final class HeadsUpPull {
         TextView badge;
         float promptOffset,promptAlpha;
         PullCover cover;
-        float shift,progress,peakY;
+        float shift,progress,peakY,catchShift,catchAlpha;
         Matrix stretch;
         boolean displaced,blocked;
         float renderedScale=1;
@@ -297,6 +321,20 @@ final class HeadsUpPull {
             // cannot move a task and carries no pending intent or row.
             hint=handoff.predictPull(rotation,panel.getWidth(),panel.getHeight(),d);
             readyMs=SystemClock.uptimeMillis()-down;
+        }
+
+        boolean matchesReturn(Pull old) {
+            return old.panel==panel && old.row==row && old.adapter==adapter && old.entry==entry &&
+                    old.manager==manager && old.posted==posted && old.action.equals(action) &&
+                    old.rotation==rotation && old.height==height && old.d==d && old.shift>0 &&
+                    row.getAnimation()==null && old.cover!=null && old.cover.valid() &&
+                    ValueAnimator.areAnimatorsEnabled();
+        }
+
+        boolean atOrigin() {
+            int[] xy=new int[2];
+            row.getLocationOnScreen(xy);
+            return cover.matches(xy[0],xy[1],row.getWidth(),height);
         }
 
         boolean handle(XC_MethodHook.MethodHookParam p,MotionEvent e) throws Throwable {
@@ -336,7 +374,22 @@ final class HeadsUpPull {
                 // cover setup, but never wait or resolve an ordinary tap.
                 if (hint!=null)
                     NotificationWindow.resolve(handoff,hint,action,rotation,panel.getWidth(),panel.getHeight());
-                showBadge(releaseOnly);
+                Pull old=settling;
+                if (old!=null && !releaseOnly && matchesReturn(old) && old.displaced &&
+                        old.stretch.equals(row.getAnimationMatrix())) {
+                    // Only the current drawing changes hands. This stream owns
+                    // its own DOWN, velocity, launch checks and destination hint.
+                    cover=old.cover;
+                    old.cover=null;
+                    cover.resumeDrag();
+                    stretch=old.stretch;
+                    displaced=true;
+                    old.displaced=false;
+                    shift=catchShift=old.shift;
+                    progress=catchAlpha=old.progress;
+                }
+                if (old!=null) old.stopReturn();
+                if (cover==null) showBadge(releaseOnly);
             }
             float travel=dy-slop;
             float offset=dy-e.getY();
@@ -417,8 +470,16 @@ final class HeadsUpPull {
                     clearCover();
                     blocked=true;
                 } else if (cover!=null) {
-                    moveCover(EntryPolicy.bannerShift(travel,limit,panel.getWidth(),panel.getHeight()),
-                            EntryPolicy.bannerProgress(travel,limit));
+                    int w=panel.getWidth(),h=panel.getHeight();
+                    float target=EntryPolicy.bannerShift(travel,limit,w,h);
+                    float alpha=EntryPolicy.bannerProgress(travel,limit);
+                    if (catchShift>0) {
+                        if (travel<=-slop) catchShift=catchAlpha=0;
+                        target=EntryPolicy.Rebound.caught(target,catchShift,
+                                EntryPolicy.bannerShift(limit,limit,w,h),travel,slop);
+                        alpha=EntryPolicy.Rebound.caught(alpha,catchAlpha,1,travel,slop);
+                    }
+                    moveCover(target,alpha);
                 } else {
                     render(EntryPolicy.rowScale(travel,limit,height));
                 }
@@ -693,11 +754,12 @@ final class HeadsUpPull {
             active=null;
             panel.removeCallbacks(this);
             speed.recycle();
+            if (!owned && settling!=null) settling.stopReturn();
             if (settling!=this) removeBadge();
             if (streams<8) {
                 streams++;
                 android.util.Log.d("PadFlowPull","stream readyMs="+readyMs+" firstMoveMs="+firstMoveMs+
-                        " releaseMs="+releaseMs+" owned="+owned+" firstQueue="+(hint!=null && hint.first)+
+                        " caught="+(catchShift>0)+" releaseMs="+releaseMs+" owned="+owned+" firstQueue="+(hint!=null && hint.first)+
                         " geometry="+(hint==null ? -1 : hint.stage));
             }
         }

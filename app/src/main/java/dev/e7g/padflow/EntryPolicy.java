@@ -271,6 +271,16 @@ final class EntryPolicy {
         static final int DURATION=282; // first zero, no upward excursion
         static final int FADE=150;
 
+        // Only the drawing inherits a return in progress. Spend the residual
+        // over the remaining range; reversing to DOWN must erase all of it.
+        static float caught(float ordinary,float residual,float cap,float travel,int slop) {
+            if (!(cap>0 && slop>0 && residual>0 && Float.isFinite(residual+cap+travel)) ||
+                    ordinary>=cap || travel<=-slop) return ordinary;
+            float left=Math.min(residual,cap);
+            if (travel<0) left*=1+travel/slop;
+            return Math.min(cap,ordinary+left*(1-ordinary/cap));
+        }
+
         static float position(float ms) {
             if (!Float.isFinite(ms) || ms>=DURATION) return 0;
             if (ms<=0) return 1;
