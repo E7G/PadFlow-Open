@@ -89,6 +89,65 @@ public class BarPolicyTest {
         assertTrue(p.finish());
     }
 
+    @Test public void bottomContinuationKeepsStableBoundsAndCanWithdraw() {
+        var p=routed(false);
+        assertTrue(p.sample(670,600,1640));
+        assertEquals(TitleDrop.BOTTOM,p.zone);
+        p.submitted();
+        assertTrue(p.sample(760,600,1919));
+        assertEquals(1822,p.y+p.height);
+        assertTrue(p.finish());
+        p=routed(false);
+        assertTrue(p.sample(620,600,1670));
+        p.submitted();
+        assertTrue(p.sample(750,600,1890));
+        assertTrue(p.sample(830,600,680));
+        assertEquals(Motion.FREE,p.zone);
+        assertFalse(p.finish());
+        assertTrue(p.sample(925,600,24));
+        assertFalse(p.finish());
+    }
+
+    @Test public void navigationInsetAloneCannotStartSplitOrEscapeDisplay() {
+        assertFalse(routed(false).sample(630,600,1822));
+        assertFalse(routed(true).sample(630,1800,1110));
+        var p=routed(false);
+        assertTrue(p.sample(650,600,1610));
+        p.submitted();
+        assertFalse(p.sample(765,600,1920));
+        assertFalse(p.finish());
+        p=routed(false);
+        assertTrue(p.sample(440,600,1670));
+        assertTrue(p.sample(448,600,1900));
+        assertFalse(p.finish());
+        assertTrue(p.settle(550));
+        assertFalse(p.finish());
+        p.submitted();
+        assertTrue(p.finish());
+    }
+
+    @Test public void fullRetreatResetsTheTopGateButNotTheGesture() {
+        var p=routed(false);
+        assertTrue(p.sample(620,600,580));
+        assertTrue(p.sample(860,600,180));
+        assertEquals(TitleDrop.TOP,p.zone);
+        p.submitted();
+        assertTrue(p.sample(1010,600,24));
+        assertTrue(p.sample(1300,600,180));
+        assertEquals(Motion.FREE,p.zone);
+        p.submitted();
+        assertTrue(p.finish());
+    }
+
+    @Test public void onlyAnOffscreenPortraitPlaceholderForALowerLivePullCanFlip() {
+        assertTrue(BarPolicy.mirrorBottom(1200,1920,1.75f,241,789,718,1033,28,-768,1172,147));
+        assertFalse(BarPolicy.mirrorBottom(1200,1920,1.75f,241,159,718,1033,28,-768,1172,147));
+        assertFalse(BarPolicy.mirrorBottom(1200,1920,1.75f,0,0,1200,1920,28,-768,1172,147));
+        assertFalse(BarPolicy.mirrorBottom(1200,1920,1.75f,241,789,718,1033,28,1773,1172,2688));
+        assertFalse(BarPolicy.mirrorBottom(1200,1920,1.75f,241,789,718,1033,28,-768,1100,147));
+        assertFalse(BarPolicy.mirrorBottom(1920,1200,1.75f,241,300,718,888,28,-768,1892,147));
+    }
+
     @Test public void noSelectionRouteOrNewTokenNeverAuthorizesSplit() {
         var p=drag();
         p.route(SplitTarget.replace(4,0,true,5,0,first,6,0,new Object()));

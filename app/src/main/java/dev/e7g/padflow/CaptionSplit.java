@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Bundle;
 import java.util.Set;
 import de.robv.android.xposed.XC_MethodHook;
@@ -27,6 +28,43 @@ final class CaptionSplit {
                     if (state!=null && getObjectField(state,"mSplitFromDesktopController")==null)
                         callMethod(state,"initSplitFromDesktopController",home);
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            }
+        });
+        if ("clover".equals(android.os.Build.DEVICE)) {
+            try { installPortraitStage(loader); }
+            catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+        }
+    }
+
+    // DesktopSplitRecentsAnimation alone owns mTempRect. Correct its target
+    // before Quickstep constructs the staging animation, without changing
+    // stage assignment, drawer position, or the system divider.
+    private static void installPortraitStage(ClassLoader loader) {
+        String staging="com.android.quickstep.split.SplitSelectStateController"+
+                "$SplitFromDesktopController$DesktopSplitRecentsAnimation";
+        findAndHookMethod(staging,loader,"setUpStagingTaskView","com.android.launcher3.anim.PendingAnimation",
+                new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    Object stage=p.thisObject;
+                    if (getIntField(stage,"mSplitPosition")!=1) return;
+                    Object owner=getObjectField(stage,"this$1");
+                    if (!(getObjectField(owner,"mLauncher") instanceof Activity home) ||
+                            home.isDestroyed() || home.getDisplay()==null || home.getDisplay().getDisplayId()!=0 ||
+                            !(getObjectField(owner,"mTaskInfo") instanceof RunningTaskInfo task) ||
+                            getIntField(task,"displayId")!=0 || (int)callMethod(task,"getWindowingMode")!=1 ||
+                            (boolean)callMethod(task,"hasParentTask")) return;
+                    Rect src=(Rect)callMethod(getObjectField(getObjectField(task,"configuration"),"windowConfiguration"),"getBounds");
+                    Rect display=home.getWindowManager().getCurrentWindowMetrics().getBounds();
+                    if (src.left!=0 || src.top!=0 || !display.equals(src)) return;
+                    RectF from=(RectF)getObjectField(stage,"mTaskBounds");
+                    Rect dst=(Rect)getObjectField(stage,"mTempRect");
+                    if (!BarPolicy.mirrorBottom(display.width(),display.height(),
+                            home.getResources().getDisplayMetrics().density,from.left,from.top,
+                            from.width(),from.height(),dst.left,dst.top,dst.right,dst.bottom)) return;
+                    dst.offsetTo(dst.left,display.height()-dst.bottom);
+                    android.util.Log.d("PadFlowBar","bottom stage");
+                } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
             }
         });
     }

@@ -13,6 +13,19 @@ final class BarPolicy {
                 Math.abs(centre-display*.5f)<=2*density;
     }
 
+    // The clover portrait handler extends the thumbnail above the top
+    // of the display even for bottom selection. Mirror only that geometry
+    // for a live lower pull; leave every other launcher entry unchanged.
+    static boolean mirrorBottom(int displayWidth,int displayHeight,float density,
+                                float x,float y,float w,float h,int l,int t,int r,int b) {
+        return displayWidth>0 && displayHeight>displayWidth && density>0 && density<=10 &&
+                w==DockCrop.taskWidth(displayWidth,density) &&
+                h==DockCrop.taskHeight(displayHeight,density) &&
+                x>=0 && x+w<=displayWidth && y>=0 && y+h<=displayHeight &&
+                y+h*.5f>displayHeight*.5f && l>=0 && l<displayWidth/4 &&
+                r==displayWidth-l && t<0 && t>=-displayHeight && b>0 && b<displayHeight/5;
+    }
+
     void begin(Object current,long time,float x,float y) {
         origin=current;
         down=time;
@@ -27,7 +40,7 @@ final class BarPolicy {
         static final int HOLD=270, LIMIT=5000;
         final int rotation,width,height,left,top,right,bottom;
         private final float density,grabX,grabY;
-        private final int slop;
+        private final int slop,screenHeight;
         private final long down;
         private long last;
         private boolean cancelled;
@@ -94,7 +107,6 @@ final class BarPolicy {
             return true;
         }
 
-
         void submitted() {
             shown=ready;
             shownX=x; shownY=y;
@@ -104,7 +116,7 @@ final class BarPolicy {
         // ahead of a stationary UP. Match the displayed outline, but do
         // not suppress a genuine last movement or accept an unseen drop.
         boolean finish() {
-            if (!ready || !shown || cancelled) return false;
+            if (!ready || !shown || cancelled || due!=0) return false;
             shown=false;
             int tolerance=Math.min(slop,Math.round(4*density));
             if (Math.abs(x-shownX)<=tolerance && Math.abs(y-shownY)<=tolerance) {
@@ -118,6 +130,7 @@ final class BarPolicy {
         Pull(int rotation,int sw,int sh,float d,int l,int t,int r,int b,
              float px,float py,int slop,long down) {
             this.rotation=rotation;
+            screenHeight=sh;
             width=DockCrop.taskWidth(sw,d);
             height=DockCrop.taskHeight(sh,d);
             left=l; top=t; right=r; bottom=b;
@@ -146,8 +159,12 @@ final class BarPolicy {
         }
 
         boolean sample(long time,float px,float py) {
+            // The stable rectangle bounds the window, not a finger that
+            // is already dragging into the lower split. Keep the window
+            // above navigation. Never start a new target from that inset.
+            boolean continuing=zone==TitleDrop.BOTTOM || candidate==TitleDrop.BOTTOM;
             if (cancelled || time<last || time-down>LIMIT ||
-                    !(px>=left && px<right && py>=0 && py<bottom)) {
+                    !(px>=left && px<right && py>=0 && py<(continuing ? screenHeight : bottom))) {
                 cancelled=true;
                 ready=false;
                 return false;
@@ -171,7 +188,10 @@ final class BarPolicy {
                 if (ready) reached=true;
                 else {
                     shown=false;
-                    if (py<=grabY+slop) reached=false;
+                    if (py<=grabY+slop) {
+                        reached=false;
+                        departed=false;
+                    }
                 }
             }
             return true;
