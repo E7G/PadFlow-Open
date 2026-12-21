@@ -172,6 +172,87 @@ public class SideLandingTest {
         assertFalse(cancelled.prime(1,x->fail("already revoked")));
     }
 
+    @Test public void contentReturnCanProtectOnlyTheSubmittedClearTail() {
+        Motion m=slide(60);
+        Motion.Linked track=m.horizontal();
+        float[] sent={601};
+        for (int i=0;i<6;i++) track.submit(1+i*16_666_667L,x->sent[0]=x);
+        assertFalse(m.clearTail(key,key,plan,0,1920,35));
+        m.reclaim(track);
+        assertTrue(m.clearTail(key,key,plan,0,1920,35));
+        assertEquals(sent[0],m.x,0);
+        assertFalse(OpenFocus.returned(key,key,plan,0,1920,35,m.x,m.y,m.w,m.h));
+        assertFalse(m.clearTail(key,new Object(),plan,0,1920,35));
+        assertFalse(m.clearTail(key,key,plan,0,1920,26));
+        assertFalse(track.submit(102_000_000L,x->fail("late position")));
+        m.stepLinked(202_000_000L);
+        assertFalse(m.clearTail(key,key,plan,0,1920,35));
+        assertTrue(OpenFocus.returned(key,key,plan,0,1920,35,m.x,m.y,m.w,m.h));
+    }
+
+    @Test public void contentReturnDoesNotPredictClearance() {
+        Motion m=slide(60);
+        Motion.Linked track=m.horizontal();
+        assertTrue(track.prime(1,x->{}));
+        m.reclaim(track);
+        assertFalse(m.clearTail(key,key,plan,0,1920,35));
+        assertTrue(m.x>441 && m.animating());
+    }
+
+    @Test public void immediateHandbackStillSpacesTheFirstTwoPositions() {
+        Motion a=slide(60);
+        Motion.Linked track=a.horizontal();
+        float[] pos={601};
+        assertTrue(track.prime(10_000_000L,x->pos[0]=x));
+        a.reclaim(track);
+        assertEquals(pos[0],a.x,0);
+        for (long tick:new long[]{8_000_000L,10_000_000L,17_999_999L}) {
+            a.stepLinked(tick);
+            assertEquals(pos[0],a.x,0);
+        }
+        a.stepLinked(18_000_000L);
+        assertTrue(a.x<pos[0] && a.x>406);
+        assertFalse(track.submit(25_000_000L,x->fail("stale pulse")));
+        a.stepLinked(210_000_000L);
+        assertEquals(406,a.x,0);
+    }
+
+    @Test public void delayedAnimationQueueDoesNotReplayTheFirstCommit() {
+        for (int lag:new int[]{1,8,17,28,39,51}) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            float[] pos={601};
+            Motion.Linked.Writer writer=x->{
+                assertTrue(x>=406 && x<pos[0] && pos[0]-x<56);
+                pos[0]=x;
+            };
+            assertTrue(track.prime(1,writer));
+            assertFalse(track.prime(lag*1_000_000L,x->fail("duplicate")));
+            for (int i=0;i<14;i++) {
+                long tick=lag*1_000_000L+i*16_666_667L;
+                if (!track.submit(tick,writer)) break;
+            }
+            a.reclaim(track);
+            assertEquals(406,a.x,0);
+            assertFalse(a.animating());
+        }
+    }
+
+    @Test public void failedFirstTransactionDoesNotGrantMovementToALateWriter() {
+        Motion a=slide(60);
+        Motion.Linked track=a.horizontal();
+        try {
+            track.prime(1,x->{ throw new IllegalStateException("closed"); });
+            fail("missing failure");
+        } catch (IllegalStateException expected) {
+            a.reclaim(track);
+        }
+        assertEquals(601,a.x,0);
+        assertFalse(track.prime(2,x->fail("late")));
+        a.stepLinked(4);
+        assertEquals(569,a.x,1);
+    }
+
     @Test public void delegatedStepsResumeFromEverySubmittedPosition() {
         for (int release=0;release<=8;release++) {
             Motion a=slide(60),direct=slide(60);

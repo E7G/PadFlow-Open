@@ -863,6 +863,12 @@ final class Motion {
 
         synchronized boolean submit(long now,Writer writer,boolean pending) {
             if (retired || fraction>=1) return false;
+            return pulse(now,writer,pending);
+        }
+
+        // Also used on Shell after the lease is reclaimed. The first
+        // follow-up pulse has the same spacing, even if post() failed.
+        private boolean pulse(long now,Writer writer,boolean pending) {
             if (primed && now-linkedPulse<8_000_000L) return true;
             advance(now,writer,pending);
             primed=false;
@@ -912,6 +918,11 @@ final class Motion {
         return animating() && startY==targetY ? linked : null;
     }
 
+    boolean clearTail(Object expected,Object front,SideLanding.Plan plan,int left,int right,int gap) {
+        return horizontal()!=null && OpenFocus.catching(expected,front,plan,left,right,gap,
+                x,y,w,h,finalX(),finalY());
+    }
+
     void reclaim(Linked track) {
         float submitted=track.revoke();
         if (linked==track && animating()) applyLinked(submitted);
@@ -919,7 +930,7 @@ final class Motion {
 
     void stepLinked(long now) {
         if (!animating()) return;
-        linked.advance(now,null,false);
+        linked.pulse(now,null,false);
         applyLinked(linked.fraction);
     }
 
