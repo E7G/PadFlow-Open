@@ -345,15 +345,34 @@ final class SideTap {
         return tick+Math.min(8,(144-age+17)/18);
     }
 
-    // One missed first pulse must not leave the original icon stationary
-    // for two refreshes. No replay after the next frame has begun.
-    static final int FIRST_MS=10;
+    // A late first wake samples the current position, never the missed one.
+    // Stop before two refreshes; the first real advance always wins.
+    static final int FIRST_MS=10, LAST_PRIME_MS=32;
 
-    // A single timer per flight, never an alternate frame clock. Only
-    // bridge a missed pulse during the initial fast part of a paired tap.
+    // Only one pending wake. Once the normal clock has advanced, allow
+    // at most one bridge during the fast part of the paired flight.
     static final class PulseGap {
         private long due=-1;
         private boolean pending,used;
+
+        // Only a *published* early prime can cover a missing first pulse.
+        // Share the normal wake and its one-bridge budget. A regular pulse
+        // replaces this deadline, without queuing another timer.
+        long afterPrime(long age) {
+            if (pending || used || age<FIRST_MS || age>LAST_PRIME_MS) return -1;
+            pending=true;
+            return due=age+17;
+        }
+
+        // Only after a real bridge, never after normal playback. A single
+        // terminal check for two missing initial pulses, not a frame loop.
+        static long lastWake(long age,boolean advanced) {
+            return !advanced && age>=FIRST_MS+17 && age<=33 ? age+17 : -1;
+        }
+
+        static boolean lastDue(long at,long age,boolean advanced) {
+            return !advanced && at>=FIRST_MS+34 && at<=50 && age>=at && age-at<=4;
+        }
 
         long book(long age) {
             if (used || age<0 || age>86) { due=-1; return -1; }
@@ -375,7 +394,7 @@ final class SideTap {
         return paired && hz>=59 && hz<=61 && speed==1;
     }
     boolean prime(long now,boolean advanced,boolean fading) {
-        return !advanced && !fading && now>=start && now-start>=FIRST_MS && now-start<=20;
+        return !advanced && !fading && now>=start && now-start>=FIRST_MS && now-start<=LAST_PRIME_MS;
     }
 
     float progress(long now) {

@@ -879,6 +879,78 @@ public class SideTapTest {
         assertFalse(new SideArrival.Receipt(-1,100).take(-1,110,false));
     }
 
+    @Test public void slowFirstCallbackNoLongerLeavesThePrimeAloneForTwoRefreshes() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,100,100,1);
+        var gap=new SideTap.PulseGap();
+        assertTrue(tap.prime(110,false,false));
+        assertEquals(27,gap.afterPrime(10));
+        assertEquals(-1,gap.afterPrime(11));
+        assertEquals(27,gap.wake(26));
+        assertEquals(0,gap.wake(28));
+        float x=tap.progress(128);
+        assertTrue(x>tap.progress(110));
+        assertTrue(x>tap.progress(tap.previewTime(116,true,60)));
+        assertTrue(x<tap.progress(tap.previewTime(140,true,60)));
+        assertEquals(-1,gap.book(40));
+        assertEquals(-1,gap.wake(61));
+        assertEquals(-1,gap.afterPrime(12));
+    }
+
+    @Test public void normalPulseMovesTheSameWakeInsteadOfFiringAtStartup() {
+        for (int age=10;age<=16;age++) {
+            var gap=new SideTap.PulseGap();
+            assertEquals(age+17,gap.afterPrime(age));
+            assertEquals(-1,gap.book(22));
+            assertEquals(42,gap.wake(age+17));
+            assertEquals(-1,gap.book(39));
+            assertEquals(59,gap.wake(42));
+            assertEquals(-1,gap.book(105));
+            assertEquals(-1,gap.wake(59));
+        }
+    }
+
+    @Test public void latePrimeNeverReplaysMissedSamples() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,100,100,1);
+        for (int age:new int[]{-1,0,9,17,20,21,27,32,33,50}) {
+            var gap=new SideTap.PulseGap();
+            assertEquals(age>=17 && age<=32 ? age+17 : -1,gap.afterPrime(age));
+            assertEquals(age>=17 && age<=32,tap.prime(100+age,false,false));
+            assertFalse(tap.prime(100+age,true,false));
+            assertFalse(tap.prime(100+age,false,true));
+        }
+        var stale=new SideTap.PulseGap();
+        assertEquals(27,stale.afterPrime(10));
+        assertEquals(-1,stale.wake(34));
+        assertEquals(61,stale.book(41));
+    }
+
+    @Test public void terminalCheckIsBoundedAndNormalAdvanceAlwaysWins() {
+        for (int age=0;age<100;age++) {
+            long wake=SideTap.PulseGap.lastWake(age,false);
+            assertEquals(-1,SideTap.PulseGap.lastWake(age,true));
+            assertEquals(age>=27 && age<=33 ? age+17 : -1,wake);
+            for (int late=-1;late<=6;late++) {
+                assertEquals(wake>0 && late>=0 && late<=4,
+                        SideTap.PulseGap.lastDue(wake,wake+late,false));
+                assertFalse(SideTap.PulseGap.lastDue(wake,wake+late,true));
+            }
+        }
+    }
+
+    @Test public void twoMissedPulsesCoverOnlyTheInitialSpring() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,100,100,1);
+        var gap=new SideTap.PulseGap();
+        long first=gap.afterPrime(10);
+        assertEquals(0,gap.wake(first));
+        long last=SideTap.PulseGap.lastWake(first,false);
+        assertEquals(44,last);
+        assertTrue(tap.progress(110)<tap.progress(100+first));
+        assertTrue(tap.progress(100+first)<tap.progress(100+last));
+        assertTrue(tap.progress(100+last)<tap.progress(tap.previewTime(159,true,60)));
+        assertEquals(-1,SideTap.PulseGap.lastWake(last,false));
+        assertEquals(-1,gap.book(59));
+    }
+
     @Test public void aSingleWakeFollowsRegularFramesWithoutExtraSamples() {
         var gap=new SideTap.PulseGap();
         assertEquals(34,gap.book(14));
@@ -910,7 +982,7 @@ public class SideTapTest {
         assertFalse(tap.canPrime(true,Float.NaN));
         assertFalse(SideTap.from(1477,454,60,718,888,1920,1200,50,50,2).canPrime(true,60));
         for (long t=45;t<=100;t++) {
-            assertEquals(t>=60 && t<=70,tap.prime(t,false,false));
+            assertEquals(t>=60 && t<=82,tap.prime(t,false,false));
             assertFalse(tap.prime(t,true,false));
             assertFalse(tap.prime(t,false,true));
         }

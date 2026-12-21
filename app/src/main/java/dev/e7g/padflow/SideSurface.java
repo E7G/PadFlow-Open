@@ -276,6 +276,10 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             tx.apply();
             published=p;
             primed=true;
+            long age=now-tap.start;
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PF.tap.prime",age);
+            long wake=gap.afterPrime(age);
+            if (wake>0) queue.postAtTime(checkGap,tap.start+wake);
         } catch (RuntimeException | LinkageError unavailable) { dispose(); }
     }
 
@@ -285,16 +289,33 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         long wake=gap.wake(now-tap.start);
         if (wake>0) { queue.postAtTime(checkGap,tap.start+wake); return; }
         if (wake!=0) return;
+        if (!publishBridge(now,advanced ? "PF.tap.bridge" : "PF.tap.startBridge")) return;
+        long last=SideTap.PulseGap.lastWake(now-tap.start,advanced);
+        if (last>0) queue.postAtTime(()->finishStart(last),tap.start+last);
+    }
+
+    private void finishStart(long at) {
+        if (closed || retired || !attached || !scheduled || fade>=0) return;
+        long now=SystemClock.uptimeMillis();
+        if (SideTap.PulseGap.lastDue(at,now-tap.start,advanced))
+            publishBridge(now,"PF.tap.lastBridge");
+    }
+
+    private boolean publishBridge(long now,String marker) {
         float p=tap.progress(now);
-        if (p<=published) return;
+        if (p<=published) return false;
         try {
             // No borrowed timeline ID, no prediction or replay on a late pulse.
             pose.place(tap,left,top,p,0,0);
             draw(tx,card,icon,pose);
             tx.apply();
             published=p;
-            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PF.tap.bridge",now-tap.start);
-        } catch (RuntimeException | LinkageError unavailable) { dispose(); }
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter(marker,now-tap.start);
+            return true;
+        } catch (RuntimeException | LinkageError unavailable) {
+            dispose();
+            return false;
+        }
     }
 
     @Override public void onVsync(Choreographer.FrameData pulse) {
