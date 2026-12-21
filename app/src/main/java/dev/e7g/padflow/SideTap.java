@@ -176,6 +176,35 @@ final class SideTap {
         }
     }
 
+    // Single gesture, local only. A warm upload is not a launch. It can
+    // leave the slot solely during dispatch of its matching row UP.
+    static final class Press {
+        static final int LIMIT=180;
+        private final long down;
+        private final Object row,icon,host;
+        private boolean released,done;
+
+        Press(long down,Object row,Object icon,Object host) {
+            this.down=down;
+            this.row=row;
+            this.icon=icon;
+            this.host=host;
+        }
+
+        void release(long time,Object source) {
+            if (source!=row || time!=down || released) done=true;
+            released=true;
+        }
+
+        boolean take(long now,Object source,Object artwork,Object parent) {
+            if (done) return false;
+            done=true;
+            return released && down>=0 && now>=down && now-down<LIMIT &&
+                    row!=null && row==source && icon!=null && icon==artwork &&
+                    host!=null && host==parent;
+        }
+    }
+
     // Only a real row or list click confirms. A frame or timer alone
     // must never be enough to turn a canceled or scrolling gesture into a launch.
     static final class Gate {
@@ -270,6 +299,10 @@ final class SideTap {
                     (int)Math.min(sw,(long)left+w+2),(int)Math.min(sh,(long)top+h+2));
             if ((long)(box.right-box.left)*(box.bottom-box.top)>786432) return null;
             return new Host(rotation,sw,sh,left,top,w,h,box);
+        }
+
+        boolean matches(long[] hint,long now,int orientation) {
+            return rotation==orientation && SideLanding.select(hint,now,orientation,sw,sh,w,h,-1,false)==left;
         }
 
         boolean fits(int orientation,int width,int height,int x,int y,int tw,int th,Path flight) {

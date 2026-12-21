@@ -226,6 +226,64 @@ public class SideTapTest {
         assertEquals(tail.progress(152),bridge.progress(0,152,152),0);
     }
 
+    @Test public void aRefreshCanRevalidateButNotRelocateThePressHost() {
+        var host=SideTap.Host.reserve(1,1920,1200,1159,718,888,false);
+        long[] hint={500,1,1920,1200,718,888,1159};
+        assertTrue(host.matches(hint,8500,1));
+        assertFalse(host.matches(hint,8501,1));
+        hint[0]=8500;
+        assertTrue(host.matches(hint,8501,1));
+        assertFalse(host.matches(hint,8501,3));
+        assertFalse(host.matches(null,8501,1));
+        for (int k=1;k<hint.length;k++) {
+            hint[k]--;
+            assertFalse(host.matches(hint,8501,1));
+            hint[k]++;
+        }
+    }
+
+    @Test public void warmArtworkRequiresUpAndStillWaitsForClick() {
+        Object row=new Object(),icon=new Object(),popup=new Object();
+        var pending=new SideTap.Press(100,row,icon,popup);
+        assertFalse(pending.take(150,row,icon,popup));
+        pending.release(100,row);
+        assertFalse(pending.take(155,row,icon,popup));
+        var ready=new SideTap.Press(100,row,icon,popup);
+        ready.release(100,row);
+        assertTrue(ready.take(165,row,icon,popup));
+        assertFalse(ready.take(165,row,icon,popup));
+        var gate=new SideTap.Gate();
+        assertFalse(gate.frame());
+        assertFalse(gate.confirmed());
+        assertTrue(gate.click());
+        assertFalse(gate.click());
+    }
+
+    @Test public void warmArtworkCannotTravelAcrossBindingsOrHosts() {
+        Object row=new Object(),icon=new Object(),popup=new Object();
+        for (int i=0;i<6;i++) {
+            var pending=new SideTap.Press(100,row,icon,popup);
+            pending.release(i==0 ? 101 : 100,i==1 ? new Object() : row);
+            if (i==2) pending.release(100,row);
+            assertFalse(pending.take(165,i==3 ? new Object() : row,i==4 ? new Object() : icon,
+                    i==5 ? new Object() : popup));
+            assertFalse(pending.take(166,row,icon,popup));
+        }
+    }
+
+    @Test public void onlyShortContiguousPressCanReuseUpload() {
+        Object row=new Object(),icon=new Object(),popup=new Object();
+        for (long age:new long[]{-1,65,179,180,600}) {
+            var pending=new SideTap.Press(100,row,icon,popup);
+            pending.release(100,row);
+            assertEquals(age==65 || age==179,pending.take(100+age,row,icon,popup));
+        }
+        var gate=new SideTap.Gate();
+        assertFalse(gate.frame());
+        gate.cancel();
+        assertFalse(gate.click());
+    }
+
     @Test public void onlyTheSameActivePressCanWarmARefreshedHost() {
         var c=new SideTap.Contact();
         c.begin(1,10,10,200);

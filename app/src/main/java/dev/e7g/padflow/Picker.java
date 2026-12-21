@@ -108,8 +108,18 @@ public class Picker extends Activity {
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (side && preparing!=null && !preparing.gate.confirmed() &&
                 event.getActionMasked()==MotionEvent.ACTION_DOWN) cancelTap();
-        return (side && (launchPending || (preparing!=null && preparing.gate.confirmed()))) ||
-                super.dispatchTouchEvent(event);
+        if (!side) return super.dispatchTouchEvent(event);
+        int action=event.getActionMasked();
+        if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_CANCEL ||
+                event.getPointerCount()!=1) discardPress();
+        try {
+            return launchPending || (preparing!=null && preparing.gate.confirmed()) ||
+                    super.dispatchTouchEvent(event);
+        } finally {
+            // The View click can be posted later. The pressed artwork must
+            // already have moved to the normal click gate, or be discarded.
+            if (action==MotionEvent.ACTION_UP) discardPress();
+        }
     }
     private Messenger split;
     private Messenger arrivals;
@@ -140,16 +150,22 @@ public class Picker extends Activity {
             landingHint=fresh!=null && fresh.length==7 && fresh[0]>=now &&
                     fresh[1]==getDisplay().getRotation() ? fresh : null;
             if (landingHint!=null && reply.replyTo!=null) arrivals=reply.replyTo;
-            if (landingHint!=null && sparePopup==null && down>=0 &&
-                    touched instanceof IconRow icon && icon.isClickable()) {
-                long[] confirmed=landingHint;
-                warmPress=()->{
-                    warmPress=null;
-                    if (landingHint==confirmed && list.row==icon && !list.dragging &&
-                            icon.contact.mayWarm(down,android.os.SystemClock.uptimeMillis()) &&
-                            icon.selected(list)>=0) reserveHost();
-                };
-                mainHandler.postAtTime(warmPress,down+SideTap.Contact.WARM_AFTER);
+            if (landingHint!=null && down>=0 && touched instanceof IconRow icon &&
+                    icon.isClickable() && list.row==icon) {
+                // The refresh often arrives while the old empty host is still
+                // visible. Recheck geometry, not just presence, after the reply.
+                if (sparePopup!=null) {
+                    warmRow(list,icon,down);
+                } else {
+                    long[] confirmed=landingHint;
+                    warmPress=()->{
+                        warmPress=null;
+                        if (landingHint==confirmed && list.row==icon && !list.dragging &&
+                                icon.contact.mayWarm(down,android.os.SystemClock.uptimeMillis()) &&
+                                icon.selected(list)>=0) reserveHost();
+                    };
+                    mainHandler.postAtTime(warmPress,down+SideTap.Contact.WARM_AFTER);
+                }
             }
             if (refreshes<6) {
                 refreshes++;
@@ -397,6 +413,7 @@ public class Picker extends Activity {
             int action=e.getActionMasked();
             if (action==MotionEvent.ACTION_CANCEL) {
                 contact.cancel();
+                discardPress();
                 return super.dispatchTouchEvent(e);
             }
             int id=e.getPointerId(0),count=e.getPointerCount();
@@ -407,8 +424,12 @@ public class Picker extends Activity {
             for (int i=0;i<e.getHistorySize();i++)
                 if (!contact.within(id,count,e.getHistoricalX(i),e.getHistoricalY(i),slop)) break;
             boolean tap=contact.within(id,count,e.getX(),e.getY(),slop);
-            if (action==MotionEvent.ACTION_UP) contact.cancel();
+            if (action==MotionEvent.ACTION_UP) {
+                if (tap && press!=null) press.release(e.getDownTime(),this);
+                contact.cancel();
+            }
             if (tap) return super.dispatchTouchEvent(e);
+            discardPress();
             cancelSent=true;
             MotionEvent cancel=MotionEvent.obtainNoHistory(e);
             try {
@@ -461,7 +482,48 @@ public class Picker extends Activity {
         warmPress=null;
     }
 
+    // No idle Surfaces. Only a real, stationary touch on an already
+    // committed host can upload one hidden pair before release.
+    private SideTap.Press press;
+    private SideSurface upload;
+    private boolean sampledPress;
+    private final Runnable expirePress=this::discardPress;
+
+    private void discardPress() {
+        if (upload==null) return;
+        mainHandler.removeCallbacks(expirePress);
+        upload.cancel();
+        upload=null;
+        press=null;
+    }
+
+    private void warmRow(SideList list,IconRow icon,long down) {
+        if (sampledPress || spareHost==null || sparePopup==null || !hostDrawn ||
+                refreshing!=null || preparing!=null || warmPress!=null || down<0) return;
+        warmPress=()->{
+            warmPress=null;
+            if (list.row!=icon || list.dragging || !hostDrawn || sparePopup==null ||
+                    preparing!=null || refreshing!=null || !sparePopup.isShowing() ||
+                    !icon.contact.mayWarm(down,android.os.SystemClock.uptimeMillis()) ||
+                    icon.selected(list)<0 || getDisplay()==null ||
+                    !spareHost.matches(landingHint,android.os.SystemClock.elapsedRealtime(),getDisplay().getRotation()) ||
+                    !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+            var image=icons.get((ComponentName)icon.getTag());
+            if (image==null || image!=icon.getCompoundDrawablesRelative()[0]) return;
+            int line=dp(2),corner=dp(22);
+            sampledPress=true;
+            upload=SideSurface.prepare(spareHost.w(),spareHost.h(),dp(52),
+                    SideSurface.background(line,corner),image,plate,line,corner,true,null);
+            if (upload!=null) {
+                press=new SideTap.Press(down,icon,image,sparePopup);
+                mainHandler.postAtTime(expirePress,down+SideTap.Press.LIMIT);
+            }
+        };
+        mainHandler.postAtTime(warmPress,down+SideTap.Contact.WARM_AFTER);
+    }
+
     private void discardHost() {
+        discardPress();
         cancelWarmPress();
         mainHandler.removeCallbacks(reserveHost);
         mainHandler.removeCallbacks(expireHost);
@@ -521,6 +583,7 @@ public class Picker extends Activity {
         if (row.isClickable() && row.getTag()!=null) {
             // A posted View click belongs only to its original binding.
             row.contact.cancel();
+            discardPress();
             row.cancelPendingInputEvents();
             row.cancelLongPress();
             row.setPressed(false);
@@ -568,7 +631,7 @@ public class Picker extends Activity {
         final SideTap.Gate gate=new SideTap.Gate();
         TextView pressed;
         ComponentName component;
-        boolean early,reserved;
+        boolean early,reserved,heldUpload;
         Handler buffersReady;
         Runnable ready;
         final Runnable expire=()->{ if (preparing==this && !gate.confirmed()) cancelTap(); };
@@ -607,7 +670,16 @@ public class Picker extends Activity {
                     sparePopup=null;
                     path=box;
                     reserved=true;
-                    buffersReady=Handler.createAsync(Looper.getMainLooper(),message->{
+                    if (early && press!=null && press.take(android.os.SystemClock.uptimeMillis(),
+                            source,icons.get((ComponentName)source.getTag()),popup) &&
+                            upload.prepared(target.width(),target.height(),dp(52),dp(2),dp(22))) {
+                        surface=upload;
+                        heldUpload=true;
+                        mainHandler.removeCallbacks(expirePress);
+                        upload=null;
+                        press=null;
+                    }
+                    if (!heldUpload) buffersReady=Handler.createAsync(Looper.getMainLooper(),message->{
                         frame.run();
                         return true;
                     });
@@ -627,7 +699,7 @@ public class Picker extends Activity {
             // Fresh hosts still need a real frame commit. Prepare buffers
             // alongside it, without inflating invisible TextView/ImageView
             // children. A late worker restores them only after a real click.
-            if (path!=null && cached!=null && landingHint!=null)
+            if (surface==null && path!=null && cached!=null && landingHint!=null)
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
                         shape,cached,plate,dp(2),dp(22),true,buffersReady);
             if (surface==null) {
@@ -750,7 +822,10 @@ public class Picker extends Activity {
                 submit(app,row,this);
             };
             mainHandler.postDelayed(expire,220);
-            if (reserved && surface!=null) {
+            if (heldUpload) {
+                // Still invisible. Only confirm() after a View click may attach.
+                frame.run();
+            } else if (reserved && surface!=null) {
                 // The host already has its first frame. Wait only for the
                 // independent buffers; a late worker falls back to the Views.
                 mainHandler.postDelayed(frame,Math.min(40,SideTap.FRAME_LIMIT));
@@ -927,7 +1002,7 @@ public class Picker extends Activity {
                 android.util.Log.d("PadFlowSide","commit="+committed+
                         " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted)+
                         " prepared="+early+" reserved="+reserved+" independent="+(surface!=null)+
-                        " warm="+(surface!=null && surface.reused())+" emptyHost="+(hint==null)+
+                        " heldUpload="+heldUpload+" warm="+(surface!=null && surface.reused())+" emptyHost="+(hint==null)+
                         " firstTickMs="+(surface==null ? -999 : surface.firstTick())+
                         " primed="+(surface!=null && surface.primed()));
             }
@@ -1078,10 +1153,13 @@ public class Picker extends Activity {
                 if (pos>=0 && getItemAtPosition(pos) instanceof Entry entry) {
                     item=entry;
                     row=getChildAt(pos-getFirstVisiblePosition());
-                    if (onFilterTouchEventForSecurity(e))
-                        refreshLanding(this,row,e.getPointerCount()==1 &&
+                    if (onFilterTouchEventForSecurity(e)) {
+                        long down=e.getPointerCount()==1 &&
                                 e.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN) ?
-                                e.getDownTime() : -1);
+                                e.getDownTime() : -1;
+                        refreshLanding(this,row,down);
+                        if (row instanceof IconRow icon && icon.isClickable()) warmRow(this,icon,down);
+                    }
                 }
                 if (!sameReturn()) stopReturn(false);
             }

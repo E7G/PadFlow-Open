@@ -89,6 +89,12 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         } catch (RuntimeException | LinkageError unavailable) { /* cold path */ }
     }
 
+    // Only the UI can claim a held press. Never wait for a worker.
+    boolean prepared(int width,int height,int pixels,int line,int corner) {
+        return ready && !closed && paired && !attached && w==width && h==height &&
+                size==pixels && stroke==line && radius==corner;
+    }
+
     boolean reused() { return reused; }
 
     private static Bitmap render(Drawable shape,int width,int height) {
