@@ -45,6 +45,9 @@ final class MoveLatch {
         return delay;
     }
     boolean lifting() { return armed() && lift; }
+    boolean canJoin(long now) {
+        return lifting() && now>=frameTime && deadline-now>=RESERVE_NS;
+    }
 
     long take(long now) {
         long token=id;

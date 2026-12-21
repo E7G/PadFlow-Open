@@ -258,6 +258,17 @@ final class OpenFocus {
             return paired && current(now,px,py) && changed(px,py) && now-last>=PAIR_INTERVAL;
         }
 
+        // The first fresh translation has already been shown to Shell.
+        // If a scale-only pulse is waiting for a MOVE, finish that same
+        // pulse now, before a queued transition can occupy the thread.
+        // No new bridge, no extrapolation and no extra frame token.
+        boolean joinFirstLift(long now,long event,float px,float py) {
+            if (!paired || applied<0 || !current(now,px,py) || !recent(now,event) ||
+                    now-applied<6_000_000L || now-last>=20_000_000L) return false;
+            float dx=px-x,dy=py-y;
+            return dx*dx+dy*dy>=4;
+        }
+
         boolean take(long now,boolean scheduled,boolean latched,float px,float py) {
             return take(now,now,scheduled,latched,px,py);
         }

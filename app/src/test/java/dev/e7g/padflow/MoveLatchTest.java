@@ -12,6 +12,50 @@ public class MoveLatchTest {
         return latch.plan(id,F,F+elapsed,F+budget,F+48*MS,MoveLatch.MAX_WAIT_NS);
     }
 
+    @Test public void earlyJoinConsumesOnlyTheHeldLiftAndKeepsItsDeadlineReserve() {
+        assertFalse(latch.canJoin(F));
+        assertTrue(plan(1,MS,18*MS)>0);
+        assertFalse(latch.canJoin(F+4*MS));
+        assertTrue(latch.planLift(2,F,F+MS,F+12*MS,F+48*MS)>0);
+        assertFalse(latch.canJoin(F-1));
+        assertTrue(latch.canJoin(F+7*MS));
+        assertFalse(latch.canJoin(F+7*MS+1));
+        assertEquals(2,latch.take(F+7*MS));
+        assertFalse(latch.canJoin(F+7*MS));
+        assertEquals(-1,latch.take(F+8*MS));
+    }
+
+    @Test public void pairedMoveCanJoinBeforeTheQueuedCloseWithoutUsingABridge() {
+        var s=new OpenFocus.Start();
+        long first=42_731_000L,next=50_476_000L;
+        assertTrue(s.first(first,41*MS,60,392,162));
+        s.firstApplied(43_111_000L);
+        assertFalse(s.take(next,49*MS,true,true,389,163));
+        assertTrue(s.joinFirstLift(next,49*MS,389,163));
+        s.sent(next+500_000,389,163,true,47*MS);
+        assertFalse(s.joinFirstLift(58*MS,57*MS,386,164));
+        assertTrue(s.take(65*MS,64*MS,true,false,383,165));
+        assertTrue(s.take(79*MS,78*MS,true,false,378,167));
+        assertFalse(s.take(92*MS,91*MS,true,false,375,168));
+    }
+
+    @Test public void staleSmallOrUnrelatedMovesKeepTheOrdinarySamplingPath() {
+        var s=new OpenFocus.Start();
+        for (float rate:new float[]{59,60,61,90,120}) {
+            s.first(40*MS,40*MS,rate,390,162);
+            assertFalse(s.joinFirstLift(49*MS,48*MS,387,163));
+            s.firstApplied(41*MS);
+            assertFalse(s.joinFirstLift(47*MS-1,46*MS,387,163));
+            assertFalse(s.joinFirstLift(49*MS,48*MS,389,163));
+            assertFalse(s.joinFirstLift(49*MS,40*MS,387,163));
+            assertFalse(s.joinFirstLift(49*MS,50*MS,387,163));
+            assertEquals(rate<=61,s.joinFirstLift(49*MS,48*MS,388,162));
+            assertFalse(s.joinFirstLift(60*MS,59*MS,387,163));
+            s.clear();
+            assertFalse(s.joinFirstLift(49*MS,48*MS,387,163));
+        }
+    }
+
     @Test public void sampleClockDoesNotReplaceTheOwningFrame() {
         assertEquals(-1,latch.frameTime());
         assertTrue(plan(1,MS,18*MS)>0);

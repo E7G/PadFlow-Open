@@ -2223,6 +2223,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (directTouch && dragged) {
                     samples.add(e.getEventTimeNanos(),m.x,m.y);
                     latch.input();
+                    if (latch.lifting() && titleStart.active()) {
+                        long now=System.nanoTime();
+                        if (latch.canJoin(now) && titleStart.joinFirstLift(now,e.getEventTimeNanos(),m.x,m.y)
+                                && directPositionReady() && simpleMove()) {
+                            motionQueue.removeCallbacks(publishMove);
+                            traceGrip(9);
+                            publishMove();
+                            if (closed) return false;
+                        }
+                    }
                 }
                 if (dragged) request();
             } else if (a==MotionEvent.ACTION_UP) {
