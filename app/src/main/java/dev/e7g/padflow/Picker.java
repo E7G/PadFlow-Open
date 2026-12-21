@@ -800,7 +800,9 @@ public class Picker extends Activity {
                     request.getData().putLong(SideTap.START,flight.start);
                     if (surface!=null) surface.offer(request.getData());
                 }
-                request.replyTo=new Messenger(new Handler(Looper.getMainLooper(),m->{
+                // Keep the reply stream FIFO on the UI thread. The exact
+                // paired surface need not wait behind a traversal barrier.
+                Handler.Callback response=m->{
                     if (m.sendingUid!=sender || handoff!=this || getDisplay()==null ||
                             rotation!=getDisplay().getRotation()) return true;
                     if (m.what==SideArrival.READY) {
@@ -812,7 +814,14 @@ public class Picker extends Activity {
                             var insets=getWindow().getDecorView().getRootWindowInsets();
                             if (SideLanding.finishWithLaunch(landingHint,android.os.SystemClock.elapsedRealtime(),
                                     rotation,area.width(),area.height(),target.width(),target.height(),target.left,
-                                    insets==null || insets.isVisible(WindowInsets.Type.ime()))) finish();
+                                    insets==null || insets.isVisible(WindowInsets.Type.ime()))) {
+                                long sent=m.getData().getLong("sentNs",0);
+                                long start=android.os.SystemClock.elapsedRealtimeNanos();
+                                finish();
+                                if (measured<8) android.util.Log.d("PadFlowSide","ready waitUs="+
+                                        (sent==0 ? -1 : (start-sent)/1000)+" finishUs="+
+                                        (android.os.SystemClock.elapsedRealtimeNanos()-start)/1000);
+                            }
                         }
                     } else if (m.what==SideArrival.RELEASE) {
                         if (exit.release()) endHandoff();
@@ -828,7 +837,10 @@ public class Picker extends Activity {
                         if (leave && !isFinishing() && !isDestroyed()) finish();
                     }
                     return true;
-                }));
+                };
+                Looper main=Looper.getMainLooper();
+                request.replyTo=new Messenger(flight!=null && surface!=null && landingHint!=null ?
+                        Handler.createAsync(main,response) : new Handler(main,response));
                 submitted=android.os.SystemClock.elapsedRealtime();
                 arrivals.send(request);
                 options.putBinder(SideArrival.COOKIE,cookie);

@@ -714,7 +714,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (id>=0) frame.setFrameTimeline(id);
         }
         frame.apply();
-        if (changeTask && titleStart.active()) titleStart.sent(System.nanoTime(),m.x,viewport.y);
+        if (changeTask && titleStart.active()) {
+            traceGrip(titleStart.changed(m.x,viewport.y) ? 3 : 5);
+            titleStart.sent(System.nanoTime(),m.x,viewport.y);
+        }
         if (grabbed!=null && changeTask)
             grabbed.submitted(m.lift.left(m.x,m.w*m.scaleX())+offsetX,viewport.y+offsetY,sx,sy);
         if (corner && changeTask && !viewport.adjusted && imeCrop==0 && m.lift.factor==1)
@@ -2147,7 +2150,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             }
             if (a==MotionEvent.ACTION_MOVE) {
                 if (crossed && (grabbed!=null || settledGrab!=null)) firstTitlePosition(e.getEventTimeNanos());
-                else if (titleStart.active()) bridgeTitlePosition(e.getEventTimeNanos());
+                else if (titleStart.active()) {
+                    traceGrip(0);
+                    bridgeTitlePosition(e.getEventTimeNanos());
+                }
                 if (continued && !lastFocused && !getBooleanField(currentInfo,"isFocused")) {
                     Object service=handoff.take(token,currentInfo.taskId);
                     if (service!=null && validGrab()) focusTitle(service,false);
@@ -2284,6 +2290,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !pullTarget.active() && !veil.moving() && task.isValid();
     }
 
+    private static void traceGrip(int step) {
+        // Fixed categories only; never emit coordinates, task IDs or input data.
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.grip",step);
+    }
+
     // The paired OPEN can still occupy Shell at the first drag pulse.
     // Give the compositor the real translation before focus arbitration;
     // vsync still owns lift and grip geometry.
@@ -2296,9 +2307,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // processing the gesture but let the next fresh MOVE or vsync
         // publish the newest position. No timer or synthetic input.
         float rate=context.getDisplay().getRefreshRate();
+        traceGrip(0);
         if (!titleStart.first(System.nanoTime(),event,rate,m.x,m.y)) return;
         frame.setPosition(task,m.x,m.y).apply();
         transformed=m.x!=bounds.left || m.y!=bounds.top;
+        traceGrip(1);
         g.submitted(m.x,m.y,1,1);
         if (firstPositions<8) {
             firstPositions++;
@@ -2313,6 +2326,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !titleStart.take(System.nanoTime(),event,scheduled,latch.armed(),m.x,m.y)) return;
         float left=m.lift.left(m.x,m.w);
         frame.setPosition(task,left,m.y).apply();
+        traceGrip(2);
         transformed=m.lift.factor!=1 || m.x!=bounds.left || m.y!=bounds.top;
         if (grabbed!=null) grabbed.submitted(left,m.y,m.lift.factor,m.lift.factor);
         samples.reset();
@@ -2407,7 +2421,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 heldLifts++;
                 if (titleStart.changed(samples.x,samples.y)) joinedLifts++;
             }
-            if (titleStart.active()) titleStart.sent(System.nanoTime(),samples.x,samples.y);
+            if (titleStart.active()) {
+                traceGrip(titleStart.changed(samples.x,samples.y) ? 4 : 5);
+                titleStart.sent(System.nanoTime(),samples.x,samples.y);
+            }
             if (grabbed!=null) {
                 float scale=m.scale*m.lift.factor;
                 grabbed.submitted(m.lift.left(samples.x,m.w*m.scale),samples.y,scale,scale);

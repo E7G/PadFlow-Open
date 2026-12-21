@@ -42,6 +42,16 @@ final class SideBridge {
         findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionObserver",loader,
                 "onTransitionReady",IBinder.class,"android.window.TransitionInfo",
                 SurfaceControl.Transaction.class,SurfaceControl.Transaction.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Pending w=pending;
+                if (w==null || w.reply==null || w.plan==null || p.args[2]==null ||
+                        Looper.myLooper()!=w.shell.getLooper()) return;
+                // The OPEN already exists. Only allow the sidebar to request
+                // normal finish before Shell creates the new decorations.
+                try { w.advise(p.args[1]); }
+                catch (RuntimeException | LinkageError ignored) { /* normal observer below */ }
+            }
+
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 Pending w=pending;
                 if (w==null || p.hasThrowable() || Looper.myLooper()!=w.shell.getLooper()) return;
@@ -201,6 +211,38 @@ final class SideBridge {
             this.shell=shell; this.display=display; this.gate=gate; this.cookie=cookie; this.reply=reply;
         }
 
+        private long earlyReady;
+
+        void advise(Object info) {
+            if ((int)callMethod(info,"getType")!=1 || (int)callMethod(info,"getRootCount")!=1 ||
+                    (int)callMethod(info,"getFlags")!=0 || display.getDisplayId()!=0) return;
+            int rotation=display.getRotation();
+            for (Object change:(List<?>)callMethod(info,"getChanges")) {
+                if ((int)callMethod(change,"getMode")!=1 || (int)callMethod(change,"getEndDisplayId")!=0 ||
+                        !(callMethod(change,"getTaskInfo") instanceof RunningTaskInfo task) ||
+                        !ShellEntry.eligible(task) || !(boolean)callMethod(task,"containsLaunchCookie",cookie))
+                    continue;
+                Rect end=(Rect)callMethod(change,"getEndAbsBounds");
+                if (end==null || callMethod(change,"getParent")!=null || (boolean)callMethod(task,"hasParentTask") ||
+                        getObjectField(task,"token")==null || (int)callMethod(change,"getStartRotation")!=rotation ||
+                        (int)callMethod(change,"getEndRotation")!=rotation ||
+                        !plan.target(end.left,end.top,end.width(),end.height())) return;
+                long now=SystemClock.elapsedRealtime();
+                if (plan.valid(rotation,now) && gate.advise(1,getIntField(task,"userId"),rotation,true,now)) {
+                    earlyReady=SystemClock.elapsedRealtimeNanos();
+                    ready(earlyReady);
+                }
+                return;
+            }
+        }
+
+        private void ready(long sent) {
+            Message msg=Message.obtain(null,SideArrival.READY);
+            msg.getData().putLong("sentNs",sent);
+            try { reply.send(msg); }
+            catch (RemoteException | RuntimeException gone) { /* commit still owns the result */ }
+        }
+
         void observe(Object info,SurfaceControl.Transaction start) {
             if (start==null || (int)callMethod(info,"getRootCount")!=1) return;
             for (Object change:(List<?>)callMethod(info,"getChanges")) {
@@ -233,8 +275,10 @@ final class SideBridge {
                 // Picker can request normal dismissal, but neither the peer
                 // nor its preview may move on this advisory message.
                 if (incoming!=null && reply!=null) {
-                    try { reply.send(Message.obtain(null,SideArrival.READY)); }
-                    catch (RemoteException | RuntimeException gone) { /* commit still owns the result */ }
+                    if (gate.needsReady()) ready(0);
+                    else if (earlyReady!=0 && leadSamples<12)
+                        android.util.Log.d("PadFlowPlace","ready leadUs="+
+                                (SystemClock.elapsedRealtimeNanos()-earlyReady)/1000);
                 }
                 return;
             }

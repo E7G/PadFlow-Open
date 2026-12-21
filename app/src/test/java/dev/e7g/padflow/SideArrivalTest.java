@@ -4,6 +4,49 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void adviceCanOnlyCloseOnceAndCannotStartThePeer() {
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        Object token=new Object();
+        assertFalse(gate.advise(1,0,1,true,1001));
+        assertTrue(gate.arm(42,1,1100));
+        assertTrue(gate.advise(1,0,1,true,1110));
+        assertFalse(gate.advise(1,0,1,true,1111));
+        assertFalse(gate.commit(1,1112));
+        assertTrue(gate.match(1,0,1,true,1113));
+        assertFalse(gate.needsReady());
+        assertEquals(-1,gate.beforeGrips(token,token,0,1,1114));
+        gate.confirm(100);
+        assertEquals(100,gate.beforeGrips(token,token,0,1,1115));
+        assertTrue(gate.commit(1,1116));
+    }
+
+    @Test public void rejectStaleOrUnrelatedAdviceWithoutStealingTheNormalReply() {
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        assertTrue(gate.arm(42,1,1100));
+        assertFalse(gate.advise(3,0,1,true,1100));
+        assertFalse(gate.advise(1,0,1,false,1101));
+        assertFalse(gate.advise(1,1,1,true,1101));
+        assertFalse(gate.advise(1,0,2,true,1101));
+        assertFalse(gate.advise(1,0,1,true,1099));
+        assertFalse(gate.advise(1,0,1,true,1341));
+        assertTrue(gate.match(1,0,1,true,1120));
+        assertTrue(gate.needsReady());
+        assertFalse(gate.advise(1,0,1,true,1121));
+        assertTrue(gate.commit(1,1122));
+        assertFalse(gate.needsReady());
+    }
+
+    @Test public void adviceDoesNotExtendCommitDeadlineAndNeverTargetsANotification() {
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        assertTrue(gate.arm(42,1,1100));
+        assertTrue(gate.advise(1,0,1,true,1340));
+        assertFalse(gate.match(1,0,1,true,1341));
+        SideArrival pull=new SideArrival.Target(1,0,12,20,300,400,null).observe(1,1000,1050,null);
+        assertFalse(pull.advise(1,0,1,true,1100));
+        assertTrue(pull.match(1,0,1,true,1100));
+        assertFalse(pull.needsReady());
+    }
+
     @Test public void onlyTheConfirmedIncomingRootCanStartDuringRegistration() {
         Object front=new Object();
         SideArrival watcher=new SideArrival(42,1,0,1000);

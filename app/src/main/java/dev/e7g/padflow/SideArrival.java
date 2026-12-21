@@ -134,6 +134,19 @@ final class SideArrival {
                 now-selected<=(pull ? PULL_WAIT_MS : WAIT_MS);
     }
 
+    // Only the sidebar can leave early. An advisory never consumes the
+    // OPEN or supplies the confirmation that authorizes a peer move.
+    private boolean advised;
+
+    boolean advise(int mode,int taskUser,int orientation,boolean cookie,long now) {
+        if (advised || matched || pull || mode!=1 || taskUser!=user || !cookie ||
+                !live(orientation,now)) return false;
+        advised=true;
+        return true;
+    }
+
+    boolean needsReady() { return matched && !pull && !advised && !done; }
+
     boolean match(int mode,int taskUser,int orientation,boolean cookie,long now) {
         if (!cookie || matched || (mode!=1 && (pull || mode!=3)) || taskUser!=user || !live(orientation,now))
             return false;
