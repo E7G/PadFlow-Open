@@ -11,6 +11,57 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void shellRetakesOrderBeforeReturningDown() {
+        var calls=new java.util.ArrayList<Boolean>();
+        OpenFocus.Dispatch job=new OpenFocus.Dispatch(calls::add);
+        job.finish();
+        job.run();
+        job.finish();
+        assertEquals(java.util.List.of(false),calls);
+    }
+
+    @Test public void cancelDiscardsAnUnclaimedOrder() {
+        OpenFocus.Dispatch job=new OpenFocus.Dispatch(worker->fail("stale order"));
+        job.cancel();
+        job.run();
+        job.finish();
+    }
+
+    @Test public void failedOrderIsNotDispatchedTwice() {
+        int[] calls={0};
+        OpenFocus.Dispatch job=new OpenFocus.Dispatch(worker->{
+            calls[0]++;
+            throw new IllegalStateException("reply lost");
+        });
+        assertThrows(IllegalStateException.class,job::run);
+        job.finish();
+        job.run();
+        assertEquals(1,calls[0]);
+    }
+
+    @Test public void finishingDownDoesNotWaitForAnInFlightOrder() throws Exception {
+        var entered=new java.util.concurrent.CountDownLatch(1);
+        var release=new java.util.concurrent.CountDownLatch(1);
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        OpenFocus.Dispatch job=new OpenFocus.Dispatch(worker->{
+            assertTrue(worker);
+            calls.incrementAndGet();
+            entered.countDown();
+            try { assertTrue(release.await(3,java.util.concurrent.TimeUnit.SECONDS)); }
+            catch (InterruptedException failure) { throw new AssertionError(failure); }
+        });
+        var work=new java.util.concurrent.FutureTask<Void>(job,null);
+        new Thread(work).start();
+        try {
+            assertTrue(entered.await(2,java.util.concurrent.TimeUnit.SECONDS));
+            job.finish();
+            job.cancel();
+            assertFalse(work.isDone());
+        } finally { release.countDown(); }
+        work.get(2,java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(1,calls.get());
+    }
+
     @Test public void aContentTapMayOnlyKeepTheSubmittedLandingOfThisPair() {
         assertTrue(OpenFocus.returned(a,a,plan(),0,1920,35,406,156,718,888));
         assertFalse(OpenFocus.returned(a,b,plan(),0,1920,35,406,156,718,888));

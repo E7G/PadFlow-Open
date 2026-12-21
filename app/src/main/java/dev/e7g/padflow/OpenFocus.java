@@ -53,6 +53,25 @@ final class OpenFocus {
         return left+width<=plan.x() || left>=plan.x()+plan.w();
     }
 
+    // A single already-authorized order, never a deferred right to
+    // inspect the task or choose a target. At the end of DOWN the Shell
+    // consumes the job itself unless the worker already claimed it.
+    static final class Dispatch implements Runnable {
+        private final java.util.concurrent.atomic.AtomicBoolean open=
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        private final java.util.function.Consumer<Boolean> write;
+
+        Dispatch(java.util.function.Consumer<Boolean> write) { this.write=write; }
+
+        @Override public void run() {
+            if (open.compareAndSet(true,false)) write.accept(true);
+        }
+        void finish() {
+            if (open.compareAndSet(true,false)) write.accept(false);
+        }
+        void cancel() { open.set(false); }
+    }
+
     // Local to the MOVE that resumed a held press. Never posted or saved
     // on the task. A stale target discards the request, even on id reuse.
     static final class Resume {

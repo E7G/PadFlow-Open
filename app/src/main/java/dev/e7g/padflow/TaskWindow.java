@@ -818,7 +818,43 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         catch (RuntimeException | LinkageError unavailable) { return null; }
     }
 
-    private void focusTitle(Object service) {
+    // The verified clover override logs and delegates to WindowOrganizer.
+    // Only its synchronous order IPC can leave this thread. No shared
+    // animation queue, mutable task, input or SurfaceControl transaction.
+    private static final class OrderWriter {
+        static final java.util.concurrent.SynchronousQueue<Runnable> idle=
+                new java.util.concurrent.SynchronousQueue<>();
+        static final java.util.concurrent.ThreadPoolExecutor pool=
+                new java.util.concurrent.ThreadPoolExecutor(1,1,6,java.util.concurrent.TimeUnit.SECONDS,
+                        idle,r->new Thread(r,"PadFlow-focus"));
+        static { pool.allowCoreThreadTimeOut(true); }
+
+        static boolean supported(Object owner) {
+            return android.os.Build.VERSION.SDK_INT==37 && "clover".equals(android.os.Build.DEVICE) &&
+                    "com.android.wm.shell.ShellTaskOrganizer".equals(owner.getClass().getName());
+        }
+
+        static OpenFocus.Dispatch offer(Object owner,Object order,String phase,boolean log) {
+            long start=System.nanoTime();
+            OpenFocus.Dispatch job=new OpenFocus.Dispatch(worker->{
+                long then=System.nanoTime();
+                try { callMethod(owner,"applyTransaction",order); }
+                catch (Throwable failure) {
+                    // A failed reply is not evidence that WM rejected the request.
+                    ShellEntry.report(failure);
+                    android.util.Log.d("PadFlowPlace","order IPC failed");
+                    return;
+                }
+                if (log) android.util.Log.d("PadFlowPlace",phase+" focus us="+
+                        (System.nanoTime()-then)/1000+" worker="+worker+" claimUs="+(then-start)/1000);
+            });
+            // No queue: an idle worker must already be waiting.
+            if (!idle.offer(job)) job.finish();
+            return job;
+        }
+    }
+
+    private OpenFocus.Dispatch focusTitle(Object service,boolean down) {
         // No second request after dispatch. Wait for the organizer's
         // real focus event before enabling title targets or lift.
         // Only a directTitleService() grant for a preview DOWN reaches
@@ -834,25 +870,26 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 order=wct;
             } catch (RuntimeException | LinkageError unsupported) { /* not submitted */ }
         }
+        if (order!=null && down && OrderWriter.supported(organizer))
+            return OrderWriter.offer(organizer,order,m.animating() ? "catch" : "order",pairFocusSamples++<12);
         long then=System.nanoTime();
         if (order!=null) callMethod(organizer,"applyTransaction",order);
         else callMethod(service,"setFocusedTask",currentInfo.taskId);
         if (pairFocusSamples++<12)
             android.util.Log.d("PadFlowPlace",(order!=null ? (m.animating() ? "catch" : "order") : commit ? "parked" : "title")+
                     " focus us="+(System.nanoTime()-then)/1000);
+        return null;
     }
 
-    private void focus(boolean titleFinger) {
-        if (getBooleanField(currentInfo,"isFocused")) return;
+    private OpenFocus.Dispatch focus(boolean titleFinger) {
+        if (getBooleanField(currentInfo,"isFocused")) return null;
         Object service=titleFinger ? directTitleService() : null;
-        if (service!=null) {
-            focusTitle(service);
-            return;
-        }
+        if (service!=null) return focusTitle(service,true);
         Class<?> reason=findClass("com.android.wm.shell.desktopmode.DesktopModeEventLogger$Companion$UnminimizeReason",
                 decor.getClass().getClassLoader());
         callMethod(getObjectField(decor,"mDesktopTasksController"),"moveTaskToFront",
                 currentInfo,null,getStaticObjectField(reason,"UNKNOWN"));
+        return null;
     }
 
     void fromBar(BarLaunch.Request req) {
@@ -1953,6 +1990,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     /** Advance the gesture; only a completed tap on the header is a click. */
     boolean isTap(GripLayer view, Motion.Grip startGrip, MotionEvent e) {
         if (closed || entry.active() || header==null) return false;
+        OpenFocus.Dispatch order=null;
         try {
             if (!pending.isEmpty()) {
                 if (acceptResizePress) holdResizePress(view,startGrip,e);
@@ -1980,7 +2018,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (titleFinger && view==header && driver!=null && releasePicker!=null &&
                         previewToken!=null && driver.track==m.horizontal() && canPositionLinked())
                     stopDriver();
-                focus(titleFinger);
+                order=focus(titleFinger);
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
@@ -2078,7 +2116,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 else if (titleStart.active()) bridgeTitlePosition(e.getEventTimeNanos());
                 if (continued && !lastFocused && !getBooleanField(currentInfo,"isFocused")) {
                     Object service=handoff.take(token,currentInfo.taskId);
-                    if (service!=null && validGrab()) focusTitle(service);
+                    if (service!=null && validGrab()) focusTitle(service,false);
                 }
                 if (dragged && !lastFocused && titleDrop.waiting() &&
                         grabbed!=null && grabbed.takeFront(SystemClock.elapsedRealtime()) &&
@@ -2163,6 +2201,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 }
             }
         } catch (Throwable failure) { fail(failure); }
+        finally {
+            if (order!=null) {
+                if (closed || header==null || source!=header || grip!=Motion.Grip.MOVE) order.cancel();
+                else order.finish();
+            }
+        }
         return false;
     }
 
@@ -2378,6 +2422,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 }
                 if (animator.post(next)) {
                     transformed=true;
+                    if (releasePicker!=null && OrderWriter.supported(organizer)) {
+                        try { OrderWriter.pool.prestartCoreThread(); }
+                        catch (RuntimeException unavailable) { /* synchronous fallback on DOWN */ }
+                    }
                     return true;
                 }
             }
