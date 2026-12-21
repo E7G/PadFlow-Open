@@ -36,6 +36,7 @@ final class PullCover extends View {
     private boolean glyphDrawn,returning;
     private ValueAnimator flight;
     private EntryPolicy.Reveal reveal;
+    private float delay,delayedAlpha;
     private Runnable finished;
     private boolean closed;
     private PullSurface surface;
@@ -211,13 +212,24 @@ final class PullCover extends View {
         flight=ValueAnimator.ofFloat(0,1);
         // Scaled animations keep their original clock and watchdog.
         boolean normal=ValueAnimator.getDurationScale()==1;
-        if (target!=null && normal) reveal=new EntryPolicy.Reveal();
-        int duration=reveal==null ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.DEADLINE;
+        boolean deferred=target!=null && target.deferred && normal;
+        if (target!=null && normal && !deferred) reveal=new EntryPolicy.Reveal();
+        int duration=reveal==null && !deferred ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.DEADLINE;
         flight.setDuration(duration);
         flight.setInterpolator(null);
         flight.addUpdateListener(a->{
             if (!valid()) { close(); return; }
             float elapsed=a.getAnimatedFraction()*duration;
+            if (deferred && reveal==null && target.placed && target.x>=0 && target.y>=0 &&
+                    target.x+target.w<=getWidth() && target.y+target.h<=getHeight()) {
+                reveal=EntryPolicy.Reveal.admitted(elapsed);
+                if (reveal!=null) {
+                    delay=elapsed;
+                    delayedAlpha=opacity;
+                    end.set(target.x,target.y,target.x+target.w,target.y+target.h);
+                }
+            }
+            elapsed=Math.max(0,elapsed-delay);
             float fade=reveal==null ? Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL) :
                     reveal.phase(elapsed,target.committed,target.linked);
             phase=reveal==null ? fade : reveal.travel(elapsed);
@@ -225,11 +237,12 @@ final class PullCover extends View {
             position=p;
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
-            opacity=EntryPolicy.coverAlpha(start,fade,reveal);
+            float initial=deferred && reveal!=null ? delayedAlpha : start;
+            opacity=EntryPolicy.coverAlpha(initial,fade,reveal);
             source.frame(fade);
             if (fade>=1) close();
             else if (!closed) {
-                compose(shell,from,end,start,elapsed);
+                compose(shell,from,end,initial,elapsed);
                 if (running && surface.failed) running=false;
                 if (!running) invalidate();
             }

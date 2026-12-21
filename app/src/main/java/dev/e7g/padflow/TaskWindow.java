@@ -1597,7 +1597,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (visible.size()!=1) return false;
         TaskWindow w=visible.valueAt(0);
         Rect b=w.bounds;
-        if (w.currentInfo==null || w.rotation!=rotation || w.m.slotUser!=user ||
+        if (w.currentInfo==null || w.rotation!=rotation || w.m.slotUser!=user || w.locked() ||
+                w.slots.keyboardTop()!=Integer.MAX_VALUE || w.imeCrop!=0 || w.barTransition!=null ||
                 !plan.current(w.placementKey,user,rotation,SystemClock.elapsedRealtime(),
                         b.left,b.top,b.width(),b.height()) || !w.placementCandidate()) return false;
         RunningTaskInfo live=w.liveVisibleTask();

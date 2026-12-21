@@ -17,6 +17,15 @@ import static de.robv.android.xposed.XposedHelpers.*;
  * crosses back to Picker; a missing callback leaves its local timer intact. */
 final class SideBridge {
     private boolean installed;
+    private volatile boolean requestHooks;
+    private static int reports;
+
+    private static void reportRequest(String result) {
+        if (reports<16) {
+            reports++;
+            android.util.Log.d("PadFlowPull","paired request="+result);
+        }
+    }
     private Object opening;
     private Pending pending;
     private final SparseArray<TaskWindow> windows;
@@ -60,6 +69,44 @@ final class SideBridge {
             }
         });
         installed=true;
+        if (Build.VERSION.SDK_INT==37 && "clover".equals(Build.DEVICE)) {
+            try { installRequest(loader); }
+            catch (RuntimeException | LinkageError unsupported) { /* ordinary placement */ }
+        }
+    }
+
+    // Clover passes the same transition binder to its organizer after
+    // dispatch. Do not replace a handler, mutate a shared WCT or start
+    // a transition. Join only an otherwise empty host transaction.
+    private void installRequest(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.transition.Transitions",loader,
+                "dispatchRequest",IBinder.class,"android.window.TransitionRequestInfo",
+                "com.android.wm.shell.transition.DefaultMixedHandler",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Pending w=pending;
+                if (w==null || w.request==null || p.hasThrowable() || p.args[2]!=null ||
+                        Looper.myLooper()!=w.shell.getLooper()) return;
+                try { w.request(p.thisObject,p.args[0],p.args[1]); }
+                catch (RuntimeException | LinkageError unavailable) { reportRequest("unsupported"); }
+            }
+        });
+        findAndHookMethod("android.window.WindowOrganizer",loader,"startTransition",
+                IBinder.class,"android.window.WindowContainerTransaction",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Pending w=pending;
+                if (w==null || w.request==null || w.requestRoot==null ||
+                        Looper.myLooper()!=w.shell.getLooper()) return;
+                try {
+                    Object order=w.bounds(p.thisObject,p.args[0],p.args[1]);
+                    if (order!=null) {
+                        p.args[1]=order;
+                        w.target.placed=true;
+                        reportRequest("placed");
+                    }
+                } catch (RuntimeException | LinkageError unsupported) { reportRequest("unavailable"); }
+            }
+        });
+        requestHooks=true;
     }
 
     // Constructed on Shell, armed by the shade only after a confirmed pull.
@@ -90,10 +137,22 @@ final class SideBridge {
             return h!=null && h.getLooper()!=shell.getLooper() ? h : null;
         }
 
+        boolean watchRequest(Bundle options,Display display,int x,int y,int w,int h,Context relay) {
+            if (!requestHooks || plan==null || relay==null || placement!=SideLanding.Placement.GUARDED ||
+                    !plan.target(x,y,w,h) || plan.user()!=user) return false;
+            watch(options,display,x,y,w,h,relay,true);
+            return target!=null && target.deferred;
+        }
+
         void watch(Bundle options,Display display,int x,int y,int w,int h,Context relay) {
+            watch(options,display,x,y,w,h,relay,false);
+        }
+
+        private void watch(Bundle options,Display display,int x,int y,int w,int h,Context relay,boolean request) {
             if (marker!=null || display==null || display.getDisplayId()!=0 ||
                     display.getRotation()!=rotation || (plan!=null && !plan.target(x,y,w,h))) return;
-            SideArrival.Target expected=new SideArrival.Target(rotation,user,x,y,w,h,plan);
+            SideArrival.Target expected=new SideArrival.Target(rotation,user,x,y,w,h,plan,request);
+            if (request && !expected.deferred) return;
             boolean overlap=expected.paired;
             if (relay==null && !overlap) return;
             long sent=SystemClock.elapsedRealtime();
@@ -107,6 +166,11 @@ final class SideBridge {
                     Pending next=new Pending(shell,display,gate,cookie,null);
                     next.plan=overlap ? plan : null;
                     next.target=expected;
+                    if (expected.deferred) {
+                        next.requestPlan=plan;
+                        next.request=new SideArrival.Request(sent);
+                        reportRequest("armed");
+                    }
                     pending=next;
                     if (!shell.postDelayed(next,SideArrival.PULL_WAIT_MS-(now-sent))) next.clear();
                     else if (relay!=null && now-sent<=SideArrival.WAIT_MS)
@@ -222,6 +286,44 @@ final class SideBridge {
         }
 
         private long earlyReady;
+        SideArrival.Request request;
+        private SideLanding.Plan requestPlan;
+        private Object requestRoot;
+
+        void request(Object transitions,Object id,Object info) {
+            if (requestRoot!=null || requestPlan==null || target==null ||
+                    !(callMethod(info,"getTriggerTask") instanceof RunningTaskInfo task) ||
+                    !(boolean)callMethod(task,"containsLaunchCookie",cookie)) return;
+            if (callMethod(info,"getDisplayChanges")!=null || callMethod(info,"getPipChange")!=null ||
+                    callMethod(info,"getRemoteTransition")!=null || callMethod(info,"getUserChange")!=null ||
+                    callMethod(info,"getRequestedLocation")!=null ||
+                    callMethod(info,"getFullscreenRequestChange")!=null ||
+                    callMethod(info,"getWindowingLayerChange")!=null) { reportRequest("special"); return; }
+            Object owner=getObjectField(transitions,"mOrganizer");
+            boolean ordinary=ShellEntry.eligible(task) && !(boolean)callMethod(task,"hasParentTask") &&
+                    getIntField(task,"userId")==target.user && getBooleanField(task,"isResizeable") &&
+                    getBooleanField(task,"supportsMultiWindow") && task.isRunning && task.topActivity!=null &&
+                    task.topActivity.equals(task.baseActivity);
+            if (!request.arm(id,owner,SystemClock.elapsedRealtime(),true,(int)callMethod(info,"getType"),
+                    (int)callMethod(info,"getFlags"),ordinary,getBooleanField(task,"isVisible"),
+                    getBooleanField(task,"isVisibleRequested"),windows.get(task.taskId)!=null,
+                    task.numActivities)) { reportRequest(ordinary ? "existing" : "ineligible"); return; }
+            if (!TaskWindow.differentPeer(windows,requestPlan,task.topActivity,target.user,display.getRotation())) {
+                reportRequest("peer"); return;
+            }
+            requestRoot=getObjectField(task,"token");
+            reportRequest("matched");
+        }
+
+        Object bounds(Object owner,Object id,Object previous) {
+            if (!request.take(id,owner,SystemClock.elapsedRealtime(),previous==null) ||
+                    !requestPlan.valid(display.getRotation(),SystemClock.elapsedRealtime()) ||
+                    display.getDisplayId()!=0) { reportRequest("occupied"); return null; }
+            Object order=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            callMethod(order,"setBounds",requestRoot,
+                    new Rect(target.x,target.y,target.x+target.w,target.y+target.h));
+            return order;
+        }
 
         void advise(Object info) {
             if ((int)callMethod(info,"getType")!=1 || (int)callMethod(info,"getRootCount")!=1 ||
@@ -263,6 +365,11 @@ final class SideBridge {
                 if (!gate.match(mode,getIntField(task,"userId"),display.getRotation(),
                         (boolean)callMethod(task,"containsLaunchCookie",cookie),SystemClock.elapsedRealtime()))
                     continue;
+                if (request!=null && (!target.placed || !getObjectField(task,"token").equals(requestRoot))) {
+                    reportRequest("default");
+                    clear();
+                    return;
+                }
                 if (mode==1 && (plan!=null || target!=null)) {
                     Rect end=(Rect)callMethod(change,"getEndAbsBounds");
                     int from=(int)callMethod(change,"getStartRotation"),to=(int)callMethod(change,"getEndRotation");

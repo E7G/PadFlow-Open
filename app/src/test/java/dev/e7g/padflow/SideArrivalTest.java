@@ -4,6 +4,53 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void requestOnlySuppliesAnEmptyTransactionForThisExactLaunch() {
+        Object id=new Object(),owner=new Object();
+        var r=new SideArrival.Request(200);
+        assertFalse(r.take(id,owner,210,true));
+        assertTrue(r.arm(id,owner,214,true,1,0,true,false,true,false,1));
+        assertFalse(r.arm(id,owner,215,true,1,0,true,false,true,false,1));
+        assertFalse(r.take(owner,id,216,true));
+        assertFalse(r.take(id,id,217,true));
+        assertTrue(r.take(id,owner,218,true));
+        assertFalse(r.take(id,owner,219,true));
+    }
+
+    @Test public void expiredOrOccupiedIsTerminalAndNeverReplacesAnOrder() {
+        Object id=new Object(),owner=new Object();
+        for (boolean occupied:new boolean[]{true,false}) {
+            var r=new SideArrival.Request(200);
+            assertTrue(r.arm(id,owner,220,true,1,0,true,false,true,false,1));
+            assertFalse(r.take(id,owner,occupied ? 230 : 321,!occupied));
+            assertFalse(r.take(id,owner,231,true));
+        }
+    }
+
+    @Test public void rejectExistingMixedOrUnidentifiedRoots() {
+        Object id=new Object(),owner=new Object();
+        var r=new SideArrival.Request(200);
+        for (int i=0;i<12;i++)
+            assertFalse(r.arm(i==0 ? null : id,i==1 ? null : owner,i==2 ? 199 : i==3 ? 321 : 200,
+                    i!=4,i==5 ? 3 : 1,i==6 ? 1 : 0,i!=7,i==8,i!=9,i==10,i==11 ? 2 : 1));
+        assertFalse(r.take(id,owner,211,true));
+    }
+
+    @Test public void lateFlightPreservesTheOriginalWatchdog() {
+        for (float delay:new float[]{0,16,32,48,48.49f,63.1f,64}) {
+            var reveal=EntryPolicy.Reveal.admitted(delay);
+            assertNotNull(reveal);
+            assertEquals(0,reveal.travel(0),0);
+            assertEquals(0,reveal.phase(0,false,false),0);
+            float max=EntryPolicy.Reveal.DEADLINE-delay;
+            assertEquals(1,reveal.phase(max,true,true),0);
+            assertEquals(1,reveal.travel(max),0);
+            assertEquals(1,reveal.sample(max),0);
+        }
+        assertNull(EntryPolicy.Reveal.admitted(65));
+        assertNull(EntryPolicy.Reveal.admitted(-1));
+        assertNull(EntryPolicy.Reveal.admitted(Float.NaN));
+    }
+
     @Test public void confirmedAtAnyHostBoundaryCommitsOnlyOnce() {
         for (int stage=SideArrival.BEGIN;stage<=SideArrival.BOTH_LAYOUTS;stage++) {
             SideArrival gate=new SideArrival(42,1,0,1000);
@@ -185,6 +232,22 @@ public class SideArrivalTest {
     private final SideArrival gate=new SideArrival(10,1,0,100);
     private final SideLanding.Plan plan=new SideLanding.Plan(100,1,1920,1200,718,888,1159,
             new Object(),0,601,156,718,888);
+
+    @Test public void deferredOpenInAnEmptySlotCannotStartASlide() {
+        SideLanding.Plan free=new SideLanding.Plan(100,1,1920,1200,718,888,1159,
+                new Object(),0,406,156,718,888);
+        var target=new SideArrival.Target(1,0,1159,156,718,888,free,true);
+        assertTrue(target.deferred);
+        assertFalse(target.paired);
+        assertFalse(new SideArrival.Target(1,0,1159,156,718,888,free).deferred);
+        assertFalse(new SideArrival.Target(1,1,1159,156,718,888,free,true).deferred);
+        assertFalse(new SideArrival.Target(1,0,1158,156,718,888,free,true).deferred);
+        assertFalse(new SideArrival.Target(0,0,1159,156,718,888,free,true).deferred);
+        assertFalse(new SideArrival.Target(1,0,1159,156,718,888,null,true).deferred);
+        var overlap=new SideArrival.Target(1,0,1159,156,718,888,plan,true);
+        assertTrue(overlap.deferred);
+        assertTrue(overlap.paired);
+    }
 
     @Test public void onlyAnExactOverlappingPeerSharesTheCardClock() {
         assertTrue(new SideArrival.Target(1,0,1159,156,718,888,plan).paired);

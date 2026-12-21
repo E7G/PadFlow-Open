@@ -26,20 +26,54 @@ final class SideArrival {
         }
     }
 
+    // A notification may have no resolvable target. Do not guess which
+    // activity it will start. Only an exact new root in the matching shell
+    // request may receive bounds; an existing task always keeps WM's choice.
+    static final class Request {
+        private final long sent;
+        private Object transition,owner;
+        private boolean used;
+        Request(long sent) { this.sent=sent; }
+
+        boolean arm(Object id,Object organizer,long now,boolean cookie,int type,int flags,
+                    boolean ordinary,boolean visible,boolean requested,boolean known,int count) {
+            if (used || transition!=null || id==null || organizer==null || !cookie ||
+                    type!=1 || flags!=0 || !ordinary || visible || !requested || known || count!=1 ||
+                    sent<0 || now<sent || now-sent>120) return false;
+            transition=id; owner=organizer;
+            return true;
+        }
+
+        boolean take(Object id,Object organizer,long now,boolean vacant) {
+            if (used || transition==null || transition!=id || owner!=organizer) return false;
+            used=true;
+            transition=owner=null;
+            return vacant && now>=sent && now-sent<=120;
+        }
+    }
+
     // One-way signal from Shell to the shade. The target is geometry only;
     // it cannot start or move a task. A centered launch has no peer plan.
     static final class Target {
         final int rotation,user,x,y,w,h;
         final boolean paired;
         volatile boolean committed;
+        final boolean deferred;
+        volatile boolean placed;
         boolean linked; // published by the committed write
         Target(int rotation,int user,int x,int y,int w,int h) {
             this(rotation,user,x,y,w,h,null);
         }
         Target(int rotation,int user,int x,int y,int w,int h,SideLanding.Plan plan) {
+            this(rotation,user,x,y,w,h,plan,false);
+        }
+        Target(int rotation,int user,int x,int y,int w,int h,SideLanding.Plan plan,boolean request) {
             this.rotation=rotation; this.user=user;
-            paired=plan!=null && plan.user()==user && plan.rotation()==rotation &&
-                    plan.target(x,y,w,h) && x<plan.px()+plan.pw() && x+w>plan.px();
+            boolean exact=plan!=null && plan.user()==user && plan.rotation()==rotation &&
+                    plan.target(x,y,w,h);
+            // A free slot still needs an exact OPEN, but never a peer slide.
+            deferred=request && exact;
+            paired=exact && x<plan.px()+plan.pw() && x+w>plan.px();
             this.x=x; this.y=y; this.w=w; this.h=h;
         }
         boolean exact(int start,int end,int left,int top,int width,int height) {

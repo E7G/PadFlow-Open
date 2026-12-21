@@ -11,6 +11,16 @@ final class EntryPolicy {
         static final int LINKED_FADE=112;
         static final int DEADLINE=LIMIT+LINKED_FADE;
         private volatile float start=-1;
+        private int limit=LIMIT;
+
+        // Start at the actual release pose, never jump ahead to make up for
+        // time spent waiting for a new-root request. Retain the old watchdog.
+        static Reveal admitted(float elapsed) {
+            if (!(elapsed>=0 && elapsed<=64)) return null;
+            Reveal result=new Reveal();
+            result.limit-=(int)Math.ceil(elapsed);
+            return result;
+        }
         boolean joined;
         // Published with start. The independent surface samples the same
         // tail, but neither shortens it nor acknowledges the OPEN itself.
@@ -22,8 +32,8 @@ final class EntryPolicy {
 
         float phase(float elapsed,boolean committed,boolean linked) {
             float ms=Math.max(0,elapsed);
-            if (start<0 && (committed || ms>=LIMIT)) {
-                joined=committed && ms<=LIMIT;
+            if (start<0 && (committed || ms>=limit)) {
+                joined=committed && ms<=limit;
                 // Only a confirmed moving peer needs the shade out of the
                 // way early. Never fade before full opacity or backdate an ack.
                 boolean moving=joined && linked;
@@ -31,7 +41,7 @@ final class EntryPolicy {
                 // Leave time for the destination to become opaque. A
                 // shorter tail can expose the launch layer mid-fade.
                 if (moving) tail=LINKED_FADE;
-                start=Math.max(earliest,Math.min(ms,LIMIT));
+                start=Math.max(earliest,Math.min(ms,limit));
             }
             return sample(ms);
         }
@@ -50,7 +60,7 @@ final class EntryPolicy {
         float sample(float ms) {
             float at=start;
             int duration=at<0 ? FADE : tail;
-            if (at<0) at=LIMIT;
+            if (at<0) at=limit;
             if (ms<=at) return Math.min(.4f,Math.max(0,ms)/TRAVEL);
             return .4f+.6f*Math.min(1,(ms-at)/duration);
         }

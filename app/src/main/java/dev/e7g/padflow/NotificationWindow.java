@@ -218,7 +218,15 @@ final class NotificationWindow {
         if (destination!=null) launch.setLaunchBounds(destination);
         Bundle options=launch.toBundle();
         options.putInt("android.activity.windowingMode",5);
-        if (automatic) return new Launch(null,options,null);
+        if (automatic) {
+            // No launch bounds in the PendingIntent. Only Shell can tell us
+            // that this actually creates a new root rather than reusing one.
+            if (covered && paired && pull.placement==SideLanding.Placement.GUARDED &&
+                    pull.reuse==null && pull.watchRequest(options,source.getDisplay(),x,y,w,h,
+                            ctx.getApplicationContext()))
+                return new Launch(null,options,pull);
+            return new Launch(null,options,null);
+        }
         if (pull!=null && (covered || x!=center))
             pull.watch(options,source.getDisplay(),x,y,w,h,covered ? ctx.getApplicationContext() : null);
         return new Launch(destination,options,pull);
