@@ -332,9 +332,11 @@ final class HeadsUpPull {
                     XposedBridge.invokeOriginalMethod(p.method,p.thisObject,new Object[]{cancel});
                 } finally { cancel.recycle(); }
                 owned=true;
-                showBadge(releaseOnly);
-                if (!up && hint!=null)
+                // Two-point pulls have no MOVE to start lookup. Overlap it with
+                // cover setup, but never wait or resolve an ordinary tap.
+                if (hint!=null)
                     NotificationWindow.resolve(handoff,hint,action,rotation,panel.getWidth(),panel.getHeight());
+                showBadge(releaseOnly);
             }
             float travel=dy-slop;
             float offset=dy-e.getY();
@@ -362,7 +364,7 @@ final class HeadsUpPull {
                         int reveal=Math.round(height*renderedScale+EntryPolicy.bannerGrowth(shift));
                         boolean animate=cover!=null && displaced && ValueAnimator.areAnimatorsEnabled();
                         NotificationWindow.Launch launch=NotificationWindow.prepare(row,reveal,
-                                hint==null ? null : hint.landing,animate);
+                                hint==null ? null : hint.landing,animate,true);
                         if (animate) {
                             PullCover next=cover;
                             EntryPolicy.Dispatch gate=new EntryPolicy.Dispatch(SystemClock.elapsedRealtime());

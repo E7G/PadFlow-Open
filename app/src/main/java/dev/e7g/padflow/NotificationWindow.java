@@ -181,17 +181,17 @@ final class NotificationWindow {
     }
 
     static Launch prepare(View source,int height,SideBridge.Pull pull) {
-        return prepare(source,height,pull,false);
+        return prepare(source,height,pull,false,false);
     }
 
-    static Launch prepare(View source,int height,SideBridge.Pull pull,boolean covered) {
+    static Launch prepare(View source,int height,SideBridge.Pull pull,boolean covered,boolean gesture) {
         Context ctx=source.getContext();
         Rect area=ctx.getSystemService(WindowManager.class).getMaximumWindowMetrics().getBounds();
         float d=ctx.getResources().getDisplayMetrics().density;
         int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
         int x=area.centerX()-w/2,y=area.centerY()-h/2;
         int center=x;
-        boolean reused=false;
+        boolean reused=false,paired=false;
         if (pull!=null && source.getDisplay()!=null) {
             android.view.WindowInsets insets=source.getRootWindowInsets();
             boolean keyboard=insets==null || insets.isVisible(android.view.WindowInsets.Type.ime());
@@ -203,12 +203,14 @@ final class NotificationWindow {
                 reused=true;
                 x=reuse.x(); y=reuse.y(); w=reuse.w(); h=reuse.h();
             } else {
-                x=SideLanding.select(pull.hint,now,rotation,area.width(),area.height(),w,h,x,keyboard);
+                int selected=SideLanding.select(pull.hint,now,rotation,area.width(),area.height(),w,h,-1,keyboard);
+                paired=selected>=0;
+                if (paired) x=selected;
             }
         }
-        // Multiple roots and no exact match: let WM retain its own bounds.
-        // Do not send a centre rectangle or animate to a guessed window.
-        boolean automatic=SideLanding.systemPlacement(pull!=null && pull.multiple,reused);
+        // Snapshot only once. Late results must not retarget a flying cover.
+        boolean automatic=gesture && SideLanding.systemPlacement(
+                pull==null ? null : pull.placement,paired,reused);
         Rect destination=automatic ? null : new Rect(x,y,x+w,y+h);
         ActivityOptions launch=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
                 .setPendingIntentBackgroundActivityStartMode(

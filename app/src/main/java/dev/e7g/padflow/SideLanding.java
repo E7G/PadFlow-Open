@@ -5,8 +5,18 @@ final class SideLanding {
     static final String HINT="dev.e7g.padflow.side.landing";
     private static final long MAX_AGE=8000;
 
-    static boolean systemPlacement(boolean multiple,boolean exact) {
-        return multiple && !exact;
+    // A single window might be the target itself. Never infer a new task
+    // from failed resolution, or an empty desktop from a late Shell reply.
+    enum Placement { EMPTY, GUARDED, PEER }
+
+    static boolean systemPlacement(Placement state,boolean validPair,boolean exact) {
+        return !exact && state!=Placement.EMPTY && !(state==Placement.PEER && validPair);
+    }
+
+    static boolean differentApp(String target,String top,String base,int user,int owner) {
+        return owner>=0 && owner==user && target!=null && !target.isEmpty() &&
+                top!=null && base!=null && !top.isEmpty() && !base.isEmpty() &&
+                !target.equals(top) && !target.equals(base);
     }
 
     // Geometry only. This is not a task handle or an instruction to

@@ -11,11 +11,28 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
-    @Test public void ambiguousMultiWindowMustNotForceCenterBounds() {
-        assertTrue(SideLanding.systemPlacement(true,false));
-        assertFalse(SideLanding.systemPlacement(true,true));
-        assertFalse(SideLanding.systemPlacement(false,false));
-        assertFalse(SideLanding.systemPlacement(false,true));
+    @Test public void ambiguousSingleOrMultipleWindowsMustNotForceBounds() {
+        var guarded=SideLanding.Placement.GUARDED;
+        assertTrue(SideLanding.systemPlacement(guarded,false,false));
+        assertTrue(SideLanding.systemPlacement(guarded,true,false));
+        assertFalse(SideLanding.systemPlacement(guarded,false,true));
+    }
+
+    @Test public void twoPointReleaseCannotAssumeAnEmptyDesktopWhileWaitingForShell() {
+        assertTrue(SideLanding.systemPlacement(null,false,false));
+        assertFalse(SideLanding.systemPlacement(SideLanding.Placement.EMPTY,false,false));
+    }
+
+    @Test public void pairedLaunchNeedsPositiveEvidenceAndCurrentGeometry() {
+        assertTrue(SideLanding.systemPlacement(SideLanding.Placement.PEER,false,false));
+        assertFalse(SideLanding.systemPlacement(SideLanding.Placement.PEER,true,false));
+        assertTrue(SideLanding.differentApp("b","a","a",0,0));
+        assertFalse(SideLanding.differentApp("b","a","b",0,0));
+        assertFalse(SideLanding.differentApp("b","b","a",0,0));
+        assertFalse(SideLanding.differentApp("b","a",null,0,0));
+        assertFalse(SideLanding.differentApp("b",null,"a",0,0));
+        assertFalse(SideLanding.differentApp("b","a","a",10,0));
+        assertFalse(SideLanding.differentApp("b","a","a",-1,-1));
     }
 
     @Test public void existingWindowRequiresTheSameRootTopAndUser() {

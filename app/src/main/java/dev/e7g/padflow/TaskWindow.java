@@ -1573,8 +1573,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private RunningTaskInfo focusedTask() { return liveTask(true); }
 
-    static boolean multipleWindows(SparseArray<TaskWindow> all) {
-        return all.size()>1 && visibleForOpen(all).size()>1;
+    static boolean differentPeer(SparseArray<TaskWindow> all,SideLanding.Plan plan,
+                                 android.content.ComponentName target,int user,int rotation) {
+        if (plan==null) return false;
+        var visible=visibleForOpen(all);
+        if (visible.size()!=1) return false;
+        TaskWindow w=visible.valueAt(0);
+        Rect b=w.bounds;
+        if (w.currentInfo==null || w.rotation!=rotation || w.m.slotUser!=user ||
+                !plan.current(w.placementKey,user,rotation,SystemClock.elapsedRealtime(),
+                        b.left,b.top,b.width(),b.height()) || !w.placementCandidate()) return false;
+        RunningTaskInfo live=w.liveVisibleTask();
+        return w.sameBounds(live) && live.topActivity!=null && live.baseActivity!=null &&
+                SideLanding.differentApp(target.getPackageName(),live.topActivity.getPackageName(),
+                        live.baseActivity.getPackageName(),getIntField(live,"userId"),user);
     }
 
     // Match only one existing visible root. A duplicate instance,

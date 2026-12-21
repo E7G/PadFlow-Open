@@ -66,7 +66,7 @@ final class SideBridge {
     // The Binder has no interface. It identifies one native launch, not an app.
     final class Pull {
         private final Handler shell;
-        private final SideLanding.Plan plan;
+        final SideLanding.Plan plan;
         private final int rotation;
         final int user;
         final long[] hint;
@@ -75,11 +75,11 @@ final class SideBridge {
 
         final SideLanding.Reuse reuse;
 
-        final boolean multiple;
+        final SideLanding.Placement placement;
 
         Pull(Handler shell,SideLanding.Plan plan,int rotation,int user,SideLanding.Reuse reuse,
-             boolean multiple) {
-            this.multiple=multiple;
+             SideLanding.Placement placement) {
+            this.placement=placement;
             this.reuse=reuse;
             this.shell=shell; this.plan=plan; hint=plan==null ? null : plan.hint();
             this.rotation=rotation; this.user=user;

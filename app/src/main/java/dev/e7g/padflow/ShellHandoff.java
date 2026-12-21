@@ -63,7 +63,7 @@ final class ShellHandoff {
                 SideLanding.Plan plan=width>height && available() ?
                         TaskWindow.sideLanding(windows,user,rotation,width,height,density) : null;
                 reply.landing=arrivals.new Pull(shell,plan,rotation,user,null,
-                        available() && TaskWindow.multipleWindows(windows));
+                        available() ? SideLanding.Placement.GUARDED : SideLanding.Placement.EMPTY);
             } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         });
         return reply;
@@ -81,8 +81,12 @@ final class ShellHandoff {
                 var existing=TaskWindow.reusePull(windows,target,user,rotation,width,height);
                 if (existing!=null) {
                     reply.landing=arrivals.new Pull(shell,null,rotation,user,existing,
-                            TaskWindow.multipleWindows(windows));
+                            SideLanding.Placement.GUARDED);
                     reply.stage=4;
+                } else if (TaskWindow.differentPeer(windows,reply.landing.plan,target,user,rotation)) {
+                    reply.landing=arrivals.new Pull(shell,reply.landing.plan,rotation,user,null,
+                            SideLanding.Placement.PEER);
+                    reply.stage=5;
                 }
             } catch (Throwable unavailable) { /* optional host lookup; ordinary placement */ }
         });
