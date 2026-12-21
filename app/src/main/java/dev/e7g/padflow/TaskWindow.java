@@ -284,14 +284,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         bounds.set(next); offsetX=ox; offsetY=oy; rotation=r;
         m.slotUser=getIntField(info,"userId");
         m.slotRotation=r;
+        // Local to this initial install. A real commit can arrive during
+        // either host constructor or setView; never wait or post a poll.
+        SideBridge mounting=firstVisible && ox==0 && oy==0 && barTransition==null ? arrivals : null;
         if (header==null) {
-            // The old task may already have a confirmed paired OPEN.
-            // Give it the interval occupied by creating the two new hosts.
-            if (arrivals!=null && ox==0 && oy==0 && barTransition==null)
-                arrivals.beforeGrips(info,token,r,bounds);
+            if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.BEGIN);
             header=new GripLayer(context,this,false,task);
             header.updateDots(info.taskDescription,night,focused);
+            if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.TOP_HOST);
             footer=new GripLayer(context,this,true,task);
+            if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.BOTH_HOSTS);
         }
         m.sync(stable.left,stable.top,stable.right,stable.bottom,
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
@@ -302,7 +304,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             frame.setCrop(task,localCrop);
         }
         // Don't overwrite Shell's launch transition. Only reset a transform that we own.
-        paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active());
+        paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active(),null,false,mounting);
         if (ox==0 && oy==0 && !(boolean)callMethod(info,"hasParentTask")) {
             if (firstVisible && ReopenPlacement.outside(m)) {
                 // Hidden/detached tasks can miss the entire rotation. The
@@ -644,6 +646,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void paint(boolean changeTask,Choreographer.FrameData pulse,boolean retireGrips) {
+        paint(changeTask,pulse,retireGrips,null);
+    }
+
+    private void paint(boolean changeTask,Choreographer.FrameData pulse,boolean retireGrips,
+                       SideBridge mounting) {
         if (driver!=null) { stopDriver(); request(); }
         restoreLeadAlpha(frame);
         Motion.Mode visual=m.visualMode();
@@ -654,7 +661,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // first visible mini frame still carries a 133x42 header buffer.
             boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
             header.layoutFor(m,frame,prepare ? Motion.Mode.MINI : visual);
+            if (mounting!=null && !prepare && visual==Motion.Mode.NORMAL)
+                mounting.mounting(currentInfo,token,rotation,bounds,SideArrival.TOP_LAYOUT);
             footer.layoutFor(m,frame,visual);
+            if (mounting!=null && !prepare && visual==Motion.Mode.NORMAL)
+                mounting.mounting(currentInfo,token,rotation,bounds,SideArrival.BOTH_LAYOUTS);
             if (barTransition!=null) {
                 // During a fullscreen CHANGE the child can already have
                 // freeform dimensions while its parent is still at (0,0).

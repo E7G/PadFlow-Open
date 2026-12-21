@@ -4,6 +4,56 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void confirmedAtAnyHostBoundaryCommitsOnlyOnce() {
+        for (int stage=SideArrival.BEGIN;stage<=SideArrival.BOTH_LAYOUTS;stage++) {
+            SideArrival gate=new SideArrival(42,1,0,1000);
+            Object token=new Object();
+            assertTrue(gate.arm(42,1,1100));
+            assertTrue(gate.match(1,0,1,true,1110));
+            for (int i=1;i<=5;i++) {
+                if (i==stage) gate.confirm(100);
+                assertEquals(i==stage,gate.progress(i,token,token,0,1,1110+i));
+                if (i==stage) {
+                    assertEquals(100,gate.beforeGrips(token,token,0,1,1110+i));
+                    assertTrue(gate.commit(1,1110+i));
+                }
+            }
+            assertFalse(gate.commit(1,1120));
+        }
+    }
+
+    @Test public void skippedOrMismatchedHostCannotUseTheCommit() {
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        Object token=new Object();
+        assertTrue(gate.arm(42,1,1100));
+        assertTrue(gate.match(1,0,1,true,1110));
+        assertFalse(gate.progress(1,token,token,0,1,1111));
+        gate.confirm(99);
+        assertFalse(gate.progress(1,token,token,0,1,1120));
+        assertFalse(gate.progress(2,token,new Object(),0,1,1120));
+        assertFalse(gate.progress(2,token,token,10,1,1120));
+        assertFalse(gate.progress(2,token,token,0,3,1120));
+        assertFalse(gate.progress(3,token,token,0,1,1120));
+        assertTrue(gate.commit(1,1121));
+        assertFalse(gate.progress(2,token,token,0,1,1122));
+    }
+
+    @Test public void installNeverExtendsTheTimeoutOrAdvancesNotifications() {
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        Object token=new Object();
+        assertTrue(gate.arm(42,1,1100));
+        assertTrue(gate.match(1,0,1,true,1110));
+        for (int i=1;i<=5;i++) assertFalse(gate.progress(i,token,token,0,1,1110+i));
+        gate.confirm(99);
+        assertFalse(gate.progress(6,token,token,0,1,1130));
+        assertFalse(gate.commit(1,1341));
+        SideArrival pull=new SideArrival.Target(1,0,12,20,300,400,null).observe(1,1000,1050,null);
+        assertTrue(pull.match(1,0,1,true,1100));
+        pull.confirm(5);
+        assertFalse(pull.progress(1,token,token,0,1,1101));
+        assertTrue(pull.commit(1,1101));
+    }
+
     @Test public void adviceCanOnlyCloseOnceAndCannotStartThePeer() {
         SideArrival gate=new SideArrival(42,1,0,1000);
         Object token=new Object();

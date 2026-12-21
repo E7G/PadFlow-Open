@@ -165,6 +165,18 @@ final class SideArrival {
     private volatile long confirmed=-1;
     void confirm(long stamp) { confirmed=stamp; }
 
+    // A confirmed launch can become visible between two slow host calls.
+    // Only the stack installing the first two grips may make these checks.
+    static final int QUEUE=0, BEGIN=1, TOP_HOST=2, BOTH_HOSTS=3, TOP_LAYOUT=4, BOTH_LAYOUTS=5;
+    private int checkpoint;
+    boolean progress(int stage,Object expected,Object current,int owner,int orientation,long now) {
+        if (stage!=checkpoint+1 || stage>BOTH_LAYOUTS || pull || !matched ||
+                now<matchedAt || !live(orientation,now) || owner!=user ||
+                expected==null || !expected.equals(current)) return false;
+        checkpoint=stage;
+        return confirmed>=0;
+    }
+
     long beforeGrips(Object expected,Object current,int owner,int orientation,long now) {
         long stamp=confirmed;
         if (stamp<0 || pull || !matched || now<matchedAt || !live(orientation,now) ||

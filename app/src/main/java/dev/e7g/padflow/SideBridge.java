@@ -192,17 +192,19 @@ final class SideBridge {
 
     // Only while installing the exact new freeform root on Shell. Do
     // not wait for the callback, force a focus change or dequeue work.
-    void beforeGrips(RunningTaskInfo info,Object token,int rotation,Rect bounds) {
+    void mounting(RunningTaskInfo info,Object token,int rotation,Rect bounds,int stage) {
         Pending w=pending;
         if (w==null || w.reply==null || w.plan==null || w.incoming==null ||
                 Looper.myLooper()!=w.shell.getLooper() ||
                 !w.plan.target(bounds.left,bounds.top,bounds.width(),bounds.height())) return;
         try {
             long now=SystemClock.elapsedRealtime();
-            long stamp=w.gate.beforeGrips(w.incoming,token,getIntField(info,"userId"),rotation,now);
+            int user=getIntField(info,"userId");
+            if (!w.gate.progress(stage,w.incoming,token,user,rotation,now)) return;
+            long stamp=w.gate.beforeGrips(w.incoming,token,user,rotation,now);
             if (stamp<0 || !w.plan.valid(rotation,now) || (boolean)callMethod(info,"hasParentTask") ||
                     w.display.getRotation()!=rotation || !ShellEntry.eligible(info)) return;
-            w.committed(stamp,true);
+            w.committed(stamp,stage);
         } catch (RuntimeException | LinkageError unavailable) { /* queued callback still owns it */ }
     }
 
@@ -277,7 +279,7 @@ final class SideBridge {
                 start.addTransactionCommittedListener(Runnable::run,()->{
                     long stamp=System.nanoTime();
                     gate.confirm(stamp);
-                    shell.post(()->committed(stamp,false));
+                    shell.post(()->committed(stamp,SideArrival.QUEUE));
                 });
                 // An exact cookie-matched OPEN has its own transition now.
                 // Picker can request normal dismissal, but neither the peer
@@ -297,7 +299,7 @@ final class SideBridge {
             catch (RemoteException | RuntimeException ignored) { /* Picker already gone */ }
         }
 
-        void committed(long stamp,boolean beforeGrips) {
+        void committed(long stamp,int stage) {
             if (pending!=this) return;
             long wait=System.nanoTime()-stamp;
             try {
@@ -312,7 +314,7 @@ final class SideBridge {
                     catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                 }
                 if (linked && picker!=null && leadSamples++<12)
-                    android.util.Log.d("PadFlowPlace","beforeGrips="+beforeGrips+" dispatchUs="+wait/1000);
+                    android.util.Log.d("PadFlowPlace","gripStage="+stage+" dispatchUs="+wait/1000);
                 if (target!=null) {
                     target.linked=target.paired && linked;
                     target.committed=true;
