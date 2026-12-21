@@ -11,6 +11,26 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void onlyClosingPickerCanUseOrderWithoutAnotherTransition() {
+        assertTrue(OpenFocus.orderOnly(plan(),true,false,406,156,718,888));
+        assertFalse(OpenFocus.orderOnly(plan(),false,false,406,156,718,888));
+        assertFalse(OpenFocus.orderOnly(plan(),true,true,406,156,718,888));
+        assertFalse(OpenFocus.orderOnly(null,true,false,406,156,718,888));
+    }
+
+    @Test public void neverUseOrderToResolveOverlapOrResize() {
+        assertFalse(OpenFocus.orderOnly(plan(),true,false,601,156,718,888));
+        assertFalse(OpenFocus.orderOnly(plan(),true,false,442,156,718,888));
+        assertFalse(OpenFocus.orderOnly(plan(),true,false,406,157,718,888));
+        assertFalse(OpenFocus.orderOnly(plan(),true,false,406,156,717,888));
+        assertFalse(OpenFocus.orderOnly(plan(),true,false,406,156,718,889));
+        assertFalse(OpenFocus.orderOnly(plan(),true,false,Float.NaN,156,718,888));
+        var mirrored=new SideLanding.Plan(100,1,1920,1200,718,888,43,b,0,601,156,718,888);
+        assertTrue(OpenFocus.orderOnly(mirrored,true,false,796,156,718,888));
+        assertFalse(OpenFocus.orderOnly(mirrored,true,false,760,156,718,888));
+        assertFalse(OpenFocus.orderOnly(mirrored,true,false,1203,156,718,888));
+    }
+
     @Test public void resumedFocusIsSingleUseEvenAfterSubmission() {
         OpenFocus.Resume request=new OpenFocus.Resume(a,7,b);
         assertSame(b,request.take(a,7));

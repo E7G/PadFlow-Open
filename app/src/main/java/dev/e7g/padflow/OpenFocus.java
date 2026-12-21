@@ -24,6 +24,17 @@ final class OpenFocus {
         return end!=plan.px() && x==end && y==plan.py();
     }
 
+    // Additional restriction after directPair and parked: the sidebar is
+    // closing and both task buffers fit at their final, disjoint positions.
+    // A pending layout, ordinary focus tap or notification has no such lease.
+    static boolean orderOnly(SideLanding.Plan plan,boolean closingPicker,boolean pending,
+                             float left,float top,float width,float height) {
+        if (plan==null || !closingPicker || pending || top!=plan.py() ||
+                width!=plan.pw() || height!=plan.ph() || width<=0 || height<=0 ||
+                plan.w()<=0 || left==plan.px() || left<0 || left+width>plan.sw()) return false;
+        return left+width<=plan.x() || left>=plan.x()+plan.w();
+    }
+
     // Local to the MOVE that resumed a held press. Never posted or saved
     // on the task. A stale target discards the request, even on id reuse.
     static final class Resume {

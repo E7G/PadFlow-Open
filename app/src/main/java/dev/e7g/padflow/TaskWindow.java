@@ -798,10 +798,24 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void focusTitle(Object service) {
         // No second request after dispatch. Wait for the organizer's
         // real focus event before enabling title targets or lift.
+        // Only a directTitleService() grant for a parked DOWN reaches
+        // this branch with commit still set. Reorder the verified root
+        // without opening a second animated TO_FRONT during Picker CLOSE.
+        Object order=null;
+        if (commit && previewToken!=null && m.scale==1 && m.lift.factor==1 &&
+                OpenFocus.orderOnly(previewPlan,releasePicker!=null,!pending.isEmpty(),
+                        m.x,m.y,m.w,m.h)) {
+            try {
+                Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+                callMethod(wct,"reorder",token,true);
+                order=wct;
+            } catch (RuntimeException | LinkageError unsupported) { /* not submitted */ }
+        }
         long then=System.nanoTime();
-        callMethod(service,"setFocusedTask",currentInfo.taskId);
+        if (order!=null) callMethod(organizer,"applyTransaction",order);
+        else callMethod(service,"setFocusedTask",currentInfo.taskId);
         if (pairFocusSamples++<12)
-            android.util.Log.d("PadFlowPlace",(commit ? "parked" : "title")+
+            android.util.Log.d("PadFlowPlace",(order!=null ? "order" : commit ? "parked" : "title")+
                     " focus us="+(System.nanoTime()-then)/1000);
     }
 
