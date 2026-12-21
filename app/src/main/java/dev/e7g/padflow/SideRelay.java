@@ -26,7 +26,7 @@ final class SideRelay extends BroadcastReceiver {
         linked=null; hint=null;
     }
 
-    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull,Bundle decorations) {
+    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull,Bundle decorations,Messenger picker) {
         Bundle extras=new Bundle();
         extras.putBinder(SideArrival.COOKIE,token);
         if (pairedPull && icon==null) extras.putBoolean("pairedPull",true);
@@ -38,7 +38,7 @@ final class SideRelay extends BroadcastReceiver {
         if (art!=null) {
             try {
                 int home=context.getPackageManager().getPackageUid(HOME,0);
-                Offer offer=new Offer(home,art);
+                Offer offer=new Offer(home,art,picker);
                 if (offer.postDelayed(offer,SideArrival.WAIT_MS)) extras.putParcelable(OFFER,new Messenger(offer));
                 else offer.run();
             } catch (Exception unavailable) { art.close(); }
@@ -54,28 +54,50 @@ final class SideRelay extends BroadcastReceiver {
     // Only send a short-lived mailbox through it. Neither the shell nor the
     // launcher waits for a reply; a late reply cannot change a running launch.
     private static final class Offer extends Handler implements Runnable {
-        private final int home;
-        private final long start=SystemClock.elapsedRealtime();
+        private final SideArrival.Receipt receipt;
         private SideSurface.Linked art;
+        private Messenger picker;
 
-        Offer(int home,SideSurface.Linked art) {
+        Offer(int home,SideSurface.Linked art,Messenger picker) {
             super(Looper.myLooper());
-            this.home=home; this.art=art;
+            receipt=new SideArrival.Receipt(home,SystemClock.elapsedRealtime());
+            this.art=art; this.picker=picker;
         }
         @Override public void handleMessage(Message m) {
-            if (art==null || m.sendingUid!=home || m.replyTo==null) return;
+            if (m.what==SideArrival.RETIRE) {
+                if (picker!=null && receipt.take(m.sendingUid,SystemClock.elapsedRealtime(),true)) {
+                    signal(picker);
+                    picker=null;
+                }
+                return;
+            }
+            if (art==null || m.what!=0 || m.replyTo==null ||
+                    !receipt.take(m.sendingUid,SystemClock.elapsedRealtime(),false)) return;
             try {
-                if (SystemClock.elapsedRealtime()-start>SideArrival.WAIT_MS) return;
                 Message reply=Message.obtain();
                 SideSurface.Linked.write(reply.getData(),art.local,art.panel,art.mark,art.size);
                 m.replyTo.send(reply);
-            } catch (RemoteException | RuntimeException gone) { /* geometry only */ }
-            finally { run(); }
+            } catch (RemoteException | RuntimeException gone) { picker=null; }
+            finally { art.close(); art=null; }
         }
         @Override public void run() {
             if (art!=null) art.close();
             art=null;
+            picker=null;
         }
+    }
+
+    private static void signal(Messenger destination) {
+        try { destination.send(Message.obtain(null,SideArrival.RETIRE)); }
+        catch (RemoteException | RuntimeException gone) { /* keep ordinary fade */ }
+    }
+
+    // No surfaces or UI references in the commit callback. Use only the
+    // authenticated Shell mailbox, not an endpoint provided by an app.
+    static void retireOnCommit(android.view.SurfaceControl.Transaction tx,Messenger mailbox) {
+        if (mailbox==null) return;
+        try { tx.addTransactionCommittedListener(Runnable::run,()->signal(mailbox)); }
+        catch (RuntimeException | LinkageError unavailable) { /* keep ordinary fade */ }
     }
 
     private void request(Messenger mailbox,Hint next,int shell) {
@@ -84,8 +106,10 @@ final class SideRelay extends BroadcastReceiver {
             if (m.sendingUid!=shell) return true;
             SideSurface.Linked incoming=SideSurface.Linked.read(m.getData());
             if (incoming!=null) {
-                if (hint==next && linked==null) linked=incoming;
-                else incoming.close();
+                if (hint==next && linked==null) {
+                    incoming.receipt=mailbox;
+                    linked=incoming;
+                } else incoming.close();
             }
             return true;
         }));

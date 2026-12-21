@@ -836,7 +836,9 @@ public class Picker extends Activity {
                 Handler.Callback response=m->{
                     if (m.sendingUid!=sender || handoff!=this || getDisplay()==null ||
                             rotation!=getDisplay().getRotation()) return true;
-                    if (m.what==SideArrival.READY) {
+                    if (m.what==SideArrival.RETIRE) {
+                        if (surface!=null) surface.retire();
+                    } else if (m.what==SideArrival.READY) {
                         // Wait until Shell has actually matched this OPEN.
                         // Finishing in startActivity can merge CLOSE into it
                         // and delay the peer. The commit still owns the fade.
@@ -905,7 +907,9 @@ public class Picker extends Activity {
                 android.util.Log.d("PadFlowSide","commit="+committed+
                         " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted)+
                         " prepared="+early+" reserved="+reserved+" independent="+(surface!=null)+
-                        " warm="+(surface!=null && surface.reused())+" emptyHost="+(hint==null));
+                        " warm="+(surface!=null && surface.reused())+" emptyHost="+(hint==null)+
+                        " firstTickMs="+(surface==null ? -999 : surface.firstTick())+
+                        " primed="+(surface!=null && surface.primed()));
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
             int ms=committed ? SideArrival.FADE_MS : 120;

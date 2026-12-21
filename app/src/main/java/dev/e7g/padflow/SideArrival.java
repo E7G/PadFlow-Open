@@ -4,10 +4,27 @@ package dev.e7g.padflow;
 final class SideArrival {
     static final String BRIDGE="dev.e7g.padflow.side.arrival";
     static final String COOKIE="android.activity.launchCookie";
-    static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4, REFRESH=5, READY=6;
+    static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4, REFRESH=5, READY=6, RETIRE=7;
     static final long WAIT_MS=240;
     static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;
+
+    // One ephemeral mailbox per launch. A clock reversal, an old
+    // acknowledgement or an unclaimed offer cannot stop the local preview.
+    static final class Receipt {
+        private final int home;
+        private final long start;
+        private boolean claimed,done;
+
+        Receipt(int home,long start) { this.home=home; this.start=start; }
+        boolean take(int sender,long now,boolean retire) {
+            if (done || sender!=home || home<0 || start<0 || now<start ||
+                    now-start>WAIT_MS || retire!=claimed) return false;
+            if (retire) done=true;
+            else claimed=true;
+            return true;
+        }
+    }
 
     // One-way signal from Shell to the shade. The target is geometry only;
     // it cannot start or move a task. A centered launch has no peer plan.

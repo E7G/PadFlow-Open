@@ -499,6 +499,88 @@ public class SideTapTest {
         assertEquals(1,tap.progress(280),0);
     }
 
+    @Test public void onlyCurrentHomeCanRetireAClaimedCopyOnce() {
+        var r=new SideArrival.Receipt(42,100);
+        assertFalse(r.take(42,110,true));
+        assertFalse(r.take(9,110,false));
+        assertTrue(r.take(42,110,false));
+        assertFalse(r.take(42,120,false));
+        assertFalse(r.take(9,140,true));
+        assertFalse(r.take(42,90,true));
+        assertTrue(r.take(42,340,true));
+        assertFalse(r.take(42,340,true));
+    }
+
+    @Test public void expiredOrUntrustedOffersCannotRetireAPreview() {
+        var r=new SideArrival.Receipt(42,100);
+        assertTrue(r.take(42,120,false));
+        assertFalse(r.take(42,341,true));
+        assertFalse(new SideArrival.Receipt(42,100).take(42,341,false));
+        assertFalse(new SideArrival.Receipt(-1,100).take(-1,110,false));
+    }
+
+    @Test public void primeIsBoundedToOneShortWindowAndUsesRealTime() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        assertTrue(tap.canPrime(true,60));
+        assertFalse(tap.canPrime(false,60));
+        assertFalse(tap.canPrime(true,90));
+        assertFalse(tap.canPrime(true,Float.NaN));
+        assertFalse(SideTap.from(1477,454,60,718,888,1920,1200,50,50,2).canPrime(true,60));
+        for (long t=45;t<=100;t++) {
+            assertEquals(t>=64 && t<=70,tap.prime(t,false,false));
+            assertFalse(tap.prime(t,true,false));
+            assertFalse(tap.prime(t,false,true));
+        }
+        assertTrue(tap.progress(64)>0 && tap.progress(70)<tap.progress(tap.previewTime(74,true,60)));
+    }
+
+    @Test public void firstPairedPulseCanMoveBeyondTheAlreadyPublishedIcon() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        assertEquals(57,tap.previewTime(49,true,60));
+        assertEquals(58,tap.previewTime(50,true,60));
+        assertTrue(tap.progress(tap.previewTime(50,true,60))*658>=4);
+        assertEquals(194,tap.previewTime(194,true,60));
+        assertEquals(330,tap.previewTime(330,true,60));
+    }
+
+    @Test public void reservedTickCanOnlyUseThePostClickPartOfItsLead() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        for (long t=32;t<50;t++) {
+            long sample=tap.previewTime(t,true,60);
+            assertTrue(sample<=t+8 && sample<58);
+            assertEquals(t>42,tap.progress(sample)>0);
+            assertTrue(tap.progress(sample)<tap.progress(t+17) || sample<=50);
+        }
+        assertEquals(-1,tap.previewTime(-1,true,60));
+        assertEquals(49,tap.previewTime(49,true,90));
+    }
+
+    @Test public void localLeadDoesNotSurviveOrOvertakeAHostFrame() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        for (float hz:new float[]{59,59.94f,60,61}) {
+            float previous=0;
+            for (long time=50;time<=340;time++) {
+                long sample=tap.previewTime(time,true,hz);
+                assertTrue(time<=sample && sample<=time+8);
+                float p=tap.progress(sample);
+                assertTrue(p>=previous && p<=tap.progress(time+16));
+                if (time>=194) assertEquals(tap.progress(time),p,0);
+                previous=p;
+            }
+        }
+    }
+
+    @Test public void localLeadDoesNotAffectOtherRatesOrUnpairedTaps() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        for (float hz:new float[]{0,30,58,62,90,120,Float.NaN})
+            assertEquals(81,tap.previewTime(81,true,hz));
+        assertEquals(81,tap.previewTime(81,false,60));
+        for (float speed:new float[]{.5f,2}) {
+            var scaled=SideTap.from(1477,454,60,718,888,1920,1200,50,50,speed);
+            assertEquals(81,scaled.previewTime(81,true,60));
+        }
+    }
+
     @Test public void bothHostsUseAbsoluteTimeEvenAcrossMissedPulses() {
         for (float scale:new float[]{.5f,1,1.5f,2,10}) {
             SideTap preview=SideTap.from(1477,454,60,718,888,1920,1200,50,50,scale);

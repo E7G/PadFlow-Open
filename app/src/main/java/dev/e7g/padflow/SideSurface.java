@@ -24,6 +24,16 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     private Drawable plate,mark;
     private SurfaceControl card,icon,twin,badge;
     private boolean paired;
+    private float hz;
+    private volatile boolean attached,retired;
+    private volatile long firstTick=Long.MIN_VALUE;
+    private float initial;
+    private boolean advanced;
+    private volatile boolean primed;
+
+    boolean primed() { return primed; }
+
+    long firstTick() { return firstTick==Long.MIN_VALUE ? -999 : firstTick; }
     // An optional one-shot readiness signal for a host that has already
     // committed. Never keep the UI or the owning activity alive here.
     private java.lang.ref.WeakReference<Handler> signal;
@@ -118,6 +128,9 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             bind(card,twin,reused ? cached : render(plate,w,h));
             bind(icon,badge,render(mark,size,size));
             tx.setLayer(card,1).setVisibility(card,false).setLayer(icon,1).setVisibility(icon,true).apply();
+            // Reserve one pulse while the UI confirms the click. A pulse
+            // before attach does nothing and never reschedules itself.
+            if (paired) request();
             ready=true;
         } catch (RuntimeException | LinkageError unavailable) {
             dispose();
@@ -130,7 +143,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     }
 
     // UI: a late preparation is discarded, never awaited. The worker cannot
-    // touch the published surfaces again until we post the first pulse.
+    // touch the published surfaces until we publish the attached flag.
     boolean attach(View root,SideTap flight,int x,int y,int px,int py) {
         if (!ready || closed || !root.isAttachedToWindow() || !root.isHardwareAccelerated()) return false;
         int[] actual=new int[2];
@@ -146,14 +159,19 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
                 }
             }
             tap=flight;
+            if (paired && root.getDisplay()!=null) hz=root.getDisplay().getRefreshRate();
             left=x; top=y;
             pose.init(w,h,size,px,py);
             // Publish exactly once. A late worker update must never undo a
             // visibility switch made by the host in its bounds transaction.
-            pose.place(tap,x,y,tap.progress(SystemClock.uptimeMillis()),0,0);
+            initial=tap.progress(SystemClock.uptimeMillis());
+            pose.place(tap,x,y,initial,0,0);
             draw(parent,card,icon,pose);
             parent.setVisibility(card,true).apply();
-            return queue.post(this::request);
+            attached=true;
+            if (!queue.post(this::request)) return false;
+            if (tap.canPrime(paired,hz)) queue.postAtTime(this::prime,tap.start+SideTap.FIRST_MS);
+            return true;
         } catch (RuntimeException | LinkageError unavailable) { return false; }
     }
 
@@ -171,6 +189,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     static final class Linked implements AutoCloseable {
         final SurfaceControl local,panel,mark;
         final int size;
+        android.os.Messenger receipt;
         private Linked(SurfaceControl local,SurfaceControl panel,SurfaceControl mark,int size) {
             this.local=local; this.panel=panel; this.mark=mark; this.size=size;
         }
@@ -200,10 +219,14 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     }
 
     private void request() {
-        if (closed || scheduled) return;
+        if (closed || scheduled || retired) return;
         scheduled=true;
         clock.postVsyncCallback(this);
     }
+
+    // Only a receipt for the first committed linked frame can retire
+    // this local copy. The popup still owns both surfaces until cancel.
+    void retire() { retired=true; }
 
     void fade(int ms) {
         long now=SystemClock.uptimeMillis();
@@ -214,12 +237,35 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         });
     }
 
+    // Same worker as onVsync, once only. No frame token is borrowed.
+    // The next pulse still owns normal playback, even if this was late.
+    private void prime() {
+        if (closed || retired || !attached) return;
+        long now=SystemClock.uptimeMillis();
+        if (!tap.prime(now,advanced,fade>=0)) return;
+        float p=tap.progress(now);
+        if (p<=initial) return;
+        try {
+            pose.place(tap,left,top,p,0,0);
+            draw(tx,card,icon,pose);
+            tx.apply();
+            initial=p;
+            primed=true;
+        } catch (RuntimeException | LinkageError unavailable) { dispose(); }
+    }
+
     @Override public void onVsync(Choreographer.FrameData pulse) {
         scheduled=false;
-        if (closed) return;
+        if (closed || !attached || retired) return;
         try {
             long now=pulse.getFrameTimeNanos()/1_000_000L;
-            float p=tap.progress(now);
+            if (firstTick==Long.MIN_VALUE) firstTick=now-tap.start;
+            float p=tap.progress(tap.previewTime(now,paired,hz));
+            if (p<=initial && fade<0) {
+                if (p<1) request();
+                return; // do not replay or rewind the pose published at attach
+            }
+            advanced=true;
             pose.place(tap,left,top,p,fade<0 ? 0 : now-fade,duration);
             if (pose.alpha<=0) { dispose(); return; }
             draw(tx,card,icon,pose);

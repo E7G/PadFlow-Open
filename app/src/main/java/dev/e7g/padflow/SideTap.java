@@ -289,6 +289,29 @@ final class SideTap {
     private static final double SLOPE=CardOrigin.stepVelocity(JOIN_MS*.001)
             *((MS-JOIN_MS)*.001)/END;
 
+    // The popup is already visible at phase zero when its worker gets
+    // its first pulse. Sample within the next half-frame, tapering the
+    // lead back to zero. Do not move the launcher's clock or the fade.
+    long previewTime(long tick,boolean paired,float hz) {
+        if (!canPrime(paired,hz) || tick<0) return tick;
+        // A reserved callback can run after attach but carry a frame
+        // timestamp just before the click. Use only the part of the same
+        // half-frame that falls after the click, never an extra frame.
+        long age=tick-start;
+        if (age<=-8 || age>=144) return tick;
+        return tick+Math.min(8,(144-age+17)/18);
+    }
+
+    // One missed first pulse must not leave the original icon stationary
+    // for two refreshes. No replay after the next frame has begun.
+    static final int FIRST_MS=14;
+    boolean canPrime(boolean paired,float hz) {
+        return paired && hz>=59 && hz<=61 && speed==1;
+    }
+    boolean prime(long now,boolean advanced,boolean fading) {
+        return !advanced && !fading && now>=start && now-start>=FIRST_MS && now-start<=20;
+    }
+
     float progress(long now) {
         if (now<=start) return 0;
         double elapsed=(now-start)/(double)speed;

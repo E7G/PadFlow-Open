@@ -264,6 +264,7 @@ final class RemoteDock {
                 if (!switched) {
                     transaction.setVisibility(art.local,false).setVisibility(art.panel,true);
                     switched=true;
+                    SideRelay.retireOnCommit(transaction,art.receipt);
                 }
                 // The next listener stamps and applies this same transaction.
             } catch (RuntimeException | LinkageError detached) { finish(); }

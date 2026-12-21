@@ -110,7 +110,7 @@ final class SideBridge {
                     pending=next;
                     if (!shell.postDelayed(next,SideArrival.PULL_WAIT_MS-(now-sent))) next.clear();
                     else if (relay!=null && now-sent<=SideArrival.WAIT_MS)
-                        SideRelay.send(relay,cookie,new Rect(x,y,x+w,y+h),rotation,null,-1,overlap,null);
+                        SideRelay.send(relay,cookie,new Rect(x,y,x+w,y+h),rotation,null,-1,overlap,null,null);
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             })) return;
             marker=cookie;
@@ -181,7 +181,7 @@ final class SideBridge {
                     if (!shell.postDelayed(w,SideArrival.WAIT_MS)) w.clear();
                     else SideRelay.send(ctx,cookie,rect,display.getRotation(),
                             m.getData().getParcelable(SideTap.ICON,Rect.class),
-                            m.getData().getLong(SideTap.START,-1),false,w.plan!=null ? m.getData() : null);
+                            m.getData().getLong(SideTap.START,-1),false,w.plan!=null ? m.getData() : null,m.replyTo);
                 }
             } catch (Throwable failure) { ShellEntry.report(failure); }
             return true;
