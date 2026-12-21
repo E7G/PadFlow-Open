@@ -13,6 +13,97 @@ public class SideRailTest {
     }
     private int rail() { return slots.railY(1920,1200,0,1,1.75f); }
 
+    @Test public void temporaryAvoidanceDoesNotMoveTheStoredHandle() {
+        assertEquals(367,rail());
+        assertTrue(slots.placeRail(1920,1200,1,true,700));
+        assertEquals(635,rail());
+        assertTrue(slots.rail.left());
+        int anchor=slots.rail.position();
+        assertEquals(-5833,anchor);
+        slots.keyboard(622);
+        assertTrue(slots.railForKeyboard()<500);
+        slots.keyboard(Integer.MAX_VALUE);
+        slots.rail.clear();
+        assertEquals(635,rail());
+        assertEquals(anchor,slots.rail.position());
+        assertFalse(slots.placeRail(1920,1200,2,false,432));
+        assertTrue(slots.rail.left());
+        assertTrue(slots.placeRail(1920,1200,1,false,435));
+        assertEquals(0,slots.rail.position());
+        assertEquals(367,rail());
+    }
+
+    @Test public void blockedEdgeAndBadRestoreKeepHandleAvailable() {
+        rail();
+        slots.show(task(0,49,600,1053),true);
+        assertFalse(slots.placeRail(1920,1200,1,true,430));
+        assertEquals(367,rail());
+        assertFalse(slots.rail.left());
+        slots.rail.restore(-3600);
+        slots.rail.restore(Integer.MIN_VALUE);
+        slots.rail.restore(10000);
+        assertTrue(slots.rail.left());
+        assertEquals(-3600,slots.rail.position());
+        assertEquals(-1,rail());
+    }
+
+    @Test public void onlyTheOccupiedEdgeReservesMiniSpace() {
+        rail();
+        Motion m=task(601,156,718,888);
+        assertTrue(slots.placeRail(1920,1200,1,true,432));
+        assertTrue(slots.rail.blocks(m,false,21,245));
+        assertFalse(slots.rail.blocks(m,true,1675,1899));
+        assertFalse(slots.rail.blocks(m,false,43,267));
+        m.mode=Motion.Mode.MINI;
+        m.scale=277f/888;
+        assertTrue(slots.place(m,false,350,70,804,21,false));
+        assertTrue(m.y>=497 || m.y+277<=367);
+    }
+
+    @Test public void launchPredictionReservesTheChosenSide() {
+        assertEquals(43,SideLanding.predictRail(true,43,0,1920,718,601,1319,35,1920));
+        assertEquals(1159,SideLanding.predictRail(false,43,0,1920,718,601,1319,35,1920));
+        assertEquals(-1,SideLanding.predictRail(true,43,0,1920,718,0,718,35,1920));
+    }
+
+    @Test public void inwardPullWinsOverHoldFromEitherSide() {
+        SideRail.Drag g=new SideRail.Drag();
+        for (boolean left:new boolean[]{false,true}) {
+            int x=left ? 12 : 1908;
+            g.begin(x,432);
+            assertTrue(g.open(left,1.75f,14,120));
+            g.update(x+(left ? 72 : -72),430,14,95);
+            assertFalse(g.hold());
+            assertTrue(g.open(left,1.75f,14,480));
+            assertFalse(g.open(!left,1.75f,14,480));
+            g.cancel();
+            assertFalse(g.open(left,1.75f,14,490));
+        }
+    }
+
+    @Test public void holdCanMoveWithoutOpeningOrStealingARejectedSwipe() {
+        SideRail.Drag g=new SideRail.Drag();
+        g.begin(1908,432);
+        g.update(1908,432,14,299);
+        assertFalse(g.held);
+        g.update(1908,432,14,300);
+        assertTrue(g.held);
+        assertFalse(g.open(false,1.75f,14,301));
+        g.update(960,700,14,500);
+        assertTrue(g.moving);
+        assertFalse(g.goesLeft(false,1920));
+        g.update(16,700,14,650);
+        assertTrue(g.goesLeft(false,1920));
+        assertEquals(268,g.dy);
+        g.cancel();
+        assertFalse(g.moving);
+        g.begin(12,432);
+        g.update(12,512,14,150);
+        g.update(12,432,14,360);
+        assertFalse(g.held);
+        assertFalse(g.open(true,1.75f,14,360));
+    }
+
     private Motion bottomMini() {
         Motion m=task(1020,156,718,888);
         m.mode=Motion.Mode.MINI;

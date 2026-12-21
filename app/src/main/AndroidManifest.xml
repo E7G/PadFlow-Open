@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
+        <package android:name="com.android.systemui"/>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
@@ -8,6 +9,8 @@
     <application android:label="PadFlow" android:icon="@drawable/ic_pad"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:dataExtractionRules="@xml/backup_rules" android:allowBackup="false">
+        <receiver android:name=".Picker$RailStore" android:exported="true"
+            android:permission="android.permission.MANAGE_ACTIVITY_TASKS"/>
         <activity android:name=".Picker$Side" android:exported="true"
             android:taskAffinity="dev.e7g.padflow.side" android:excludeFromRecents="true"
             android:launchMode="singleTask" android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />

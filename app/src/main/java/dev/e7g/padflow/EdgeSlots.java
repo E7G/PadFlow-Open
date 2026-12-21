@@ -25,6 +25,10 @@ final class EdgeSlots {
         return rail.resolve(visible,width,height,user,rotation,density,imeTop);
     }
 
+    boolean placeRail(int width,int height,int rotation,boolean left,int center) {
+        return rail.place(visible,imeTop,width,height,rotation,left,center);
+    }
+
     int railForKeyboard() { return rail.reflow(visible,imeTop); }
 
     void show(Motion m,boolean focused) {
@@ -242,7 +246,7 @@ final class EdgeSlots {
             float x=bubble ? m.bubble.x(m.left,m.right,right,height) :
                     right ? m.right-width-gap : m.left+gap;
             float best=Float.POSITIVE_INFINITY, result=0;
-            boolean reserve=right && rail.blocks(m,x+width) && imeTop==Integer.MAX_VALUE;
+            boolean reserve=rail.blocks(m,right,x,x+width) && imeTop==Integer.MAX_VALUE;
             float padding=m.bubble.space;
             // The closest legal y is either the requested value or an obstacle edge.
             for (int k=reserve ? -3 : -1;k<occupied.size()*2;k++) {

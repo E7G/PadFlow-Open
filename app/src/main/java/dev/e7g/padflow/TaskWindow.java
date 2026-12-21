@@ -1406,8 +1406,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         int w=DockCrop.taskWidth(width,d),h=DockCrop.taskHeight(height,d);
         int y=height/2-h/2;
         if (y<m.top || y+h>m.bottom || y>=m.y+m.finalHeight() || y+h<=m.y) return null;
-        int x=SideLanding.predict(Math.round(m.left),Math.min(Math.round(m.right),
-                width-Math.round(18*d)-Math.round(6*d)),w,Math.round(m.x),
+        int x=SideLanding.predictRail(peer.slots.rail.left(),Math.round(18*d)+Math.round(6*d),
+                Math.round(m.left),Math.round(m.right),w,Math.round(m.x),
                 Math.round(m.x+m.finalWidth()),(int)(20*d),width);
         return x<0 ? null : new SideLanding.Plan(SystemClock.elapsedRealtime(),rotation,width,height,w,h,x,
                 peer.placementKey,user,peer.bounds.left,peer.bounds.top,peer.bounds.width(),peer.bounds.height());

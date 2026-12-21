@@ -40,6 +40,8 @@ final class FullCaption {
     // Unlike the dots, the handle may remain on a visible backing task
     // while one of our own freeform tasks holds focus.
     private Session backing;
+    private boolean railLoaded;
+    private int railGeneration;
     FullCaption(BarLaunch launches,ShellBubbleEdge exclusions,EdgeSlots slots,SparseArray<TaskWindow> windows,
                 SideBridge arrivals) {
         this.launches=launches; this.exclusions=exclusions;
@@ -410,6 +412,40 @@ final class FullCaption {
                 if (windows.valueAt(i).focusedAbove(user)) return info;
             return null;
         }
+        private void store(Intent request) {
+            request.setClassName(PICKER,PICKER+".Picker$RailStore");
+            ctx.sendBroadcast(request,null,android.app.BroadcastOptions.makeBasic()
+                    .setShareIdentityEnabled(true).toBundle());
+        }
+
+        private void restoreEdge() {
+            railLoaded=true;
+            try {
+                int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
+                int revision=railGeneration;
+                Messenger callback=new Messenger(new Handler(shell.getLooper(),m->{
+                    // A user's drag wins over a delayed cold-start reply.
+                    if (m.sendingUid==uid && revision==railGeneration && SideRail.valid(m.arg1)) {
+                        railGeneration++;
+                        if (slots.rail.position()!=m.arg1) {
+                            slots.rail.restore(m.arg1);
+                            if (backing!=null) backing.scheduleEdge(0);
+                        }
+                    }
+                    return true;
+                }));
+                store(new Intent(SideRail.STORE).putExtra("reply",callback));
+            } catch (Exception failure) { ShellEntry.report(failure); }
+        }
+
+        private void placeEdge(boolean left,int center) {
+            if (edge==null || railSource()==null || !slots.placeRail(area.width(),area.height(),
+                    ctx.getDisplay().getRotation(),left,center)) return;
+            railGeneration++;
+            edge.move(area.width(),slots.rail.top);
+            store(new Intent(SideRail.STORE).putExtra(SideRail.STORE,slots.rail.position()));
+        }
+
         final Runnable showEdge=this::attachEdge;
         void attachEdge() {
             queued=false;
@@ -418,12 +454,13 @@ final class FullCaption {
                 if (area.left!=0 || area.top!=0 || top.getPackageName().equals(PICKER) ||
                         area.width()<12*Math.round(18*d) || area.height()<4*Math.round(74*d) ||
                         railSource()==null) { dropEdge(); return; }
+                if (!railLoaded) restoreEdge();
                 int y=slots.railY(area.width(),area.height(),(int)callStaticMethod(UserHandle.class,"myUserId"),
                         ctx.getDisplay().getRotation(),d);
                 if (y<0) { dropEdge(); return; }
                 if (edge!=null) edge.move(area.width(),y);
                 else {
-                    edge=new SideHandle(ctx,this::openEdge,exclusions);
+                    edge=new SideHandle(ctx,this::openEdge,exclusions,slots.rail,this::placeEdge);
                     edge.show(leash,area.width(),y);
                 }
             } catch (Throwable failure) {
@@ -438,6 +475,7 @@ final class FullCaption {
                 if (source==null) return;
                 hide();
                 Intent picker=new Intent().setClassName(PICKER,PICKER+".Picker$Side")
+                        .putExtra(SideRail.LEFT,slots.rail.left())
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
                 sidebar=null;
                 int uid=ctx.getPackageManager().getPackageUid(PICKER,0);

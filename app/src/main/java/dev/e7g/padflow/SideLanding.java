@@ -179,8 +179,19 @@ final class SideLanding {
         }
     }
 
-    // Stay clear of the right rail. Prefer an empty strip, otherwise leave
+    // Stay clear of the selected rail. Prefer an empty strip, otherwise leave
     // enough space for the normal OPEN placement pass to slide just the peer.
+    static int predictRail(boolean onLeft,int strip,int left,int right,int width,
+                           int peerLeft,int peerRight,int gap,int screenWidth) {
+        if (strip<0 || strip>=screenWidth) return -1;
+        if (onLeft) {
+            int mirror=predict(screenWidth-right,Math.min(screenWidth-left,screenWidth-strip),width,
+                    screenWidth-peerRight,screenWidth-peerLeft,gap,screenWidth);
+            return mirror<0 ? -1 : screenWidth-mirror-width;
+        }
+        return predict(left,Math.min(right,screenWidth-strip),width,peerLeft,peerRight,gap,screenWidth);
+    }
+
     static int predict(int left,int right,int width,int peerLeft,int peerRight,int gap,int screenWidth) {
         int peer=peerRight-peerLeft;
         if (left<0 || width<=0 || gap<0 || peerLeft<left || peerRight<=peerLeft ||

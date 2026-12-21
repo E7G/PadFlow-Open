@@ -6,14 +6,78 @@ import java.util.ArrayList;
  * Compact drops yield to it. Existing reservations and regular windows
  * have priority when the backing task becomes visible or rotates. */
 final class SideRail {
-    private int width,height,user,rotation,left,gap;
+    private int width,height,user,rotation,strip,gap;
     private float density;
     int top=-1,bottom;
 
     void clear() { top=-1; }
 
-    boolean blocks(Motion m,float right) {
-        return top>=0 && sameScreen(m) && right>left-gap;
+    static final String LEFT="dev.e7g.padflow.rail.left";
+    static final String STORE="dev.e7g.padflow.rail.position";
+    // Signed centre in ten-thousandths of the display; zero is stock.
+    private int position;
+    boolean left() { return position<0; }
+    int position() { return position; }
+
+    static boolean valid(int value) { return value>-10000 && value<10000; }
+    void restore(int value) { if (valid(value)) position=value; }
+
+    boolean blocks(Motion m,boolean right,float x,float end) {
+        return top>=0 && sameScreen(m) && right!=left() &&
+                (left() ? x<strip+gap : end>width-strip-gap);
+    }
+
+    // Reject a fully occupied destination. Do not hide the only handle or
+    // save an incidental IME/mini-window avoidance as the new preference.
+    boolean place(ArrayList<Motion> windows,int keyboard,int w,int h,int r,boolean onLeft,int center) {
+        if (top<0 || width!=w || height!=h || rotation!=r || h<=0) return false;
+        int old=position;
+        int margin=Math.round(56*density)+Math.round(74*density)/2;
+        int bounded=Math.max(margin,Math.min(h-margin-gap,center));
+        int value=Math.round(10000f*bounded/h);
+        if (Math.abs(bounded-.36f*h)<=density*4) value=3600;
+        position=onLeft ? -value : value==3600 ? 0 : value;
+        if (reflow(windows,keyboard)>=0) return true;
+        position=old;
+        reflow(windows,keyboard);
+        return false;
+    }
+
+    static final class Drag {
+        static final int HOLD_MS=300;
+        private boolean tracking,eligible;
+        boolean held,moving;
+        private float x,y;
+        int dx,dy;
+        void begin(float px,float py) {
+            x=px; y=py; dx=dy=0;
+            tracking=eligible=Float.isFinite(px) && Float.isFinite(py);
+            held=moving=false;
+        }
+        void cancel() { tracking=eligible=held=moving=false; }
+        boolean hold() {
+            if (!tracking || !eligible || held) return false;
+            held=true;
+            return true;
+        }
+        void update(float px,float py,int slop,long elapsed) {
+            if (!tracking) return;
+            if (!Float.isFinite(px) || !Float.isFinite(py) || elapsed<0) { cancel(); return; }
+            float u=px-x,v=py-y;
+            dx=Math.round(u); dy=Math.round(v);
+            if (elapsed>=HOLD_MS) hold();
+            if (u*u+v*v>slop*slop) {
+                if (held) moving=true;
+                else eligible=false;
+            }
+        }
+        boolean open(boolean left,float density,int slop,long elapsed) {
+            return tracking && !held && (eligible || Math.abs(dx)>slop) &&
+                    EntryPolicy.openEdge(left ? -dx : dx,dy,density,slop,elapsed);
+        }
+        boolean goesLeft(boolean left,int width) {
+            return x+dx==width*.5f ? left : x+dx<width*.5f;
+        }
     }
 
     private boolean sameScreen(Motion m) {
@@ -24,7 +88,7 @@ final class SideRail {
     int resolve(ArrayList<Motion> windows,int w,int h,int uid,int r,float density,int keyboard) {
         width=w; height=h; user=uid; rotation=r;
         this.density=density;
-        left=w-Math.round(18*density);
+        strip=Math.round(18*density);
         gap=Math.round(6*density);
         return reflow(windows,keyboard);
     }
@@ -34,8 +98,10 @@ final class SideRail {
         int margin=Math.round(56*density);
         int lo=margin,hi=Math.min(height-margin,keyboard)-length-gap;
         top=-1;
-        if (lo>hi || length<=0 || left<=0) return -1;
-        int preferred=Math.min(hi,Math.max(lo,EntryPolicy.edgeY(height,length)));
+        if (lo>hi || length<=0 || width<=strip) return -1;
+        int desired=position==0 ? EntryPolicy.edgeY(height,length) :
+                Math.round(Math.abs(position)*.0001f*height-length*.5f);
+        int preferred=Math.min(hi,Math.max(lo,desired));
         int distance=Integer.MAX_VALUE;
         // The nearest free interval either contains the default or starts
         // immediately above or below a blocker. No screen-sized scan.
@@ -65,9 +131,12 @@ final class SideRail {
 
     private boolean reaches(Motion m) {
         if (!sameScreen(m)) return false;
-        if (m.mode==Motion.Mode.NORMAL) return m.finalX()+m.finalWidth()>left-gap;
-        return m.slotRightEdge && (m.projectionPending ? m.x : m.projectedX)+
-                (m.mode==Motion.Mode.TAB ? m.h : m.w)*scale(m)>left-gap;
+        if (m.mode==Motion.Mode.NORMAL)
+            return left() ? m.finalX()<strip+gap : m.finalX()+m.finalWidth()>width-strip-gap;
+        if (m.slotRightEdge==left()) return false;
+        float x=m.projectionPending ? m.x : m.projectedX;
+        return left() ? x<strip+gap :
+                x+(m.mode==Motion.Mode.TAB ? m.h : m.w)*scale(m)>width-strip-gap;
     }
 
     // IME callbacks can run one display cycle ahead of the compact leash.

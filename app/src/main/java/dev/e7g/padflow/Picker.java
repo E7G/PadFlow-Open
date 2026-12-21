@@ -27,6 +27,33 @@ import java.util.Locale;
 
 /** No exported command channel: a launch is always an explicit user selection. */
 public class Picker extends Activity {
+    /** Stores just one bounded integer for the shell. No system settings. */
+    public static final class RailStore extends android.content.BroadcastReceiver {
+        @Override public void onReceive(android.content.Context ctx,Intent intent) {
+            String key=SideRail.STORE;
+            String system="com.android.systemui";
+            if (!key.equals(intent.getAction()) || !system.equals(getSentFromPackage())) return;
+            try {
+                if (getSentFromUid()!=ctx.getPackageManager().getPackageUid(system,0)) return;
+                var prefs=ctx.getSharedPreferences("sidebar",MODE_PRIVATE);
+                if (intent.hasExtra(key)) {
+                    int value=intent.getIntExtra(key,Integer.MAX_VALUE);
+                    if (!SideRail.valid(value)) return;
+                    if (value==0) prefs.edit().remove(key).apply();
+                    else prefs.edit().putInt(key,value).apply();
+                } else {
+                    Messenger reply=intent.getParcelableExtra("reply",Messenger.class);
+                    if (reply==null) return;
+                    Message state=Message.obtain();
+                    state.arg1=prefs.getInt(key,0);
+                    reply.send(state);
+                }
+            } catch (PackageManager.NameNotFoundException | android.os.RemoteException | RuntimeException ignored) {
+                // The handle remains usable without persistence.
+            }
+        }
+    }
+
     public static final class Side extends Picker {}
     private final boolean side=this instanceof Side;
     private record Entry(String name, String key, ComponentName component) {}
@@ -126,9 +153,9 @@ public class Picker extends Activity {
     }
 
     private int sender=-1;
-    private boolean horizontal;
+    private boolean horizontal,fromLeft;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
-    @android.annotation.SuppressLint("RtlHardcoded") // Match the physical right edge in both layouts.
+    @android.annotation.SuppressLint("RtlHardcoded") // Match the physical handle edge in both layouts.
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (side) {
@@ -136,11 +163,12 @@ public class Picker extends Activity {
                 arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
                 landingHint=getIntent().getLongArrayExtra(SideLanding.HINT);
                 sender=getLaunchedFromUid();
+                fromLeft=getIntent().getBooleanExtra(SideRail.LEFT,false);
                 split=getIntent().getParcelableExtra(SidePair.REPLY,Messenger.class);
                 horizontal=getIntent().getBooleanExtra(SidePair.AXIS,false);
             }
             setFinishOnTouchOutside(true);
-            getWindow().setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+            getWindow().setGravity((fromLeft ? Gravity.LEFT : Gravity.RIGHT)|Gravity.CENTER_VERTICAL);
             // A system dim layer covers the whole display, even though
             // this panel does not. Keep the existing peer unobscured.
             if (landingHint!=null) getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -161,8 +189,8 @@ public class Picker extends Activity {
         page.addView(heading);
         boolean supported=android.os.Build.VERSION.SDK_INT==37;
         TextView intro=new TextView(this);
-        if (side) intro.setText(split==null ? "点按或向左拖出 · 长按置顶或取消" :
-                "点按或向左拖出 · 长按分屏或置顶");
+        if (side) intro.setText(getString(split==null ? R.string.rail_pin : R.string.rail_split,
+                getString(fromLeft ? R.string.pull_right : R.string.pull_left)));
         else intro.setText(supported ? R.string.intro : R.string.unsupported);
         intro.setTextSize(15);
         intro.setPadding(0,dp(8),0,dp(10));
@@ -565,7 +593,7 @@ public class Picker extends Activity {
 
         void paintDrag(View source,boolean drop) {
             float x=pose.x,y=pose.y,progress=pose.amount;
-            source.setTranslationX(-pose.shift);
+            source.setTranslationX(fromLeft ? pose.shift : -pose.shift);
             source.setAlpha(drop ? .65f : 1);
             if (progress<=0) {
                 if (hint!=null) hint.setVisibility(View.INVISIBLE);
@@ -816,7 +844,7 @@ public class Picker extends Activity {
                 stopReturn(false);
                 clearDrag();
             }
-            float dx=x-e.getRawX(),dy=Math.abs(y-e.getRawY());
+            float dx=fromLeft ? e.getRawX()-x : x-e.getRawX(),dy=Math.abs(y-e.getRawY());
             if (row!=null && !dragging && action==MotionEvent.ACTION_MOVE) {
                 int direction=EntryPolicy.sideDirection(dx,dy,slop);
                 if (direction<0 || e.getEventTime()-e.getDownTime()>=ViewConfiguration.getLongPressTimeout()) {

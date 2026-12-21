@@ -8,7 +8,7 @@ import android.widget.FrameLayout;
 import static de.robv.android.xposed.XposedHelpers.*;
 
 /** One small task child, not an overlay spanning the display. Shell looper only. */
-@android.annotation.SuppressLint({"ViewConstructor","RtlHardcoded"}) // Physical right edge
+@android.annotation.SuppressLint({"ViewConstructor","RtlHardcoded"}) // Physical display edges
 final class SideHandle extends FrameLayout {
     private final float d;
     private final int slop;
@@ -16,18 +16,30 @@ final class SideHandle extends FrameLayout {
     private final BubbleHit strip=new BubbleHit();
     private SurfaceControl layer;
     private SurfaceControlViewHost host;
-    private float x,y;
-    private boolean tracking;
+    interface Commit { void place(boolean left,int center); }
+    private final SideRail rail;
+    private final Commit commit;
+    private final View bar;
+    private final SideRail.Drag drag=new SideRail.Drag();
+    private final int w,h;
+    private int screen,rotation;
+    private boolean onLeft;
+    private final SurfaceControl.Transaction preview=new SurfaceControl.Transaction();
+    private final Runnable hold=this::beginHold;
+    private boolean following,emphasized;
 
-    SideHandle(Context ctx,Runnable open,ShellBubbleEdge exclusions) {
+    SideHandle(Context ctx,Runnable open,ShellBubbleEdge exclusions,SideRail rail,Commit commit) {
         super(ctx);
         this.exclusions=exclusions;
+        this.rail=rail;
+        this.commit=commit;
         d=getResources().getDisplayMetrics().density;
+        w=Math.round(18*d); h=Math.round(74*d);
         slop=ViewConfiguration.get(ctx).getScaledTouchSlop();
-        setContentDescription("小窗侧边栏，向内拉或点按");
+        setContentDescription("小窗侧边栏，向内拉或点按，长按拖动换边");
         setFilterTouchesWhenObscured(true);
         setOnClickListener(v->open.run());
-        View bar=new View(ctx);
+        bar=new View(ctx);
         GradientDrawable bg=new GradientDrawable();
         bg.setCornerRadius(4*d);
         bg.setColor(0xbb728298);
@@ -41,7 +53,6 @@ final class SideHandle extends FrameLayout {
 
     void show(SurfaceControl task,int width,int top) {
         Context ctx=getContext();
-        int w=Math.round(18*d),h=Math.round(74*d);
         SurfaceControl.Builder builder=new SurfaceControl.Builder().setParent(task).setName("PadFlow/edge");
         callMethod(builder,"setContainerLayer");
         layer=builder.build();
@@ -58,20 +69,20 @@ final class SideHandle extends FrameLayout {
         move(width,top);
     }
 
+    private boolean current(int width,int top) {
+        return !strip.empty() && strip.t==top && screen==width && onLeft==rail.left();
+    }
+
     void move(int width,int top) {
-        if (!strip.empty() && strip.t==top && strip.r==width) return;
-        if (top<0 && strip.empty()) return;
+        if (current(width,top) || (top<0 && strip.empty())) return;
         try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
-            move(width,top,tx);
-            tx.apply();
+            if (move(width,top,tx)) tx.apply();
         }
     }
 
     boolean move(int width,int top,SurfaceControl.Transaction tx) {
-        if (!strip.empty() && strip.t==top && strip.r==width) return false;
-        if (layer==null || !layer.isValid()) return false;
-        if (top<0 && strip.empty()) return false;
-        tracking=false;
+        if (current(width,top) || layer==null || !layer.isValid() || (top<0 && strip.empty())) return false;
+        cancel(false);
         if (top<0) {
             if (strip.clear()) {
                 tx.setVisibility(layer,false);
@@ -79,27 +90,70 @@ final class SideHandle extends FrameLayout {
             }
             return true;
         }
-        int w=Math.round(18*d),h=Math.round(74*d);
-        tx.setPosition(layer,width-w,top).setLayer(layer,1_000_001).setVisibility(layer,true);
-        // Windowless hosts don't forward View gesture exclusions on clover.
-        // Reserve only this task's live input strip, in logical coordinates.
-        strip.l=width-w; strip.t=top; strip.r=width; strip.b=top+h;
+        screen=width;
+        onLeft=rail.left();
+        bar.setTranslationX(onLeft ? -w+Math.round(5*d)+2*Math.round(3*d) : 0);
+        int left=onLeft ? 0 : width-w;
+        tx.setPosition(layer,left,top).setLayer(layer,1_000_001).setVisibility(layer,true);
+        // Reserve only this task's live strip in logical coordinates.
+        strip.l=left; strip.t=top; strip.r=left+w; strip.b=top+h;
         exclusions.changed(strip);
         return true;
     }
 
+    private void beginHold() { if (drag.hold()) emphasize(); }
+    private void emphasize() {
+        if (emphasized) return;
+        emphasized=true;
+        bar.setScaleX(1.6f);
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+    }
+
+    private void cancel(boolean restore) {
+        removeCallbacks(hold);
+        if (emphasized) bar.setScaleX(1);
+        if (following && restore && !strip.empty() && layer!=null && layer.isValid())
+            preview.setPosition(layer,strip.l,strip.t).apply();
+        emphasized=following=false;
+        drag.cancel();
+    }
+
     @Override public boolean onTouchEvent(MotionEvent e) {
         int a=e.getActionMasked();
-        if (a==MotionEvent.ACTION_DOWN) {
-            if (!GripPointer.primary(e.isFromSource(InputDevice.SOURCE_MOUSE),e.getButtonState())) return false;
-            x=e.getRawX(); y=e.getRawY();
-            tracking=true;
-        } else if (a==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1) {
-            tracking=false;
-        } else if (a==MotionEvent.ACTION_UP && tracking) {
-            tracking=false;
-            if (EntryPolicy.openEdge(e.getRawX()-x,e.getRawY()-y,d,slop,e.getEventTime()-e.getDownTime()))
-                performClick();
+        if (strip.empty() || layer==null || !layer.isValid()) return false;
+        try {
+            if (a==MotionEvent.ACTION_DOWN) {
+                cancel(true);
+                if (!GripPointer.primary(e.isFromSource(InputDevice.SOURCE_MOUSE),e.getButtonState())) return false;
+                rotation=getDisplay().getRotation();
+                drag.begin(e.getRawX(),e.getRawY());
+                postDelayed(hold,SideRail.Drag.HOLD_MS);
+            } else if (a==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1 ||
+                    getDisplay().getRotation()!=rotation) {
+                cancel(true);
+            } else if (a==MotionEvent.ACTION_MOVE || a==MotionEvent.ACTION_UP) {
+                long elapsed=e.getEventTime()-e.getDownTime();
+                drag.update(e.getRawX(),e.getRawY(),slop,elapsed);
+                if (drag.held) emphasize();
+                if (a==MotionEvent.ACTION_UP) {
+                    boolean moved=drag.moving,open=drag.open(onLeft,d,slop,elapsed);
+                    int center=strip.t+h/2+drag.dy;
+                    boolean left=drag.goesLeft(onLeft,screen);
+                    // A rejected drop retains the original reservation.
+                    if (moved) commit.place(left,center);
+                    cancel(true);
+                    if (open) performClick();
+                } else if (drag.moving) {
+                    int height=getResources().getDisplayMetrics().heightPixels;
+                    int x=Math.max(0,Math.min(screen-w,strip.l+drag.dx));
+                    int y=Math.max(0,Math.min(height-h,strip.t+drag.dy));
+                    preview.setPosition(layer,x,y).apply();
+                    following=true;
+                }
+            }
+        } catch (RuntimeException | LinkageError stale) {
+            cancel(false);
+            ShellEntry.report(stale);
         }
         return true;
     }
@@ -107,7 +161,8 @@ final class SideHandle extends FrameLayout {
 
     void release() {
         if (strip.clear()) exclusions.changed(strip);
-        tracking=false;
+        cancel(false);
+        preview.close();
         setOnClickListener(null);
         try { if (host!=null) host.release(); }
         catch (Throwable failure) { ShellEntry.report(failure); }
