@@ -785,17 +785,51 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 drawn!=Motion.Mode.NORMAL || m.fit.active() || barTransition!=null || veil.visible() ||
                 imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE) return titleFallback("group");
         TaskWindow front=group.valueAt(group.valueAt(0)==this ? 1 : 0);
-        if (!normalForPlacement(false) && !previewPeer(front)) return titleFallback("pose");
-        if (!front.normalForPlacement(true)) return titleFallback(front.lastFocused ? "busy" : "focus");
+        boolean placed=normalForPlacement(false);
+        if (!placed && !previewPeer(front)) return titleFallback("pose");
+        boolean lag=!front.lastFocused;
+        if (lag && (releasePicker==null || previewToken==null || !OrderWriter.supported(organizer) ||
+                !previewToken.equals(front.token) || placed ||
+                !OpenFocus.orderOnly(previewPlan,true,false,m.x,m.y,m.w,m.h)))
+            return titleFallback("focus");
+        if (!front.placementCandidate()) return titleFallback(lag ? "opening" : "busy");
         if (front.drawn!=Motion.Mode.NORMAL ||
                 front.m.fit.active() || front.barTransition!=null || front.veil.visible() ||
                 front.imeCrop!=0 || !EdgeSlots.sameLayout(m,front.m) ||
                 m.slotUser!=front.m.slotUser) return titleFallback("layout");
-        if (!liveBounds(false) || !front.liveBounds(true)) return titleFallback("live");
+        if (!liveBounds(false) || !front.liveBounds(!lag)) return titleFallback("live");
         if (!ordinaryPair(front)) return titleFallback("managed");
         Object service=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
         if (service!=null) findMethodExact(service.getClass(),"setFocusedTask",int.class);
+        if (lag && (service==null || !incomingFocused(service,front))) return titleFallback("snapshot");
         return service;
+    }
+
+    // Only an intercepted sidebar DOWN can reach this with two visible,
+    // unfocused organizer records. WM may have committed focus before
+    // Shell delivers it. Do not mutate either record or trigger a lift.
+    private boolean incomingFocused(Object service,TaskWindow front) {
+        long start=System.nanoTime();
+        boolean match=false;
+        try {
+            Object root=callMethod(service,"getFocusedRootTaskInfo");
+            if (root==null || !previewToken.equals(getObjectField(root,"token"))) return false;
+            Rect r=(Rect)getObjectField(root,"bounds");
+            int displayRotation=context.getDisplay().getRotation();
+            match=r!=null && OpenFocus.confirmedRoot(previewPlan,front.token,front.currentInfo.taskId,
+                    getObjectField(root,"token"),getIntField(root,"taskId"),getIntField(root,"userId"),
+                    getIntField(root,"displayId"),getBooleanField(root,"isFocused"),
+                    getBooleanField(root,"visible") && getBooleanField(root,"isVisible"),
+                    (boolean)callMethod(root,"isFreeform") && !(boolean)callMethod(root,"hasParentTask") &&
+                    (int)callMethod(root,"getActivityType")==1 && !(boolean)callMethod(getObjectField(
+                            getObjectField(root,"configuration"),"windowConfiguration"),"isAlwaysOnTop"),
+                    r.left,r.top,r.width(),r.height()) && matchesPreview(previewPlan) &&
+                    displayRotation==rotation && !locked();
+            return match;
+        } finally {
+            if (pairFocusSamples<12) android.util.Log.d("PadFlowPlace","root match="+match+
+                    " readUs="+(System.nanoTime()-start)/1000);
+        }
     }
 
     private boolean ordinaryPair(TaskWindow front) {

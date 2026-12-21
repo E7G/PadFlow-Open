@@ -53,6 +53,16 @@ final class OpenFocus {
         return left+width<=plan.x() || left>=plan.x()+plan.w();
     }
 
+    // A Shell callback can trail the already focused incoming root.
+    // One synchronous snapshot for this DOWN, not a cached focus grant.
+    static boolean confirmedRoot(SideLanding.Plan plan,Object expected,int id,
+                                 Object token,int task,int user,int display,boolean focused,
+                                 boolean visible,boolean ordinary,int x,int y,int w,int h) {
+        return plan!=null && expected!=null && expected.equals(token) && id>=0 && id==task &&
+                user>=0 && user==plan.user() && display==0 && focused && visible && ordinary &&
+                plan.target(x,y,w,h);
+    }
+
     // A single already-authorized order, never a deferred right to
     // inspect the task or choose a target. At the end of DOWN the Shell
     // consumes the job itself unless the worker already claimed it.

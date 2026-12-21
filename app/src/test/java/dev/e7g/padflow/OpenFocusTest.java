@@ -11,6 +11,27 @@ public class OpenFocusTest {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }
 
+    @Test public void snapshotBelongsToTheIncomingRootNotItsTaskNumber() {
+        assertTrue(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,true,true,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,b,7,0,0,true,true,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,8,0,0,true,true,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),null,7,null,7,0,0,true,true,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(null,a,7,a,7,0,0,true,true,true,1159,156,718,888));
+    }
+
+    @Test public void noSnapshotGrantForAnotherDisplayUserOrLayout() {
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,1,0,true,true,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,1,true,true,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,true,true,true,1158,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,true,true,true,1159,156,718,887));
+    }
+
+    @Test public void incomingRootMustActuallyBeFocusedVisibleAndOrdinary() {
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,false,true,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,true,false,true,1159,156,718,888));
+        assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,true,true,false,1159,156,718,888));
+    }
+
     @Test public void shellRetakesOrderBeforeReturningDown() {
         var calls=new java.util.ArrayList<Boolean>();
         OpenFocus.Dispatch job=new OpenFocus.Dispatch(calls::add);
