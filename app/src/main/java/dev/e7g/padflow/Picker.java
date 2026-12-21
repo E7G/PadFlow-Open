@@ -589,7 +589,7 @@ public class Picker extends Activity {
                     sparePopup=null;
                     path=box;
                     reserved=true;
-                    buffersReady=new Handler(Looper.getMainLooper(),message->{
+                    buffersReady=Handler.createAsync(Looper.getMainLooper(),message->{
                         frame.run();
                         return true;
                     });
@@ -597,11 +597,47 @@ public class Picker extends Activity {
             }
             discardHost();
             FrameLayout root=reserved ? (FrameLayout)popup.getContentView() : new FrameLayout(Picker.this);
+            var cached=icons.get((ComponentName)source.getTag());
+            var shape=SideSurface.background(dp(2),dp(22));
+            // The reserved host already has a committed transparent frame.
+            // Keep it empty instead of laying out two invisible child views.
+            if (reserved && cached!=null && landingHint!=null) {
+                previewLeft=path.left();
+                previewTop=path.top();
+                surface=SideSurface.prepare(target.width(),target.height(),dp(52),
+                        shape,cached,plate,dp(2),dp(22),true,buffersReady);
+                if (surface!=null) return;
+            }
+            addPreviewViews(root,cached,shape);
+            int width=area.width(),height=area.height();
+            if (path!=null) {
+                previewLeft=path.left();
+                previewTop=path.top();
+                width=path.right()-previewLeft;
+                height=path.bottom()-previewTop;
+            }
+            // Prepare the independent buffers in parallel with window
+            // attachment. The child stays hidden until the click and the
+            // first committed frame; a failed show also goes through close().
+            // A layout refresh can finish between UP and ListView's click.
+            // The popup still has its first frame to commit. Race it with
+            // warm graphics, without adding a wait if the worker is late.
+            if (!reserved && (early || landingHint!=null) && path!=null && emblem!=null)
+                surface=SideSurface.prepare(target.width(),target.height(),dp(52),
+                        shape,emblem.getDrawable(),plate,dp(2),dp(22),landingHint!=null,buffersReady);
+            if (reserved) return;
+            popup=previewWindow(root,width,height);
+            try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,previewLeft,previewTop); }
+            catch (android.view.WindowManager.BadTokenException gone) { popup=null; }
+        }
+
+        @android.annotation.SuppressLint("RtlHardcoded")
+        private void addPreviewViews(FrameLayout root,android.graphics.drawable.Drawable cached,
+                                     android.graphics.drawable.Drawable shape) {
             root.setClipChildren(false);
             hint=new TextView(Picker.this);
             hint.setGravity(Gravity.CENTER);
             if (iconRect==null) hint.setText("松手打开小窗");
-            var cached=icons.get((ComponentName)source.getTag());
             if (cached!=null && cached.getConstantState()!=null) {
                 var icon=cached.getConstantState().newDrawable(getResources()).mutate();
                 if (iconRect==null) {
@@ -616,31 +652,10 @@ public class Picker extends Activity {
             hint.setTextSize(17);
             hint.setTextColor(0xffffffff);
             hint.setShadowLayer(dp(3),0,dp(1),0xaa000000);
-            var shape=SideSurface.background(dp(2),dp(22));
             hint.setBackground(shape);
             root.addView(hint,new FrameLayout.LayoutParams(target.width(),target.height(),Gravity.TOP|Gravity.LEFT));
             if (emblem!=null) root.addView(emblem,new FrameLayout.LayoutParams(
                     dp(52),dp(52),Gravity.TOP|Gravity.LEFT));
-            int width=area.width(),height=area.height();
-            if (path!=null) {
-                previewLeft=path.left();
-                previewTop=path.top();
-                width=path.right()-previewLeft;
-                height=path.bottom()-previewTop;
-            }
-            // Prepare the independent buffers in parallel with window
-            // attachment. The child stays hidden until the click and the
-            // first committed frame; a failed show also goes through close().
-            // A layout refresh can finish between UP and ListView's click.
-            // The popup still has its first frame to commit. Race it with
-            // warm graphics, without adding a wait if the worker is late.
-            if ((early || landingHint!=null) && path!=null && emblem!=null)
-                surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                        shape,emblem.getDrawable(),plate,dp(2),dp(22),landingHint!=null,buffersReady);
-            if (reserved) return;
-            popup=previewWindow(root,width,height);
-            try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,previewLeft,previewTop); }
-            catch (android.view.WindowManager.BadTokenException gone) { popup=null; }
         }
 
         // Resolve the actual compound icon, not the pressed row's entire width.
@@ -669,15 +684,17 @@ public class Picker extends Activity {
             if (!usable.contains(target) || first==null) return false;
             show(row,first.path(target.left,target.top,target.width(),target.height(),
                     area.width(),area.height(),dp(52)));
-            if (popup==null || emblem==null) { close(); return false; }
+            if (popup==null || (emblem==null && surface==null)) { close(); return false; }
             preparing=this;
             pressed=row;
             component=app;
-            hint.setPivotX(0); hint.setPivotY(0);
-            place(first,0);
-            if (surface!=null) {
-                // The source row still shows its real icon until confirmation.
-                hint.setAlpha(0); emblem.setAlpha(0);
+            if (hint!=null) {
+                hint.setPivotX(0); hint.setPivotY(0);
+                place(first,0);
+                if (surface!=null) {
+                    // The source row still shows its real icon until confirmation.
+                    hint.setAlpha(0); emblem.setAlpha(0);
+                }
             }
             ready=()->{
                 if (preparing!=this) return;
@@ -698,6 +715,20 @@ public class Picker extends Activity {
                     }
                     surface.cancel();
                     surface=null;
+                    if (hint==null) {
+                        if (!gate.restore(cached,row.getCompoundDrawablesRelative()[0])) {
+                            close();
+                            return;
+                        }
+                        try {
+                            addPreviewViews((FrameLayout)popup.getContentView(),cached,
+                                    SideSurface.background(dp(2),dp(22)));
+                            hint.setPivotX(0); hint.setPivotY(0);
+                            place(first,0);
+                        } catch (RuntimeException unavailable) {
+                            close(); submit(app,row,null); return;
+                        }
+                    }
                     hint.setAlpha(1); emblem.setAlpha(1);
                 }
                 expansion=android.animation.ValueAnimator.ofFloat(0,1);
@@ -874,7 +905,7 @@ public class Picker extends Activity {
                 android.util.Log.d("PadFlowSide","commit="+committed+
                         " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted)+
                         " prepared="+early+" reserved="+reserved+" independent="+(surface!=null)+
-                        " warm="+(surface!=null && surface.reused()));
+                        " warm="+(surface!=null && surface.reused())+" emptyHost="+(hint==null));
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
             int ms=committed ? SideArrival.FADE_MS : 120;

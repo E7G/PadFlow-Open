@@ -173,7 +173,15 @@ final class SideTap {
         boolean confirmed() { return clicked; }
         boolean click() { clicked=true; return take(); }
         boolean frame() { rendered=true; return take(); }
-        void cancel() { done=true; }
+        private boolean cancelled,restored;
+        void cancel() { done=cancelled=true; }
+        // A late buffer signal cannot mount fallback views a second time,
+        // or after the row/icon which owns this tap has been rebound.
+        boolean restore(Object original,Object bound) {
+            if (!done || !clicked || !rendered || cancelled || restored) return false;
+            restored=true;
+            return original!=null && original==bound;
+        }
         private boolean take() {
             if (done || !clicked || !rendered) return false;
             done=true;

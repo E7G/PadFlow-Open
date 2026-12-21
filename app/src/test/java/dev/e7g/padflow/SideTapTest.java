@@ -4,6 +4,33 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void fallbackRequiresBothClickAndFrameAndTheOriginalIcon() {
+        Object icon=new Object();
+        for (boolean frameFirst:new boolean[]{true,false}) {
+            var gate=new SideTap.Gate();
+            assertFalse(frameFirst ? gate.frame() : gate.click());
+            assertFalse(gate.restore(icon,icon));
+            assertTrue(frameFirst ? gate.click() : gate.frame());
+            assertTrue(gate.restore(icon,icon));
+            assertFalse(gate.frame());
+            assertFalse(gate.restore(icon,icon));
+        }
+    }
+
+    @Test public void noFallbackAfterRebindOrCancellation() {
+        Object icon=new Object();
+        for (int i=0;i<4;i++) {
+            var gate=new SideTap.Gate();
+            if (i==0) gate.cancel();
+            gate.click();
+            gate.frame();
+            if (i==1) gate.cancel();
+            if (i==2) assertFalse(gate.restore(icon,new Object()));
+            if (i==3) assertFalse(gate.restore(null,null));
+            assertFalse(gate.restore(icon,icon));
+        }
+    }
+
     @Test public void reserveIsLimitedToTheCurrentSidebarHalfAndBudget() {
         assertNull(SideTap.Host.reserve(1,1920,1200,1159,718,888,true));
         assertNull(SideTap.Host.reserve(3,1920,1200,601,718,888,false));
