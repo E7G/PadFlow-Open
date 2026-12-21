@@ -208,19 +208,21 @@ final class PullCover extends View {
         finished=done;
         readyAtLaunch=prepared;
         paired=target!=null && target.paired;
+        boolean normal=ValueAnimator.getDurationScale()==1;
+        boolean guarded=normal && target!=null && target.guardedPair();
+        int deadline=guarded ? EntryPolicy.Reveal.PLACED_DEADLINE : EntryPolicy.Reveal.DEADLINE;
         if (!valid() || box.isEmpty() || end.isEmpty() || end.left<0 || end.top<0 ||
                 end.right>getWidth() || end.bottom>getHeight() ||
-                !main.postDelayed(timeout,360)) { close(); return; }
+                !main.postDelayed(timeout,deadline+32)) { close(); return; }
         RectF from=new RectF(box);
         float start=opacity;
         flight=ValueAnimator.ofFloat(0,1);
         // Scaled animations keep their original clock and watchdog.
-        boolean normal=ValueAnimator.getDurationScale()==1;
         boolean deferred=target!=null && target.deferred && normal;
         boolean stationary=pending!=null && normal && target==null && releaseOnly;
         long sent=stationary ? SystemClock.elapsedRealtime() : -1;
         if (target!=null && normal && !deferred) reveal=new EntryPolicy.Reveal();
-        int duration=reveal==null && !deferred && !stationary ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.DEADLINE;
+        int duration=reveal==null && !deferred && !stationary ? EntryPolicy.Reveal.TRAVEL : deadline;
         flight.setDuration(duration);
         flight.setInterpolator(null);
         flight.addUpdateListener(a->{
@@ -228,7 +230,7 @@ final class PullCover extends View {
             float elapsed=a.getAnimatedFraction()*duration;
             if (deferred && reveal==null && target.placed && target.x>=0 && target.y>=0 &&
                     target.x+target.w<=getWidth() && target.y+target.h<=getHeight()) {
-                reveal=EntryPolicy.Reveal.admitted(elapsed);
+                reveal=EntryPolicy.Reveal.admitted(elapsed,guarded);
                 if (reveal!=null) {
                     delay=elapsed;
                     delayedAlpha=opacity;
@@ -302,7 +304,7 @@ final class PullCover extends View {
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
                 " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
                 " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
-                " lateReuse="+lateReuse+" joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
+                " admittedMs="+Math.round(delay)+" lateReuse="+lateReuse+" joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
                 " limited="+limited+" peakPermille="+Math.round(peak*1000)+
                 " readyAtLaunch="+readyAtLaunch+" switchMs="+switchedAt+" pulses="+(surface==null ? 0 : surface.pulses)+
                 " fallback="+(surface!=null && surface.failed));

@@ -31,6 +31,7 @@ final class PullSurface implements Choreographer.VsyncCallback {
     private int size;
     private long start;
     private float offset,shown;
+    private boolean parked;
     private volatile boolean cancelled;
     volatile boolean failed;
     volatile int pulses;
@@ -128,6 +129,11 @@ final class PullSurface implements Choreographer.VsyncCallback {
             float fade=reveal.sample(elapsed);
             if (fade>=1) { dispose(); return; }
             float p=Math.max(shown,EntryPolicy.coverStep(shown,phase));
+            // Holding a fully opaque, landed cover does not require a
+            // new SurfaceControl transaction on every display pulse.
+            boolean hold=p==1 && fade==.4f;
+            if (hold && parked) { schedule(); return; }
+            parked=hold;
             place(frame,p,EntryPolicy.coverAlpha(initial,fade,reveal));
             long id=pulse.getPreferredFrameTimeline().getVsyncId();
             if (id>=0) frame.setFrameTimeline(id);

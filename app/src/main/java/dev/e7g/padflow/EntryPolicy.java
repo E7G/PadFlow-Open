@@ -10,14 +10,24 @@ final class EntryPolicy {
         // overlap before the desktop's 88 ms fade and the banner exit.
         static final int LINKED_FADE=112;
         static final int DEADLINE=LIMIT+LINKED_FADE;
+        static final int PLACED_DEADLINE=SideArrival.PLACED_MS+LINKED_FADE;
         private volatile float start=-1;
         private int limit=LIMIT;
 
         // Start at the actual release pose, never jump ahead to make up for
-        // time spent waiting for a new-root request. Retain the old watchdog.
+        // time spent waiting for a new-root request. Only a placed pair may wait longer.
         static Reveal admitted(float elapsed) {
-            if (!(elapsed>=0 && elapsed<=64)) return null;
+            return admitted(elapsed,false);
+        }
+
+        static Reveal admitted(float elapsed,boolean placedPair) {
+            // On a 60 Hz device the first callback after a 55-61 ms
+            // placement often lands at 67 or 83 ms. The unresolved card
+            // is still at the release pose. Never redirect after fade-out
+            // begins at 40% of TRAVEL, or extend a stationary reuse hint.
+            if (!(elapsed>=0 && elapsed<=(placedPair ? 96 : 64))) return null;
             Reveal result=new Reveal();
+            if (placedPair) result.limit=SideArrival.PLACED_MS;
             result.limit-=(int)Math.ceil(elapsed);
             return result;
         }

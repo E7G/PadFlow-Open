@@ -17,7 +17,7 @@ final class SideRelay extends BroadcastReceiver {
     private static final String OFFER="tap.offer";
     private static final String SHELL="com.android.systemui";
     private boolean installed;
-    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull,long sent) {}
+    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull,boolean guarded,long sent) {}
     private Hint hint;
     private SideSurface.Linked linked;
 
@@ -26,10 +26,13 @@ final class SideRelay extends BroadcastReceiver {
         linked=null; hint=null;
     }
 
-    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull,Bundle decorations,Messenger picker,Handler animator) {
+    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull,boolean guarded,Bundle decorations,Messenger picker,Handler animator) {
         Bundle extras=new Bundle();
         extras.putBinder(SideArrival.COOKIE,token);
-        if (pairedPull && icon==null) extras.putBoolean("pairedPull",true);
+        if (pairedPull && icon==null) {
+            extras.putBoolean("pairedPull",true);
+            if (guarded) extras.putBoolean("guardedPull",true);
+        }
         if (icon!=null) {
             extras.putParcelable(SideTap.ICON,icon);
             extras.putLong(SideTap.START,start);
@@ -167,12 +170,13 @@ final class SideRelay extends BroadcastReceiver {
             if (cookie==null || target==null || target.isEmpty()) return;
             Hint next=new Hint(cookie,target,intent.getIntExtra("rotation",-1),time,
                     intent.getParcelableExtra(SideTap.ICON,Rect.class),intent.getLongExtra(SideTap.START,-1),
-                    intent.getBooleanExtra("pairedPull",false),intent.getLongExtra(SideArrival.LANDING_SENT,-1));
+                    intent.getBooleanExtra("pairedPull",false),intent.getBooleanExtra("guardedPull",false),
+                    intent.getLongExtra(SideArrival.LANDING_SENT,-1));
             discard();
             hint=next;
             new Handler(Looper.getMainLooper()).postDelayed(()->{
                 if (hint==next) discard();
-            },SideArrival.pairWindow(next.sent,time)-age);
+            },(next.guarded ? SideArrival.PLACED_MS : SideArrival.pairWindow(next.sent,time))-age);
             if (next.icon!=null) {
                 Messenger mailbox=intent.getParcelableExtra(OFFER,Messenger.class);
                 if (mailbox!=null) request(mailbox,next,getSentFromUid());
@@ -200,13 +204,18 @@ final class SideRelay extends BroadcastReceiver {
         int rotation=screen.getRotation();
         int mode=(int)callMethod(change,"getMode");
         long now=SystemClock.elapsedRealtime();
-        if (h.sent>=0 && Trace.isEnabled()) Trace.setCounter("PF.side.desktop",h.rect.equals(end) ? mode : -mode);
+        if ((h.sent>=0 || h.guarded) && Trace.isEnabled()) Trace.setCounter("PF.side.desktop",h.rect.equals(end) ? mode : -mode);
         // After the icon flight has landed, a second 300 ms restart would
         // move the app away from the preview. Keep the host alpha animator.
         if (SideArrival.stationary(h.icon!=null,mode,h.rect.equals(end),h.rotation,rotation,h.sent,now) &&
                 (int)callMethod(change,"getEndRotation")==rotation)
             return new DockLaunch(task.taskId,rotation,end.left,end.top,end.width(),end.height(),h.time);
-        if (!SideArrival.anchor(mode,true,h.rect.equals(end),h.rotation,rotation,h.time,now)) return null;
+        // Only the existing UNMINIMIZE animator's geometry. No task,
+        // focus, request or peer access from the launcher.
+        if (!SideArrival.anchor(mode,true,h.rect.equals(end),h.rotation,rotation,h.time,now) &&
+                !SideArrival.pullPose(mode,h.guarded && h.pairedPull && h.icon==null && h.start==-1,
+                        h.rect.equals(end),h.rotation,rotation,(int)callMethod(change,"getEndRotation"),h.time,now))
+            return null;
         SideTap tap=null;
         if (h.icon!=null) {
             Rect icon=h.icon;

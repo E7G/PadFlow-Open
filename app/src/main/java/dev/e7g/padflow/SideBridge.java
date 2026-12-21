@@ -89,7 +89,7 @@ final class SideBridge {
                 if (!p.hasThrowable()) observeQueue(true);
                 Pending w=pending;
                 if (w==null || p.hasThrowable() || Looper.myLooper()!=w.shell.getLooper()) return;
-                try { w.observe(p.args[1],(SurfaceControl.Transaction)p.args[2]); }
+                try { w.observe(p.args[0],p.args[1],(SurfaceControl.Transaction)p.args[2]); }
                 catch (Throwable failure) { w.clear(); ShellEntry.report(failure); }
             }
         });
@@ -125,6 +125,7 @@ final class SideBridge {
                     Object order=w.bounds(p.thisObject,p.args[0],p.args[1]);
                     if (order!=null) {
                         p.args[1]=order;
+                        if (w.target.guardedPair()) w.gate.placed(p.args[0],w.requestRoot);
                         w.target.placed=true;
                         reportRequest("placed");
                     }
@@ -197,9 +198,9 @@ final class SideBridge {
                         reportRequest("armed");
                     }
                     pending=next;
-                    if (!shell.postDelayed(next,SideArrival.PULL_WAIT_MS-(now-sent))) next.clear();
+                    if (!shell.postDelayed(next,expected.observationMs()-(now-sent))) next.clear();
                     else if (relay!=null && now-sent<=SideArrival.WAIT_MS)
-                        SideRelay.send(relay,cookie,new Rect(x,y,x+w,y+h),rotation,null,-1,overlap,null,null,null);
+                        SideRelay.send(relay,cookie,new Rect(x,y,x+w,y+h),rotation,null,-1,overlap,expected.guardedPair(),null,null,null);
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             })) return;
             marker=cookie;
@@ -274,7 +275,7 @@ final class SideBridge {
                     if (!shell.postDelayed(w,wait)) w.clear();
                     else SideRelay.send(ctx,cookie,rect,display.getRotation(),
                             m.getData().getParcelable(SideTap.ICON,Rect.class),
-                            m.getData().getLong(SideTap.START,-1),false,w.plan!=null ? m.getData() : null,m.replyTo,animator);
+                            m.getData().getLong(SideTap.START,-1),false,false,w.plan!=null ? m.getData() : null,m.replyTo,animator);
                 }
             } catch (Throwable failure) { ShellEntry.report(failure); }
             return true;
@@ -287,7 +288,7 @@ final class SideBridge {
     // not wait for the callback, force a focus change or dequeue work.
     void mounting(RunningTaskInfo info,Object token,int rotation,Rect bounds,int stage) {
         Pending w=pending;
-        if (w==null || w.reply==null || w.plan==null || w.incoming==null ||
+        if (w==null || (w.reply==null && !w.returningPull) || w.plan==null || w.incoming==null ||
                 Looper.myLooper()!=w.shell.getLooper() ||
                 !w.plan.target(bounds.left,bounds.top,bounds.width(),bounds.height())) return;
         try {
@@ -394,7 +395,9 @@ final class SideBridge {
             catch (RemoteException | RuntimeException gone) { /* commit still owns the result */ }
         }
 
-        void observe(Object info,SurfaceControl.Transaction start) {
+        private boolean returningPull;
+
+        void observe(Object transition,Object info,SurfaceControl.Transaction start) {
             if (start==null || (int)callMethod(info,"getRootCount")!=1) return;
             for (Object change:(List<?>)callMethod(info,"getChanges")) {
                 int mode=(int)callMethod(change,"getMode");
@@ -404,15 +407,28 @@ final class SideBridge {
                 long observed=SystemClock.elapsedRealtime();
                 boolean exact=pairedToken!=null && pairedMode==mode && pairedToken.equals(getObjectField(task,"token"));
                 if (gate.paired() && (mode==3 || gate.late(observed)) && !exact) continue;
-                if (!gate.match(mode,getIntField(task,"userId"),display.getRotation(),
-                        (boolean)callMethod(task,"containsLaunchCookie",cookie),observed))
+                boolean cookieMatch=(boolean)callMethod(task,"containsLaunchCookie",cookie);
+                boolean guarded=target!=null && target.guardedPair();
+                if (guarded) {
+                    if (Trace.isEnabled()) Trace.setCounter("PF.side.mode",cookieMatch ? mode : -mode);
+                    if (!cookieMatch || !target.placed) continue;
+                    Rect end=(Rect)callMethod(change,"getEndAbsBounds");
+                    if (end==null || !gate.placedChange(transition,getObjectField(task,"token"),
+                            (int)callMethod(info,"getType"),(int)callMethod(info,"getFlags"),mode,
+                            callMethod(change,"getParent")==null && !(boolean)callMethod(task,"hasParentTask"),
+                            plan!=null && plan.target(end.left,end.top,end.width(),end.height()),
+                            (int)callMethod(change,"getStartRotation"),(int)callMethod(change,"getEndRotation"),
+                            cookieMatch)) continue;
+                }
+                if (!gate.match(mode,getIntField(task,"userId"),display.getRotation(),cookieMatch,observed,guarded))
                     continue;
+                returningPull=guarded && mode==3;
                 if (request!=null && (!target.placed || !getObjectField(task,"token").equals(requestRoot))) {
                     reportRequest("default");
                     clear();
                     return;
                 }
-                if ((mode==1 || exact) && (plan!=null || target!=null)) {
+                if ((mode==1 || exact || returningPull) && (plan!=null || target!=null)) {
                     Rect end=(Rect)callMethod(change,"getEndAbsBounds");
                     int from=(int)callMethod(change,"getStartRotation"),to=(int)callMethod(change,"getEndRotation");
                     boolean root=callMethod(change,"getParent")==null && !(boolean)callMethod(task,"hasParentTask");
@@ -457,12 +473,12 @@ final class SideBridge {
                 boolean linked=false;
                 if (incoming!=null) {
                     try {
-                        linked=TaskWindow.previewSlide(windows,plan,incoming,animator,stamp,
+                        linked=TaskWindow.previewSlide(windows,plan,incoming,animator,stamp,returningPull,
                                 picker==null ? null : ()->release(picker));
                     }
                     catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                 }
-                if (linked && picker!=null && leadSamples++<12)
+                if (linked && (picker!=null || returningPull) && leadSamples++<12)
                     android.util.Log.d("PadFlowPlace","gripStage="+stage+" dispatchUs="+wait/1000);
                 if (target!=null) {
                     target.linked=target.paired && linked;

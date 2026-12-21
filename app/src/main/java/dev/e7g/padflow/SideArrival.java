@@ -21,10 +21,10 @@ final class SideArrival {
                 rotation>=0 && rotation<=3 && from==rotation && to==rotation;
     }
 
-    // A TO_FRONT change inside OPEN may finish an existing sidebar slide,
+    // A TO_FRONT change inside OPEN may finish an existing paired slide,
     // but is never by itself permission to start a new placement.
-    static boolean finishPair(int mode,boolean sidebar,Object preview,Object incoming) {
-        return (mode==1 || (mode==3 && sidebar)) && preview!=null && preview.equals(incoming);
+    static boolean finishPair(int mode,boolean paired,Object preview,Object incoming) {
+        return (mode==1 || (mode==3 && paired)) && preview!=null && preview.equals(incoming);
     }
 
     static boolean stationary(boolean pair,int mode,boolean exact,int expected,int actual,
@@ -34,6 +34,9 @@ final class SideArrival {
     }
 
     static final long PULL_WAIT_MS=360;
+    // Long launches can outlive the row gesture. No additional time to
+    // change a request: only wait for the already placed root to arrive.
+    static final int PLACED_MS=640;
     static final int FADE_MS=140;
 
     // Keep the entire claim / commit / timeout sequence on one queue.
@@ -115,6 +118,9 @@ final class SideArrival {
             paired=exact && x<plan.px()+plan.pw() && x+w>plan.px();
             this.x=x; this.y=y; this.w=w; this.h=h;
         }
+        boolean guardedPair() { return deferred && paired; }
+        long observationMs() { return guardedPair() ? PLACED_MS : PULL_WAIT_MS; }
+
         boolean exact(int start,int end,int left,int top,int width,int height) {
             return start==rotation && end==rotation && x==left && y==top && w==width && h==height;
         }
@@ -163,8 +169,23 @@ final class SideArrival {
     private final int uid,rotation,user;
     private final long opened;
     private long selected=-1;
-    private boolean matched,done;
+    private boolean matched,done,returningPull;
     private boolean pull;
+    private Object placedTransition,placedRoot;
+
+    // Only Shell holds these identities. A mode-3 change is not a new
+    // request. It can acknowledge an existing one in its own OPEN only.
+    void placed(Object transition,Object root) {
+        if (!pull || matched || placedTransition!=null || transition==null || root==null) return;
+        placedTransition=transition;
+        placedRoot=root;
+    }
+
+    boolean placedChange(Object transition,Object root,int type,int flags,int mode,
+                         boolean topLevel,boolean exact,int from,int to,boolean cookie) {
+        return placedTransition!=null && placedTransition==transition && placedRoot.equals(root) &&
+                pairedRoot(type,flags,mode,topLevel,exact,rotation,from,to,cookie);
+    }
     private long matchedAt;
 
     SideArrival(int uid,int rotation,int user,long now) {
@@ -231,7 +252,8 @@ final class SideArrival {
 
     private boolean live(int orientation,long now) {
         return !done && selected>=0 && orientation==rotation && now>=selected &&
-                (paired() ? now-pairSent<=PAIR_MS : now-selected<=(pull ? PULL_WAIT_MS : WAIT_MS));
+                (paired() ? now-pairSent<=PAIR_MS :
+                 now-selected<=(placedTransition!=null ? PLACED_MS : pull ? PULL_WAIT_MS : WAIT_MS));
     }
 
     // Only the sidebar can leave early. An advisory never consumes the
@@ -248,12 +270,24 @@ final class SideArrival {
     boolean needsReady() { return matched && !pull && !advised && !done; }
 
     boolean match(int mode,int taskUser,int orientation,boolean cookie,long now) {
-        if (!cookie || matched || (mode!=1 && (pull || mode!=3)) || taskUser!=user || !live(orientation,now))
-            return false;
+        return match(mode,taskUser,orientation,cookie,now,false);
+    }
+
+    boolean match(int mode,int taskUser,int orientation,boolean cookie,long now,boolean verified) {
+        boolean placed=placedTransition!=null;
+        if (placed!=verified || !cookie || matched || taskUser!=user || !live(orientation,now) ||
+                (mode!=1 && (mode!=3 || (pull && !placed)))) return false;
         if (late(now) && !advised) return false;
         matched=true;
+        returningPull=placed && mode==3;
         matchedAt=now;
         return true;
+    }
+
+    static boolean pullPose(int mode,boolean guarded,boolean exact,int expected,int current,
+                            int end,long sent,long now) {
+        return guarded && (mode==1 || mode==3) && exact && expected>=0 && expected<=3 &&
+                current==expected && end==current && sent>=0 && now>=sent && now-sent<=PLACED_MS;
     }
 
     static boolean anchor(int mode,boolean cookie,boolean sameRect,int expected,int actual,long start,long now) {
@@ -270,8 +304,14 @@ final class SideArrival {
     // Only the stack installing the first two grips may make these checks.
     static final int QUEUE=0, BEGIN=1, TOP_HOST=2, BOTH_HOSTS=3, TOP_LAYOUT=4, BOTH_LAYOUTS=5;
     private int checkpoint;
+    // Only the exact root previously admitted by the organizer may
+    // catch its commit during grip installation. No general pull fast path.
+    private boolean mountingRoot(Object expected) {
+        return !pull || (returningPull && placedRoot.equals(expected));
+    }
+
     boolean progress(int stage,Object expected,Object current,int owner,int orientation,long now) {
-        if (stage!=checkpoint+1 || stage>BOTH_LAYOUTS || pull || !matched ||
+        if (stage!=checkpoint+1 || stage>BOTH_LAYOUTS || !mountingRoot(expected) || !matched ||
                 now<matchedAt || !live(orientation,now) || owner!=user ||
                 expected==null || !expected.equals(current)) return false;
         checkpoint=stage;
@@ -280,7 +320,7 @@ final class SideArrival {
 
     long beforeGrips(Object expected,Object current,int owner,int orientation,long now) {
         long stamp=confirmed;
-        if (stamp<0 || pull || !matched || now<matchedAt || !live(orientation,now) ||
+        if (stamp<0 || !mountingRoot(expected) || !matched || now<matchedAt || !live(orientation,now) ||
                 owner!=user || expected==null || !expected.equals(current)) return -1;
         return stamp;
     }

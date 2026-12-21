@@ -78,6 +78,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean dragged,scheduled,commit,closed,transformed;
     private SlideBatch slide;
     private Object previewToken;
+    private boolean returningPull;
     private OpenFocus.Grab grabbed,settledGrab;
     private static int firstPositions,bridges,liftReports;
     private int heldLifts,joinedLifts,promptLifts;
@@ -1275,7 +1276,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             TaskWindow other=windows.valueAt(i);
             if (other.m!=peer) continue;
             if (windows.size()==2 && SideArrival.finishPair(openingMode,
-                    other.releasePicker!=null,other.previewToken,token)) {
+                    other.releasePicker!=null || other.returningPull,other.previewToken,token)) {
                 // A touch on content (not the grip) may have already
                 // returned focus. Keep the completed layout, not the focus.
                 if (other.acceptReturnedFocus(this)) return;
@@ -1702,7 +1703,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Start only the old task's visual motion when the exact new OPEN has
     // committed its first transaction. No bounds change until afterOpen.
     static boolean previewSlide(SparseArray<TaskWindow> all,SideLanding.Plan plan,Object incoming,
-                                Handler animator,long stamp,Runnable release) {
+                                Handler animator,long stamp,boolean returningPull,Runnable release) {
         if (!ValueAnimator.areAnimatorsEnabled()) return false;
         boolean pull=release==null;
         TaskWindow peer=null;
@@ -1727,6 +1728,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         peer.linkedLast=peer.linkedGap=0;
         peer.sidebarSent=-1;
         peer.previewToken=incoming;
+        peer.returningPull=pull && returningPull;
         peer.previewPlan=plan;
         float rate=peer.context.getDisplay().getRefreshRate();
         if (!peer.m.slideLinked(x,plan.py(),System.nanoTime(),rate)) {
@@ -1841,6 +1843,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         handler.removeCallbacks(previewTimeout);
         slots.openFocus.retire(previewPlan);
         previewToken=null;
+        returningPull=false;
         previewPlan=null;
     }
 
@@ -1853,7 +1856,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     boolean pairedReturn(Object incoming) {
-        return SideArrival.finishPair(3,releasePicker!=null,previewToken,incoming);
+        return SideArrival.finishPair(3,releasePicker!=null || returningPull,previewToken,incoming);
     }
 
     void abortPreview(Object incoming) {
@@ -2599,10 +2602,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             SlideDriver next=new SlideDriver(track,task,m.y,handler,this::slideReturned);
             driver=next;
             if (handler.postDelayed(next.returnToShell,212)) {
-                // The matched OPEN has committed. Publish the first sidebar
-                // position here, before handing the lease to the animator.
+                // A matched sidebar or placed notification return can
+                // publish its first step before handing off to the animator.
                 // No other thread can touch the transaction until post().
-                if (releasePicker!=null) {
+                if (releasePicker!=null || returningPull) {
                     long now=System.nanoTime();
                     next.confirmDelay=now-stamp;
                     next.primed=track.primeSidebar(now,stamp,next);
@@ -2680,7 +2683,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         @Override public void run() {
             try {
                 clock=Choreographer.getInstance();
-                // Notification pulls keep their normal queue-owned start.
+                // Unprimed pulls keep their normal queue-owned start.
                 // A revoked track cannot submit even if this post was late.
                 if (primed) queueDelay=System.nanoTime()-last;
                 else primed=track.prime(System.nanoTime(),this);

@@ -4,6 +4,86 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void convertedPullMustOwnBothIdentitiesAndBeAnExactOpen() {
+        Object id=new Object(),root=new Object();
+        var target=new SideArrival.Target(1,0,1159,156,718,888,plan,true);
+        assertTrue(target.guardedPair());
+        assertEquals(640,target.observationMs());
+        var gate=target.observe(1,150,167,plan);
+        assertFalse(gate.match(3,0,1,true,205,true));
+        gate.placed(id,root);
+        gate.placed(new Object(),new Object());
+        for (int i=0;i<10;i++)
+            assertFalse(gate.placedChange(i==0?new Object():id,i==1?null:root,i==2?3:1,
+                    i==3?4:0,i==4?6:3,i!=5,i!=6,i==7?0:1,i==8?2:1,i!=9));
+        assertTrue(gate.placedChange(id,root,1,0,3,true,true,1,1,true));
+        assertFalse(gate.match(3,0,1,true,600));
+        assertFalse(gate.match(3,1,1,true,600,true));
+        assertFalse(gate.match(3,0,1,false,600,true));
+        assertTrue(gate.match(3,0,1,true,600,true));
+        assertFalse(gate.commit(1,791));
+        assertTrue(gate.commit(1,790));
+        assertFalse(gate.commit(1,790));
+    }
+
+    @Test public void onlyPlacedReturnCanCatchTheCommittedRootWhileMounting() {
+        for (int mode:new int[]{1,3}) {
+            Object id=new Object(),root=new Object(),other=new Object();
+            var gate=SideArrival.pull(plan,1,1159,156,718,888,150,167);
+            gate.placed(id,root);
+            assertTrue(gate.placedChange(id,root,1,0,mode,true,true,1,1,true));
+            assertTrue(gate.match(mode,0,1,true,610,true));
+            assertFalse(gate.progress(1,root,root,0,1,611));
+            assertEquals(-1,gate.beforeGrips(root,root,0,1,612));
+            gate.confirm(1000);
+            assertFalse(gate.progress(2,other,other,0,1,613));
+            assertEquals(-1,gate.beforeGrips(other,other,0,1,613));
+            assertFalse(gate.progress(2,root,other,0,1,613));
+            assertFalse(gate.progress(2,root,root,1,1,613));
+            assertFalse(gate.progress(2,root,root,0,2,613));
+            assertEquals(mode==3,gate.progress(2,root,root,0,1,613));
+            assertEquals(mode==3 ? 1000 : -1,gate.beforeGrips(root,root,0,1,613));
+            assertTrue(gate.commit(1,614));
+            assertEquals(-1,gate.beforeGrips(root,root,0,1,615));
+        }
+    }
+
+    @Test public void pullPoseNeedsTheGuardedGeometryAndExpires() {
+        assertTrue(SideArrival.pullPose(3,true,true,1,1,1,110,750));
+        assertFalse(SideArrival.pullPose(3,true,true,1,1,1,110,751));
+        assertFalse(SideArrival.pullPose(3,true,true,1,1,1,110,109));
+        assertFalse(SideArrival.pullPose(3,false,true,1,1,1,110,176));
+        assertFalse(SideArrival.pullPose(3,true,false,1,1,1,110,176));
+        assertFalse(SideArrival.pullPose(3,true,true,1,1,0,110,176));
+        assertFalse(SideArrival.pullPose(3,true,true,1,0,0,110,176));
+        assertFalse(SideArrival.pullPose(6,true,true,1,1,1,110,176));
+        var standard=new SideArrival.Target(1,0,1159,156,718,888,plan,false);
+        assertFalse(standard.guardedPair());
+        assertEquals(360,standard.observationMs());
+        assertFalse(standard.observe(1,110,120,plan).match(3,0,1,true,124,true));
+    }
+
+    @Test public void heldCoverDoesNotRewindOrFadeBeforeLateCommit() {
+        for (float delay:new float[]{0,16.4f,50,64,66.7f,83.3f,96}) {
+            var r=EntryPolicy.Reveal.admitted(delay,true);
+            assertNotNull(r);
+            assertEquals(1,r.travel(300),0);
+            assertEquals(.4f,r.phase(400,false,false),0);
+            assertEquals(.4f,r.sample(455),0);
+            assertEquals(.4f,r.phase(462,true,true),0);
+            assertTrue(r.joined);
+            assertEquals(1,r.travel(462),0);
+            assertEquals(.7f,r.sample(518),.001f);
+            assertEquals(1,r.phase(574,true,true),0);
+            var timeout=EntryPolicy.Reveal.admitted(delay,true);
+            assertEquals(1,timeout.phase(EntryPolicy.Reveal.PLACED_DEADLINE-delay,false,false),0);
+            assertFalse(timeout.joined);
+        }
+        assertNull(EntryPolicy.Reveal.admitted(96.1f,true));
+        assertNull(EntryPolicy.Reveal.admitted(65,false));
+        assertTrue(96<.4f*EntryPolicy.Reveal.TRAVEL);
+    }
+
     @Test public void latePairUsesOriginalClickClockAndOneCommit() {
         for (int mode:new int[]{1,3}) {
             var gate=new SideArrival(34,1,0,50);
