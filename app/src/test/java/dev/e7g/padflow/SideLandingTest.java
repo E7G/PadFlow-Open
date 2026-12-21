@@ -11,6 +11,24 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
+    @Test public void lateCoverNeedsFreshPortraitGeometryAndAnUnexpiredRelease() {
+        var r=new SideLanding.Reuse(984,0,1200,1920,0,71,654,718,1033);
+        assertTrue(r.freshForCover(1064,1000,0,1200,1920,0,false));
+        assertFalse(r.freshForCover(1065,1000,0,1200,1920,0,false));
+        assertFalse(r.freshForCover(1065,1001,0,1200,1920,0,false));
+        assertFalse(r.freshForCover(1000,1001,0,1200,1920,0,false));
+        assertFalse(r.freshForCover(983,980,0,1200,1920,0,false));
+    }
+
+    @Test public void lateCoverRejectsChangedDisplayOwnerOrIme() {
+        var r=new SideLanding.Reuse(1010,0,1200,1920,0,71,654,718,1033);
+        assertTrue(r.freshForCover(1020,1000,0,1200,1920,0,false));
+        assertFalse(r.freshForCover(1020,1000,2,1200,1920,0,false));
+        assertFalse(r.freshForCover(1020,1000,0,1200,1800,0,false));
+        assertFalse(r.freshForCover(1020,1000,0,1200,1920,1,false));
+        assertFalse(r.freshForCover(1020,1000,0,1200,1920,0,true));
+    }
+
     @Test public void ambiguousSingleOrMultipleWindowsMustNotForceBounds() {
         var guarded=SideLanding.Placement.GUARDED;
         assertTrue(SideLanding.systemPlacement(guarded,false,false));

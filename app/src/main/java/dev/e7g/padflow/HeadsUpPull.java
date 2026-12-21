@@ -378,6 +378,7 @@ final class HeadsUpPull {
                                 flying=next;
                                 SideArrival.Target target=launch.pull()==null ? null : launch.pull().target;
                                 try { next.launch(launch.destination(),target,
+                                        releaseOnly && launch.destination()==null && launch.pull()==null ? hint : null,
                                         target==null ? null : launch.pull().animationHandler(),this::flightFrame,()->{
                                     gate.cancel();
                                     if (flying==next) flying=null;

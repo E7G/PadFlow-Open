@@ -29,6 +29,13 @@ final class SideLanding {
                     x>=0 && y>=0 && w<=sw-x && h<=sh-y;
         }
 
+        // A late hint may animate a stationary fallback only, never alter
+        // the submitted options. Bound real time as well as animator time.
+        boolean freshForCover(long now,long sent,int orientation,int width,int height,int owner,boolean keyboard) {
+            return sent>=0 && now>=sent && now-sent<=64 && now-stamp<=80 &&
+                    valid(now,orientation,width,height,owner,keyboard);
+        }
+
         static boolean matches(Object target,Object top,Object base,int owner,int user) {
             return target!=null && owner>=0 && user==owner && target.equals(top) && target.equals(base);
         }

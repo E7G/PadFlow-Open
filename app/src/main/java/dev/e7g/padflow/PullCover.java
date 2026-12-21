@@ -37,6 +37,8 @@ final class PullCover extends View {
     private ValueAnimator flight;
     private EntryPolicy.Reveal reveal;
     private float delay,delayedAlpha;
+    private boolean lateReuse;
+    private Handler lateAnimator;
     private Runnable finished;
     private boolean closed;
     private PullSurface surface;
@@ -189,7 +191,8 @@ final class PullCover extends View {
         }
     }
 
-    void launch(Rect destination,SideArrival.Target target,Handler shell,Source source,Runnable done) {
+    void launch(Rect destination,SideArrival.Target target,ShellHandoff.PullHint pending,
+                Handler shell,Source source,Runnable done) {
         // No resolved multi-window destination: fade at the release pose.
         Rect end=destination;
         if (end==null) {
@@ -197,10 +200,11 @@ final class PullCover extends View {
             box.round(end);
             if (!end.intersect(0,0,getWidth(),getHeight())) end.setEmpty();
         }
-        fly(end,target,shell,source,done);
+        fly(end,target,pending,shell,source,done);
     }
 
-    private void fly(Rect end,SideArrival.Target target,Handler shell,Source source,Runnable done) {
+    private void fly(Rect end,SideArrival.Target target,ShellHandoff.PullHint pending,
+                     Handler shell,Source source,Runnable done) {
         finished=done;
         readyAtLaunch=prepared;
         paired=target!=null && target.paired;
@@ -213,8 +217,10 @@ final class PullCover extends View {
         // Scaled animations keep their original clock and watchdog.
         boolean normal=ValueAnimator.getDurationScale()==1;
         boolean deferred=target!=null && target.deferred && normal;
+        boolean stationary=pending!=null && normal && target==null && releaseOnly;
+        long sent=stationary ? SystemClock.elapsedRealtime() : -1;
         if (target!=null && normal && !deferred) reveal=new EntryPolicy.Reveal();
-        int duration=reveal==null && !deferred ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.DEADLINE;
+        int duration=reveal==null && !deferred && !stationary ? EntryPolicy.Reveal.TRAVEL : EntryPolicy.Reveal.DEADLINE;
         flight.setDuration(duration);
         flight.setInterpolator(null);
         flight.addUpdateListener(a->{
@@ -229,20 +235,44 @@ final class PullCover extends View {
                     end.set(target.x,target.y,target.x+target.w,target.y+target.h);
                 }
             }
+            // With no MOVE the existing asynchronous lookup may finish
+            // a frame after UP. Never change a destination already in flight.
+            if (stationary && reveal==null && elapsed<=64) {
+                SideBridge.Pull reply=pending.landing;
+                if (reply!=null && reply.reuse!=null && reply.plan==null &&
+                        reply.placement==SideLanding.Placement.GUARDED) {
+                    var r=reply.reuse;
+                    var insets=host.getRootWindowInsets();
+                    if (insets!=null && r.freshForCover(SystemClock.elapsedRealtime(),sent,rotation,
+                            getWidth(),getHeight(),reply.user,insets.isVisible(android.view.WindowInsets.Type.ime()))) {
+                        reveal=EntryPolicy.Reveal.admitted(elapsed);
+                        if (reveal!=null) {
+                            lateReuse=true;
+                            lateAnimator=reply.animationHandler();
+                            end.set(r.x(),r.y(),r.x()+r.w(),r.y()+r.h());
+                            delay=elapsed;
+                            delayedAlpha=opacity;
+                        }
+                    }
+                }
+            }
             elapsed=Math.max(0,elapsed-delay);
             float fade=reveal==null ? Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL) :
-                    reveal.phase(elapsed,target.committed,target.linked);
-            phase=reveal==null ? fade : reveal.travel(elapsed);
-            float p=normal ? EntryPolicy.coverStep(shown,phase) : 1-EntryPolicy.pullReturn(phase);
+                    reveal.phase(elapsed,target!=null && target.committed,target!=null && target.linked);
+            float travel=reveal==null ? fade : reveal.travel(elapsed);
+            // The glyph crossfade keeps its clock even if travel begins later.
+            phase=lateReuse ? Math.min(1,(elapsed+delay)/EntryPolicy.Reveal.TRAVEL) : travel;
+            float p=normal ? EntryPolicy.coverStep(shown,travel) : 1-EntryPolicy.pullReturn(travel);
+            if (stationary && !lateReuse) p=0;
             position=p;
             box.set(from.left+(end.left-from.left)*p,from.top+(end.top-from.top)*p,
                     from.right+(end.right-from.right)*p,from.bottom+(end.bottom-from.bottom)*p);
-            float initial=deferred && reveal!=null ? delayedAlpha : start;
+            float initial=(deferred || lateReuse) && reveal!=null ? delayedAlpha : start;
             opacity=EntryPolicy.coverAlpha(initial,fade,reveal);
             source.frame(fade);
             if (fade>=1) close();
             else if (!closed) {
-                compose(shell,from,end,initial,elapsed);
+                compose(lateReuse ? lateAnimator : shell,from,end,initial,elapsed);
                 if (running && surface.failed) running=false;
                 if (!running) invalidate();
             }
@@ -272,7 +302,7 @@ final class PullCover extends View {
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
                 " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
                 " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
-                " joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
+                " lateReuse="+lateReuse+" joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
                 " limited="+limited+" peakPermille="+Math.round(peak*1000)+
                 " readyAtLaunch="+readyAtLaunch+" switchMs="+switchedAt+" pulses="+(surface==null ? 0 : surface.pulses)+
                 " fallback="+(surface!=null && surface.failed));
