@@ -103,6 +103,7 @@ final class OpenFocus {
         private float x,y;
         private boolean armed,paired,awaiting;
         private int remaining;
+        private static final long PAIR_INTERVAL=12_000_000L;
         private static boolean recent(long now,long event) {
             return event>=0 && now>=event && now-event<=8_000_000L;
         }
@@ -149,20 +150,29 @@ final class OpenFocus {
             return armed && !awaiting && (x!=px || y!=py);
         }
 
+        // Once the previous position is almost a pulse old, do not put
+        // another late-sampling timer in front of an actual displacement.
+        // Caller is already on vsync; this does not issue an extra frame.
+        boolean due(long now,float px,float py) {
+            return paired && current(now,px,py) && changed(px,py) && now-last>=PAIR_INTERVAL;
+        }
+
         boolean take(long now,boolean scheduled,boolean latched,float px,float py) {
             return take(now,now,scheduled,latched,px,py);
         }
         boolean take(long now,long event,boolean scheduled,boolean latched,float px,float py) {
-            if (!current(now,px,py) || !scheduled || latched || (paired && !recent(now,event))) return false;
+            if (!current(now,px,py) || remaining==0 || !scheduled || latched || (paired && !recent(now,event))) return false;
             if (awaiting) {
                 sent(now,px,py);
                 return true;
             }
-            if (now-last<(paired ? 12_000_000L : 18_000_000L)) return false;
+            if (now-last<(paired ? PAIR_INTERVAL : 18_000_000L)) return false;
             float dx=px-x,dy=py-y;
             if (dx*dx+dy*dy<1) return false;
             sent(now,px,py);
-            if (--remaining==0) clear();
+            // Spending the last bridge must not also forget the last
+            // translation. Vsync still needs it through the sampling ramp.
+            if (--remaining==0 && !paired) clear();
             return true;
         }
     }

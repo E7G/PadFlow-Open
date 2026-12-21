@@ -130,7 +130,7 @@ final class FullCaption {
                             (PICKER+".Picker$Side").equals(info.topActivity.getClassName())) {
                         if (focused) {
                             publish(null);
-                            if (backing!=null) backing.dropEdge();
+                            if (backing!=null) backing.parkEdge();
                         } else if (backing!=null) backing.scheduleEdge(0);
                         return;
                     }
@@ -381,7 +381,25 @@ final class FullCaption {
         void scheduleEdge(int delay) {
             if (!queued) queued=shell.postDelayed(showEdge,delay);
         }
+        // Keep only the backing task's own tiny, hidden child. It never
+        // crosses a Session. The timeout is not extended by focus updates.
+        final Runnable expireEdge=()->{
+            if (backing==this && slots.rail.parked()) dropEdge();
+        };
+        void parkEdge() {
+            try {
+                if (edge==null || !edge.reusable()) { dropEdge(); return; }
+                if (slots.rail.parked()) return;
+                slots.rail.park();
+                edge.move(area.width(),-1); // cancels hold and removes exclusion
+                if (!shell.postDelayed(expireEdge,8000)) dropEdge();
+            } catch (Throwable failure) {
+                dropEdge();
+                ShellEntry.report(failure);
+            }
+        }
         void dropEdge() {
+            if (slots.rail.parked()) shell.removeCallbacks(expireEdge);
             slots.rail.clear();
             if (edge!=null) edge.release();
             edge=null;
@@ -452,8 +470,20 @@ final class FullCaption {
             if (backing!=this) return;
             try {
                 if (area.left!=0 || area.top!=0 || top.getPackageName().equals(PICKER) ||
-                        area.width()<12*Math.round(18*d) || area.height()<4*Math.round(74*d) ||
-                        railSource()==null) { dropEdge(); return; }
+                        area.width()<12*Math.round(18*d) || area.height()<4*Math.round(74*d)) {
+                    dropEdge(); return;
+                }
+                if (railSource()==null) {
+                    // The old focus may disappear before Picker reports its
+                    // own. Never retain the view on an invalid backing task.
+                    if (edge!=null && current==null && railBacking()!=null) parkEdge();
+                    else dropEdge();
+                    return;
+                }
+                if (slots.rail.parked()) {
+                    if (edge==null || !edge.reusable()) dropEdge();
+                    else shell.removeCallbacks(expireEdge);
+                }
                 if (!railLoaded) restoreEdge();
                 int y=slots.railY(area.width(),area.height(),(int)callStaticMethod(UserHandle.class,"myUserId"),
                         ctx.getDisplay().getRotation(),d);

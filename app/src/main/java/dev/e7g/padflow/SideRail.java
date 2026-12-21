@@ -10,7 +10,12 @@ final class SideRail {
     private float density;
     int top=-1,bottom;
 
-    void clear() { top=-1; }
+    // A parked host owns no screen space. Only a validated backing
+    // session may call resolve() to make its strip usable again.
+    private boolean parked;
+    boolean parked() { return parked; }
+    void park() { top=-1; parked=true; }
+    void clear() { top=-1; parked=false; }
 
     static final String LEFT="dev.e7g.padflow.rail.left";
     static final String STORE="dev.e7g.padflow.rail.position";
@@ -88,6 +93,7 @@ final class SideRail {
     }
 
     int resolve(ArrayList<Motion> windows,int w,int h,int uid,int r,float density,int keyboard) {
+        parked=false;
         width=w; height=h; user=uid; rotation=r;
         this.density=density;
         strip=Math.round(18*density);
@@ -96,6 +102,7 @@ final class SideRail {
     }
 
     int reflow(ArrayList<Motion> windows,int keyboard) {
+        if (parked) return -1;
         int length=Math.round(74*density);
         int margin=Math.round(56*density);
         int lo=margin,hi=Math.min(height-margin,keyboard)-length-gap;

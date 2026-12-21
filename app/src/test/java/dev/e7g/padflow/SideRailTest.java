@@ -13,6 +13,40 @@ public class SideRailTest {
     }
     private int rail() { return slots.railY(1920,1200,0,1,1.75f); }
 
+    @Test public void parkedStripCannotReserveMoveOrReturnOnKeyboardTicks() {
+        rail();
+        assertTrue(slots.placeRail(1920,1200,1,true,700));
+        int saved=slots.rail.position();
+        Motion peer=task(0,156,718,888);
+        assertTrue(slots.rail.blocks(peer,false,0,30));
+        slots.rail.park();
+        assertTrue(slots.rail.parked());
+        assertFalse(slots.rail.blocks(peer,false,0,30));
+        assertFalse(slots.placeRail(1920,1200,1,false,432));
+        slots.keyboard(600);
+        assertEquals(-1,slots.railForKeyboard());
+        slots.keyboard(Integer.MAX_VALUE);
+        assertEquals(-1,slots.railForKeyboard());
+        assertEquals(-1,rail()); // the peer now occupies the entire usable side
+        assertFalse(slots.rail.parked());
+        slots.hide(peer);
+        assertEquals(635,rail());
+        assertEquals(saved,slots.rail.position());
+    }
+
+    @Test public void parkedStripRechecksSpaceAndCanBeDisposed() {
+        rail();
+        slots.rail.park();
+        slots.rail.park();
+        slots.keyboard(400);
+        assertTrue(rail()<367);
+        assertFalse(slots.rail.parked());
+        slots.rail.park();
+        slots.rail.clear();
+        assertEquals(-1,slots.rail.top);
+        assertFalse(slots.rail.parked());
+    }
+
     @Test public void temporaryAvoidanceDoesNotMoveTheStoredHandle() {
         assertEquals(367,rail());
         assertTrue(slots.placeRail(1920,1200,1,true,700));

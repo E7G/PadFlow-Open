@@ -79,7 +79,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private Object previewToken;
     private OpenFocus.Grab grabbed,settledGrab;
     private static int firstPositions,bridges,liftReports;
-    private int heldLifts,joinedLifts;
+    private int heldLifts,joinedLifts,promptLifts;
     private final OpenFocus.Start titleStart=new OpenFocus.Start();
     private static int linkedSamples;
     private int linkedDraws,linkedMoves;
@@ -2110,14 +2110,21 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!latch.needsCatchUp() && dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
                 simpleMove()) {
             long now=System.nanoTime();
-            boolean hold=m.lift.rising() && titleStart.liftOnly(now,m.x,m.y) && directPositionReady();
+            boolean pair=m.lift.rising() && titleStart.active() && directPositionReady();
+            boolean hold=pair && titleStart.liftOnly(now,m.x,m.y);
             if (hold || !m.lift.rising() || latch.dirty()) {
                 Choreographer.FrameTimeline target=pulse.getPreferredFrameTimeline();
                 long time=pulse.getFrameTimeNanos(),id=target.getVsyncId();
                 long end=target.getDeadlineNanos(),present=target.getExpectedPresentationTimeNanos();
                 long delay=hold ? latch.planLift(id,time,now,end,present) :
                         latch.plan(id,time,now,end,present,m.lift.sampleBudget(time));
-                if (delay>0 && motionQueue.postDelayed(publishMove,delay)) return true;
+                if (delay>0) {
+                    if (!hold && pair && titleStart.due(now,m.x,m.y)) {
+                        // Use the normal paint below, including the lift. Discard
+                        // the proposed latch and its interpolation history.
+                        promptLifts++;
+                    } else if (motionQueue.postDelayed(publishMove,delay)) return true;
+                }
             }
         }
         latch.reset();
@@ -2565,10 +2572,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void recycle() {
         grabbed=settledGrab=null;
-        if (heldLifts!=0) {
+        if (heldLifts!=0 || promptLifts!=0) {
             if (liftReports++<12) android.util.Log.d("PadFlowPlace",
-                    "pair lift joined="+joinedLifts+" held="+heldLifts);
-            heldLifts=joinedLifts=0;
+                    "pair lift joined="+joinedLifts+" held="+heldLifts+" prompt="+promptLifts);
+            heldLifts=joinedLifts=promptLifts=0;
         }
         titleStart.clear();
         clearBar();

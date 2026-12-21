@@ -119,6 +119,47 @@ public class OpenFocusTest {
         assertFalse(start.take(60_000_000,true,false,9,2));
     }
 
+    @Test public void finalBridgePreservesVsyncClockWithoutGrantingMoreBridges() {
+        var s=new OpenFocus.Start();
+        assertTrue(s.first(0,0,60,20,20));
+        assertTrue(s.take(12_000_000,true,false,16,20));
+        assertTrue(s.take(24_000_000,true,false,12,20));
+        assertFalse(s.take(36_000_000,true,false,8,20));
+        assertTrue(s.liftOnly(36_000_000,12,20));
+        assertTrue(s.due(36_000_000,8,20));
+        s.sent(36_000_000,8,20);
+        assertFalse(s.due(47_999_999,7,20));
+        assertTrue(s.due(48_000_000,7,20));
+        assertFalse(s.take(60_000_000,true,false,4,20));
+        assertFalse(s.due(100_000_000,4,20));
+        assertFalse(s.active());
+    }
+
+    @Test public void onlyPendingMotionCanSkipLateSampling() {
+        var s=new OpenFocus.Start();
+        for (float hz:new float[]{58,62,90,120,Float.NaN}) {
+            s.first(0,0,hz,0,0);
+            assertFalse(s.due(26_000_000,0,2));
+        }
+        assertFalse(s.first(10_000_000,0,60,0,0));
+        assertFalse(s.due(24_000_000,0,2));
+        s.sent(25_000_000,0,2);
+        assertFalse(s.due(40_000_000,0,2));
+        assertTrue(s.due(40_000_000,0,3));
+        s.clear();
+        assertFalse(s.due(41_000_000,0,4));
+    }
+
+    @Test public void invalidPoseOrReversedClockRetiresPairedSampling() {
+        var s=new OpenFocus.Start();
+        s.first(5,5,60,1,1);
+        assertFalse(s.due(4,2,1));
+        assertFalse(s.active());
+        s.first(5,5,60,1,1);
+        assertFalse(s.due(16_000_000,Float.NaN,1));
+        assertFalse(s.active());
+    }
+
     @Test public void sizeOnlyPaintDoesNotResetTranslationClock() {
         OpenFocus.Start start=new OpenFocus.Start();
         start.begin(0,400,156);

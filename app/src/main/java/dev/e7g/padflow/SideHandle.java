@@ -69,6 +69,10 @@ final class SideHandle extends FrameLayout {
         move(width,top);
     }
 
+    boolean reusable() {
+        return layer!=null && layer.isValid() && host!=null && isAttachedToWindow();
+    }
+
     private boolean current(int width,int top) {
         return !strip.empty() && strip.t==top && screen==width && onLeft==rail.left();
     }
