@@ -165,6 +165,14 @@ final class OpenFocus {
         // next pulse. No callback: apply returning is not presentation.
         private long applied=-1;
         private boolean early;
+        // Distinct vsync translations, not scale-only paints or input callbacks.
+        private long pulseAt=-1;
+        private boolean paced,yielded;
+        boolean yielded() { return yielded; }
+        private void resetPace() {
+            pulseAt=-1;
+            paced=yielded=false;
+        }
         void firstApplied(long now) {
             if (paired && !awaiting && remaining==2 && applied<0 && last==start &&
                     current(now,x,y)) applied=now;
@@ -183,6 +191,7 @@ final class OpenFocus {
             return armed && !awaiting;
         }
         void begin(long now,float px,float py) {
+            resetPace();
             applied=-1;
             early=false;
             start=last=now;
@@ -192,6 +201,7 @@ final class OpenFocus {
             armed=Float.isFinite(x) && Float.isFinite(y);
         }
         void clear() {
+            resetPace();
             applied=-1;
             early=armed=paired=awaiting=false;
         }
@@ -204,13 +214,19 @@ final class OpenFocus {
         }
         // Coordinates before the visual scale correction: a frame changing
         // only width, height or corner radius has not moved the title pivot.
-        void sent(long now,float px,float py) {
+        void sent(long now,float px,float py) { sent(now,px,py,false); }
+        void sent(long now,float px,float py,boolean pulse) {
             if (!current(now,px,py)) return;
             // Even a vsync carrying the original slop point has consumed
             // the deferred first submission. Never replay it afterwards.
             boolean first=awaiting;
             awaiting=false;
             if (!first && px==x && py==y) return;
+            if (paired && pulse && !first) {
+                long gap=now-pulseAt;
+                paced=pulseAt>=0 && gap>=PAIR_INTERVAL && gap<=20_000_000L;
+                pulseAt=now;
+            } else resetPace();
             applied=-1;
             x=px; y=py; last=now;
         }
@@ -235,7 +251,7 @@ final class OpenFocus {
             return take(now,now,scheduled,latched,px,py);
         }
         boolean take(long now,long event,boolean scheduled,boolean latched,float px,float py) {
-            early=false;
+            early=yielded=false;
             if (!current(now,px,py) || remaining==0 || latched || (paired && !recent(now,event))) return false;
             // A scale-only paint may already have consumed the vsync request.
             // The MOVE caller still schedules the next pulse after this step.
@@ -248,6 +264,13 @@ final class OpenFocus {
             if (!follow && now-last<(paired ? PAIR_INTERVAL : 18_000_000L)) return false;
             float dx=px-x,dy=py-y;
             if (dx*dx+dy*dy<(follow ? 4 : 1)) return false;
+            // After two evenly spaced frame submissions, a MOVE just
+            // before the next pulse can steal its translation. Let that
+            // frame own it. A late pulse still has the original rescue.
+            if (paced && now-last<20_000_000L) {
+                yielded=true;
+                return false;
+            }
             early=follow;
             sent(now,px,py);
             // Spending the last bridge must not also forget the last

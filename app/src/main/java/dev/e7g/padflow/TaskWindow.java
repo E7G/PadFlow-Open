@@ -716,7 +716,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         frame.apply();
         if (changeTask && titleStart.active()) {
             traceGrip(titleStart.changed(m.x,viewport.y) ? 3 : 5);
-            titleStart.sent(System.nanoTime(),m.x,viewport.y);
+            titleStart.sent(System.nanoTime(),m.x,viewport.y,pulse!=null);
         }
         if (grabbed!=null && changeTask)
             grabbed.submitted(m.lift.left(m.x,m.w*m.scaleX())+offsetX,viewport.y+offsetY,sx,sy);
@@ -2357,8 +2357,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Do not advance lift, sample a future position or steal a pending
     // deadline. Move the entire parent with its already submitted scale.
     private void bridgeTitlePosition(long event) {
-        if (!directPositionReady() ||
-                !titleStart.take(System.nanoTime(),event,scheduled,latch.armed(),m.x,m.y)) return;
+        if (!directPositionReady()) return;
+        if (!titleStart.take(System.nanoTime(),event,scheduled,latch.armed(),m.x,m.y)) {
+            if (titleStart.yielded()) traceGrip(7);
+            return;
+        }
         float left=m.lift.left(m.x,m.w);
         frame.setPosition(task,left,m.y).apply();
         traceGrip(titleStart.early() ? 6 : 2);
@@ -2458,7 +2461,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             }
             if (titleStart.active()) {
                 traceGrip(titleStart.changed(samples.x,samples.y) ? 4 : 5);
-                titleStart.sent(System.nanoTime(),samples.x,samples.y);
+                titleStart.sent(System.nanoTime(),samples.x,samples.y,true);
             }
             if (grabbed!=null) {
                 float scale=m.scale*m.lift.factor;

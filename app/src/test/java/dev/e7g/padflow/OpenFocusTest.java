@@ -195,6 +195,52 @@ public class OpenFocusTest {
         assertTrue(s.take(38_000_000,37_000_000,true,false,394,163));
     }
 
+    @Test public void movingPulsesDoNotLoseTheNextTranslationToAnEarlyBridge() {
+        var s=new OpenFocus.Start();
+        s.first(42_115_000,42_000_000,60,400,160);
+        s.sent(80_753_000,392,162,true);
+        s.sent(97_791_000,388,164,true);
+        s.sent(113_726_000,384,166,true);
+        assertFalse(s.take(130_170_000,129_596_000,true,false,380,168));
+        assertTrue(s.yielded());
+        assertTrue(s.due(131_000_000,380,168));
+        // A scale-only paint cannot renew the hold or consume the budget.
+        s.sent(131_000_000,384,166,true);
+        assertTrue(s.take(133_726_000,true,false,379,168));
+        assertFalse(s.yielded());
+    }
+
+    @Test public void cadenceRequiresDistinctPairedFrameMovesAndResets() {
+        for (long gap:new long[]{11_999_999,12_000_000,20_000_000,20_000_001}) {
+            var s=new OpenFocus.Start();
+            s.first(0,0,60,0,0);
+            s.sent(10_000_000,2,0,true);
+            s.sent(10_000_000+gap,4,0,true);
+            boolean steady=gap>=12_000_000 && gap<=20_000_000;
+            assertEquals(!steady,s.take(24_000_000+gap,true,false,6,0));
+            assertEquals(steady,s.yielded());
+            s.clear();
+            assertFalse(s.yielded());
+            s.first(0,0,60,0,0);
+            s.sent(10_000_000,1,1,true);
+            s.sent(26_000_000,1,1,true);
+            assertTrue(s.take(29_000_000,true,false,2,2));
+        }
+    }
+
+    @Test public void unscheduledOrStaleMovesNeverClaimTheFrame() {
+        var s=new OpenFocus.Start();
+        s.first(0,0,60,0,0);
+        s.sent(8_000_000,2,0,true);
+        s.sent(24_000_000,4,0,true);
+        assertFalse(s.take(39_000_000,false,false,6,0));
+        assertFalse(s.yielded());
+        assertFalse(s.take(40_000_000,30_000_000,true,false,6,0));
+        assertFalse(s.yielded());
+        s.sent(41_000_000,7,0,false);
+        assertTrue(s.take(54_000_000,true,false,9,0));
+    }
+
     @Test public void oneFreshMoveCanFollowTheFirstTranslationDespiteScaleOnlyPaint() {
         var s=new OpenFocus.Start();
         assertTrue(s.first(41_485_000,41_000_000,60,400,160));
