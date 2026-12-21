@@ -4,6 +4,77 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void clippedIconFitsTheActualVisibleRowNotItsOldSlot() {
+        // 102 px row with its first 53 px scrolled under the header.
+        assertEquals(new SideTap.Path(1463,403,1491,431),
+                SideTap.source(1447,371,60,1433,403,1864,452));
+        assertEquals(new SideTap.Path(1463,1084,1491,1112),
+                SideTap.source(1447,1084,60,1433,1010,1864,1112));
+        assertEquals(new SideTap.Path(1447,424,1507,484),
+                SideTap.source(1447,424,60,1433,403,1864,505));
+        assertNull(SideTap.source(1447,356,60,1433,403,1864,437));
+        assertNull(SideTap.source(1447,300,60,1433,403,1864,437));
+        assertNull(SideTap.source(Integer.MAX_VALUE,0,60,0,0,100,100));
+    }
+
+    @Test public void clippedFlightBeginsInsideTheRowAndLandsOnBothSides() {
+        for (int i=0;i<60;i++) for (int x:new int[]{90,1447}) {
+            int y=424-i;
+            var src=SideTap.source(x,y,60,x-12,403,x+100,505-i);
+            if (src==null) continue;
+            int size=src.right()-src.left();
+            int cx=(src.left()+src.right())/2,cy=(src.top()+src.bottom())/2;
+            assertEquals(size,src.bottom()-src.top());
+            assertTrue(src.top()>=403 && src.bottom()<=505-i);
+            assertTrue(src.left()>=x && src.right()<=x+60);
+            var tap=SideTap.from(cx,cy,size,718,888,1920,1200,0,0,1);
+            assertNotNull(tap);
+            int dest=x==90 ? 43 : 1159;
+            var path=tap.path(dest,156,718,888,1920,1200,91);
+            var paint=new SideTap.Paint();
+            paint.init(718,888,91,path.left(),path.top());
+            paint.place(tap,dest,156,0,0,0);
+            assertEquals(src.left(),path.left()+paint.x+paint.u*paint.scale,.001);
+            assertEquals(src.top(),path.top()+paint.y+paint.v*paint.scale,.001);
+            paint.place(tap,dest,156,1,0,0);
+            assertEquals(dest,path.left()+paint.x,.001);
+            assertEquals(156,path.top()+paint.y,.001);
+        }
+    }
+
+    @Test public void clippedRowKeepsItsIconColumnWhenTheImageIsOutside() {
+        assertEquals(new SideTap.Path(1469,403,1485,419),
+                SideTap.rowSource(1447,345,60,1433,403,1864,426));
+        assertEquals(new SideTap.Path(75,1096,91,1112),
+                SideTap.rowSource(53,1110,60,36,1089,467,1112));
+        assertNull(SideTap.rowSource(1447,336,60,1433,403,1864,417));
+        assertNull(SideTap.rowSource(1447,345,60,1510,403,1864,426));
+        assertNull(SideTap.rowSource(1447,345,60,1433,426,1864,403));
+        assertNull(SideTap.rowSource(1447,345,60,1433,403,1864,403));
+    }
+
+    @Test public void bothListEdgesStayInsideTheVisibleRowUntilARealSliver() {
+        for (int offset=-101;offset<=101;offset++) {
+            int top=Math.max(403,403+offset),bottom=Math.min(505,505+offset);
+            var mark=SideTap.rowSource(1447,424+offset,60,1433,top,1864,bottom);
+            if (bottom-top<16) { assertNull(mark); continue; }
+            assertNotNull(mark);
+            assertTrue(mark.top()>=top && mark.bottom()<=bottom);
+            assertEquals(2954,mark.left()+mark.right());
+            assertEquals(Math.max(16,Math.min(60,81-Math.abs(offset)) & ~1),
+                    mark.right()-mark.left());
+            assertEquals(mark.bottom()-mark.top(),mark.right()-mark.left());
+        }
+    }
+
+    @Test public void noUsableIconDoesNotInvalidateGeometryOrOverrideIme() {
+        long[] hint={200,1,1920,1200,718,888,1159};
+        assertNull(SideTap.rowSource(1447,334,60,1433,403,1864,415));
+        assertEquals(1159,SideLanding.select(hint,250,1,1920,1200,718,888,601,false));
+        assertEquals(601,SideLanding.select(hint,250,1,1920,1200,718,888,601,true));
+        assertEquals(601,SideLanding.select(hint,8201,1,1920,1200,718,888,601,false));
+    }
+
     @Test public void joinedBoundsFollowHostFractionNotLocalTime() {
         SideTap tap=SideTap.from(900,240,60,400,540,1200,800,0,50,1);
         SideTap.Path path=tap.path(100,110,400,540,1200,800,90);

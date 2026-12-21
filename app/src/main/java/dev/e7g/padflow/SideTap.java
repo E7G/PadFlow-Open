@@ -165,6 +165,42 @@ final class SideTap {
     final long start;
     private final float speed;
 
+    // A scrolled row may expose only a slice of its icon. Start the
+    // undistorted emblem inside the visible intersection, never in the
+    // search field or another row. A sliver still gets a normal click.
+    static Path source(int x,int y,int size,int left,int top,int right,int bottom) {
+        if (size<=0 || x>Integer.MAX_VALUE-size || y>Integer.MAX_VALUE-size) return null;
+        int l=Math.max(x,left),t=Math.max(y,top);
+        int r=Math.min(x+size,right),b=Math.min(y+size,bottom);
+        if (r<=l || b<=t) return null;
+        int side=Math.min(r-l,b-t);
+        // Rect.centerX/Y use integer coordinates in both processes.
+        // An even crop avoids a half-pixel excursion above the list.
+        if (side<size) side&=~1;
+        if (side*4L<size) return null;
+        l+=(r-l-side)/2;
+        t+=(b-t-side)/2;
+        return new Path(l,t,l+side,t+side);
+    }
+
+    // Near the list boundary the row can still be a real click target
+    // even though its icon has already scrolled away. Keep the same icon
+    // column and inscribe a small anchor in the row's visible remainder.
+    static Path rowSource(int x,int y,int size,int left,int top,int right,int bottom) {
+        Path icon=source(x,y,size,left,top,right,bottom);
+        if (icon!=null) return icon;
+        if (size<=0 || left>x || (long)x+size>right || top>=bottom) return null;
+        long height=(long)bottom-top;
+        // Only for a vertically clipped row, not an arbitrary rectangle.
+        if (height>=size) return null;
+        // Clamp at the smallest even icon crop instead of suddenly
+        // expanding to the full row height when it crosses the threshold.
+        int side=(int)((size+7L)/8)*2;
+        if (height<side) return null;
+        int start=x+(size-side)/2,edge=y<top ? top : bottom-side;
+        return new Path(start,edge,start+side,edge+side);
+    }
+
     static SideTap from(int cx,int cy,int size,int width,int height,int sw,int sh,
                         long start,long now,float speed) {
         if (size<=0 || width<=size || height<=size || width>sw || height>sh ||

@@ -474,7 +474,10 @@ public class Picker extends Activity {
             // Prepare the independent buffers in parallel with window
             // attachment. The child stays hidden until the click and the
             // first committed frame; a failed show also goes through close().
-            if (early && path!=null && emblem!=null)
+            // A layout refresh can finish between UP and ListView's click.
+            // The popup still has its first frame to commit. Race it with
+            // warm graphics, without adding a wait if the worker is late.
+            if ((early || landingHint!=null) && path!=null && emblem!=null)
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
                         shape,emblem.getDrawable(),plate,dp(2),dp(22),landingHint!=null);
             popup=new PopupWindow(root,width,height,false);
@@ -500,16 +503,14 @@ public class Picker extends Activity {
             int x=origin[0]+(row.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ?
                     row.getWidth()-row.getPaddingRight()-size : row.getPaddingLeft());
             int y=origin[1]+(row.getHeight()-size)/2;
-            iconRect=new Rect(x,y,x+size,y+size);
             Rect visible=new Rect();
             if (!row.getGlobalVisibleRect(visible)) return false;
             row.getRootView().getLocationOnScreen(origin);
             visible.offset(origin[0],origin[1]);
-            if (!visible.contains(iconRect)) return false;
-            WindowInsets insets=row.getRootWindowInsets();
-            int left=SideLanding.select(landingHint,android.os.SystemClock.elapsedRealtime(),
-                    rotation,area.width(),area.height(),target.width(),target.height(),
-                    area.centerX()-target.width()/2,insets==null || insets.isVisible(WindowInsets.Type.ime()));
+            SideTap.Path start=SideTap.rowSource(x,y,size,visible.left,visible.top,visible.right,visible.bottom);
+            if (start==null) return false;
+            iconRect=new Rect(start.left(),start.top(),start.right(),start.bottom());
+            int left=tapLeft(row,area,target.width(),target.height(),rotation);
             target.offsetTo(left,area.centerY()-target.height()/2);
             SideTap first=pose(0);
             if (!usable.contains(target) || first==null) return false;
@@ -930,6 +931,15 @@ public class Picker extends Activity {
         submit(app,row,landing);
     }
 
+    // Placement belongs to the click, not to the availability of artwork.
+    // Recheck the original hint at use time; never prolong its lifetime.
+    private int tapLeft(View row,Rect area,int w,int h,int rotation) {
+        WindowInsets insets=row.getRootWindowInsets();
+        return SideLanding.select(landingHint,android.os.SystemClock.elapsedRealtime(),
+                rotation,area.width(),area.height(),w,h,area.centerX()-w/2,
+                insets==null || insets.isVisible(WindowInsets.Type.ime()));
+    }
+
     private void submit(ComponentName app,View row,DropPreview landing) {
         Rect target=landing==null ? null : new Rect(landing.target);
         ActivityOptions animation;
@@ -938,9 +948,13 @@ public class Picker extends Activity {
             float d=getResources().getDisplayMetrics().density;
             int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
             int x=area.centerX()-w/2,y=area.centerY()-h/2;
+            if (side && arrivals!=null && sender>=0 && getDisplay()!=null)
+                x=tapLeft(row,area,w,h,getDisplay().getRotation());
             target=new Rect(x,y,x+w,y+h);
-            animation=side ? ActivityOptions.makeClipRevealAnimation(row,0,0,
-                    row.getWidth(),row.getHeight()) : ActivityOptions.makeBasic();
+            Rect visible=new Rect();
+            animation=side && row.getLocalVisibleRect(visible) && !visible.isEmpty() ?
+                    ActivityOptions.makeClipRevealAnimation(row,visible.left,visible.top,
+                            visible.width(),visible.height()) : ActivityOptions.makeBasic();
         } else {
             int[] xy=new int[2];
             row.getLocationOnScreen(xy);
