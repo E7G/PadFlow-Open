@@ -91,6 +91,36 @@ public class MoveLatchTest {
         assertFalse(latch.dirty());
     }
 
+    @Test public void stalePulseCannotDelayTheSameInputTwice() {
+        latch.input();
+        assertFalse(latch.needsCatchUp());
+        assertTrue(plan(41,MS,18*MS)>0);
+        assertTrue(latch.needsCatchUp());
+        assertEquals(-1,latch.take(F+18*MS));
+        assertFalse(latch.armed());
+        latch.input();
+        assertTrue(latch.needsCatchUp());
+        latch.reset(); // the current pulse paints without deferring
+        assertFalse(latch.needsCatchUp());
+        assertEquals(-1,latch.takeRelease(F+22*MS));
+        latch.input();
+        assertFalse(latch.needsCatchUp());
+    }
+
+    @Test public void idleOrConsumedTimerDoesNotSuppressFreshSampling() {
+        assertTrue(plan(1,MS,18*MS)>0);
+        assertFalse(latch.needsCatchUp());
+        assertEquals(-1,latch.take(F+20*MS));
+        latch.input();
+        assertFalse(latch.needsCatchUp());
+        assertTrue(plan(2,MS,18*MS)>0);
+        assertEquals(2,latch.take(F+13*MS));
+        latch.input();
+        assertFalse(latch.needsCatchUp());
+        latch.reset();
+        assertFalse(latch.needsCatchUp());
+    }
+
     @Test public void expiredFrameKeepsLatestInputForFreshCallback() {
         latch.input();
         plan(81,MS,18*MS);

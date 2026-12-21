@@ -67,6 +67,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean tracking;
     private final MoveLatch latch=new MoveLatch();
     private final MoveSample samples=new MoveSample();
+    // Use the same Shell looper as input, without waiting behind a view
+    // traversal barrier. Other callbacks keep their original ordering.
+    private final Handler motionQueue=Handler.createAsync(Looper.myLooper());
+
     private final Runnable publishMove=this::publishMove;
     private boolean directTouch;
     private float downX,downY;
@@ -192,7 +196,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     titleDrop.waitForFocus();
                 else titleDrop.clear();
                 directTouch=false;
-                if (latch.armed()) handler.removeCallbacks(publishMove);
+                if (latch.armed()) motionQueue.removeCallbacks(publishMove);
                 if (latch.dirty()) request();
                 latch.reset();
                 samples.reset();
@@ -685,7 +689,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (id>=0) frame.setFrameTimeline(id);
         }
         frame.apply();
-        if (changeTask && titleStart.active()) titleStart.sent(System.nanoTime());
+        if (changeTask && titleStart.active()) titleStart.sent(System.nanoTime(),m.x,viewport.y);
         if (grabbed!=null && changeTask)
             grabbed.submitted(m.lift.left(m.x,m.w*m.scaleX())+offsetX,viewport.y+offsetY,sx,sy);
         if (corner && changeTask && !viewport.adjusted && imeCrop==0 && m.lift.factor==1)
@@ -1937,7 +1941,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (directTouch && dragged && latch.armed() && simpleMove() && task.isValid()) {
                     // The handler would otherwise discard this timeline on
                     // recycle and leave a two-vsync gap before the return.
-                    handler.removeCallbacks(publishMove);
+                    motionQueue.removeCallbacks(publishMove);
                     long id=latch.takeRelease(System.nanoTime());
                     if (id>=0) {
                         frame.setFrameTimeline(id);
@@ -2020,7 +2024,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         frame.setPosition(task,m.x,m.y).apply();
         transformed=m.x!=bounds.left || m.y!=bounds.top;
         g.submitted(m.x,m.y,1,1);
-        titleStart.begin(System.nanoTime());
+        titleStart.begin(System.nanoTime(),m.x,m.y);
         if (firstPositions<8) {
             firstPositions++;
             android.util.Log.d("PadFlowPlace",grabbed==null ? "pair step after focus" : "pair step during focus");
@@ -2030,7 +2034,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Do not advance lift, sample a future position or steal a pending
     // deadline. Move the entire parent with its already submitted scale.
     private void bridgeTitlePosition() {
-        if (!titleStart.take(System.nanoTime(),scheduled,latch.armed())) return;
+        if (!titleStart.take(System.nanoTime(),scheduled,latch.armed(),m.x,m.y)) return;
         if (!directPositionReady()) return;
         float left=m.lift.left(m.x,m.w);
         frame.setPosition(task,left,m.y).apply();
@@ -2055,14 +2059,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private boolean lateMove(Choreographer.FrameData pulse) {
         if (!directTouch) return false;
-        if (latch.armed()) handler.removeCallbacks(publishMove);
-        if (dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
+        if (latch.armed()) motionQueue.removeCallbacks(publishMove);
+        if (!latch.needsCatchUp() && dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
                 simpleMove() && (!m.lift.rising() || latch.dirty())) {
             Choreographer.FrameTimeline target=pulse.getPreferredFrameTimeline();
             long time=pulse.getFrameTimeNanos();
             long delay=latch.plan(target.getVsyncId(),time,System.nanoTime(),
                     target.getDeadlineNanos(),target.getExpectedPresentationTimeNanos(),m.lift.sampleBudget(time));
-            if (delay>0 && handler.postDelayed(publishMove,delay)) return true;
+            if (delay>0 && motionQueue.postDelayed(publishMove,delay)) return true;
         }
         latch.reset();
         samples.reset();
@@ -2107,7 +2111,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // resetTask must clear it on detach or handoff.
             transformed=m.lift.factor!=1 || m.fit.active() || samples.x!=bounds.left || samples.y!=bounds.top;
             frame.apply();
-            if (titleStart.active()) titleStart.sent(System.nanoTime());
+            if (titleStart.active()) titleStart.sent(System.nanoTime(),samples.x,samples.y);
             if (grabbed!=null) {
                 float scale=m.scale*m.lift.factor;
                 grabbed.submitted(m.lift.left(samples.x,m.w*m.scale),samples.y,scale,scale);
@@ -2503,7 +2507,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         clearBar();
         titleDrop.clear();
         if (pullTarget.active()) pullTarget.release();
-        if (latch.armed()) handler.removeCallbacks(publishMove);
+        if (latch.armed()) motionQueue.removeCallbacks(publishMove);
         latch.reset();
         samples.reset();
         directTouch=false;

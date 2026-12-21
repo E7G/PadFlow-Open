@@ -70,18 +70,32 @@ final class OpenFocus {
     // No delayed work: only a real MOVE can spend the opportunity.
     static final class Start {
         private long start,last;
+        private float x,y;
         private boolean armed;
-        void begin(long now) { start=last=now; armed=true; }
+        void begin(long now,float px,float py) {
+            start=last=now;
+            x=px; y=py;
+            armed=Float.isFinite(x) && Float.isFinite(y);
+        }
         void clear() { armed=false; }
         boolean active() { return armed; }
-        void sent(long now) {
-            if (now<last || now-start>=100_000_000L) clear();
-            last=now;
-        }
-        boolean take(long now,boolean scheduled,boolean latched) {
+        private boolean current(long now,float px,float py) {
             if (!armed) return false;
-            if (now<last || now-start>=100_000_000L) { clear(); return false; }
-            if (!scheduled || latched || now-last<18_000_000L) return false;
+            if (now<last || now-start>=100_000_000L ||
+                    !Float.isFinite(px) || !Float.isFinite(py)) clear();
+            return armed;
+        }
+        // Coordinates before the visual scale correction: a frame changing
+        // only width, height or corner radius has not moved the title pivot.
+        void sent(long now,float px,float py) {
+            if (!current(now,px,py) || (px==x && py==y)) return;
+            x=px; y=py; last=now;
+        }
+        boolean take(long now,boolean scheduled,boolean latched,float px,float py) {
+            if (!current(now,px,py) || !scheduled || latched || now-last<18_000_000L) return false;
+            // One real, visible correction, after a missed 60 Hz interval.
+            float dx=px-x,dy=py-y;
+            if (dx*dx+dy*dy<1) return false;
             clear();
             return true;
         }

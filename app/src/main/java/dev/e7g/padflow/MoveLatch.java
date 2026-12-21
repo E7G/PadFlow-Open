@@ -7,7 +7,7 @@ final class MoveLatch {
     private static final long RESERVE_NS=5_000_000L;
     private static final long MIN_WAIT_NS=4_000_000L;
     private long id=-1,deadline,sampleTime;
-    private boolean updated;
+    private boolean updated,expired;
 
     void input() { updated=true; }
     boolean armed() { return id>=0; }
@@ -33,12 +33,18 @@ final class MoveLatch {
     long take(long now) {
         long token=id;
         id=-1;
-        if (!updated || token<0 || now>=deadline) return -1;
+        if (!updated || token<0) return -1;
+        expired=now>=deadline;
+        if (expired) return -1;
         updated=false;
         return token;
     }
 
     boolean dirty() { return updated; }
+
+    // If the previous sample never got to submit, paint the current
+    // position on this pulse, rather than waiting a second time.
+    boolean needsCatchUp() { return updated && (armed() || expired); }
 
     // UP can arrive between the vsync callback and its delayed dispatch.
     // Use that one frame for the real release point, never a stale sample.
@@ -53,6 +59,6 @@ final class MoveLatch {
 
     void reset() {
         id=-1;
-        updated=false;
+        updated=expired=false;
     }
 }

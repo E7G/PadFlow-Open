@@ -7,7 +7,7 @@ import static dev.e7g.padflow.Motion.Action.*;
 
 public class MoveLiftTest {
     private final Motion m=new Motion(1.75f);
-    private static final long T=130_000_000L;
+    private static final long T=320_000_000L;
 
     private void grab() {
         m.sync(0,49,1920,1102,633,1057,644,49,1920,1200);
@@ -44,7 +44,10 @@ public class MoveLiftTest {
         m.lift.start(T+65_000_000L);
         assertEquals(7_000_000L,m.lift.sampleBudget(T+70_000_000L));
         m.lift.step(T+100_000_000L);
+        assertEquals(1.0113942f,m.lift.factor,.000001f);
         m.lift.start(T+110_000_000L);
+        assertTrue(m.lift.rising());
+        m.lift.step(T+300_000_000L);
         assertFalse(m.lift.rising());
         assertEquals(MoveLift.PEAK,m.lift.factor,0);
     }
@@ -74,6 +77,10 @@ public class MoveLiftTest {
             assertEquals(ms,latch.take(frame+11_000_000L));
         }
         m.lift.step(T+100_000_000L);
+        assertTrue(m.lift.rising());
+        assertEquals(MoveLatch.WAIT_NS,m.lift.sampleBudget(T+100_000_000L));
+        m.lift.step(T+300_000_000L);
+        assertFalse(m.lift.rising());
         assertEquals(MoveLatch.WAIT_NS,m.lift.sampleBudget(T));
     }
 
@@ -90,7 +97,7 @@ public class MoveLiftTest {
     @Test public void topCenterAnchoredEvenWhenProjected() {
         grab();
         float previous=1;
-        for (int i=0;i<=125;i++) {
+        for (int i=0;i<=305;i++) {
             m.lift.step(i*1_000_000L);
             float k=m.lift.factor,w=m.w*m.scale;
             assertTrue(k>=previous && k<=1.02f);
@@ -112,6 +119,36 @@ public class MoveLiftTest {
         assertEquals(49,m.y,0);
         assertEquals(m.fit.zoom,m.scale,0);
         assertTrue(m.keepBuffer());
+    }
+
+    @Test public void positionAndSamplingNeverWaitForTheSizeSpring() {
+        grab();
+        for (int hz:new int[]{60,90,120}) {
+            m.lift.hold(1);
+            m.lift.start(T);
+            for (int i=1;i<=hz/5;i++) m.lift.step(T+i*1_000_000_000L/hz);
+            assertEquals(1.0183641f,m.lift.factor,.000001f);
+            assertEquals(934,m.x,0);
+            assertEquals(MoveLatch.WAIT_NS,m.lift.sampleBudget(T+200_000_000L));
+            m.lift.step(T+299_999_999L);
+            assertTrue((MoveLift.PEAK-m.lift.factor)*1920<.25f);
+            m.lift.step(T+300_000_000L);
+            assertFalse(m.lift.rising());
+        }
+    }
+
+    @Test public void interruptedGrowthContinuesFromTheSubmittedScale() {
+        m.lift.hold(1.01f);
+        m.lift.start(T);
+        m.lift.step(T+50_000_000L);
+        assertEquals(1.0123683f,m.lift.factor,.000001f);
+        float size=m.lift.factor;
+        m.lift.step(T+30_000_000L);
+        assertEquals(size,m.lift.factor,0);
+        m.lift.hold(size);
+        m.lift.start(T+80_000_000L);
+        m.lift.step(T+80_000_000L);
+        assertEquals(size,m.lift.factor,0);
     }
 
     @Test public void regrabDuringReturnDoesNotGrowOrDrift() {

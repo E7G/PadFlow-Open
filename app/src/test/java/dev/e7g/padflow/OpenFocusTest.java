@@ -34,29 +34,42 @@ public class OpenFocusTest {
 
     @Test public void onlyOneOverdueUnlatchedMoveCanBridgeTheLift() {
         OpenFocus.Start start=new OpenFocus.Start();
-        assertFalse(start.take(20_000_000,true,false));
-        start.begin(0);
-        assertFalse(start.take(16_666_667,true,false));
-        start.sent(17_000_000);
-        assertFalse(start.take(34_999_999,true,false));
-        assertFalse(start.take(35_000_000,false,false));
-        assertFalse(start.take(35_000_001,true,true));
-        assertTrue(start.take(35_000_002,true,false));
-        start.sent(36_000_000);
-        assertFalse(start.take(60_000_000,true,false));
+        assertFalse(start.take(20_000_000,true,false,5,7));
+        start.begin(0,1,2);
+        assertFalse(start.take(17_999_999,true,false,3,2));
+        start.sent(17_000_000,3,2);
+        assertFalse(start.take(34_999_999,true,false,6,2));
+        assertFalse(start.take(35_000_000,false,false,6,2));
+        assertFalse(start.take(35_000_001,true,true,6,2));
+        assertTrue(start.take(35_000_002,true,false,6,2));
+        start.sent(36_000_000,7,2);
+        assertFalse(start.take(60_000_000,true,false,9,2));
+    }
+
+    @Test public void sizeOnlyPaintDoesNotResetTranslationClock() {
+        OpenFocus.Start start=new OpenFocus.Start();
+        start.begin(0,400,156);
+        start.sent(13_000_000,400,156);
+        assertFalse(start.take(18_000_000,true,false,400,156));
+        assertFalse(start.take(18_000_001,true,false,400.5f,156.5f));
+        assertTrue(start.take(18_000_002,true,false,400,157));
+        assertFalse(start.active());
     }
 
     @Test public void lateCancelledOrReversedClockCannotRestartLift() {
         OpenFocus.Start start=new OpenFocus.Start();
-        start.begin(0);
-        start.sent(70_000_000);
-        assertFalse(start.take(100_000_000,true,false));
-        start.begin(40);
-        assertFalse(start.take(39,true,false));
+        start.begin(0,1,1);
+        start.sent(70_000_000,2,2);
+        assertFalse(start.take(100_000_000,true,false,8,8));
+        start.begin(40,1,1);
+        assertFalse(start.take(39,true,false,8,8));
         assertFalse(start.active());
-        start.begin(60);
+        start.begin(60,1,1);
         start.clear();
-        assertFalse(start.take(20_000_000,true,false));
+        assertFalse(start.take(20_000_000,true,false,8,8));
+        start.begin(0,1,1);
+        assertFalse(start.take(20_000_000,true,false,Float.NaN,1));
+        assertFalse(start.active());
     }
 
     @Test public void firstStepRequiresChangedFiniteUnscaledPoseAndFreshGrab() {
