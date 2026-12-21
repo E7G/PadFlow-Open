@@ -4,6 +4,111 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void equalFirstVsyncDoesNotRepeatTheSynchronousLaunchPosition() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        var tail=tap.landing(154,60,tap.remaining(154),100);
+        var bridge=new SideTap.Transfer(tail);
+        float local=tap.progress(127);
+        float initial=bridge.progress(0,156,156);
+        assertEquals(initial,bridge.progress(0,156,156),0);
+        float next=bridge.progress(0,156,172);
+        assertTrue(local<initial && initial<next);
+        assertEquals(tail.progress(156),next,0);
+        assertTrue(Math.max(initial-local,next-initial)<next-local);
+        assertEquals(tail.progress(173),bridge.progress(.1f,173,176),0);
+        assertEquals(1,bridge.progress(1,tail.end()-3,tail.end()-3),0);
+    }
+
+    @Test public void reserveIsBoundedAndCanNeverReturnOnLaterFrames() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        for (int age=64;age<164;age++) {
+            long now=50+age;
+            var tail=tap.landing(now,60,tap.remaining(now),100);
+            assertNotNull(tail);
+            var bridge=new SideTap.Transfer(tail);
+            float previous=tap.progress(now-10);
+            for (int i=0;i<=18;i++) {
+                long t=now+i/3;
+                float f=bridge.progress(0,t,now+i);
+                assertTrue(f>=previous && f>=tail.progress(t-10) && f<=tail.progress(t));
+                if (i>=2) assertEquals(tail.progress(t),f,0);
+                previous=f;
+            }
+            assertEquals(1,bridge.progress(.9f,tail.end(),tail.end()),0);
+        }
+    }
+
+    @Test public void onlyTheStartupPairCanHoldTravel() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        var tail=tap.landing(150,60,180,100);
+        for (int lag=0;lag<=8;lag++) {
+            var bridge=new SideTap.Transfer(tail);
+            assertEquals(tail.progress(140+lag),bridge.progress(0,150,150+lag),0);
+            assertEquals(10-lag,bridge.reservedMs());
+            assertEquals(tail.progress(141+lag),bridge.progress(0,151,151+lag),0);
+            assertEquals(tail.progress(151),bridge.progress(0,151,152+lag),0);
+            assertEquals(0,bridge.reservedMs());
+        }
+    }
+
+    @Test public void secondStartupSampleCannotOverwriteTheReserveBeforeDisplay() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        var tail=tap.landing(100,60,180,100);
+        for (int[] clocks:new int[][]{{109,115,115},{107,108,115},{119,130,137}}) {
+            var bridge=new SideTap.Transfer(tail);
+            float a=bridge.progress(0,clocks[0],clocks[0]);
+            float b=bridge.progress(0,clocks[1],clocks[1]);
+            float c=bridge.progress(0,clocks[2],clocks[2]+4);
+            assertTrue(a<=b && b<c);
+            assertEquals(tail.progress(clocks[2]),c,0);
+        }
+        for (int delay:new int[]{12,20,80}) {
+            var bridge=new SideTap.Transfer(tail);
+            bridge.progress(0,107,107);
+            assertEquals(tail.progress(107+delay),bridge.progress(0,107+delay,107+delay),0);
+        }
+    }
+
+    @Test public void noOffsetOnSeekStaleClockOrNearEnd() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        var tail=tap.landing(150,60,180,100);
+        for (long[] pair:new long[][]{{112,112},{150,149},{152,161},{tail.end()-99,tail.end()-99}})
+            assertEquals(tail.progress(pair[0]),new SideTap.Transfer(tail).progress(0,pair[0],pair[1]),0);
+        var bridge=new SideTap.Transfer(tail);
+        assertEquals(tail.progress(150),bridge.progress(.1f,150,150),0);
+        assertEquals(tail.progress(152),bridge.progress(0,152,152),0);
+    }
+
+    @Test public void onlyTheSameActivePressCanWarmARefreshedHost() {
+        var c=new SideTap.Contact();
+        c.begin(1,10,10,200);
+        assertFalse(c.mayWarm(200,199));
+        assertFalse(c.mayWarm(200,211));
+        assertTrue(c.mayWarm(200,212));
+        assertTrue(c.mayWarm(200,240));
+        assertFalse(c.mayWarm(200,241));
+        c.begin(1,10,10,215);
+        assertFalse(c.mayWarm(200,230));
+        assertTrue(c.mayWarm(215,230));
+        c.cancel();
+        assertFalse(c.mayWarm(215,231));
+    }
+
+    @Test public void refreshAfterScrollMultiTouchOrCancelNeverPreparesATap() {
+        for (int i=0;i<4;i++) {
+            var c=new SideTap.Contact();
+            c.begin(1,20,20,100);
+            assertFalse(c.within(i==0 ? 2 : 1,i==1 ? 2 : 1,i==2 ? 38 : 20,i==3 ? Float.NaN : 20,8));
+            assertFalse(c.within(1,1,20,20,8));
+            assertFalse(c.mayWarm(100,125));
+        }
+        var c=new SideTap.Contact();
+        c.begin(1,Float.NaN,10,200);
+        assertFalse(c.mayWarm(200,212));
+        c.begin(1,10,10);
+        assertFalse(c.mayWarm(-1,12));
+    }
+
     @Test public void pairedLandingMatchesCurrentSpringAndBrakesWithoutAnotherPeak() {
         var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
         for (int age=0;age<164;age++) {

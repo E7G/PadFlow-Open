@@ -152,10 +152,20 @@ final class SideTap {
     static final class Contact {
         private int pointer=-1;
         private float x,y;
+        private long pressed=-1;
+        static final int WARM_AFTER=12;
 
-        void begin(int id,float left,float top) {
+        void begin(int id,float left,float top) { begin(id,left,top,-1); }
+        void begin(int id,float left,float top,long down) {
+            pressed=down;
             pointer=Float.isFinite(left) && Float.isFinite(top) ? id : -1;
             x=left; y=top;
+        }
+        // Geometry refresh can outlive a gesture. A different DOWN (even
+        // from the same pointer) and a return from scrolling are not taps.
+        boolean mayWarm(long down,long now) {
+            return pointer>=0 && down>=0 && pressed==down && now>=down &&
+                    now-down>=WARM_AFTER && now-down<=40;
         }
         void cancel() { pointer=-1; }
         boolean within(int id,int pointers,float left,float top,int slop) {
@@ -333,6 +343,48 @@ final class SideTap {
             if (tick>=end) return 1;
             double r=(double)(end-tick)/(end-at);
             return (float)(1-r*r*(gap*(3-2*r)-slope*(1-r)));
+        }
+    }
+
+    // ValueAnimator synchronously samples zero before its first pulse.
+    // The next vsync can have the very same animation clock value. Leave
+    // some travel for that pulse. The first sample can be followed by
+    // several zero-fraction callbacks within the same millisecond.
+    // Never forecast a position or shift the original deadline.
+    static final class Transfer {
+        private final Landing path;
+        private long first=-1;
+        private int samples;
+        private int reserve;
+        int reservedMs() { return reserve; }
+        Transfer(Landing path) { this.path=path; }
+
+        float progress(float fraction,long tick,long uptime) {
+            if (first<0) {
+                first=uptime;
+                if (fraction==0 && tick>=0 && tick-path.source.start>=64 &&
+                        path.end-tick>=100 && uptime>=tick && uptime-tick<=8) {
+                    // The local worker already led its most recent pulse.
+                    // A stale frame stamp needs less correction than a
+                    // synchronous launch outside the frame callback.
+                    reserve=10-(int)(uptime-tick);
+                }
+            }
+            if (fraction>=1) {
+                reserve=0;
+                return 1;
+            }
+            if (reserve>0) {
+                long age=uptime-first;
+                // AnimatorSet starts its child and pulses it at play time
+                // zero. Both transactions can precede one display frame.
+                // Do not discard the offset on the second synchronous call
+                // just because uptime has advanced. Never re-arm on a seek.
+                if (++samples>2 || fraction!=0 || age<0 || age>=12 ||
+                        tick>uptime || uptime-tick>8) reserve=0;
+                else reserve=Math.min(reserve,10-(int)(uptime-tick));
+            }
+            return path.progress(tick-reserve);
         }
     }
 

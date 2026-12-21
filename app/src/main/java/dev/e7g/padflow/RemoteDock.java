@@ -245,8 +245,14 @@ final class RemoteDock {
         long now=SystemClock.uptimeMillis();
         SideTap.Landing tail=pose.tap.landing(now,hz,bounds.getDuration(),alpha.getDuration());
         if (tail==null) return;
-        bounds.setInterpolator(u->u>=1 ? 1 : tail.progress(
-                android.view.animation.AnimationUtils.currentAnimationTimeMillis()));
+        SideTap.Transfer transfer=new SideTap.Transfer(tail);
+        bounds.setInterpolator(u->{
+            long tick=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+            float value=transfer.progress(u,tick,SystemClock.uptimeMillis());
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.transferMs",tick-tail.source().start-transfer.reservedMs());
+            return value;
+        });
         bounds.setDuration(tail.end()-now);
         if (android.os.Trace.isEnabled())
             android.os.Trace.setCounter("PadFlow.landingMs",tail.end()-pose.tap.start);

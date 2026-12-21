@@ -118,9 +118,9 @@ public class Picker extends Activity {
     private Object refreshing;
     private long checkedAt=-1;
 
-    // Ask on DOWN, before ListView confirms the click. An answer can
-    // update geometry only. It can never launch, click, or delay a drag.
-    private void refreshLanding() {
+    // A successful refresh can also prepare a transparent host while the
+    // original finger is still down. No icon work, selection or click here.
+    private void refreshLanding(SideList list,View touched,long down) {
         long now=android.os.SystemClock.elapsedRealtime();
         if (arrivals==null || sender<0 || getDisplay()==null || !hasWindowFocus() ||
                 launchPending || (checkedAt>=0 && now-checkedAt<500) ||
@@ -140,6 +140,17 @@ public class Picker extends Activity {
             landingHint=fresh!=null && fresh.length==7 && fresh[0]>=now &&
                     fresh[1]==getDisplay().getRotation() ? fresh : null;
             if (landingHint!=null && reply.replyTo!=null) arrivals=reply.replyTo;
+            if (landingHint!=null && sparePopup==null && down>=0 &&
+                    touched instanceof IconRow icon && icon.isClickable()) {
+                long[] confirmed=landingHint;
+                warmPress=()->{
+                    warmPress=null;
+                    if (landingHint==confirmed && list.row==icon && !list.dragging &&
+                            icon.contact.mayWarm(down,android.os.SystemClock.uptimeMillis()) &&
+                            icon.selected(list)>=0) reserveHost();
+                };
+                mainHandler.postAtTime(warmPress,down+SideTap.Contact.WARM_AFTER);
+            }
             if (refreshes<6) {
                 refreshes++;
                 android.util.Log.d("PadFlowSide","refreshed="+(landingHint!=null)+
@@ -391,7 +402,7 @@ public class Picker extends Activity {
             int id=e.getPointerId(0),count=e.getPointerCount();
             if (action==MotionEvent.ACTION_DOWN) {
                 cancelSent=false;
-                contact.begin(id,e.getX(),e.getY());
+                contact.begin(id,e.getX(),e.getY(),e.getDownTime());
             } else if (cancelSent) return true;
             for (int i=0;i<e.getHistorySize();i++)
                 if (!contact.within(id,count,e.getHistoricalX(i),e.getHistoricalY(i),slop)) break;
@@ -443,8 +454,15 @@ public class Picker extends Activity {
     private boolean hostDrawn;
     private final Runnable reserveHost=this::reserveHost;
     private final Runnable expireHost=this::discardHost;
+    private Runnable warmPress;
+
+    private void cancelWarmPress() {
+        if (warmPress!=null) mainHandler.removeCallbacks(warmPress);
+        warmPress=null;
+    }
 
     private void discardHost() {
+        cancelWarmPress();
         mainHandler.removeCallbacks(reserveHost);
         mainHandler.removeCallbacks(expireHost);
         PopupWindow old=sparePopup;
@@ -599,16 +617,6 @@ public class Picker extends Activity {
             FrameLayout root=reserved ? (FrameLayout)popup.getContentView() : new FrameLayout(Picker.this);
             var cached=icons.get((ComponentName)source.getTag());
             var shape=SideSurface.background(dp(2),dp(22));
-            // The reserved host already has a committed transparent frame.
-            // Keep it empty instead of laying out two invisible child views.
-            if (reserved && cached!=null && landingHint!=null) {
-                previewLeft=path.left();
-                previewTop=path.top();
-                surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                        shape,cached,plate,dp(2),dp(22),true,buffersReady);
-                if (surface!=null) return;
-            }
-            addPreviewViews(root,cached,shape);
             int width=area.width(),height=area.height();
             if (path!=null) {
                 previewLeft=path.left();
@@ -616,15 +624,18 @@ public class Picker extends Activity {
                 width=path.right()-previewLeft;
                 height=path.bottom()-previewTop;
             }
-            // Prepare the independent buffers in parallel with window
-            // attachment. The child stays hidden until the click and the
-            // first committed frame; a failed show also goes through close().
-            // A layout refresh can finish between UP and ListView's click.
-            // The popup still has its first frame to commit. Race it with
-            // warm graphics, without adding a wait if the worker is late.
-            if (!reserved && (early || landingHint!=null) && path!=null && emblem!=null)
+            // Fresh hosts still need a real frame commit. Prepare buffers
+            // alongside it, without inflating invisible TextView/ImageView
+            // children. A late worker restores them only after a real click.
+            if (path!=null && cached!=null && landingHint!=null)
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                        shape,emblem.getDrawable(),plate,dp(2),dp(22),landingHint!=null,buffersReady);
+                        shape,cached,plate,dp(2),dp(22),true,buffersReady);
+            if (surface==null) {
+                addPreviewViews(root,cached,shape);
+                if (early && landingHint==null && path!=null && emblem!=null)
+                    surface=SideSurface.prepare(target.width(),target.height(),dp(52),
+                            shape,emblem.getDrawable(),plate,dp(2),dp(22),false,buffersReady);
+            }
             if (reserved) return;
             popup=previewWindow(root,width,height);
             try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,previewLeft,previewTop); }
@@ -1026,6 +1037,7 @@ public class Picker extends Activity {
         }
 
         private void clearDrag() {
+            cancelWarmPress();
             if (preview!=null) preview.close();
             preview=null;
             if (row!=null) { row.setTranslationX(0); row.setAlpha(1); }
@@ -1056,8 +1068,11 @@ public class Picker extends Activity {
                 int pos=pointToPosition((int)e.getX(),(int)e.getY());
                 if (pos>=0 && getItemAtPosition(pos) instanceof Entry entry) {
                     item=entry;
-                    if (onFilterTouchEventForSecurity(e)) refreshLanding();
                     row=getChildAt(pos-getFirstVisiblePosition());
+                    if (onFilterTouchEventForSecurity(e))
+                        refreshLanding(this,row,e.getPointerCount()==1 &&
+                                e.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN) ?
+                                e.getDownTime() : -1);
                 }
                 if (!sameReturn()) stopReturn(false);
             }
