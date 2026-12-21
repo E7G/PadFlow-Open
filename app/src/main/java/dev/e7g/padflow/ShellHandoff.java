@@ -205,10 +205,10 @@ final class ShellHandoff {
         }
     }
 
-    TaskWindow awaitingBarMini(Object binder) {
+    TaskWindow awaitingBarPose(Object binder) {
         for (int i=0;i<windows.size();i++) {
             TaskWindow w=windows.valueAt(i);
-            if (w.awaitingBarMini(binder)) return w;
+            if (w.awaitingBarPose(binder)) return w;
         }
         return null;
     }

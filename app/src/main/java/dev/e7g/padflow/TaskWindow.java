@@ -57,6 +57,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private Motion.Grip grip;
     private Motion.Mode drawn;
     private Object barTransition;
+    private BarPose.Drop barDrop;
     private BarPose barPose;
     private final Runnable revealBarGrips=this::revealBarGrips;
     private float lastRadius=-1;
@@ -990,11 +991,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (req==null) return;
         acceptLateHint=false;
         if (req.mini()) landing.offer(1,appearedAt);
-        if (handler.postDelayed(revealBarGrips,1000)) barTransition=req.transition();
+        if (handler.postDelayed(revealBarGrips,1000)) {
+            barTransition=req.transition();
+            barDrop=req.drop();
+        }
     }
 
-    boolean awaitingBarMini(Object binder) {
-        return barTransition!=null && barTransition.equals(binder) && landing.pending();
+    boolean awaitingBarPose(Object binder) {
+        return barTransition!=null && barTransition.equals(binder) && (landing.pending() || barDrop!=null);
     }
 
     boolean matchesBarChange(RunningTaskInfo info,Rect start,Rect end,Point offset) {
@@ -1005,12 +1009,18 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 start.bottom==m.displayHeight;
     }
 
-    BarPose beginBarMini() {
+    BarPose beginBarPose() {
         if (!idle() || barTransition==null || m.mode!=Motion.Mode.NORMAL ||
                 m.fit.active() || viewport.adjusted || !ValueAnimator.areAnimatorsEnabled()) return null;
-        int side=claim();
-        if (side<0) return null;
-        barPose=BarPose.reserve(m,side);
+        if (barDrop!=null) {
+            if (!barDrop.matches(rotation,(int)m.displayWidth,(int)m.displayHeight,
+                    bounds.left,bounds.top,bounds.width(),bounds.height())) return null;
+            barPose=new BarPose(barDrop);
+        } else {
+            int side=claim();
+            if (side<0) return null;
+            barPose=BarPose.reserve(m,side);
+        }
         if (barPose!=null) {
             transformed=true;
             // Start the watchdog at the real first frame, not task appearance.
@@ -1030,13 +1040,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void revealBarGrips() {
         if (barTransition==null) return;
         barTransition=null;
-        boolean reserved=barPose!=null;
+        boolean reserved=barPose!=null && barDrop==null;
+        boolean placed=barDrop!=null;
+        barDrop=null;
         endBarPose();
         if (closed || header==null || !task.isValid()) return;
         try {
             drawn=null;
             if (reserved && slots.followForRail(m) && caption!=null) caption.keyboardFrame(frame);
-            paint(reserved);
+            paint(reserved || placed);
             scheduleCorner(false);
         } catch (Throwable failure) { fail(failure); }
     }
@@ -3127,6 +3139,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         layers.schedule();
         handler.removeCallbacks(revealBarGrips);
         barTransition=null;
+        barDrop=null;
         m.hide();
         stop();
         try { releaseTransform(next); } catch (Throwable failure) { ShellEntry.report(failure); }

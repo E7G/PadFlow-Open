@@ -1,5 +1,6 @@
 package dev.e7g.padflow;
 
+import android.animation.ValueAnimator;
 import android.app.ActivityManager.RunningTaskInfo;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -16,7 +17,8 @@ final class BarBridge {
     private static final String SHELL="com.android.wm.shell.";
     private record Scope(TaskWindow window,SurfaceControl leash,Object snapshot) {}
     private record Binding(WeakReference<Object> animation,WeakReference<SurfaceControl> leash,
-                           BarPose pose) {}
+                           BarPose pose,WeakReference<Object> snapshot,Rect crop) {}
+    static volatile boolean installed;
     private final ShellHandoff owner;
     private Scope scope; // Shell thread only
     private volatile Binding active;
@@ -24,7 +26,7 @@ final class BarBridge {
     BarBridge(ShellHandoff owner) { this.owner=owner; }
 
     private Scope match(Object binder,Object info) {
-        TaskWindow w=owner.awaitingBarMini(binder);
+        TaskWindow w=owner.awaitingBarPose(binder);
         if (w==null || (int)callMethod(info,"getType")!=6) return null;
         List<?> list=(List<?>)callMethod(info,"getChanges");
         for (int i=0;i<list.size();i++) {
@@ -57,17 +59,28 @@ final class BarBridge {
                         TaskWindow w=scope.window;
                         scope=null;
                         if (b!=null && b.pose.accepts(0)) return;
-                        BarPose pose=w.beginBarMini();
+                        BarPose pose=w.beginBarPose();
                         if (pose==null) return;
+                        if (pose.drop!=null) android.util.Log.d("PadFlowBar","matched pull");
                         active=b=new Binding(new WeakReference<>(p.thisObject),
-                                new WeakReference<>(leash),pose);
+                                new WeakReference<>(leash),pose,new WeakReference<>(p.args[2]),
+                                pose.drop==null ? null : new Rect(0,0,pose.drop.width(),pose.drop.height()));
                     }
                     if (b==null || b.animation.get()!=p.thisObject || b.leash.get()!=leash ||
                             !b.pose.accepts(f) || !leash.isValid()) return;
-                    // Leave snapshot fade, crop, duration, vsync and submission to Shell.
+                    // Keep Shell's crossfade, clock, vsync and submission. A
+                    // live pull already reached its destination. Do not play
+                    // another fullscreen shrink across the same interval.
                     BarPose pose=b.pose;
-                    ((SurfaceControl.Transaction)p.args[0]).setScale(leash,pose.sx(f),pose.sy(f))
-                            .setPosition(leash,pose.x*f,pose.y*f);
+                    SurfaceControl.Transaction tx=(SurfaceControl.Transaction)p.args[0];
+                    if (pose.drop!=null) {
+                        if (b.snapshot.get()!=p.args[2] ||
+                                !(p.args[2] instanceof SurfaceControl snap) || !snap.isValid()) return;
+                        float scale=pose.drop.zoom();
+                        tx.setCrop(leash,b.crop).setScale(snap,scale,scale)
+                                .setPosition(snap,pose.drop.offset(),0);
+                    }
+                    tx.setScale(leash,pose.sx(f),pose.sy(f)).setPosition(leash,pose.left(f),pose.top(f));
                 } catch (Throwable failure) {
                     if (b!=null && b.animation.get()==p.thisObject) b.pose.cancel();
                     ShellEntry.report(failure);
@@ -109,5 +122,32 @@ final class BarBridge {
                 catch (Throwable failure) { ShellEntry.report(failure); }
             }
         });
+        installed=true;
+        // Optional clover optimization. Never change a shared duration scale
+        // or shorten a CHANGE that still has distance to travel.
+        try {
+            findAndHookMethod(SHELL+"transition.WindowAnimation",loader,"start",new XC_MethodHook(){
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    Binding b=active;
+                    if (b==null || b.pose.drop==null || !b.pose.accepts(0)) return;
+                    try {
+                        Object animation=b.animation.get();
+                        SurfaceControl leash=b.leash.get();
+                        if (animation==null || leash==null || !leash.isValid() ||
+                                !(b.snapshot.get() instanceof SurfaceControl snap) || !snap.isValid() ||
+                                !(getObjectField(p.thisObject,"mAnimator") instanceof ValueAnimator clock) ||
+                                getObjectField(animation,"mAnimator")!=clock) return;
+                        Object change=getObjectField(p.thisObject,"mChange");
+                        if (change==null || callMethod(change,"getLeash")!=leash ||
+                                callMethod(change,"getSnapshot")!=snap) return;
+                        if (b.pose.shorten(clock.getDuration(),clock.getStartDelay(),
+                                ValueAnimator.getDurationScale(),clock.isStarted())) {
+                            clock.setDuration(BarPose.LANDED_MS);
+                            android.util.Log.d("PadFlowBar","matched pull clock "+BarPose.LANDED_MS);
+                        }
+                    } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+                }
+            });
+        } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
     }
 }

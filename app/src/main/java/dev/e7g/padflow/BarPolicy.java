@@ -32,7 +32,7 @@ final class BarPolicy {
         private long last;
         private boolean cancelled;
         boolean moved,ready;
-        private boolean shown;
+        private boolean shown,reached;
         private int shownX,shownY;
 
         void submitted() {
@@ -73,6 +73,18 @@ final class BarPolicy {
             return !cancelled && now>=down && now-down>=HOLD && now-down<=500;
         }
 
+        // Undo the entire shrink on retreat, even on devices whose
+        // status bar is taller than the drag slop.
+        float fraction(float py) {
+            if (!moved || cancelled) return 0;
+            float from=grabY+slop;
+            // Once armed, the entire release band must stay at the
+            // destination size. Re-expand continuously below its inner edge.
+            float end=top+(reached ? 40 : 64)*density;
+            float f=Math.max(0,Math.min(1,(py-from)/Math.max(1,end-from)));
+            return f*f*(3-2*f);
+        }
+
         boolean sample(long time,float px,float py) {
             if (cancelled || time<last || time-down>LIMIT ||
                     !(px>=left && px<right && py>=0 && py<bottom)) {
@@ -95,7 +107,11 @@ final class BarPolicy {
                 x=Math.max(left,Math.min(right-width,Math.round(px-width*.5f)));
                 y=Math.max(top,Math.min(bottom-height,Math.round(py-12*density)));
                 ready=py>=top+(ready ? 40 : 64)*density;
-                if (!ready) shown=false;
+                if (ready) reached=true;
+                else {
+                    shown=false;
+                    if (py<=grabY+slop) reached=false;
+                }
             }
             return true;
         }

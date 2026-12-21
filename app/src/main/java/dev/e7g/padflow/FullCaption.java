@@ -242,6 +242,53 @@ final class FullCaption {
         return km!=null && !km.isKeyguardLocked() && !km.isDeviceLocked();
     }
 
+    // UI owns the animation until UP. Then the matching Shell session
+    // owns the reset, even if the transition is aborted or never arrives.
+    private static final class Follow {
+        final BarPose.Follow pose=new BarPose.Follow();
+        final Rect clip=new Rect();
+        final SurfaceControl task,back;
+        final int width,height;
+        boolean dirty,closed;
+
+        Follow(SurfaceControl task,SurfaceControl back,Rect area) {
+            this.task=task; this.back=back;
+            width=area.width(); height=area.height();
+        }
+
+        private int lastX,lastY;
+        private float lastFraction;
+
+        boolean paint(SurfaceControl.Transaction tx,BarPolicy.Pull p,float y,float d) {
+            float f=p.fraction(y);
+            if (dirty && lastX==p.x && lastY==p.y && lastFraction==f) return false;
+            lastX=p.x; lastY=p.y; lastFraction=f;
+            pose.set(width,height,p.x,p.y,p.width,p.height,f);
+            clip.set(pose.left,0,pose.left+pose.width,pose.height);
+            dirty=true;
+            tx.setVisibility(back,true).setCrop(task,clip).setPosition(task,pose.x,pose.y)
+                    .setScale(task,pose.zoom,pose.zoom);
+            TaskCurve.apply(tx,task,pose.curve*20*d);
+            return true;
+        }
+
+        void release(Rect target) {
+            if (closed) return;
+            closed=true;
+            try (var tx=new SurfaceControl.Transaction()) {
+                if (back.isValid()) tx.setVisibility(back,false).reparent(back,null);
+                if (dirty && task.isValid()) {
+                    tx.setScale(task,1,1).setPosition(task,target.left,target.top);
+                    clip.set(0,0,target.width(),target.height());
+                    tx.setCrop(task,target.left==0 && target.top==0 ? null : clip);
+                    TaskCurve.apply(tx,task,0);
+                }
+                tx.apply();
+            } catch (Throwable failure) { ShellEntry.report(failure); }
+            finally { back.release(); }
+        }
+    }
+
     @android.annotation.SuppressLint("ViewConstructor")
     private final class Dots extends View {
         final float d;
@@ -340,6 +387,7 @@ final class FullCaption {
         private Object ticket;
         private BarPolicy.Pull pull;
         private SurfaceControl plate;
+        private Follow follow;
         private SurfaceControl.Transaction frame;
         private boolean pendingFrame;
         private final Runnable timeout=this::endPress;
@@ -358,7 +406,8 @@ final class FullCaption {
                     if (work==null) return;
                     var plan=new BarPolicy.Pull(rotation,s.area.width(),s.area.height(),s.d,
                             work.left,work.top,work.right,work.bottom,x,y,slop,at);
-                    main.post(()->arm(s,key,plan));
+                    Follow candidate=s.prepareFollow();
+                    if (!main.post(()->arm(s,key,plan,candidate)) && candidate!=null) candidate.release(s.area);
                 } catch (Throwable failure) { ShellEntry.report(failure); }
             });
         }
@@ -368,9 +417,13 @@ final class FullCaption {
                     getDisplay()!=null && startRotation==getDisplay().getRotation() && fits();
         }
 
-        private void arm(Session s,Object key,BarPolicy.Pull plan) {
+        private void arm(Session s,Object key,BarPolicy.Pull plan,Follow candidate) {
             if (ticket!=key || held!=s || !valid(s) || !plan.arm(SystemClock.uptimeMillis()) ||
-                    !unlocked(getContext()) || getParent()==null) return;
+                    !unlocked(getContext()) || getParent()==null) {
+                if (candidate!=null) candidate.release(s.area);
+                return;
+            }
+            follow=candidate;
             pull=plan;
             getParent().requestDisallowInterceptTouchEvent(true);
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -383,6 +436,7 @@ final class FullCaption {
             if (pendingFrame) Choreographer.getInstance().removeVsyncCallback(paint);
             if (pull!=null && getParent()!=null) getParent().requestDisallowInterceptTouchEvent(false);
             pendingFrame=false;
+            if (follow!=null) { follow.release(held.area); follow=null; }
             held=null;
             ticket=null;
             pull=null;
@@ -393,8 +447,8 @@ final class FullCaption {
             plate=null;
         }
 
-        // One decorative child of the original task only. No input
-        // monitor, application pixels, snapshot, or live leash transform.
+        // Only transform the selected fullscreen task. No new input
+        // target, app buffer, screenshot or duplicate screen content.
         private final Choreographer.VsyncCallback paint=this::paintFrame;
         private void paintFrame(Choreographer.FrameData pulse) {
             pendingFrame=false;
@@ -402,25 +456,36 @@ final class FullCaption {
             if (p==null) return;
             if (!valid(held) || !held.leash.isValid()) { endPress(); return; }
             try {
-                if (plate==null) {
-                    var builder=new SurfaceControl.Builder().setName("PadFlow/bar-target").setParent(held.leash);
-                    callMethod(builder,"setColorLayer");
-                    plate=builder.build();
-                    frame=new SurfaceControl.Transaction();
-                    callMethod(frame,"setColor",plate,new float[]{.22f,.49f,.95f});
-                    frame.setCrop(plate,new Rect(0,0,p.width,p.height)).setLayer(plate,Integer.MAX_VALUE);
-                    TaskCurve.apply(frame,plate,20*d);
+                if (frame==null) frame=new SurfaceControl.Transaction();
+                if (follow!=null) {
+                    if (!follow.paint(frame,p,lastY,d)) {
+                        p.submitted(); // identical geometry is already on screen
+                        return;
+                    }
+                } else {
+                    outline(p);
                 }
-                float progress=Math.min(1,Math.max(0,(lastY-p.top)/(64*d)));
-                float scale=p.ready ? 1 : .72f+.28f*progress;
-                float x=p.x+(1-scale)*p.width*.5f;
-                frame.setPosition(plate,x,p.y).setScale(plate,scale,scale)
-                        .setAlpha(plate,p.ready ? .35f : .15f).setVisibility(plate,true);
                 long id=pulse.getPreferredFrameTimeline().getVsyncId();
                 if (id>=0) frame.setFrameTimeline(id);
                 frame.apply();
                 p.submitted();
             } catch (Throwable failure) { endPress(); ShellEntry.report(failure); }
+        }
+
+        private void outline(BarPolicy.Pull p) {
+            if (plate==null) {
+                var builder=new SurfaceControl.Builder().setName("PadFlow/bar-target").setParent(held.leash);
+                callMethod(builder,"setColorLayer");
+                plate=builder.build();
+                callMethod(frame,"setColor",plate,new float[]{.22f,.49f,.95f});
+                frame.setCrop(plate,new Rect(0,0,p.width,p.height)).setLayer(plate,Integer.MAX_VALUE);
+                TaskCurve.apply(frame,plate,20*d);
+            }
+            float progress=Math.min(1,Math.max(0,(lastY-p.top)/(64*d)));
+            float scale=p.ready ? 1 : .72f+.28f*progress;
+            float x=p.x+(1-scale)*p.width*.5f;
+            frame.setPosition(plate,x,p.y).setScale(plate,scale,scale)
+                    .setAlpha(plate,p.ready ? .35f : .15f).setVisibility(plate,true);
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -459,11 +524,15 @@ final class FullCaption {
                 if (p.moved) {
                     if (a==MotionEvent.ACTION_UP) {
                         Session s=held;
-                        boolean drop=plate!=null && p.finish() && unlocked(getContext());
+                        boolean drop=(plate!=null || follow!=null) && p.finish() && unlocked(getContext());
                         SurfaceControl outgoing=plate;
-                        if (drop) plate=null;
+                        Follow moving=follow;
+                        if (drop) { plate=null; follow=null; }
                         endPress();
-                        if (drop && !s.shell.post(()->s.drop(p,outgoing))) PullTarget.dispose(outgoing);
+                        if (drop && !s.shell.post(()->s.drop(p,outgoing,moving))) {
+                            if (moving!=null) moving.release(s.area);
+                            PullTarget.dispose(outgoing);
+                        }
                     } else {
                         lastY=y;
                         if (!pendingFrame) {
@@ -736,7 +805,7 @@ final class FullCaption {
             return available(info) && getBooleanField(info,"isFocused") && matches(info) ? info : null;
         }
         Rect dragArea(int rotation) {
-            if (menu!=null || slots.keyboardTop()!=Integer.MAX_VALUE || live()==null ||
+            if (menu!=null || waiting!=null || slots.keyboardTop()!=Integer.MAX_VALUE || live()==null ||
                     area.left!=0 || area.top!=0 || ctx.getDisplay().getRotation()!=rotation) return null;
             Object layout=callMethod(getObjectField(decor,"mDisplayController"),"getDisplayLayout",0);
             if (layout==null || getIntField(layout,"mRotation")!=rotation ||
@@ -748,8 +817,64 @@ final class FullCaption {
         }
 
         private TargetFade exit;
+        private Follow waiting;
+        private final Runnable resetPull=this::releasePull;
 
-        void drop(BarPolicy.Pull p,SurfaceControl outgoing) {
+        private boolean idleDisplay() {
+            Object transitions=getObjectField(decor,"mTransitions");
+            return ((java.util.Map<?,?>)getObjectField(transitions,"mKnownTransitions")).isEmpty();
+        }
+
+        private Follow prepareFollow() {
+            if (!BarBridge.installed || !"clover".equals(android.os.Build.DEVICE) ||
+                    windows.size()!=0 || waiting!=null || !android.animation.ValueAnimator.areAnimatorsEnabled())
+                return null;
+            SurfaceControl back=null;
+            try {
+                if (!idleDisplay()) return null;
+                RunningTaskInfo info=live();
+                if (info==null) return null;
+                android.graphics.Point pos=(android.graphics.Point)getObjectField(info,"positionInParent");
+                if (pos!=null && (pos.x!=0 || pos.y!=0)) return null;
+                Object compat=getObjectField(info,"appCompatTaskInfo");
+                if (compat==null || (boolean)callMethod(compat,"isTopActivityLetterboxed") ||
+                        (boolean)callMethod(compat,"isTopActivityInSizeCompat")) return null;
+                Object root=getObjectField(decor,"mRootTaskDisplayAreaOrganizer");
+                var builder=new SurfaceControl.Builder().setName("PadFlow/bar-back");
+                callMethod(root,"attachToDisplayArea",0,builder);
+                callMethod(builder,"setColorLayer");
+                back=builder.build();
+                try (var tx=new SurfaceControl.Transaction()) {
+                    callMethod(tx,"setRelativeLayer",back,leash,-1);
+                    callMethod(tx,"setColor",back,new float[]{.10f,.13f,.18f});
+                    tx.setCrop(back,area).setVisibility(back,false).apply();
+                }
+                return new Follow(leash,back,area);
+            } catch (Throwable unsupported) {
+                PullTarget.dispose(back);
+                return null;
+            }
+        }
+
+        private void releasePull() {
+            if (waiting==null) return;
+            shell.removeCallbacks(resetPull);
+            Follow done=waiting;
+            waiting=null;
+            Rect target=area;
+            try {
+                RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
+                if (info!=null && token.equals(getObjectField(info,"token")) &&
+                        getIntField(info,"displayId")==0 && !(boolean)callMethod(info,"hasParentTask")) {
+                    Rect b=bounds(info);
+                    if (!b.isEmpty()) target=b;
+                }
+            } catch (Throwable unsupported) {
+                ShellEntry.report(unsupported);
+            } finally { done.release(target); }
+        }
+
+        void drop(BarPolicy.Pull p,SurfaceControl outgoing,Follow moving) {
             try {
                 Rect work=dragArea(p.rotation);
                 if (work==null || !p.ready || work.left!=p.left || work.top!=p.top ||
@@ -758,15 +883,24 @@ final class FullCaption {
                 if (!work.contains(target)) return;
                 RunningTaskInfo info=live();
                 if (info==null) return;
-                // Only the indicator changes opacity. Never delay the
-                // CHANGE, or follow a new task with an old decoration.
+                if (moving!=null) {
+                    if (waiting!=null || !idleDisplay() || windows.size()!=0 || moving.task!=leash) return;
+                    if (!shell.postDelayed(resetPull,900)) return;
+                    waiting=moving;
+                    moving=null;
+                    toWindow(info,target,false);
+                    return;
+                }
                 if (exit!=null) exit.run();
                 exit=new TargetFade(id);
                 exit.start(outgoing,.35f,decor);
                 outgoing=null;
                 toWindow(info,target,false);
             } catch (Throwable failure) { hide(); ShellEntry.report(failure); }
-            finally { PullTarget.dispose(outgoing); }
+            finally {
+                if (moving!=null) moving.release(area);
+                PullTarget.dispose(outgoing);
+            }
         }
 
         private void toWindow(RunningTaskInfo info,Rect target,boolean mini) {
@@ -774,7 +908,9 @@ final class FullCaption {
             callMethod(wct,"setBounds",token,target);
             callMethod(wct,"setWindowingMode",token,5);
             Object transition=callMethod(getObjectField(decor,"mTransitions"),"startTransition",6,wct,null);
-            launches.sent(id,getIntField(info,"userId"),token,transition,mini,SystemClock.elapsedRealtime());
+            BarPose.Drop drop=waiting==null ? null : new BarPose.Drop(ctx.getDisplay().getRotation(),
+                    area.width(),area.height(),target.left,target.top,target.width(),target.height());
+            launches.sent(id,getIntField(info,"userId"),token,transition,mini,SystemClock.elapsedRealtime(),drop);
         }
 
         void toggle(int width,int bar,long tapped) {
@@ -793,6 +929,7 @@ final class FullCaption {
             } catch (Throwable failure) { hide(); ShellEntry.report(failure); }
         }
         void hide() {
+            releasePull();
             if (exit!=null) { exit.run(); exit=null; }
             CaptionMenu old=menu;
             menu=null;
