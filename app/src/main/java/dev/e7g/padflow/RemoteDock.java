@@ -251,6 +251,7 @@ final class RemoteDock {
             link.raw=u;
             long tick=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
             float value=transfer.progress(u,tick,SystemClock.uptimeMillis());
+            link.provisional=transfer.localSeed(link.batch!=null);
             if (android.os.Trace.isEnabled())
                 android.os.Trace.setCounter("PadFlow.transferMs",tick-tail.source().start-transfer.reservedMs());
             return value;
@@ -312,7 +313,7 @@ final class RemoteDock {
         private final DockLaunch launch;
         private SideSurface.Linked art;
         private SurfaceControl.Transaction transaction;
-        private boolean switched;
+        private boolean switched,provisional;
         private OpacityBatch batch;
         private float raw;
 
@@ -331,6 +332,14 @@ final class RemoteDock {
                         !fade.advance(progress,now,animator.getDuration())) {
                     if (switched) transaction.setVisibility(art.panel,false);
                     release();
+                    return;
+                }
+                // A synchronous seed may latch well before the first pulse.
+                // The matching launch window is still transparent. Keep the
+                // local animation running, with no change to either deadline.
+                // The first real update switches both layers atomically.
+                if (!switched && provisional) {
+                    if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PF.tap.seed",1);
                     return;
                 }
                 fade.place(paint,launch.tap,launch.toX,launch.toY,progress);

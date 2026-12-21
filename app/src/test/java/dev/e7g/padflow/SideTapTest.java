@@ -4,6 +4,24 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void onlyIndependentLiveAnimationLoopCanCarryTheOffer() {
+        Object animation=new Object(),shell=new Object(),main=new Object();
+        assertTrue(SideArrival.offloadOffer(true,true,animation,shell,main,true));
+        assertFalse(SideArrival.offloadOffer(true,true,animation,shell,main,false));
+        assertFalse(SideArrival.offloadOffer(true,true,shell,shell,main,true));
+        assertFalse(SideArrival.offloadOffer(true,true,main,shell,main,true));
+        assertFalse(SideArrival.offloadOffer(true,true,null,shell,main,true));
+        assertFalse(SideArrival.offloadOffer(true,true,animation,null,main,true));
+        assertFalse(SideArrival.offloadOffer(true,true,animation,shell,null,true));
+    }
+
+    @Test public void leaveLegacyOfferAndFallbackPickerOnOriginalQueue() {
+        Object animation=new Object(),shell=new Object(),main=new Object();
+        assertFalse(SideArrival.offloadOffer(false,true,animation,shell,main,true));
+        assertFalse(SideArrival.offloadOffer(true,false,animation,shell,main,true));
+        assertFalse(SideArrival.offloadOffer(false,false,animation,shell,main,true));
+    }
+
     @Test public void retireIsBoundToShellAndShortFlight() {
         assertTrue(SideArrival.acceptRetire(42,42,100,340));
         assertFalse(SideArrival.acceptRetire(42,42,100,341));
@@ -74,7 +92,9 @@ public class SideTapTest {
         var bridge=new SideTap.Transfer(tail);
         float local=tap.progress(127);
         float initial=bridge.progress(0,156,156);
-        assertEquals(initial,bridge.progress(0,156,156),0);
+        float middle=bridge.progress(0,156,156);
+        assertEquals(tail.progress(151),middle,0);
+        assertTrue(initial<middle && middle<tail.progress(156));
         float next=bridge.progress(0,156,172);
         assertTrue(local<initial && initial<next);
         assertEquals(tail.progress(156),next,0);
@@ -109,9 +129,72 @@ public class SideTapTest {
             var bridge=new SideTap.Transfer(tail);
             assertEquals(tail.progress(140+lag),bridge.progress(0,150,150+lag),0);
             assertEquals(10-lag,bridge.reservedMs());
-            assertEquals(tail.progress(141+lag),bridge.progress(0,151,151+lag),0);
+            int held=Math.min(10-lag,(11-lag)/2);
+            assertEquals(tail.progress(151-held),bridge.progress(0,151,151+lag),0);
             assertEquals(tail.progress(151),bridge.progress(0,151,152+lag),0);
             assertEquals(0,bridge.reservedMs());
+        }
+    }
+
+    @Test public void onlyConfirmedLinearFadeCanDeferTheFirstTwoZeroSeeds() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        var tail=tap.landing(106,60,tap.remaining(106),100);
+        for (float firstPulse:new float[]{0,.1f,1}) {
+            var bridge=new SideTap.Transfer(tail);
+            assertFalse(bridge.localSeed(true));
+            for (int tick:new int[]{109,110}) {
+                bridge.progress(0,tick,tick);
+                assertTrue(bridge.localSeed(true));
+                assertFalse(bridge.localSeed(false));
+            }
+            bridge.progress(firstPulse,124,125);
+            assertFalse(bridge.localSeed(true));
+            bridge.progress(0,125,125);
+            assertFalse(bridge.localSeed(true));
+        }
+    }
+
+    @Test public void nonzeroOrLateSampleCannotDelayTheHandoff() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        var tail=tap.landing(106,60,tap.remaining(106),100);
+        for (int delay:new int[]{0,13}) {
+            var bridge=new SideTap.Transfer(tail);
+            bridge.progress(0,110,110);
+            bridge.progress(delay==0 ? .01f : 0,110+delay,110+delay);
+            assertFalse(bridge.localSeed(true));
+        }
+    }
+
+    @Test public void duplicateStartWritesMoveEvenWhenLatchedSeparately() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        var tail=tap.landing(106,60,tap.remaining(106),100);
+        var bridge=new SideTap.Transfer(tail);
+        int previous=Integer.MAX_VALUE;
+        for (int t:new int[]{100,105,110}) {
+            float p=bridge.progress(0,110,110);
+            assertEquals(tail.progress(t),p,0);
+            int left=Math.round(tap.x+(1159-tap.x)*p);
+            assertTrue(left<previous);
+            previous=left;
+        }
+        assertEquals(tail.progress(126),bridge.progress(.1f,126,127),0);
+    }
+
+    @Test public void splitReserveStaysBehindTheClockForAllEligibleLags() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,0,0,1);
+        for (int age=64;age<164;age++) {
+            var tail=tap.landing(age,60,tap.remaining(age),100);
+            for (int lag=0;lag<=8;lag++) for (int next=0;next<=8;next++)
+                for (int elapsed=0;elapsed<12;elapsed++) {
+                    var bridge=new SideTap.Transfer(tail);
+                    float a=bridge.progress(0,age,age+lag);
+                    int now=age+lag+elapsed,tick=now-next;
+                    float b=bridge.progress(0,tick,now);
+                    float c=bridge.progress(0,tick,now);
+                    assertTrue(a<b && b<c);
+                    assertEquals(tail.progress(tick),c,0);
+                    assertEquals(0,bridge.reservedMs());
+                }
         }
     }
 

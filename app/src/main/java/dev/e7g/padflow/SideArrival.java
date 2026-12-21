@@ -9,6 +9,14 @@ final class SideArrival {
     static final long PULL_WAIT_MS=360;
     static final int FADE_MS=140;
 
+    // Keep the entire claim / commit / timeout sequence on one queue.
+    // Never move task work or the normal launch callback to that queue.
+    static boolean offloadOffer(boolean clover,boolean worker,Object animation,
+                                 Object current,Object main,boolean alive) {
+        return clover && worker && alive && animation!=null && current!=null && main!=null &&
+                animation!=current && animation!=main;
+    }
+
     static boolean acceptRetire(int shell,int sender,long sent,long now) {
         return shell>=0 && sender==shell && sent>=0 && now>=sent && now-sent<=WAIT_MS;
     }

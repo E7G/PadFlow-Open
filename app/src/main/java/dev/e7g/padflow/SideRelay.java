@@ -26,7 +26,7 @@ final class SideRelay extends BroadcastReceiver {
         linked=null; hint=null;
     }
 
-    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull,Bundle decorations,Messenger picker) {
+    static void send(Context context,IBinder token,Rect target,int rotation,Rect icon,long start,boolean pairedPull,Bundle decorations,Messenger picker,Handler animator) {
         Bundle extras=new Bundle();
         extras.putBinder(SideArrival.COOKIE,token);
         if (pairedPull && icon==null) extras.putBoolean("pairedPull",true);
@@ -39,10 +39,25 @@ final class SideRelay extends BroadcastReceiver {
             try {
                 int home=context.getPackageManager().getPackageUid(HOME,0);
                 Messenger worker=decorations.getParcelable(SideSurface.RETIRE_TO,Messenger.class);
-                Offer offer=new Offer(home,art,worker!=null ? worker : picker);
-                if (offer.postDelayed(offer,SideArrival.WAIT_MS)) extras.putParcelable(OFFER,new Messenger(offer));
+                // The organizer can be installing two new caption hosts when
+                // the commit arrives. Use its existing animation loop only
+                // for the disposable art and one-shot receipt, never a task.
+                Looper current=Looper.myLooper();
+                Looper loop=animator==null ? null : animator.getLooper();
+                boolean separate=SideArrival.offloadOffer(
+                        Build.VERSION.SDK_INT==37 && "clover".equals(Build.DEVICE),
+                        worker!=null,loop,current,Looper.getMainLooper(),
+                        loop!=null && loop.getThread().isAlive());
+                Offer offer=new Offer(home,art,worker!=null ? worker : picker,separate ? loop : current);
+                Messenger mailbox=new Messenger(offer);
+                if (offer.postDelayed(offer,SideArrival.WAIT_MS)) {
+                    // The offer queue now owns both the handles and their timeout.
+                    art=null;
+                    extras.putParcelable(OFFER,mailbox);
+                    if (Trace.isEnabled()) Trace.setCounter("PF.tap.queue",separate ? 1 : 0);
+                }
                 else offer.run();
-            } catch (Exception unavailable) { art.close(); }
+            } catch (Exception unavailable) { if (art!=null) art.close(); }
         }
         Intent intent=new Intent(ACTION).setPackage(HOME)
                 .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
@@ -59,14 +74,15 @@ final class SideRelay extends BroadcastReceiver {
         private SideSurface.Linked art;
         private Messenger picker;
 
-        Offer(int home,SideSurface.Linked art,Messenger picker) {
-            super(Looper.myLooper());
+        Offer(int home,SideSurface.Linked art,Messenger picker,Looper loop) {
+            super(loop);
             receipt=new SideArrival.Receipt(home,SystemClock.elapsedRealtime());
             this.art=art; this.picker=picker;
         }
         @Override public void handleMessage(Message m) {
             if (m.what==SideArrival.RETIRE) {
                 if (picker!=null && receipt.take(m.sendingUid,SystemClock.elapsedRealtime(),true)) {
+                    if (Trace.isEnabled()) Trace.setCounter("PF.tap.relay",1);
                     signal(picker);
                     picker=null;
                 }
@@ -97,7 +113,12 @@ final class SideRelay extends BroadcastReceiver {
     // authenticated Shell mailbox, not an endpoint provided by an app.
     static void retireOnCommit(android.view.SurfaceControl.Transaction tx,Messenger mailbox) {
         if (mailbox==null) return;
-        try { tx.addTransactionCommittedListener(Runnable::run,()->signal(mailbox)); }
+        try {
+            tx.addTransactionCommittedListener(Runnable::run,()->{
+                if (Trace.isEnabled()) Trace.setCounter("PF.tap.receipt",1);
+                signal(mailbox);
+            });
+        }
         catch (RuntimeException | LinkageError unavailable) { /* keep ordinary fade */ }
     }
 

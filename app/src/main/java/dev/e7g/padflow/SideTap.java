@@ -423,6 +423,9 @@ final class SideTap {
         private int samples;
         private int reserve;
         int reservedMs() { return reserve; }
+        // Only the two provisional, zero-alpha startup writes can leave
+        // the visible decoration on its existing local vsync clock.
+        boolean localSeed(boolean matchedFade) { return matchedFade && reserve>0; }
         Transfer(Landing path) { this.path=path; }
 
         float progress(float fraction,long tick,long uptime) {
@@ -442,13 +445,17 @@ final class SideTap {
             }
             if (reserve>0) {
                 long age=uptime-first;
-                // AnimatorSet starts its child and pulses it at play time
-                // zero. Both transactions can precede one display frame.
-                // Do not discard the offset on the second synchronous call
-                // just because uptime has advanced. Never re-arm on a seek.
+                // The two startup writes can latch together or separately.
+                // The first sampled time is first-10 (tick minus its reserve).
+                // On a second zero, cover at least half the distance from
+                // that sample to the current clock, leaving travel for the
+                // first pulse even if it repeats the same timestamp.
                 if (++samples>2 || fraction!=0 || age<0 || age>=12 ||
                         tick>uptime || uptime-tick>8) reserve=0;
-                else reserve=Math.min(reserve,10-(int)(uptime-tick));
+                else if (samples==2) {
+                    int half=(int)(tick-(first-10))/2;
+                    reserve=Math.min(half,Math.min(reserve,10-(int)(uptime-tick)));
+                }
             }
             return path.progress(tick-reserve);
         }
