@@ -210,6 +210,51 @@ public class OpenFocusTest {
         assertFalse(s.yielded());
     }
 
+    @Test public void compressedCallbacksCanStillBeConsecutiveFrames() {
+        // Measured apply times with two regular 60 Hz ticks supplied.
+        var s=new OpenFocus.Start();
+        s.first(52_719_000,52_000_000,60,400,160);
+        s.sent(81_625_000,392,164,true,74_000_000);
+        s.sent(91_341_000,389,165,true,90_666_667);
+        assertFalse(s.take(106_458_000,true,false,385,167));
+        assertTrue(s.yieldedToFrame());
+        assertTrue(s.due(107_000_000,385,167));
+        // A scale-only paint must not postpone recovery.
+        s.sent(108_000_000,389,165,true,107_333_334);
+        assertTrue(s.take(110_666_667,true,false,384,168));
+        assertFalse(s.yieldedToFrame());
+        assertTrue(s.take(122_666_667,true,false,382,170));
+    }
+
+    @Test public void missingExpiredAndDuplicateFramesDoNotCreateCadence() {
+        for (long[] ticks:new long[][]{{-1,30},{12,-1},{20,20},{20,19},{8,30},
+                {13,31},{9,30},{4,20},{18,29},{18,40}}) {
+            var s=new OpenFocus.Start();
+            s.first(0,0,60,400,160);
+            s.sent(21_000_000,397,162,true,ticks[0]*1_000_000);
+            s.sent(30_000_000,394,164,true,ticks[1]*1_000_000);
+            assertTrue(s.take(44_000_000,true,false,390,166));
+            assertFalse(s.yielded());
+        }
+    }
+
+    @Test public void compressedFramesDoNotSurviveCancelOrImmediateMotion() {
+        for (boolean cancel:new boolean[]{true,false}) {
+            var s=new OpenFocus.Start();
+            s.first(0,0,60,400,160);
+            s.sent(21_000_000,396,162,true,12_000_000);
+            s.sent(30_000_000,393,163,true,28_000_000);
+            assertFalse(s.take(44_000_000,true,false,390,164));
+            assertTrue(s.yieldedToFrame());
+            if (cancel) {
+                s.clear();
+                s.first(45_000_000,45_000_000,60,400,160);
+            } else s.sent(45_000_000,390,164);
+            assertFalse(s.yielded());
+            assertTrue(s.take(58_000_000,true,false,387,165));
+        }
+    }
+
     @Test public void cadenceRequiresDistinctPairedFrameMovesAndResets() {
         for (long gap:new long[]{11_999_999,12_000_000,20_000_000,20_000_001}) {
             var s=new OpenFocus.Start();

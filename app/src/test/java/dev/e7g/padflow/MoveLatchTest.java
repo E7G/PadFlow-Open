@@ -12,6 +12,24 @@ public class MoveLatchTest {
         return latch.plan(id,F,F+elapsed,F+budget,F+48*MS,MoveLatch.MAX_WAIT_NS);
     }
 
+    @Test public void sampleClockDoesNotReplaceTheOwningFrame() {
+        assertEquals(-1,latch.frameTime());
+        assertTrue(plan(1,MS,18*MS)>0);
+        assertEquals(F,latch.frameTime());
+        assertNotEquals(latch.frameTime(),latch.sampleTime());
+        latch.input();
+        assertEquals(1,latch.take(F+10*MS));
+        assertEquals(-1,latch.frameTime());
+        assertTrue(latch.planLift(2,F,F+MS,F+17*MS,F+48*MS)>0);
+        assertEquals(F,latch.frameTime());
+        assertEquals(0,latch.sampleTime());
+        assertEquals(0,plan(3,10*MS,18*MS));
+        assertEquals(-1,latch.frameTime());
+        assertTrue(plan(4,MS,18*MS)>0);
+        latch.reset();
+        assertEquals(-1,latch.frameTime());
+    }
+
     @Test public void liftConsumesOneTimelineEvenWithoutFurtherInput() {
         assertEquals(6,latch.planLift(1,F,F+2*MS,F+18*MS,F+48*MS));
         assertTrue(latch.lifting());

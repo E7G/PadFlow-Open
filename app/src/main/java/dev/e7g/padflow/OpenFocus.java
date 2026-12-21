@@ -166,12 +166,13 @@ final class OpenFocus {
         private long applied=-1;
         private boolean early;
         // Distinct vsync translations, not scale-only paints or input callbacks.
-        private long pulseAt=-1;
-        private boolean paced,yielded;
+        private long pulseAt=-1,frameAt=-1;
+        private boolean paced,compressed,yielded;
         boolean yielded() { return yielded; }
+        boolean yieldedToFrame() { return yielded && compressed; }
         private void resetPace() {
-            pulseAt=-1;
-            paced=yielded=false;
+            pulseAt=frameAt=-1;
+            paced=compressed=yielded=false;
         }
         void firstApplied(long now) {
             if (paired && !awaiting && remaining==2 && applied<0 && last==start &&
@@ -216,6 +217,9 @@ final class OpenFocus {
         // only width, height or corner radius has not moved the title pivot.
         void sent(long now,float px,float py) { sent(now,px,py,false); }
         void sent(long now,float px,float py,boolean pulse) {
+            sent(now,px,py,pulse,-1);
+        }
+        void sent(long now,float px,float py,boolean pulse,long tick) {
             if (!current(now,px,py)) return;
             // Even a vsync carrying the original slop point has consumed
             // the deferred first submission. Never replay it afterwards.
@@ -225,6 +229,13 @@ final class OpenFocus {
             if (paired && pulse && !first) {
                 long gap=now-pulseAt;
                 paced=pulseAt>=0 && gap>=PAIR_INTERVAL && gap<=20_000_000L;
+                // Shell may finish one callback late and the next on time.
+                // Distinct position updates can then look like a single burst.
+                // Use their own frame times only to disambiguate a short gap.
+                boolean fresh=tick>=start && tick<=now && now-tick<=16_666_667L;
+                compressed=fresh && frameAt>=0 && tick-frameAt>=PAIR_INTERVAL &&
+                        tick-frameAt<=20_000_000L && gap>0 && gap<PAIR_INTERVAL;
+                frameAt=fresh ? tick : -1;
                 pulseAt=now;
             } else resetPace();
             applied=-1;
@@ -267,7 +278,8 @@ final class OpenFocus {
             // After two evenly spaced frame submissions, a MOVE just
             // before the next pulse can steal its translation. Let that
             // frame own it. A late pulse still has the original rescue.
-            if (paced && now-last<20_000_000L) {
+            // A compressed pair cannot extend the rescue deadline.
+            if ((paced && now-last<20_000_000L) || (compressed && now-frameAt<20_000_000L)) {
                 yielded=true;
                 return false;
             }

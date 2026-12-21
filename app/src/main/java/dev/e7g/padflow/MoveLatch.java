@@ -6,12 +6,13 @@ final class MoveLatch {
     static final long MAX_WAIT_NS=12_000_000L;
     private static final long RESERVE_NS=5_000_000L;
     private static final long MIN_WAIT_NS=4_000_000L;
-    private long id=-1,deadline,sampleTime;
+    private long id=-1,deadline,sampleTime,frameTime;
     private boolean updated,expired,lift;
 
     void input() { updated=true; }
     boolean armed() { return id>=0; }
     long sampleTime() { return sampleTime; }
+    long frameTime() { return armed() ? frameTime : -1; }
 
     // Only for the clover 60Hz path with ample time before the deadline.
     // Leave room for dispatch and never try to use the previous timeline.
@@ -24,6 +25,7 @@ final class MoveLatch {
         long until=Math.min(limit-now-RESERVE_NS,Math.min(MAX_WAIT_NS,wait)-(now-frame));
         if (until<MIN_WAIT_NS) return 0;
         id=token;
+        frameTime=frame;
         deadline=limit;
         // Aim just behind the freshest unbuffered 120 Hz input, not the
         // (variable) wall time at which the handler happens to run.

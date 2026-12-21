@@ -727,7 +727,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         frame.apply();
         if (changeTask && titleStart.active()) {
             traceGrip(titleStart.changed(m.x,viewport.y) ? 3 : 5);
-            titleStart.sent(System.nanoTime(),m.x,viewport.y,pulse!=null);
+            titleStart.sent(System.nanoTime(),m.x,viewport.y,pulse!=null,
+                    pulse==null ? -1 : pulse.getFrameTimeNanos());
         }
         if (grabbed!=null && changeTask)
             grabbed.submitted(m.lift.left(m.x,m.w*m.scaleX())+offsetX,viewport.y+offsetY,sx,sy);
@@ -2370,7 +2371,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void bridgeTitlePosition(long event) {
         if (!directPositionReady()) return;
         if (!titleStart.take(System.nanoTime(),event,scheduled,latch.armed(),m.x,m.y)) {
-            if (titleStart.yielded()) traceGrip(7);
+            if (titleStart.yielded()) traceGrip(titleStart.yieldedToFrame() ? 8 : 7);
             return;
         }
         float left=m.lift.left(m.x,m.w);
@@ -2428,6 +2429,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void publishMove() {
         if (!latch.armed()) return;
         boolean lift=latch.lifting();
+        long tick=latch.frameTime();
         long id=latch.take(System.nanoTime());
         if (closed || header==null || !directTouch || source==null ||
                 entry.active() || !pending.isEmpty()) return;
@@ -2472,7 +2474,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             }
             if (titleStart.active()) {
                 traceGrip(titleStart.changed(samples.x,samples.y) ? 4 : 5);
-                titleStart.sent(System.nanoTime(),samples.x,samples.y,true);
+                titleStart.sent(System.nanoTime(),samples.x,samples.y,true,tick);
             }
             if (grabbed!=null) {
                 float scale=m.scale*m.lift.factor;
