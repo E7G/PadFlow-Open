@@ -11,6 +11,23 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
+    @Test public void firstNotificationRequiresObserverAndEmptyWorkspace() {
+        Object shell=new Object(),ui=new Object();
+        assertTrue(SideLanding.firstPullQueue(shell,shell,ui,true,true,false));
+        assertFalse(SideLanding.firstPullQueue(shell,shell,ui,false,true,false));
+        assertFalse(SideLanding.firstPullQueue(shell,shell,ui,true,false,false));
+        assertFalse(SideLanding.firstPullQueue(shell,shell,ui,true,true,true));
+    }
+
+    @Test public void provisionalQueueNeverBindsUiOrForeignLooper() {
+        Object shell=new Object(),ui=new Object();
+        assertFalse(SideLanding.firstPullQueue(null,null,ui,true,true,false));
+        assertFalse(SideLanding.firstPullQueue(shell,null,ui,true,true,false));
+        assertFalse(SideLanding.firstPullQueue(null,shell,ui,true,true,false));
+        assertFalse(SideLanding.firstPullQueue(ui,ui,ui,true,true,false));
+        assertFalse(SideLanding.firstPullQueue(shell,new Object(),ui,true,true,false));
+    }
+
     @Test public void lateCoverNeedsFreshPortraitGeometryAndAnUnexpiredRelease() {
         var r=new SideLanding.Reuse(984,0,1200,1920,0,71,654,718,1033);
         assertTrue(r.freshForCover(1064,1000,0,1200,1920,0,false));

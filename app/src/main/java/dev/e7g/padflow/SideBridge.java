@@ -17,6 +17,30 @@ import static de.robv.android.xposed.XposedHelpers.*;
  * crosses back to Picker; a missing callback leaves its local timer intact. */
 final class SideBridge {
     private boolean installed;
+    // ShellInit registration alone is insufficient: the observer can be
+    // registered before its thread is available. Require both live callbacks
+    // on the same non-UI Looper. Neither callback retains a task or surface.
+    private volatile Handler firstPull;
+    private Looper fullscreen,transition;
+    private boolean bound;
+    Handler firstPull() { return firstPull; }
+
+    void observeQueue(boolean ready) {
+        if (bound || firstPull!=null || !installed ||
+                Build.VERSION.SDK_INT!=37 || !"clover".equals(Build.DEVICE)) return;
+        Looper here=Looper.myLooper();
+        if (here==null || here==Looper.getMainLooper()) return;
+        if (ready) transition=here;
+        else fullscreen=here;
+        if (SideLanding.firstPullQueue(fullscreen,transition,Looper.getMainLooper(),
+                windows.size()==0,installed,bound)) firstPull=new Handler(here);
+    }
+
+    void taskBound() {
+        bound=true;
+        firstPull=null;
+        fullscreen=transition=null;
+    }
     private volatile boolean requestHooks;
     private static int reports;
 
@@ -62,6 +86,7 @@ final class SideBridge {
             }
 
             @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!p.hasThrowable()) observeQueue(true);
                 Pending w=pending;
                 if (w==null || p.hasThrowable() || Looper.myLooper()!=w.shell.getLooper()) return;
                 try { w.observe(p.args[1],(SurfaceControl.Transaction)p.args[2]); }

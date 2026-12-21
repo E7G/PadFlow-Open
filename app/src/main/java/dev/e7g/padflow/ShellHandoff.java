@@ -41,6 +41,7 @@ final class ShellHandoff {
         if (thread==null) {
             thread=Looper.myLooper();
             afterFinish=new Handler(thread);
+            arrivals.taskBound();
         }
     }
     boolean onShellThread() { return thread!=null && thread==Looper.myLooper(); }
@@ -52,13 +53,21 @@ final class ShellHandoff {
         volatile SideBridge.Pull landing;
         // Anonymous progress only. Never log the component, task or intent.
         volatile int stage;
+        boolean first;
     }
     PullHint predictPull(int rotation,int width,int height,float density) {
-        Handler shell=afterFinish;
+        Handler early=arrivals.firstPull();
+        Handler bound=afterFinish;
+        Handler shell=bound!=null ? bound : early;
         if (shell==null) return null;
         PullHint reply=new PullHint();
+        reply.first=bound==null;
         shell.post(()->{
             try {
+                // A real task can arrive between DOWN and this callback.
+                // Never treat an unexpected looper as an empty desktop.
+                Handler live=afterFinish;
+                if (live!=null ? live.getLooper()!=Looper.myLooper() : shell!=arrivals.firstPull()) return;
                 int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
                 SideLanding.Plan plan=width>height && available() ?
                         TaskWindow.sideLanding(windows,user,rotation,width,height,density) : null;

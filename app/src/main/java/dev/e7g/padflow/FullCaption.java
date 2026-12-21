@@ -112,6 +112,7 @@ final class FullCaption {
         return new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()==null) return;
+                if (!removed && !p.hasThrowable()) arrivals.observeQueue(false);
                 RunningTaskInfo info=(RunningTaskInfo)p.args[0];
                 try {
                     if (removed || p.hasThrowable() || !available(info)) {

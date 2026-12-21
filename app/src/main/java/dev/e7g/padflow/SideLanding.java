@@ -9,6 +9,13 @@ final class SideLanding {
     // from failed resolution, or an empty desktop from a late Shell reply.
     enum Placement { EMPTY, GUARDED, PEER }
 
+    // Early notifications may borrow the verified observer queue. This
+    // is not a binding for task, input or decoration callbacks.
+    static boolean firstPullQueue(Object fullscreen,Object observer,Object ui,boolean empty,
+                                  boolean registered,boolean taskBound) {
+        return empty && registered && !taskBound && fullscreen!=null && fullscreen==observer && fullscreen!=ui;
+    }
+
     static boolean systemPlacement(Placement state,boolean validPair,boolean exact) {
         return !exact && state!=Placement.EMPTY && !(state==Placement.PEER && validPair);
     }

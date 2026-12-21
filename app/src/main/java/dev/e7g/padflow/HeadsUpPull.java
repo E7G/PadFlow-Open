@@ -697,7 +697,8 @@ final class HeadsUpPull {
             if (streams<8) {
                 streams++;
                 android.util.Log.d("PadFlowPull","stream readyMs="+readyMs+" firstMoveMs="+firstMoveMs+
-                        " releaseMs="+releaseMs+" owned="+owned+" geometry="+(hint==null ? -1 : hint.stage));
+                        " releaseMs="+releaseMs+" owned="+owned+" firstQueue="+(hint!=null && hint.first)+
+                        " geometry="+(hint==null ? -1 : hint.stage));
             }
         }
     }
