@@ -314,7 +314,7 @@ final class SideTap {
 
     // One missed first pulse must not leave the original icon stationary
     // for two refreshes. No replay after the next frame has begun.
-    static final int FIRST_MS=14;
+    static final int FIRST_MS=10;
     boolean canPrime(boolean paired,float hz) {
         return paired && hz>=59 && hz<=61 && speed==1;
     }
@@ -343,6 +343,49 @@ final class SideTap {
             if (tick>=end) return 1;
             double r=(double)(end-tick)/(end-at);
             return (float)(1-r*r*(gap*(3-2*r)-slope*(1-r)));
+        }
+    }
+
+    // The verified clover pair shares integer play time. Learn the 0..1
+    // linear fade on a real interior sample before writing it alongside
+    // geometry. Suppress only a subsequent, bit-identical redundant apply.
+    static final class Opacity {
+        private int previous=-1,pending=-1;
+        private boolean matched,staged,disabled;
+        void stop() { disabled=true; staged=false; }
+
+        float stage(float fraction,long duration) {
+            if (disabled) return -1;
+            // AnimatorSet can seed each child twice before moving to
+            // the next child. Never pair, merge or count the zero seeds.
+            if (previous<0 && pending<0 && fraction==0) return -1;
+            if (pending>=0 || duration<116 || duration>240 || !(fraction>=0 && fraction<=1)) {
+                stop();
+                return -1;
+            }
+            int ms=Math.round(fraction*duration);
+            if (ms<previous || ms>=100 || fraction!=ms/(float)duration) {
+                stop();
+                return -1;
+            }
+            pending=ms;
+            staged=matched && ms>previous;
+            return staged ? ms/100f : -1;
+        }
+
+        boolean redundant(float actual) {
+            if (disabled) return false;
+            if (previous<0 && pending<0 && actual==0) return false;
+            if (pending<0 || actual!=pending/100f) {
+                stop();
+                return false;
+            }
+            previous=pending;
+            pending=-1;
+            if (previous>0) matched=true;
+            boolean skip=staged;
+            staged=false;
+            return skip;
         }
     }
 

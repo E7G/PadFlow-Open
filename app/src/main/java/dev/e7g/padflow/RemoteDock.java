@@ -228,14 +228,14 @@ final class RemoteDock {
         if (!(list instanceof java.util.ArrayList<?> updates) || updates.size()!=1 ||
                 !updates.get(0).getClass().getName().equals(ANIM+"$createBoundsAnimator$1$1") ||
                 getObjectField(updates.get(0),"$transaction")!=transaction) return false;
-        fitLanding(set);
         Follow link=new Follow(art,pose,path,transaction);
+        fitLanding(set,link,updates.get(0));
         bounds.addListener(link);
         ((java.util.ArrayList<ValueAnimator.AnimatorUpdateListener>)updates).add(0,link);
         return true;
     }
 
-    private void fitLanding(AnimatorSet set) {
+    private void fitLanding(AnimatorSet set,Follow link,Object moving) {
         if (set.getStartDelay()!=0 || set.getDuration()!=-1 || bounds.getStartDelay()!=0 ||
                 ValueAnimator.getDurationScale()!=1) return;
         java.util.List<Animator> pair=set.getChildAnimations();
@@ -246,7 +246,9 @@ final class RemoteDock {
         SideTap.Landing tail=pose.tap.landing(now,hz,bounds.getDuration(),alpha.getDuration());
         if (tail==null) return;
         SideTap.Transfer transfer=new SideTap.Transfer(tail);
+        link.batch=OpacityBatch.install(alpha,moving,change,transaction);
         bounds.setInterpolator(u->{
+            link.raw=u;
             long tick=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
             float value=transfer.progress(u,tick,SystemClock.uptimeMillis());
             if (android.os.Trace.isEnabled())
@@ -258,6 +260,51 @@ final class RemoteDock {
             android.os.Trace.setCounter("PadFlow.landingMs",tail.end()-pose.tap.start);
     }
 
+    // Only the exact, unstarted launcher pair sharing one leash and one
+    // transaction. Do not change animator order, time, end or cancellation.
+    // A mismatch always runs the original update, including the last one.
+    private static final class OpacityBatch implements ValueAnimator.AnimatorUpdateListener {
+        final SideTap.Opacity gate=new SideTap.Opacity();
+        final SurfaceControl leash;
+        final ValueAnimator.AnimatorUpdateListener original;
+
+        private OpacityBatch(SurfaceControl leash,ValueAnimator.AnimatorUpdateListener original) {
+            this.leash=leash;
+            this.original=original;
+        }
+
+        @SuppressWarnings("unchecked")
+        static OpacityBatch install(ValueAnimator alpha,Object moving,Object change,SurfaceControl.Transaction tx) {
+            try {
+                if (alpha.getDuration()!=100 ||
+                        !(alpha.getInterpolator() instanceof android.view.animation.LinearInterpolator) ||
+                        !(getObjectField(alpha,"mUpdateListeners") instanceof java.util.ArrayList<?> list) ||
+                        list.size()!=1 || !(list.get(0) instanceof ValueAnimator.AnimatorUpdateListener fade) ||
+                        !fade.getClass().getName().equals(HELPER+"$createLaunchAnimator$alphaAnimator$1$1") ||
+                        getObjectField(fade,"$transaction")!=tx || getObjectField(fade,"$change")!=change ||
+                        !(getObjectField(moving,"$leash") instanceof SurfaceControl leash) ||
+                        !leash.isValid() || callMethod(change,"getLeash")!=leash) return null;
+                OpacityBatch batch=new OpacityBatch(leash,fade);
+                ((java.util.ArrayList<ValueAnimator.AnimatorUpdateListener>)list).set(0,batch);
+                return batch;
+            } catch (Throwable unsupported) { return null; }
+        }
+
+        void stage(float fraction,long duration,SurfaceControl.Transaction tx) {
+            float a=gate.stage(fraction,duration);
+            if (a<0) return;
+            try { tx.setAlpha(leash,a); }
+            catch (RuntimeException | LinkageError unavailable) { gate.stop(); }
+        }
+
+        @Override public void onAnimationUpdate(ValueAnimator alpha) {
+            Object value=alpha.getAnimatedValue();
+            boolean merged=gate.redundant(value instanceof Float f ? f : -1);
+            if (!merged) original.onAnimationUpdate(alpha);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.mergedAlpha",merged ? 1 : 0);
+        }
+    }
+
     private static final class Follow extends android.animation.AnimatorListenerAdapter
             implements ValueAnimator.AnimatorUpdateListener {
         private final SideTap.Join fade=new SideTap.Join();
@@ -266,6 +313,8 @@ final class RemoteDock {
         private SideSurface.Linked art;
         private SurfaceControl.Transaction transaction;
         private boolean switched;
+        private OpacityBatch batch;
+        private float raw;
 
         Follow(SideSurface.Linked art,DockLaunch launch,SideTap.Path path,SurfaceControl.Transaction tx) {
             this.art=art; this.launch=launch; transaction=tx;
@@ -291,6 +340,7 @@ final class RemoteDock {
                     switched=true;
                     SideRelay.retireOnCommit(transaction,art.receipt);
                 }
+                if (batch!=null) batch.stage(raw,animator.getDuration(),transaction);
                 // The next listener stamps and applies this same transaction.
             } catch (RuntimeException | LinkageError detached) { finish(); }
         }

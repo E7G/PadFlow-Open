@@ -4,6 +4,61 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void pairedFadeLearnsOneRealSampleAndKeepsTheFinalUpdate() {
+        for (int duration=116;duration<=240;duration++) {
+            var gate=new SideTap.Opacity();
+            for (int ms:new int[]{0,0,14,31,48,65,82,99,116}) {
+                float alpha=Math.min(1,ms/100f);
+                boolean merge=ms>14 && ms<100;
+                assertEquals(merge ? alpha : -1,gate.stage(ms/(float)duration,duration),0);
+                assertEquals(merge,gate.redundant(alpha));
+            }
+        }
+    }
+
+    @Test public void childStartupZerosNeedNotAlternateBeforeTheFirstRealPulse() {
+        var gate=new SideTap.Opacity();
+        for (int i=0;i<2;i++) assertEquals(-1,gate.stage(0,140),0);
+        for (int i=0;i<2;i++) assertFalse(gate.redundant(0));
+        assertEquals(-1,gate.stage(0,140),0);
+        assertFalse(gate.redundant(0));
+        assertEquals(-1,gate.stage(17/140f,140),0);
+        assertFalse(gate.redundant(.17f));
+        assertEquals(.33f,gate.stage(33/140f,140),0);
+        assertTrue(gate.redundant(.33f));
+        assertEquals(-1,gate.stage(0,140),0);
+        assertFalse(gate.redundant(0));
+    }
+
+    @Test public void fadeMismatchFallsBackWithoutDroppingTheCorrection() {
+        var gate=new SideTap.Opacity();
+        assertEquals(-1,gate.stage(12/120f,120),0);
+        assertFalse(gate.redundant(.12f));
+        assertEquals(.28f,gate.stage(28/120f,120),0);
+        assertFalse(gate.redundant(Math.nextUp(.28f)));
+        assertEquals(-1,gate.stage(45/120f,120),0);
+        assertFalse(gate.redundant(.45f));
+    }
+
+    @Test public void missingOrReversedFadeAndSeeksNeverSuppressHostApply() {
+        for (int kind=0;kind<7;kind++) {
+            var gate=new SideTap.Opacity();
+            gate.stage(25/125f,125);
+            assertFalse(gate.redundant(.25f));
+            switch (kind) {
+                case 0 -> assertFalse(gate.redundant(.25f));
+                case 1 -> gate.stage(26/125f,125); // missing opacity
+                case 2 -> gate.stage(24/125f,125);
+                case 3 -> gate.stage(Float.NaN,125);
+                case 4 -> gate.stage(.533f,125);
+                case 5 -> gate.stage(.5f,100);
+                default -> gate.stop();
+            }
+            assertEquals(-1,gate.stage(50/125f,125),0);
+            assertFalse(gate.redundant(.5f));
+        }
+    }
+
     @Test public void equalFirstVsyncDoesNotRepeatTheSynchronousLaunchPosition() {
         var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
         var tail=tap.landing(154,60,tap.remaining(154),100);
@@ -682,11 +737,11 @@ public class SideTapTest {
         assertFalse(tap.canPrime(true,Float.NaN));
         assertFalse(SideTap.from(1477,454,60,718,888,1920,1200,50,50,2).canPrime(true,60));
         for (long t=45;t<=100;t++) {
-            assertEquals(t>=64 && t<=70,tap.prime(t,false,false));
+            assertEquals(t>=60 && t<=70,tap.prime(t,false,false));
             assertFalse(tap.prime(t,true,false));
             assertFalse(tap.prime(t,false,true));
         }
-        assertTrue(tap.progress(64)>0 && tap.progress(70)<tap.progress(tap.previewTime(74,true,60)));
+        assertTrue(288*tap.progress(60)>=2 && tap.progress(70)<tap.progress(tap.previewTime(74,true,60)));
     }
 
     @Test public void firstPairedPulseCanMoveBeyondTheAlreadyPublishedIcon() {
