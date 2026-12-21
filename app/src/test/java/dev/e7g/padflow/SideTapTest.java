@@ -242,6 +242,43 @@ public class SideTapTest {
         }
     }
 
+    @Test public void freshPopupWaitsForDrawEvenWithBothBuffersReady() {
+        for (boolean layer:new boolean[]{false,true})
+            for (boolean ready:new boolean[]{false,true})
+                assertEquals(SideTap.Start.HOST_FRAME,SideTap.Start.waitFor(false,layer,ready));
+        var gate=new SideTap.Gate();
+        assertFalse(gate.click());
+        assertTrue(gate.frame());
+        assertFalse(gate.frame());
+    }
+
+    @Test public void onlyDrawnHostCanTakeTheEarlyUploadPath() {
+        assertEquals(SideTap.Start.READY,SideTap.Start.waitFor(true,true,true));
+        assertEquals(SideTap.Start.BUFFERS,SideTap.Start.waitFor(true,true,false));
+        assertEquals(SideTap.Start.HOST_FRAME,SideTap.Start.waitFor(true,false,true));
+        assertEquals(SideTap.Start.HOST_FRAME,SideTap.Start.waitFor(true,false,false));
+    }
+
+    @Test public void localPressCannotMigrateToAReplacementListOrPopup() {
+        Object row=new Object(),image=new Object(),list=new Object();
+        var local=new SideTap.Press(3,row,image,list);
+        local.release(3,row);
+        assertFalse(local.take(67,row,image,new Object()));
+        assertFalse(local.take(67,row,image,list));
+        var next=new SideTap.Press(72,row,image,list);
+        next.release(72,row);
+        assertTrue(next.take(138,row,image,list));
+        assertFalse(next.take(139,row,image,list));
+    }
+
+    @Test public void singleWindowBridgesStartWithoutApplyingAPairedClockOffset() {
+        var tap=SideTap.from(1477,454,60,718,888,1920,1200,50,50,1);
+        assertTrue(tap.canStart(59.94f));
+        for (float hz:new float[]{0,58,62,90,Float.NaN}) assertFalse(tap.canStart(hz));
+        for (long tick=48;tick<330;tick++) assertEquals(tick,tap.previewTime(tick,false,60));
+        assertFalse(SideTap.from(1477,454,60,718,888,1920,1200,50,50,2).canStart(60));
+    }
+
     @Test public void warmArtworkRequiresUpAndStillWaitsForClick() {
         Object row=new Object(),icon=new Object(),popup=new Object();
         var pending=new SideTap.Press(100,row,icon,popup);

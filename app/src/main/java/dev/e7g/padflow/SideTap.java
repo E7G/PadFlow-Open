@@ -205,8 +205,19 @@ final class SideTap {
         }
     }
 
-    // Only a real row or list click confirms. A frame or timer alone
-    // must never be enough to turn a canceled or scrolling gesture into a launch.
+    enum Start {
+        HOST_FRAME, BUFFERS, READY;
+
+        // A held upload is not proof of a frame. A centred launch has
+        // no pre-existing popup and always needs its own first draw.
+        static Start waitFor(boolean drawnHost,boolean layer,boolean uploaded) {
+            if (!drawnHost || !layer) return HOST_FRAME;
+            return uploaded ? READY : BUFFERS;
+        }
+    }
+
+    // A frame or timer alone must never turn a gesture into a launch.
+
     static final class Gate {
         private boolean clicked,rendered,done;
         boolean confirmed() { return clicked; }
@@ -390,8 +401,13 @@ final class SideTap {
             return 0;
         }
     }
+    // Local flights can bridge a missing first tick too, but only a
+    // paired flight needs the phase lead for the launcher handoff.
+    boolean canStart(float hz) {
+        return hz>=59 && hz<=61 && speed==1;
+    }
     boolean canPrime(boolean paired,float hz) {
-        return paired && hz>=59 && hz<=61 && speed==1;
+        return paired && canStart(hz);
     }
     boolean prime(long now,boolean advanced,boolean fading) {
         return !advanced && !fading && now>=start && now-start>=FIRST_MS && now-start<=LAST_PRIME_MS;

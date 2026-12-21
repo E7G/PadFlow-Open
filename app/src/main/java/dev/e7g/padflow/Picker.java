@@ -383,7 +383,7 @@ public class Picker extends Activity {
         IconRow(SideList list) {
             super(Picker.this);
             slop=list.slop;
-            if (arrivals==null || landingHint==null || sender<0) return;
+            if (arrivals==null || sender<0) return;
             // A real View click is posted on release instead of waiting for
             // ListView to clear its pressed selector. ListView still handles
             // scroll interception, keyboard selection and non-row touches.
@@ -482,8 +482,8 @@ public class Picker extends Activity {
         warmPress=null;
     }
 
-    // No idle Surfaces. Only a real, stationary touch on an already
-    // committed host can upload one hidden pair before release.
+    // No idle Surfaces. A stationary touch can prepare a hidden local
+    // upload, or a linked pair only for an already committed spare host.
     private SideTap.Press press;
     private SideSurface upload;
     private boolean sampledPress;
@@ -498,24 +498,39 @@ public class Picker extends Activity {
     }
 
     private void warmRow(SideList list,IconRow icon,long down) {
-        if (sampledPress || spareHost==null || sparePopup==null || !hostDrawn ||
-                refreshing!=null || preparing!=null || warmPress!=null || down<0) return;
+        boolean pair=landingHint!=null;
+        if (sampledPress || refreshing!=null || preparing!=null || warmPress!=null || down<0 ||
+                (pair && (spareHost==null || sparePopup==null || !hostDrawn))) return;
         warmPress=()->{
             warmPress=null;
-            if (list.row!=icon || list.dragging || !hostDrawn || sparePopup==null ||
-                    preparing!=null || refreshing!=null || !sparePopup.isShowing() ||
+            if (list.row!=icon || list.dragging || preparing!=null || refreshing!=null ||
+                    pair!=(landingHint!=null) ||
                     !icon.contact.mayWarm(down,android.os.SystemClock.uptimeMillis()) ||
                     icon.selected(list)<0 || getDisplay()==null ||
-                    !spareHost.matches(landingHint,android.os.SystemClock.elapsedRealtime(),getDisplay().getRotation()) ||
                     !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
             var image=icons.get((ComponentName)icon.getTag());
             if (image==null || image!=icon.getCompoundDrawablesRelative()[0]) return;
+            int w,h;
+            if (pair) {
+                if (!hostDrawn || sparePopup==null || !sparePopup.isShowing() || spareHost==null ||
+                        !spareHost.matches(landingHint,android.os.SystemClock.elapsedRealtime(),
+                                getDisplay().getRotation())) return;
+                w=spareHost.w(); h=spareHost.h();
+            } else {
+                // No spare window or landing prediction. Upload only the
+                // artwork, offscreen, and recheck the actual size on UP.
+                var insets=list.getRootWindowInsets();
+                if (insets==null || insets.isVisible(WindowInsets.Type.ime())) return;
+                var metrics=getResources().getDisplayMetrics();
+                w=DockCrop.taskWidth(metrics.widthPixels,metrics.density);
+                h=DockCrop.taskHeight(metrics.heightPixels,metrics.density);
+            }
             int line=dp(2),corner=dp(22);
             sampledPress=true;
-            upload=SideSurface.prepare(spareHost.w(),spareHost.h(),dp(52),
-                    SideSurface.background(line,corner),image,plate,line,corner,true,null);
+            upload=SideSurface.prepare(w,h,dp(52),SideSurface.background(line,corner),
+                    image,plate,line,corner,pair,null);
             if (upload!=null) {
-                press=new SideTap.Press(down,icon,image,sparePopup);
+                press=new SideTap.Press(down,icon,image,pair ? sparePopup : list);
                 mainHandler.postAtTime(expirePress,down+SideTap.Press.LIMIT);
             }
         };
@@ -654,6 +669,17 @@ public class Picker extends Activity {
                     EntryPolicy.span(DockCrop.taskHeight(area.height(),d),usable.top,usable.bottom));
         }
 
+        private void takeUpload(View source,Object owner,boolean pair) {
+            if (!early || press==null || !press.take(android.os.SystemClock.uptimeMillis(),
+                    source,icons.get((ComponentName)source.getTag()),owner) ||
+                    !upload.prepared(target.width(),target.height(),dp(52),dp(2),dp(22),pair)) return;
+            surface=upload;
+            heldUpload=true;
+            mainHandler.removeCallbacks(expirePress);
+            upload=null;
+            press=null;
+        }
+
         @android.annotation.SuppressLint("RtlHardcoded")
         void show(View source,SideTap.Path path) {
             if (path!=null && sparePopup!=null && sparePopup.isShowing() && hostDrawn &&
@@ -670,21 +696,15 @@ public class Picker extends Activity {
                     sparePopup=null;
                     path=box;
                     reserved=true;
-                    if (early && press!=null && press.take(android.os.SystemClock.uptimeMillis(),
-                            source,icons.get((ComponentName)source.getTag()),popup) &&
-                            upload.prepared(target.width(),target.height(),dp(52),dp(2),dp(22))) {
-                        surface=upload;
-                        heldUpload=true;
-                        mainHandler.removeCallbacks(expirePress);
-                        upload=null;
-                        press=null;
-                    }
+                    takeUpload(source,popup,true);
                     if (!heldUpload) buffersReady=Handler.createAsync(Looper.getMainLooper(),message->{
                         frame.run();
                         return true;
                     });
                 }
             }
+            if (!reserved && path!=null && landingHint==null && source.getParent() instanceof SideList list)
+                takeUpload(source,list,false);
             discardHost();
             FrameLayout root=reserved ? (FrameLayout)popup.getContentView() : new FrameLayout(Picker.this);
             var cached=icons.get((ComponentName)source.getTag());
@@ -699,15 +719,10 @@ public class Picker extends Activity {
             // Fresh hosts still need a real frame commit. Prepare buffers
             // alongside it, without inflating invisible TextView/ImageView
             // children. A late worker restores them only after a real click.
-            if (surface==null && path!=null && cached!=null && landingHint!=null)
+            if (surface==null && path!=null && cached!=null && (landingHint!=null || early))
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                        shape,cached,plate,dp(2),dp(22),true,buffersReady);
-            if (surface==null) {
-                addPreviewViews(root,cached,shape);
-                if (early && landingHint==null && path!=null && emblem!=null)
-                    surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                            shape,emblem.getDrawable(),plate,dp(2),dp(22),false,buffersReady);
-            }
+                        shape,cached,plate,dp(2),dp(22),landingHint!=null,buffersReady);
+            if (surface==null) addPreviewViews(root,cached,shape);
             if (reserved) return;
             popup=previewWindow(root,width,height);
             try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,previewLeft,previewTop); }
@@ -822,10 +837,11 @@ public class Picker extends Activity {
                 submit(app,row,this);
             };
             mainHandler.postDelayed(expire,220);
-            if (heldUpload) {
+            SideTap.Start wait=SideTap.Start.waitFor(reserved,surface!=null,heldUpload);
+            if (wait==SideTap.Start.READY) {
                 // Still invisible. Only confirm() after a View click may attach.
                 frame.run();
-            } else if (reserved && surface!=null) {
+            } else if (wait==SideTap.Start.BUFFERS) {
                 // The host already has its first frame. Wait only for the
                 // independent buffers; a late worker falls back to the Views.
                 mainHandler.postDelayed(frame,Math.min(40,SideTap.FRAME_LIMIT));

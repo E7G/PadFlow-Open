@@ -91,7 +91,11 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
 
     // Only the UI can claim a held press. Never wait for a worker.
     boolean prepared(int width,int height,int pixels,int line,int corner) {
-        return ready && !closed && paired && !attached && w==width && h==height &&
+        return prepared(width,height,pixels,line,corner,true);
+    }
+
+    boolean prepared(int width,int height,int pixels,int line,int corner,boolean pair) {
+        return ready && !closed && paired==pair && !attached && w==width && h==height &&
                 size==pixels && stroke==line && radius==corner;
     }
 
@@ -167,7 +171,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
                 }
             }
             tap=flight;
-            if (paired && root.getDisplay()!=null) hz=root.getDisplay().getRefreshRate();
+            if (root.getDisplay()!=null) hz=root.getDisplay().getRefreshRate();
             left=x; top=y;
             pose.init(w,h,size,px,py);
             // Publish exactly once. A late worker update must never undo a
@@ -178,7 +182,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             parent.setVisibility(card,true).apply();
             attached=true;
             if (!queue.post(this::request)) return false;
-            if (tap.canPrime(paired,hz)) queue.postAtTime(this::prime,tap.start+SideTap.FIRST_MS);
+            if (tap.canStart(hz)) queue.postAtTime(this::prime,tap.start+SideTap.FIRST_MS);
             return true;
         } catch (RuntimeException | LinkageError unavailable) { return false; }
     }
