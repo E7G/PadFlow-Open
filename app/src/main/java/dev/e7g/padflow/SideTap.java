@@ -240,6 +240,29 @@ final class SideTap {
     // Each edge, including the centred icon's, is affine in progress.
     // Only the two extrema need space in the popup. Round out for AA.
     record Path(int left,int top,int right,int bottom) {}
+    // One bounded empty host for the predicted pane, never a whole-screen
+    // overlay. The actual icon path must fit without another relayout.
+    record Host(int rotation,int sw,int sh,int left,int top,int w,int h,Path box) {
+        static Host reserve(int rotation,int sw,int sh,int left,int w,int h,boolean fromLeft) {
+            if (rotation<0 || rotation>3 || sw<=sh || sh<=0 || w<=0 || h<=0 ||
+                    w>sw/2 || h>sh || left<0 || left>sw-w ||
+                    (fromLeft ? left+w>sw/2 : left<sw-sw/2)) return null;
+            int top=sh/2-h/2;
+            Path box=new Path(Math.max(0,left-2),Math.max(0,top-2),
+                    (int)Math.min(sw,(long)left+w+2),(int)Math.min(sh,(long)top+h+2));
+            if ((long)(box.right-box.left)*(box.bottom-box.top)>786432) return null;
+            return new Host(rotation,sw,sh,left,top,w,h,box);
+        }
+
+        boolean fits(int orientation,int width,int height,int x,int y,int tw,int th,Path flight) {
+            return rotation==orientation && sw==width && sh==height &&
+                    left==x && top==y && w==tw && h==th && flight!=null &&
+                    flight.left>=box.left && flight.top>=box.top &&
+                    flight.right<=box.right && flight.bottom<=box.bottom &&
+                    flight.left<=x && flight.top<=y && flight.right>=x+tw && flight.bottom>=y+th;
+        }
+    }
+
     Path path(int left,int top,int w,int h,int sw,int sh,int emblem) {
         if (left<0 || top<0 || w<=0 || h<=0 || left>sw-w || top>sh-h ||
                 emblem<=0 || emblem>Math.min(w,h)) return null;

@@ -66,6 +66,7 @@ public class Picker extends Activity {
     private boolean warmRequested;
 
     private void discardPlate() {
+        discardHost();
         var image=plate.discard();
         if (image!=null) image.recycle();
     }
@@ -229,6 +230,7 @@ public class Picker extends Activity {
         page.setOnApplyWindowInsetsListener((v,i)->{
             Insets p=i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int ime=i.getInsets(WindowInsets.Type.ime()).bottom;
+            if (ime>0 && side) discardHost();
             boolean tight=ime>0 || getResources().getConfiguration().screenHeightDp<400;
             intro.setVisibility(tight ? View.GONE : View.VISIBLE);
             heading.setVisibility(ime>0 ? View.GONE : View.VISIBLE);
@@ -417,7 +419,7 @@ public class Picker extends Activity {
     }
 
     // The first loaded row queues this behind the existing icon work.
-    // No extra thread, no click or window preparation, no launch authority.
+    // No new thread, icon selection or launch authority.
     private void warmPlate() {
         if (warmRequested || arrivals==null || sender<0 || landingHint==null ||
                 landingHint.length!=7 || loader.isShutdown() || getDisplay()==null) return;
@@ -432,7 +434,68 @@ public class Picker extends Activity {
             int line=dp(2),corner=dp(22);
             var slot=plate;
             loader.execute(()->SideSurface.warm(slot,w,h,line,corner));
+            mainHandler.postDelayed(reserveHost,160);
         } catch (RuntimeException unavailable) { discardPlate(); }
+    }
+
+    private PopupWindow sparePopup;
+    private SideTap.Host spareHost;
+    private boolean hostDrawn;
+    private final Runnable reserveHost=this::reserveHost;
+    private final Runnable expireHost=this::discardHost;
+
+    private void discardHost() {
+        mainHandler.removeCallbacks(reserveHost);
+        mainHandler.removeCallbacks(expireHost);
+        PopupWindow old=sparePopup;
+        sparePopup=null;
+        spareHost=null;
+        hostDrawn=false;
+        if (old!=null) old.dismiss();
+    }
+
+    private static PopupWindow previewWindow(FrameLayout root,int width,int height) {
+        PopupWindow window=new PopupWindow(root,width,height,false);
+        window.setTouchable(false);
+        window.setTouchModal(false);
+        window.setClippingEnabled(false);
+        window.setIsLaidOutInScreen(true);
+        window.setAnimationStyle(0);
+        return window;
+    }
+
+    // The spare contains no application data or artwork. Only the target
+    // half of a landscape pair can reserve one; nothing waits for it.
+    @android.annotation.SuppressLint("RtlHardcoded")
+    private void reserveHost() {
+        if (!side || launchPending || preparing!=null || sparePopup!=null ||
+                !hasWindowFocus() || isFinishing() || isDestroyed() || getDisplay()==null ||
+                landingHint==null || landingHint.length!=7 ||
+                !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        try {
+            View decor=getWindow().getDecorView();
+            WindowInsets insets=decor.getRootWindowInsets();
+            if (!decor.isHardwareAccelerated() || insets==null ||
+                    insets.isVisible(WindowInsets.Type.ime())) return;
+            Rect screen=getWindowManager().getMaximumWindowMetrics().getBounds();
+            int sw=screen.width(),sh=screen.height(),rotation=getDisplay().getRotation();
+            int w=(int)landingHint[4],h=(int)landingHint[5];
+            int x=SideLanding.select(landingHint,android.os.SystemClock.elapsedRealtime(),
+                    rotation,sw,sh,w,h,-1,false);
+            SideTap.Host plan=SideTap.Host.reserve(rotation,sw,sh,x,w,h,fromLeft);
+            if (plan==null) return;
+            SideTap.Path box=plan.box();
+            FrameLayout root=new FrameLayout(this);
+            root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            PopupWindow window=previewWindow(root,box.right()-box.left(),box.bottom()-box.top());
+            spareHost=plan;
+            sparePopup=window;
+            window.showAtLocation(decor,Gravity.TOP|Gravity.LEFT,box.left(),box.top());
+            root.getViewTreeObserver().registerFrameCommitCallback(()->{
+                if (sparePopup==window) hostDrawn=true;
+            });
+            mainHandler.postDelayed(expireHost,8000);
+        } catch (RuntimeException unavailable) { discardHost(); }
     }
 
     private void icon(IconRow row,ComponentName app) {
@@ -487,7 +550,8 @@ public class Picker extends Activity {
         final SideTap.Gate gate=new SideTap.Gate();
         TextView pressed;
         ComponentName component;
-        boolean early;
+        boolean early,reserved;
+        Handler buffersReady;
         Runnable ready;
         final Runnable expire=()->{ if (preparing==this && !gate.confirmed()) cancelTap(); };
         final Runnable frame=()->{ if (preparing==this && gate.frame()) ready.run(); };
@@ -511,7 +575,28 @@ public class Picker extends Activity {
 
         @android.annotation.SuppressLint("RtlHardcoded")
         void show(View source,SideTap.Path path) {
-            FrameLayout root=new FrameLayout(Picker.this);
+            if (path!=null && sparePopup!=null && sparePopup.isShowing() && hostDrawn &&
+                    spareHost.fits(rotation,area.width(),area.height(),target.left,target.top,
+                            target.width(),target.height(),path)) {
+                View content=sparePopup.getContentView();
+                content.getLocationOnScreen(origin);
+                SideTap.Path box=spareHost.box();
+                if (content.isAttachedToWindow() && content.isHardwareAccelerated() &&
+                        origin[0]==box.left() && origin[1]==box.top() &&
+                        content.getWidth()==box.right()-box.left() &&
+                        content.getHeight()==box.bottom()-box.top()) {
+                    popup=sparePopup;
+                    sparePopup=null;
+                    path=box;
+                    reserved=true;
+                    buffersReady=new Handler(Looper.getMainLooper(),message->{
+                        frame.run();
+                        return true;
+                    });
+                }
+            }
+            discardHost();
+            FrameLayout root=reserved ? (FrameLayout)popup.getContentView() : new FrameLayout(Picker.this);
             root.setClipChildren(false);
             hint=new TextView(Picker.this);
             hint.setGravity(Gravity.CENTER);
@@ -551,13 +636,9 @@ public class Picker extends Activity {
             // warm graphics, without adding a wait if the worker is late.
             if ((early || landingHint!=null) && path!=null && emblem!=null)
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
-                        shape,emblem.getDrawable(),plate,dp(2),dp(22),landingHint!=null);
-            popup=new PopupWindow(root,width,height,false);
-            popup.setTouchable(false);
-            popup.setTouchModal(false);
-            popup.setClippingEnabled(false);
-            popup.setIsLaidOutInScreen(true);
-            popup.setAnimationStyle(0);
+                        shape,emblem.getDrawable(),plate,dp(2),dp(22),landingHint!=null,buffersReady);
+            if (reserved) return;
+            popup=previewWindow(root,width,height);
             try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,previewLeft,previewTop); }
             catch (android.view.WindowManager.BadTokenException gone) { popup=null; }
         }
@@ -627,8 +708,14 @@ public class Picker extends Activity {
                 submit(app,row,this);
             };
             mainHandler.postDelayed(expire,220);
-            mainHandler.postDelayed(frame,SideTap.FRAME_LIMIT);
-            popup.getContentView().getViewTreeObserver().registerFrameCommitCallback(frame);
+            if (reserved && surface!=null) {
+                // The host already has its first frame. Wait only for the
+                // independent buffers; a late worker falls back to the Views.
+                mainHandler.postDelayed(frame,Math.min(40,SideTap.FRAME_LIMIT));
+            } else {
+                mainHandler.postDelayed(frame,SideTap.FRAME_LIMIT);
+                popup.getContentView().getViewTreeObserver().registerFrameCommitCallback(frame);
+            }
             return true;
         }
 
@@ -774,7 +861,7 @@ public class Picker extends Activity {
                 measured++;
                 android.util.Log.d("PadFlowSide","commit="+committed+
                         " elapsedMs="+(android.os.SystemClock.elapsedRealtime()-submitted)+
-                        " prepared="+early+" independent="+(surface!=null)+
+                        " prepared="+early+" reserved="+reserved+" independent="+(surface!=null)+
                         " warm="+(surface!=null && surface.reused()));
             }
             getWindow().getDecorView().animate().alpha(0).setDuration(110).start();
@@ -801,6 +888,8 @@ public class Picker extends Activity {
         void close() {
             mainHandler.removeCallbacks(fallback);
             gate.cancel();
+            if (buffersReady!=null) buffersReady.removeCallbacksAndMessages(null);
+            buffersReady=null;
             mainHandler.removeCallbacks(hidden);
             if (surface!=null) { surface.cancel(); surface=null; }
             mainHandler.removeCallbacks(frame);
@@ -898,6 +987,7 @@ public class Picker extends Activity {
 
         @Override public void onWindowFocusChanged(boolean focus) {
             if (!focus) {
+                discardHost();
                 stopReturn(false);
                 clearDrag();
             }
@@ -913,6 +1003,7 @@ public class Picker extends Activity {
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
             int action=e.getActionMasked();
             if (action==MotionEvent.ACTION_DOWN) {
+                mainHandler.removeCallbacks(reserveHost);
                 clearDrag();
                 x=e.getRawX(); y=e.getRawY();
                 int pos=pointToPosition((int)e.getX(),(int)e.getY());

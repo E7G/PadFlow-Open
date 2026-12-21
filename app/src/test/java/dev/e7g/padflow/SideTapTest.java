@@ -4,6 +4,43 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void reserveIsLimitedToTheCurrentSidebarHalfAndBudget() {
+        assertNull(SideTap.Host.reserve(1,1920,1200,1159,718,888,true));
+        assertNull(SideTap.Host.reserve(3,1920,1200,601,718,888,false));
+        assertNull(SideTap.Host.reserve(0,1200,1920,0,500,888,true));
+        assertNull(SideTap.Host.reserve(1,2400,1600,24,1000,1100,true));
+        assertNull(SideTap.Host.reserve(-1,1920,1200,43,718,888,true));
+        assertNull(SideTap.Host.reserve(1,1920,1200,-1,718,888,true));
+        assertNull(SideTap.Host.reserve(1,1920,1200,1203,718,888,false));
+        assertNull(SideTap.Host.reserve(1,1920,1200,1159,718,0,false));
+    }
+
+    @Test public void warmHostOnlyCoversAnEntireMatchingIconPath() {
+        for (boolean fromLeft:new boolean[]{false,true}) {
+            int left=fromLeft ? 43 : 1159, cx=fromLeft ? 440 : 1480;
+            var host=SideTap.Host.reserve(1,1920,1200,left,718,888,fromLeft);
+            assertNotNull(host);
+            assertEquals(new SideTap.Path(left-2,154,left+720,1046),host.box());
+            for (int cy=70;cy<1150;cy+=10) {
+                SideTap mark=SideTap.from(cx,cy,60,718,888,1920,1200,10,10,1);
+                var path=mark.path(left,156,718,888,1920,1200,91);
+                assertEquals(cy>=194 && cy<=1006,host.fits(1,1920,1200,left,156,718,888,path));
+            }
+        }
+    }
+
+    @Test public void staleOrClippedHostIsNeverResizedToAccommodateLaterLayout() {
+        var host=SideTap.Host.reserve(1,1920,1200,1159,718,888,false);
+        var path=host.box();
+        assertFalse(host.fits(3,1920,1200,1159,156,718,888,path));
+        assertFalse(host.fits(1,1920,1220,1159,156,718,888,path));
+        assertFalse(host.fits(1,1920,1200,1158,156,718,888,path));
+        assertFalse(host.fits(1,1920,1200,1159,156,718,880,path));
+        assertFalse(host.fits(1,1920,1200,1159,156,718,888,null));
+        assertFalse(host.fits(1,1920,1200,1159,156,718,888,new SideTap.Path(1156,154,1880,1046)));
+        assertFalse(host.fits(1,1920,1200,1159,156,718,888,new SideTap.Path(1157,154,1800,1046)));
+    }
+
     @Test public void outwardSwipeCannotClickEvenIfTheFingerReturnsToTheRow() {
         var c=new SideTap.Contact();
         for (int dir:new int[]{-1,1}) {

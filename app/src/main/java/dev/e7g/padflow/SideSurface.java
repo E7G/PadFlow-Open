@@ -24,6 +24,9 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     private Drawable plate,mark;
     private SurfaceControl card,icon,twin,badge;
     private boolean paired;
+    // An optional one-shot readiness signal for a host that has already
+    // committed. Never keep the UI or the owning activity alive here.
+    private java.lang.ref.WeakReference<Handler> signal;
     private SurfaceControl.Transaction tx;
     private Choreographer clock;
     private volatile Handler queue;
@@ -44,7 +47,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
     }
 
     static SideSurface prepare(int w,int h,int size,Drawable plate,Drawable mark,
-                               SideTap.Plate<Bitmap> spare,int stroke,int radius,boolean paired) {
+                               SideTap.Plate<Bitmap> spare,int stroke,int radius,boolean paired,Handler prepared) {
         if (!SideTap.Paint.supported(w,h,size,android.animation.ValueAnimator.getDurationScale()) ||
                 plate==null || mark==null) return null;
         try {
@@ -53,6 +56,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             SideSurface result=new SideSurface(w,h,size,bg.newDrawable().mutate(),
                     image.newDrawable().mutate(),spare,stroke,radius);
             result.paired=paired;
+            if (prepared!=null) result.signal=new java.lang.ref.WeakReference<>(prepared);
             result.start();
             return result;
         } catch (RuntimeException | LinkageError unavailable) { return null; }
@@ -117,7 +121,12 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             ready=true;
         } catch (RuntimeException | LinkageError unavailable) {
             dispose();
-        } finally { plate=mark=null; }
+        } finally {
+            plate=mark=null;
+            Handler target=signal==null ? null : signal.get();
+            signal=null;
+            if (target!=null) target.sendEmptyMessage(0);
+        }
     }
 
     // UI: a late preparation is discarded, never awaited. The worker cannot
