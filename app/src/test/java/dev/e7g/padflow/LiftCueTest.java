@@ -112,6 +112,105 @@ public class LiftCueTest {
         assertEquals(160,s.landingMs());
     }
 
+    @Test public void quickDiagonalCanRevealDirectionsBeforeTheCropNearZone() {
+        for (int w:new int[]{1200,1920}) for (int side:new int[]{0,1}) {
+            int h=3120-w;
+            var s=new SwipeLift();
+            float x=side==0 ? w*.23f:w*.77f, y=h*.38f;
+            assertTrue(s.begin(8,w,h,1.75f,w*.5f,h*.8f));
+            s.move(x,y,160);
+            assertEquals(1,s.mix,0);
+            cue.begin(110,1);
+            cue.frame(160);
+            assertTrue(cue.alpha<.16f);
+            cue.update(x,y,w,s.radius,s.mix,s.corner,false);
+            cue.guide(s.paintedGuide());
+            assertTrue(cue.follow(y,h,s.mix));
+            assertEquals(1,cue.alpha,0);
+            assertEquals(LiftCue.NONE,cue.phase);
+            assertFalse(cue.frame(176));
+            assertFalse(s.ready(310));
+            assertEquals(-1,s.pauseDue());
+            s.release(340);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void travelFadeIsSmoothBoundedAndNeverRunsBackwards() {
+        cue.begin(0,1);
+        cue.guide(1);
+        assertFalse(cue.follow(912,1200,1));
+        assertTrue(cue.follow(696,1200,1));
+        assertEquals(.5f,cue.alpha,.001f);
+        assertFalse(cue.follow(721,1200,1));
+        assertFalse(cue.follow(460,1200,.4f));
+        assertTrue(cue.frame(40));
+        assertEquals(.5f,cue.alpha,.001f);
+        assertTrue(cue.frame(170));
+        assertTrue(cue.alpha>.94f);
+        assertFalse(cue.follow(700,1200,1));
+        assertFalse(cue.frame(200));
+    }
+
+    @Test public void noTravelCreditForUnconfirmedOrStationaryGuides() {
+        cue.begin(0,1,30);
+        assertFalse(cue.follow(390,1200,1));
+        cue.guide(1);
+        assertFalse(cue.follow(390,1200,0));
+        assertFalse(cue.follow(390,1200,Float.NaN));
+        assertFalse(cue.follow(390,1200,1.1f));
+        assertFalse(cue.follow(390,0,1));
+        assertFalse(cue.follow(Float.NaN,1200,1));
+        assertFalse(cue.follow(-1,1200,1));
+        assertEquals(TargetPose.fraction(30,200),cue.alpha,.0001f);
+        assertTrue(cue.follow(390,1200,.43f));
+        assertEquals(.43f,cue.alpha,.0001f);
+    }
+
+    @Test public void travelCannotShortenCustomSpeedsOrChangeCancellation() {
+        for (float speed:new float[]{.5f,.9999f,1.0001f,2}) {
+            cue.begin(0,speed);
+            cue.guide(1);
+            assertFalse(cue.follow(300,1200,1));
+            assertEquals(0,cue.alpha,0);
+        }
+        cue.begin(0,1);
+        cue.guide(1);
+        cue.follow(696,1200,1);
+        cue.end(25,false);
+        assertFalse(cue.follow(0,1200,1));
+        assertTrue(cue.frame(100));
+        assertEquals(.25f,cue.alpha,.001f);
+        assertFalse(cue.frame(175));
+        cue.begin(190,1);
+        assertEquals(0,cue.alpha,0);
+        assertFalse(cue.follow(360,1200,1));
+    }
+
+    @Test public void releaseAndChangingDirectionDoNotGrantAHold() {
+        var s=corner(0,true,false);
+        cue.guide(s.paintedGuide());
+        assertTrue(cue.follow(86,1920,s.mix));
+        assertEquals(LiftCue.HOLD,cue.phase);
+        assertFalse(cue.shortTrip(s,0));
+        s.move(1118,86,170);
+        cue.update(1118,86,1200,189,s.mix,s.corner,s.ready(170));
+        assertEquals(LiftCue.HOLD,cue.phase);
+        assertEquals(1,cue.side);
+        s.release(180);
+        cue.guide(s.paintedGuide());
+        assertFalse(cue.follow(86,1920,s.mix));
+        assertEquals(-1,s.corner);
+    }
+
+    @Test public void portraitTravelOnlyMatchesTheMeasuredLane() {
+        assertTrue(LiftCue.portraitLane(1200,1920,189,0));
+        assertFalse(LiftCue.portraitLane(1200,1920,189,2));
+        assertFalse(LiftCue.portraitLane(1200,1920,160,0));
+        assertFalse(LiftCue.portraitLane(1080,1920,189,0));
+        assertFalse(LiftCue.portraitLane(1200,1800,189,0));
+    }
+
     @Test public void portraitUsesTheMeasuredRimWithoutSplittingTheLabel() {
         for (int side=0;side<2;side++) {
             SwipeLift s=corner(side,true,true);

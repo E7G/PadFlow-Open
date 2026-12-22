@@ -12,8 +12,10 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private final LiftCue cue=new LiftCue();
     private View root;
     private int width,radius,rotation;
-    private boolean queued,drawn,compactLane;
-    private int cues,peakGuide;
+    private boolean queued,drawn,compactLane,travelFade;
+    private int cues,peakGuide,guideSpan;
+    private long firstStrong;
+    int guideSpan() { return guideSpan; }
     int peakGuide() { return peakGuide; }
     private final RectF tile=new RectF();
     boolean drewTargets() { return drawn; }
@@ -28,11 +30,14 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     void show(View host,SwipeLift lift,long wait) {
         remove();
-        drawn=false; cues=peakGuide=0;
+        drawn=false; cues=peakGuide=guideSpan=0;
+        firstStrong=-1;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
         boolean clover="clover".equals(android.os.Build.DEVICE);
         compactLane=clover && LiftCue.compactLane(width,lift.height,radius);
+        travelFade=clover && android.os.Build.VERSION.SDK_INT==37 &&
+                ((compactLane && rotation==1) || LiftCue.portraitLane(width,lift.height,radius,rotation));
         cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale(),clover ? wait : 0);
         root=host;
         setBounds(0,0,width,Math.min(lift.height,3*radius+Math.round(.1f*radius)+2));
@@ -44,7 +49,9 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     void point(float x,float y,SwipeLift lift,boolean ready) {
         if (root==null) return;
         boolean changed=cue.update(x,y,width,radius,lift.mix,lift.corner,ready);
-        if (cue.guide(lift.paintedGuide()) || changed) invalidateSelf();
+        changed|=cue.guide(lift.paintedGuide());
+        if (travelFade) changed|=cue.follow(y,lift.height,lift.mix);
+        if (changed) invalidateSelf();
     }
 
     boolean covers(SwipeLift lift,float x,float y) {
@@ -125,6 +132,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         // Keep the action readable when the task or finger covers the corner.
         float opacity=cue.phase==LiftCue.NONE ? cue.guide :
                 Math.max(cue.guide,Math.max(cue.left,cue.right));
+        if (opacity<=0 || cue.phase!=LiftCue.NONE) firstStrong=-1;
         if (opacity<=0) return;
         boolean ready=cue.phase==LiftCue.READY;
         if (cue.rim) {
@@ -148,8 +156,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             if (split>0) {
                 direction(c,cx-LiftCue.LABEL_OFFSET,"拖至左上角",opacity*split);
                 direction(c,cx+LiftCue.LABEL_OFFSET,"拖至右上角",opacity*split);
-                if (cue.phase==LiftCue.NONE) peakGuide=Math.max(peakGuide,p.getAlpha());
-                if (split>=1) return;
+                if (split>=1) { recordGuide(); return; }
                 opacity*=1-split;
             }
         }
@@ -160,10 +167,20 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                 cue.phase==LiftCue.NONE?"拖至左上角或右上角":
                 cue.side==0?"拖至左上角":"拖至右上角";
         tint(Color.WHITE,opacity);
-        if (cue.phase==LiftCue.NONE) peakGuide=Math.max(peakGuide,p.getAlpha());
+        if (cue.phase==LiftCue.NONE) recordGuide();
         p.setTextSize(r*.14f);
         c.drawText(action,cx,cy-(p.ascent()+p.descent())*.5f,p);
     }
+    // Longest span between high-contrast direction draws, not panel time.
+    private void recordGuide() {
+        int a=p.getAlpha();
+        peakGuide=Math.max(peakGuide,a);
+        if (a<200) { firstStrong=-1; return; }
+        long now=root.getDrawingTime();
+        if (firstStrong<0) firstStrong=now;
+        guideSpan=Math.max(guideSpan,(int)(now-firstStrong));
+    }
+
     private void direction(Canvas c,float x,String text,float opacity) {
         float y=LiftCue.LABEL_Y,h=LiftCue.LABEL_HEIGHT,w=LiftCue.LABEL_HALF;
         tint(0x152a45,.94f*opacity);

@@ -6,7 +6,7 @@ final class LiftCue {
     private long start,release;
     private int in,out;
     private float from;
-    private boolean leaving;
+    private boolean leaving,normalSpeed;
     float alpha,left,right;
     int phase,side;
 
@@ -22,11 +22,15 @@ final class LiftCue {
         return width==1920 && height==1200 && radius==189;
     }
 
+    static boolean portraitLane(int width,int height,int radius,int rotation) {
+        return rotation==0 && width==1200 && height==1920 && radius==189;
+    }
+
     // A narrow portrait tile can be just as close as the landscape one.
     // The split text layout is independent of this release decision.
     boolean shortTrip(SwipeLift lift,int rotation) {
         if (phase!=READY || !rim) return false;
-        boolean portrait=rotation==0 && lift.width==1200 && lift.height==1920 && lift.radius==189;
+        boolean portrait=portraitLane(lift.width,lift.height,lift.radius,rotation);
         return (portrait || compactLane(lift.width,lift.height,lift.radius)) &&
                 lift.nearDock(side,l,t,r,b);
     }
@@ -67,12 +71,13 @@ final class LiftCue {
     }
 
     // At normal speed count part of a verified quiet interval towards
-    // entry. Never skip the remaining 120 ms, or borrow time for a drop.
+    // entry. Quiet time alone leaves at least 120 ms of the fade.
     void begin(long now,float speed,long wait) {
         long credit=speed==1 && wait>0 && wait<=SwipeLift.Preview.FIRST+SwipeLift.Preview.MAX_WAIT
                 ? Math.min(wait,80L) : 0;
         start=now-credit;
         leaving=false;
+        normalSpeed=speed==1;
         float scale=Float.isFinite(speed) ? Math.max(0,Math.min(speed,10)) : 0;
         in=Math.round(200*scale);
         out=Math.round(150*scale);
@@ -81,6 +86,19 @@ final class LiftCue {
         rim=false;
         phase=NONE;
         side=-1;
+    }
+
+    // A fast diagonal can traverse the entire guide lane before the time
+    // fade catches up. Use actual upward travel as a floor, never a timer
+    // for readiness. An ordinary straight hold still uses the time fade.
+    boolean follow(float y,int height,float mix) {
+        if (!normalSpeed || leaving || alpha>=1 || !(guide>0) || !(mix>0 && mix<=1) ||
+                height<=0 || !(y>=0 && y<height*SwipeLift.GUIDE_LIMIT)) return false;
+        float t=Math.min(1,(SwipeLift.GUIDE_LIMIT-y/height)/(SwipeLift.GUIDE_LIMIT-.40f));
+        float reveal=Math.min(mix,t*t*(3-2*t));
+        if (reveal<=alpha) return false;
+        alpha=reveal;
+        return true;
     }
 
     // Match the same falloff as the visible crop. Do not advertise a
@@ -121,7 +139,7 @@ final class LiftCue {
 
     boolean frame(long now) {
         if (!leaving) {
-            alpha=TargetPose.fraction(now-start,in);
+            alpha=Math.max(alpha,TargetPose.fraction(now-start,in));
             return alpha<1;
         }
         alpha=from*(1-TargetPose.fraction(now-release,out));

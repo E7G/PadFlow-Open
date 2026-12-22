@@ -4,7 +4,7 @@ package dev.e7g.padflow;
 final class SwipeLift {
     // A short hold can finish just below the quarter-screen line. Allow
     // one percent for the navigation inset and touch noise, for cues only.
-    private static final float GUIDE_LIMIT=.76f;
+    static final float GUIDE_LIMIT=.76f;
 
     // Remember the first upward crossing, not the late pause position.
     // This is geometry only; it does not grant a corner or a launch.
