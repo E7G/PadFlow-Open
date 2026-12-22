@@ -18,6 +18,87 @@ public class MiniTapTest {
         return m;
     }
 
+    private static void restore(Motion m,int side) {
+        assertTrue(m.reserveCorner(side));
+        m.begin();
+        m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,0);
+        assertTrue(m.animating());
+    }
+
+    private static float radius(Motion m) {
+        return m.bufferRadius(false)*m.scale;
+    }
+
+    @Test public void tapExpandsRadiusAndBoundsTogetherFromBothCorners() {
+        for (int side=0;side<2;side++) for (boolean portrait:new boolean[]{false,true}) {
+            Motion m=opening();
+            if (portrait) m.sync(0,49,1200,1822,718,888,241,516,1200,1920);
+            restore(m,side);
+            float x=m.x,y=m.y,s=m.scale;
+            assertEquals(21,radius(m),.001f);
+            m.step(100_000_000L);
+            float f=(m.scale-s)/(1-s);
+            assertEquals(.75876f,f,.0001f);
+            assertEquals(x+(m.homeX-x)*f,m.x,.001f);
+            assertEquals(y+(m.homeY-y)*f,m.y,.001f);
+            assertEquals(21+11*f,radius(m),.001f);
+            m.step(200_000_000L);
+            assertTrue(m.atHome());
+            assertEquals(32,radius(m),.001f);
+        }
+    }
+
+    @Test public void tapHasBoundedStepsAcrossFramePhases() {
+        for (int hz:new int[]{60,90,120}) for (int phase=0;phase<16;phase++) {
+            Motion m=opening();
+            restore(m,0);
+            float s=m.scale,prev=0;
+            for (long ns=phase*1_000_000L*60/hz;ns<220_000_000L;ns+=1_000_000_000L/hz) {
+                m.step(ns);
+                float progress=(m.scale-s)/(1-s);
+                assertTrue(progress>=prev && progress<=1);
+                assertTrue(progress-prev<=.161f*60/hz);
+                prev=progress;
+            }
+            assertTrue(m.atHome());
+        }
+    }
+
+    @Test public void tapRestoresExactlyEvenWithoutFrames() {
+        Motion m=opening();
+        restore(m,1);
+        m.step(Long.MAX_VALUE);
+        assertTrue(m.atHome());
+        assertEquals(32,radius(m),.001f);
+    }
+
+    @Test public void regrabStopsTapClockAndCancelClearsRadius() {
+        Motion m=opening();
+        restore(m,0);
+        m.step(60_000_000L);
+        float x=m.x,s=m.scale;
+        m.beginMove();
+        m.step(200_000_000L);
+        assertEquals(x,m.x,0);
+        assertEquals(s,m.scale,0);
+        m.cancel();
+        assertTrue(m.atHome());
+        assertEquals(32,radius(m),.001f);
+        assertTrue(m.reserveCorner(1));
+        assertEquals(21,radius(m),.001f);
+    }
+
+    @Test public void slideReplacesTapRatherThanInheritingItsProgress() {
+        Motion m=opening();
+        restore(m,0);
+        m.step(45_000_000L);
+        float x=m.x;
+        assertTrue(m.slideTo(500,160,45_000_000L));
+        m.step(145_000_000L);
+        assertEquals(.87f,(m.x-x)/(500-x),.002f);
+        assertEquals(32,radius(m),.001f);
+    }
+
     @Test public void arrivalUsesOriginalTapClockAndSupportsASecondTap() {
         MiniTap.Arrival hold=new MiniTap.Arrival(a);
         Motion m=opening();

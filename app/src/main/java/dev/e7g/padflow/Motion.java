@@ -25,6 +25,10 @@ final class Motion {
     private static final double STIFFNESS=2000, DECAY=.99*Math.sqrt(STIFFNESS);
     private static final double FREQ=Math.sqrt(STIFFNESS-DECAY*DECAY);
     private static final double END_RESPONSE=response(.21);
+    private static final double TAP_OMEGA=2*Math.PI/.30, TAP_DECAY=.95*TAP_OMEGA;
+    private static final double TAP_FREQ=Math.sqrt(TAP_OMEGA*TAP_OMEGA-TAP_DECAY*TAP_DECAY);
+    private static final double TAP_END=response(.4,TAP_DECAY,TAP_FREQ);
+    private float tapFraction=-1;
     private static final double REST_DISTANCE=.5*.75, REST_SPEED=REST_DISTANCE*1000/60;
     Mode mode = Mode.NORMAL;
     private final EdgeSlots slots;
@@ -132,7 +136,11 @@ final class Motion {
     }
 
     private static double response(double t) {
-        return 1-Math.exp(-DECAY*t)*(Math.cos(FREQ*t)+DECAY/FREQ*Math.sin(FREQ*t));
+        return response(t,DECAY,FREQ);
+    }
+
+    private static double response(double t,double decay,double freq) {
+        return 1-Math.exp(-decay*t)*(Math.cos(freq*t)+decay/freq*Math.sin(freq*t));
     }
 
     // Cubic compression with an initial slope of 13/25. Overpull is visual
@@ -154,6 +162,7 @@ final class Motion {
     }
 
     private void resetTransient() {
+        tapFraction=-1;
         barCatch.clear();
         dropping=caughtDrop=false;
         lift.hold(1);
@@ -354,6 +363,10 @@ final class Motion {
     float bufferRadius(boolean resizing) {
         boolean mini=resizing ? resizeToMini() : mode==Mode.MINI;
         float pixels=Math.round((mini ? 12 : 18)*density);
+        if (!resizing && tapFraction>=0) {
+            float small=Math.round(12*density);
+            pixels=small+(pixels-small)*tapFraction;
+        }
         float sx=scaleX(),zoom=Math.max(scale,sx);
         float taskRadius=Math.min(.25f*Math.min(w,h),pixels/Math.max(.01f,zoom));
         return bubble.radius(taskRadius,w,h,sx,scale);
@@ -617,6 +630,7 @@ final class Motion {
         startExtra=targetExtra=0;
         returning=null;
         carrySize=gridDrag=false;
+        tapFraction=-1;
         startNs=now;
         durationNs=200_000_000L;
         return true;
@@ -654,6 +668,7 @@ final class Motion {
 
     Action end(Grip grip, float fx, float fy, float dx, float dy, float vx, float vy,
                boolean tap, long now) {
+        boolean expand=tap && grip==Grip.MOVE && mode==Mode.MINI;
         float fromX=x, fromY=y, fromScale=scale, fromExtra=extraX;
         Action action=Action.NONE;
         boolean corner=grip==Grip.LEFT || grip==Grip.RIGHT;
@@ -787,6 +802,7 @@ final class Motion {
             startX=x=fromX; startY=y=fromY; startScale=scale=fromScale;
             startExtra=extraX=fromExtra;
             startNs=now;
+            tapFraction=expand && mode==Mode.NORMAL ? 0 : -1;
             durationNs=liftOnly ? 160_000_000L : departing ? 180_000_000L : returning!=null ? 210_000_000L :
                     mode==Mode.NORMAL ? 200_000_000L : 265_000_000L;
         }
@@ -816,6 +832,7 @@ final class Motion {
     }
 
     private void landAnimation() {
+        tapFraction=-1;
         dropping=false;
         x=targetX; y=targetY; scale=targetScale;
         extraX=targetExtra;
@@ -993,6 +1010,11 @@ final class Motion {
                 return;
             }
             f=(float)fraction;
+        } else if (tapFraction>=0) {
+            // Keep the natural launch speed. Compress only the long tail to
+            // land inside the existing 200 ms budget without snapping the radius.
+            double u=(double)elapsed/durationNs;
+            f=tapFraction=(float)(response(.2*u*(1+u*u),TAP_DECAY,TAP_FREQ)/TAP_END);
         } else {
             float t=7f*elapsed/durationNs;
             f=(float)((1-(1+t)*Math.exp(-t))/(1-8*Math.exp(-7)));
