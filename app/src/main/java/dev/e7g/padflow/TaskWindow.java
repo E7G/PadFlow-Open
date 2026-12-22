@@ -215,6 +215,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (arrivalQueued) cancelTap();
             discardArrival();
             clearLayoutPress();
+            m.discardHeldTap();
             captionAfterDrop=false;
             hideCaption();
             titleStart.clear();
@@ -621,6 +622,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         discardArrival();
         if (driver!=null) { stopDriver(); request(); }
         clearLayoutPress();
+        m.discardHeldTap();
         captionAfterDrop=false;
         hideCaption();
         if (closed || header==null || source!=null || entry.active() || !pending.isEmpty()) return false;
@@ -1801,11 +1803,23 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         old.release();
     }
 
+    private void resumeTitle(boolean showMenu) {
+        Motion.Action action=m.resumeHeldTap(System.nanoTime(),ValueAnimator.areAnimatorsEnabled());
+        captionAfterDrop=showMenu;
+        commit=action==Motion.Action.COMMIT;
+        viewport.clearGrab();
+        request();
+    }
+
     boolean captionClick() {
         if (menu!=null) { hideCaption(); return true; }
         if (m.visualMode()!=Motion.Mode.NORMAL) return toggleCompact();
         try {
             if (!idle() || locked() || !getBooleanField(currentInfo,"isVisible")) return false;
+            if (m.holdingTap()) {
+                resumeTitle(lastFocused);
+                return true;
+            }
             // A tap can interrupt a resize or a return. Don't anchor controls
             // to an uncommitted transient buffer transform.
             if (m.finishCaughtDrop(System.nanoTime(),ValueAnimator.areAnimatorsEnabled())) {
@@ -2405,10 +2419,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     getIntField(currentInfo,"defaultMinSize"),flexible(currentInfo));
         }
         viewport.grab(m,grip);
-        if (grip==Motion.Grip.MOVE)
-            m.beginMove(commit && !viewport.adjusted && imeCrop==0 &&
-                    slots.keyboardTop()==Integer.MAX_VALUE);
-        else if (grip==Motion.Grip.BAR) m.beginBar(commit);
+        if (grip==Motion.Grip.MOVE) {
+            boolean clear=!viewport.adjusted && imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE;
+            if (clear && view==header && drawn==Motion.Mode.NORMAL && lastFocused &&
+                    offsetX==0 && offsetY==0 && barTransition==null && barPose==null && task.isValid())
+                m.beginTitle(commit);
+            else m.beginMove(commit && clear);
+        } else if (grip==Motion.Grip.BAR) m.beginBar(commit);
         else m.begin();
         commit=dragged=false;
         if (view==header && grip==Motion.Grip.MOVE) header.pressTitle(true);
@@ -2485,6 +2502,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 return false;
             }
             if (source==null) return false;
+            if (a==MotionEvent.ACTION_CANCEL && source==view && view==header && !dragged &&
+                    m.holdingTap() && lastFocused && task.isValid() && !locked() &&
+                    getBooleanField(currentInfo,"isVisible")) {
+                recycle();
+                resumeTitle(false);
+                return false;
+            }
             if (source!=view || a==MotionEvent.ACTION_CANCEL || e.getPointerCount()!=1) {
                 recover(); return false;
             }
@@ -3122,6 +3146,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             else if (m.departing()) finish(Motion.Action.MINIMIZE);
             else if (commit && slide!=null) slide.queue(this);
             else if (commit) finish(Motion.Action.COMMIT);
+            else if (captionAfterDrop && source==null) {
+                // Same native bounds: there is no WM acknowledgement to wait for.
+                captionAfterDrop=false;
+                if (lastFocused && m.atHome()) captionClick();
+            }
         } catch (Throwable failure) { fail(failure); }
     }
 

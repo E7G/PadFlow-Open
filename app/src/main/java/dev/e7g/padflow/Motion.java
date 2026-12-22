@@ -30,6 +30,8 @@ final class Motion {
     private static final double TAP_END=response(.4,TAP_DECAY,TAP_FREQ);
     private float tapFraction=-1;
     private long tapPulse;
+    private record HeldTap(float x,float y,float scale,float extra,long elapsed,long duration) {}
+    private HeldTap heldTap;
     // The peak slope of the normalized tap curve is below .161 per
     // 60 Hz pulse. Leave some jitter margin without replaying lost frames.
     private static final float TAP_STEP=.165f;
@@ -165,7 +167,14 @@ final class Motion {
         return Math.max(min, Math.min(value, max));
     }
 
+    void discardHeldTap() {
+        if (heldTap==null) return;
+        heldTap=null;
+        tapFraction=-1;
+    }
+
     private void resetTransient() {
+        heldTap=null;
         tapFraction=-1;
         barCatch.clear();
         dropping=caughtDrop=false;
@@ -194,6 +203,40 @@ final class Motion {
         begin();
         caughtDrop=true;
         lift.hold(visible/scale);
+    }
+
+    // Preserve only the clock and origin of an interrupted mini restore.
+    // beginMove still arms a real drag at the visible pose, not the mini.
+    void beginTitle(boolean commit) {
+        if (!animating() || tapFraction<0 || mode!=Mode.NORMAL || visualMode()!=Mode.NORMAL ||
+                departing || dropping || (!commit && (targetX!=homeX || targetY!=homeY ||
+                targetScale!=fit.zoom || targetExtra!=0))) {
+            beginMove(commit);
+            return;
+        }
+        HeldTap hold=new HeldTap(startX,startY,startScale,startExtra,
+                Math.max(0,tapPulse-startNs),durationNs);
+        float fraction=tapFraction;
+        beginMove(commit);
+        heldTap=hold;
+        tapFraction=fraction; // keep the matching buffer radius while stationary
+    }
+
+    boolean holdingTap() { return heldTap!=null; }
+
+    Action resumeHeldTap(long now,boolean animate) {
+        HeldTap hold=heldTap;
+        if (hold==null) return null;
+        heldTap=null;
+        Action action=caughtDrop ? Action.COMMIT : Action.NONE;
+        caughtDrop=false;
+        startX=hold.x; startY=hold.y;
+        startScale=hold.scale; startExtra=hold.extra;
+        startNs=now-hold.elapsed;
+        tapPulse=now;
+        durationNs=hold.duration;
+        if (!animate) step(Long.MAX_VALUE);
+        return action;
     }
 
     boolean finishCaughtDrop(long now,boolean animate) {
@@ -280,6 +323,7 @@ final class Motion {
 
     void drag(Grip grip, float dx, float dy) {
         if (!Float.isFinite(dx) || !Float.isFinite(dy)) return;
+        discardHeldTap();
         caughtDrop=false;
         if (grip == Grip.MOVE) {
             if (mode==Mode.TAB) {
@@ -627,6 +671,7 @@ final class Motion {
     boolean slideTo(int px,int py,long now) {
         if (x==px && y==py) return false;
         linked=null;
+        heldTap=null;
         fit.clearClamp();
         targetX=px; targetY=py;
         startX=x; startY=y;
@@ -672,6 +717,7 @@ final class Motion {
 
     Action end(Grip grip, float fx, float fy, float dx, float dy, float vx, float vy,
                boolean tap, long now) {
+        discardHeldTap();
         boolean expand=tap && grip==Grip.MOVE && mode==Mode.MINI;
         float fromX=x, fromY=y, fromScale=scale, fromExtra=extraX;
         Action action=Action.NONE;

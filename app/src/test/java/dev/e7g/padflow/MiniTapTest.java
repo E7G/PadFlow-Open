@@ -29,6 +29,89 @@ public class MiniTapTest {
         return m.bufferRadius(false)*m.scale;
     }
 
+    @Test public void titleHoldFreezesAndResumesTheExactTapPhase() {
+        for (int side=0;side<2;side++) for (int ms=0;ms<200;ms++) {
+            Motion m=opening(),ref=opening();
+            restore(m,side); restore(ref,side);
+            long t=ms*1_000_000L, pause=85_000_000L;
+            m.stepFrame(t); ref.stepFrame(t);
+            m.beginTitle(false);
+            assertTrue(m.holdingTap());
+            assertFalse(m.animating());
+            m.stepFrame(t+pause);
+            assertEquals(ref.x,m.x,0);
+            assertEquals(radius(ref),radius(m),0);
+            assertEquals(Motion.Action.NONE,m.resumeHeldTap(t+pause,true));
+            assertNull(m.resumeHeldTap(t+pause,true));
+            for (long dt=0;dt<=220_000_000L;dt+=16_666_667L) {
+                m.stepFrame(t+pause+dt); ref.stepFrame(t+dt);
+                assertEquals(ref.x,m.x,0);
+                assertEquals(ref.y,m.y,0);
+                assertEquals(ref.scale,m.scale,0);
+                assertEquals(radius(ref),radius(m),0);
+            }
+            assertTrue(m.atHome());
+        }
+    }
+
+    @Test public void actualDragTakesTheDrawnOriginAndForgetsTheTap() {
+        for (int side=0;side<2;side++) {
+            Motion m=opening();
+            restore(m,side);
+            m.step(93_000_000L);
+            float x=m.x,y=m.y,s=m.scale;
+            m.beginTitle(false);
+            int dx=side==0 ? 42 : -42;
+            m.drag(Motion.Grip.MOVE,dx,33);
+            assertEquals(x+dx,m.x,0);
+            assertEquals(y+33,m.y,0);
+            assertEquals(s,m.scale,0);
+            assertNull(m.resumeHeldTap(400_000_000L,true));
+        }
+    }
+
+    @Test public void disabledAnimationLandsAndResetCannotReviveOldTap() {
+        for (int path=0;path<6;path++) {
+            Motion m=opening();
+            restore(m,0);
+            m.step(55_000_000L);
+            m.beginTitle(false);
+            switch (path) {
+                case 0 -> m.cancel();
+                case 1 -> m.hide();
+                case 2 -> m.sync(0,49,1200,1822,718,888,241,516,1200,1920);
+                case 3 -> m.discardHeldTap();
+                case 4 -> m.slideTo(400,120,90_000_000L);
+                default -> {
+                    assertEquals(Motion.Action.NONE,m.resumeHeldTap(100_000_000L,false));
+                    assertTrue(m.atHome());
+                }
+            }
+            assertNull(m.resumeHeldTap(220_000_000L,true));
+        }
+    }
+
+    @Test public void titleHoldDoesNotLosePeerAvoidanceCommit() {
+        EdgeSlots slots=new EdgeSlots();
+        Motion m=new Motion(1.75f,slots),peer=new Motion(1.75f,slots);
+        for (Motion a:new Motion[]{peer,m}) {
+            a.sync(0,49,1920,1102,718,888,601,156,1920,1200);
+            slots.show(a,true);
+        }
+        assertTrue(m.reserveCorner(1));
+        m.begin();
+        assertEquals(Motion.Action.COMMIT,m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,0));
+        float x=m.finalX(),y=m.finalY();
+        m.step(89_000_000L);
+        m.beginTitle(true);
+        assertEquals(Motion.Action.COMMIT,m.resumeHeldTap(250_000_000L,true));
+        assertFalse(m.finishCaughtDrop(260_000_000L,true));
+        m.step(361_000_000L);
+        assertEquals(x,m.x,0);
+        assertEquals(y,m.y,0);
+        assertFalse(m.animating());
+    }
+
     @Test public void tapExpandsRadiusAndBoundsTogetherFromBothCorners() {
         for (int side=0;side<2;side++) for (boolean portrait:new boolean[]{false,true}) {
             Motion m=opening();
