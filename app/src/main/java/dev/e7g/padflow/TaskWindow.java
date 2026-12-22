@@ -151,6 +151,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         };
         ViewConfiguration config=ViewConfiguration.get(context);
         miniTap=new MiniTap(taps,config.getScaledDoubleTapSlop());
+        arrival=new MiniTap.Arrival(miniTap);
         m.canShift=()->idle() && barTransition==null && !landing.pending() && !miniTap.pending() &&
                 m.visualMode()==Motion.Mode.MINI && !m.departing() &&
                 getBooleanField(currentInfo,"isVisible") && !locked();
@@ -1080,7 +1081,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return true;
     }
 
-    private final MiniTap.Arrival arrival=new MiniTap.Arrival();
+    private final MiniTap.Arrival arrival;
     private int arrivingSide=-1;
     private boolean arrivalQueued;
     private final Runnable expireArrival=this::discardArrival;
@@ -1113,8 +1114,24 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             arrival.clear();
             return;
         }
-        if (arrival.transfer(miniTap,SystemClock.uptimeMillis()))
+        MiniTap.Arrival.Result result=arrival.transfer(m,SystemClock.uptimeMillis());
+        if (result==MiniTap.Arrival.Result.SINGLE)
             arrivalQueued=handler.postAtTime(restoreMini,miniTap.deadline());
+        else if (result==MiniTap.Arrival.Result.FULL)
+            arrivalQueued=handler.post(maximizeArrival);
+    }
+
+    // Never start a second Shell transition inside the OPEN finish callback.
+    private final Runnable maximizeArrival=this::finishArrivalDouble;
+    private static int arrivalDoubles;
+    private void finishArrivalDouble() {
+        if (!arrivalQueued) return;
+        arrivalQueued=false;
+        try {
+            if (m.mode!=Motion.Mode.MINI || !arrivalReady() || focusedTask()==null) return;
+            if (arrivalDoubles++<8) android.util.Log.d("PadFlowLift","arrival double");
+            finish(Motion.Action.FULL);
+        } catch (Throwable failure) { fail(failure); }
     }
 
     private static int arrivalDrags;
@@ -2299,8 +2316,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
                     recover();
                 if (closed || header==null) return false;
-                handler.removeCallbacks(restoreMini);
-                arrivalQueued=false;
+                cancelTapCallbacks();
                 if (m.visualMode()==Motion.Mode.MINI)
                     miniTap.down(e.getEventTime(),e.getDownTime(),e.getRawX(),e.getRawY());
                 else miniTap.interrupt();
@@ -3154,10 +3170,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
-    private void cancelTap() {
+    private void cancelTapCallbacks() {
+        if (arrivalQueued) handler.removeCallbacks(maximizeArrival);
         arrivalQueued=false;
-        miniTap.clear();
         handler.removeCallbacks(restoreMini);
+    }
+
+    private void cancelTap() {
+        cancelTapCallbacks();
+        miniTap.clear();
     }
 
     private void stop() {

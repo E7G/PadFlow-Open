@@ -1,6 +1,7 @@
 package dev.e7g.padflow;
 
 import org.junit.Test;
+import dev.e7g.padflow.MiniTap.Arrival.Result;
 import static org.junit.Assert.*;
 
 public class MiniTapTest {
@@ -18,7 +19,7 @@ public class MiniTapTest {
     }
 
     @Test public void arrivalUsesOriginalTapClockAndSupportsASecondTap() {
-        MiniTap.Arrival hold=new MiniTap.Arrival();
+        MiniTap.Arrival hold=new MiniTap.Arrival(a);
         Motion m=opening();
         assertTrue(hold.start(0,m,1000,2,132,209));
         hold.track(1000,1012,2,135,209,14,false);
@@ -26,15 +27,83 @@ public class MiniTapTest {
         assertTrue(hold.complete());
         assertFalse(a.pending());
         assertTrue(m.reserveCorner(0));
-        assertTrue(hold.transfer(a,1070));
+        assertEquals(Result.SINGLE,hold.transfer(m,1070));
         assertEquals(1200,a.deadline());
-        assertFalse(hold.transfer(a,1080));
+        assertEquals(Result.NONE,hold.transfer(m,1080));
         a.down(1195,1195,132,209);
         assertTrue(a.up(1220,132,209));
     }
 
+    private MiniTap.Arrival first(Motion m,int side,int x) {
+        MiniTap.Arrival hold=new MiniTap.Arrival(a);
+        assertTrue(hold.start(side,m,10,0,x,209));
+        hold.track(10,25,0,x,209,14,true);
+        return hold;
+    }
+
+    @Test public void twoEarlyContactsCommitOnlyOnceOnEitherSide() {
+        for (int side=0;side<2;side++) for (boolean held:new boolean[]{true,false}) {
+            Motion m=opening();
+            int x=side==0 ? 132:1787;
+            MiniTap.Arrival hold=first(m,side,x);
+            assertTrue(hold.start(side,m,209,1,x,209));
+            assertFalse(a.pending());
+            if (held) assertTrue(m.reserveCorner(side));
+            hold.track(209,240,1,x,209,14,true);
+            if (!held) assertTrue(m.reserveCorner(side));
+            assertEquals(Result.FULL,hold.transfer(m,260));
+            assertEquals(Result.NONE,hold.transfer(m,261));
+            assertFalse(a.pending());
+        }
+    }
+
+    @Test public void earlyPairUsesSharedTimeDistanceAndTaskRules() {
+        for (int n=0;n<4;n++) {
+            Motion m=opening();
+            MiniTap.Arrival hold=first(m,0,132);
+            if (n==0) tap(b,55,80);
+            int start=n==1 ? 210:100, x=n==2 ? 233:132;
+            if (n==3) hold.clear();
+            assertTrue(hold.start(0,m,start,0,x,209));
+            hold.track(start,start+25,0,x,209,14,true);
+            assertTrue(m.reserveCorner(0));
+            assertEquals(Result.SINGLE,hold.transfer(m,260));
+            assertEquals(start+200,a.deadline());
+        }
+    }
+
+    @Test public void movingSecondPressCanDragButNeverMaximizes() {
+        Motion m=opening();
+        MiniTap.Arrival hold=first(m,0,132);
+        assertTrue(hold.start(0,m,70,0,132,209));
+        hold.track(70,90,0,220,350,14,false);
+        assertTrue(m.reserveCorner(0));
+        assertEquals(Motion.Grip.MOVE,hold.resumeGrip(m,105));
+        hold.clear();
+        assertEquals(Result.NONE,hold.transfer(m,120));
+        assertFalse(a.pending());
+    }
+
+    @Test public void interruptedOrRelocatedPairCannotFireOnCommit() {
+        for (int n=0;n<4;n++) {
+            Motion m=opening();
+            MiniTap.Arrival hold=first(m,0,132);
+            assertTrue(hold.start(0,m,70,0,132,209));
+            hold.track(70,95,0,132,209,14,true);
+            if (n==0) tap(b,105,110);
+            if (n==1) hold.clear();
+            assertTrue(m.reserveCorner(n==2 ? 1:0));
+            assertEquals(Result.NONE,hold.transfer(m,n==3 ? 471:123));
+            assertFalse(a.pending());
+            if (n==0) {
+                b.down(130,130,100,90);
+                assertTrue(b.up(140,100,90));
+            }
+        }
+    }
+
     @Test public void arrivalIsScopedToRawCornerAndActualContact() {
-        MiniTap.Arrival hold=new MiniTap.Arrival();
+        MiniTap.Arrival hold=new MiniTap.Arrival(a);
         Motion m=opening();
         for (int side:new int[]{-1,0,2}) assertFalse(hold.start(side,m,10,0,1787,209));
         assertFalse(hold.start(1,m,10,0,960,600));
@@ -44,14 +113,14 @@ public class MiniTapTest {
             assertTrue(hold.start(1,m,10,0,1787,209));
             hold.track(n==0 ? 11:10,n==1 ? 9:75,n==2 ? 1:0,n==3 ? 1820:1787,209,14,n!=4);
             if (n==5) hold.clear();
-            assertFalse(hold.transfer(a,n==6 ? 411:110));
+            assertEquals(Result.NONE,hold.transfer(m,n==6 ? 411:110));
             assertFalse(hold.active());
             assertFalse(a.pending());
         }
     }
 
     @Test public void arrivalCanEndAfterTheTaskLandsAndRejectsReturningDrags() {
-        MiniTap.Arrival hold=new MiniTap.Arrival();
+        MiniTap.Arrival hold=new MiniTap.Arrival(a);
         Motion m=opening();
         assertTrue(hold.start(1,m,10,0,1787,209));
         hold.track(10,20,0,1787,230,14,false);
@@ -60,14 +129,14 @@ public class MiniTapTest {
         assertTrue(hold.start(1,m,100,0,1787,209));
         assertTrue(m.reserveCorner(1));
         hold.track(100,185,0,1787,209,14,true);
-        assertTrue(hold.transfer(a,185));
+        assertEquals(Result.SINGLE,hold.transfer(m,185));
         assertEquals(300,a.deadline());
     }
 
     @Test public void heldFingerMovesFromDownAcrossEitherLandingOrder() {
         for (int side=0;side<2;side++) for (boolean early:new boolean[]{true,false}) {
             Motion m=opening();
-            MiniTap.Arrival hold=new MiniTap.Arrival();
+            MiniTap.Arrival hold=new MiniTap.Arrival(a);
             int x=side==0 ? 132:1787,dx=side==0 ? 180:-180;
             assertTrue(hold.start(side,m,10,0,x,209));
             if (!early) assertTrue(m.reserveCorner(side));
@@ -91,7 +160,7 @@ public class MiniTapTest {
     @Test public void heldCornerKeepsOriginalGripNotCurrentFingerPosition() {
         for (int side=0;side<2;side++) {
             Motion m=opening();
-            MiniTap.Arrival hold=new MiniTap.Arrival();
+            MiniTap.Arrival hold=new MiniTap.Arrival(a);
             assertTrue(hold.start(side,m,10,1,side==0 ? 24:1890,337));
             hold.track(10,20,1,960,600,14,false);
             assertTrue(m.reserveCorner(side));
@@ -102,7 +171,7 @@ public class MiniTapTest {
     @Test public void staleAndRelocatedContactsNeverTakeOver() {
         for (int i=0;i<7;i++) {
             Motion m=opening();
-            MiniTap.Arrival hold=new MiniTap.Arrival();
+            MiniTap.Arrival hold=new MiniTap.Arrival(a);
             assertTrue(hold.start(0,m,10,1,132,209));
             hold.track(10,50,1,160,222,14,false);
             if (i==0) hold.clear();
@@ -115,7 +184,7 @@ public class MiniTapTest {
     }
 
     @Test public void returningBeforeFinishDoesNotTurnDragIntoClick() {
-        MiniTap.Arrival hold=new MiniTap.Arrival();
+        MiniTap.Arrival hold=new MiniTap.Arrival(a);
         Motion m=opening();
         assertTrue(hold.start(0,m,10,0,132,209));
         hold.track(10,20,0,146,209,14,false);
@@ -125,7 +194,7 @@ public class MiniTapTest {
         assertTrue(hold.dragging());
         hold.track(10,35,0,132,209,14,true);
         assertFalse(hold.active());
-        assertFalse(hold.transfer(a,40));
+        assertEquals(Result.NONE,hold.transfer(m,40));
     }
 
     @Test public void onlySwipeTicketCanAdvertiseAnEarlyCorner() {

@@ -3,28 +3,44 @@ package dev.e7g.padflow;
 /** Per-task single taps, display-wide ordering for doubles. All times are input uptime. */
 final class MiniTap {
     static final int WINDOW_MS=200;
-    // One real finger contact on the arriving child. Never retain an
+    // Track real contacts on the arriving child. Never retain an
     // event or commit an action while Shell may still abort the OPEN.
     static final class Arrival {
         long down=-1,last=-1;
         float x,y,currentX,currentY;
         private long up=-1;
-        private int pointer;
+        enum Result { NONE, SINGLE, FULL }
+        private final MiniTap taps;
+        private int pointer,corner;
+        Arrival(MiniTap taps) { this.taps=taps; }
         private boolean moved;
 
         boolean active() { return down>=0; }
         boolean complete() { return up>=0; }
         boolean dragging() { return active() && moved && !complete(); }
-        void clear() { down=last=up=-1; moved=false; }
+        private void detach() { down=last=up=-1; moved=false; }
+        void clear() {
+            if (active()) taps.clear();
+            detach();
+        }
 
         boolean start(int side,Motion m,long time,int id,float px,float py) {
-            clear();
-            if ((side!=0 && side!=1) || time<0 || id<0) return false;
+            if ((side!=0 && side!=1) || time<0 || id<0) { clear(); return false; }
             float scale=LiftDock.scale(m.displayWidth,m.displayHeight,m.density,m.w,m.h);
             float width=m.w*scale,height=m.h*scale;
             float left=LiftDock.left(side,m.displayWidth,m.density,width);
             float top=LiftDock.top(m.displayHeight,m.density);
-            if (!(px>=left && px<left+width && py>=top && py<top+height)) return false;
+            if (!(px>=left && px<left+width && py>=top && py<top+height)) {
+                clear();
+                return false;
+            }
+            // Keep the first UP private until a second DOWN or the landing.
+            // The shared recognizer owns ordering, distance and the input clock.
+            if (complete() && side==corner) taps.up(up,currentX,currentY);
+            else taps.clear();
+            detach();
+            taps.down(time,time,px,py);
+            corner=side;
             pointer=id; last=down=time; currentX=x=px; currentY=y=py;
             return true;
         }
@@ -36,7 +52,7 @@ final class MiniTap {
             last=now; currentX=px; currentY=py;
             moved|=dx*dx+dy*dy>slop*slop;
             if (end && moved) clear();
-            else if (end) { up=now; x=px; y=py; }
+            else if (end) up=now;
         }
 
         Motion.Grip resumeGrip(Motion m,long now) {
@@ -48,13 +64,15 @@ final class MiniTap {
             return u>=0 && u<1 && v>=0 && v<1 ? m.compactGrip(u,v) : null;
         }
 
-        boolean transfer(MiniTap taps,long now) {
-            if (!complete() || now<up || now-down>400) { clear(); return false; }
-            taps.interrupt();
-            taps.down(down,down,x,y);
-            taps.up(up,x,y);
-            clear();
-            return taps.pending();
+        Result transfer(Motion m,long now) {
+            if (!complete() || now<up || now-down>400 || m.mode!=Motion.Mode.MINI ||
+                    !(x>=m.x && x<m.x+m.w*m.scale && y>=m.y && y<m.y+m.h*m.scale)) {
+                clear();
+                return Result.NONE;
+            }
+            boolean full=taps.up(up,currentX,currentY);
+            detach();
+            return full ? Result.FULL : taps.pending() ? Result.SINGLE : Result.NONE;
         }
     }
 
