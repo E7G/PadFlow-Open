@@ -491,7 +491,12 @@ final class SwipeLift {
     // Only the already compact edge pose uses the launcher animation clock.
     private float progress(long now) {
         if (!paced()) {
-            float t=Math.min(1,Math.max(0,(now-upAt)/(float)landingMs));
+            // Quickstep can write the moving pager again between UP and
+            // setEndTarget. Do not fade the grip toward the grid during
+            // that gap. The first target, including a veto, uses the
+            // original clock. A missing target still expires on time.
+            int hold=!recents && corner==1 && waitForLanding() ? 32 : 0;
+            float t=Math.min(1,Math.max(0,(now-upAt-hold)/(float)(landingMs-hold)));
             return t*t*(3-2*t);
         }
         edgeFrame=Math.max(edgeFrame,now);

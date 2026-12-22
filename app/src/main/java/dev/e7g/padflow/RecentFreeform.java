@@ -114,7 +114,11 @@ final class RecentFreeform implements View.OnClickListener {
                 if (v instanceof OverviewEntry.Chip chip && chip.card==card) originChip=chip;
             }
             OverviewEntry.stage(2048,"begin switch");
-            callMethod(overview,"switchToScreenshot",(Runnable)this::finish);
+            if (side>=0 && source==null) ShellEntry.liftPhase(2);
+            callMethod(overview,"switchToScreenshot",(Runnable)()->{
+                if (side>=0 && source==null) ShellEntry.liftPhase(3);
+                finish();
+            });
             if (!finishing && source!=null && originChip!=null && side<0 &&
                     !originChip.drag.moving() && RemoteDock.idle()) stageTap();
         }

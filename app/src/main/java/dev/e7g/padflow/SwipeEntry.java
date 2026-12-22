@@ -90,6 +90,7 @@ final class SwipeEntry {
     private LiftBarrier preparation;
     private final LiftBarrier.Startup startup=new LiftBarrier.Startup();
     private long releaseGeneration,submittedAt=-1;
+    private boolean waitingForEnd,endWake;
     private Object serialController;
     private final BooleanSupplier aligned=snapshot::aligned, interactive=()->chip.swipeReady(task);
     private int barrierReports;
@@ -309,6 +310,26 @@ final class SwipeEntry {
                 } catch (Throwable e) { fail(e); }
             }
         });
+        if (QUICK_GUIDE) {
+            // Once the host releases its running card, a frame poll can
+            // miss the change until the next vsync. Wake the same check
+            // after launcher dispatch, never issue a task request here.
+            try {
+                findAndHookMethod(Q+"views.RecentsView",loader,"onGestureAnimationEnd",new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (Looper.myLooper()!=main.getLooper() || p.hasThrowable() ||
+                                !waitingForEnd || p.thisObject!=overview || root==null) return;
+                        waitingForEnd=false;
+                        android.os.Message next=android.os.Message.obtain(main,check);
+                        next.setAsynchronous(true);
+                        if (main.sendMessage(next)) {
+                            root.removeCallbacks(check);
+                            endWake=true;
+                        }
+                    }
+                });
+            } catch (RuntimeException | LinkageError missing) { /* keep polling */ }
+        }
         findAndHookMethod(swipe,"onSettledOnEndTarget",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (p.thisObject!=handler) return;
@@ -1063,6 +1084,7 @@ final class SwipeEntry {
     }
 
     private void check() {
+        waitingForEnd=false;
         if (handler==null || lift.handingOff() || awaitingSettle) return;
         try {
             long now=SystemClock.uptimeMillis();
@@ -1111,7 +1133,7 @@ final class SwipeEntry {
                 if (!launched) { reject("shortcut"); return; }
                 startup.submitted();
                 if (serial && samples<=14)
-                    android.util.Log.d("PadFlowLift","serial switch waitMs="+(now-bindTime));
+                    android.util.Log.d("PadFlowLift","serial switch waitMs="+(now-bindTime)+" endWake="+endWake);
                 if (accepted!=null) lastCoverMs=accepted.costMs();
                 if (accepted!=null && barrierReports++<8)
                     android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+
@@ -1119,7 +1141,10 @@ final class SwipeEntry {
                             " setupMs="+lastCoverMs+" frame="+frameStatus);
                 preparation=null; preparingController=null;
                 if (target.snapshot!=snapshot && !liveTail()) clear();
-            } else if (lift.live()) root.postOnAnimation(check);
+            } else if (lift.live()) {
+                waitingForEnd=serial && QUICK_GUIDE && !endWake && lift.fadePeers();
+                root.postOnAnimation(check);
+            }
             else clear();
         } catch (Throwable e) { fail(e); }
     }
@@ -1189,6 +1214,7 @@ final class SwipeEntry {
         restorePeers();
         peakPeers=0;
         submittedAt=-1;
+        waitingForEnd=endWake=false;
         cancelFrame();
         frameStatus="direct";
         restoreButtons();

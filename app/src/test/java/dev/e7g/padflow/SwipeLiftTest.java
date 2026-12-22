@@ -136,6 +136,51 @@ public class SwipeLiftTest {
         }
     }
 
+    private static SwipeLift releasedReach() {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(1330,600,180);
+        s.pause(true);
+        assertTrue(s.project(23,40,50,1600,1000,264));
+        s.releaseAt(1330,600,290,false,false);
+        return s;
+    }
+
+    @Test public void lastPagerWriteBeforeDestinationCannotPullTheTileBack() {
+        SwipeLift s=releasedReach();
+        float x=40+s.tx+1600*s.scale*s.crop.inset,y=50+s.ty;
+        for (int dt:new int[]{0,8,16,24,32}) {
+            assertTrue(s.project(23,200,150,1152,720,290+dt));
+            assertEquals(x,200+s.tx+1152*s.scale*s.crop.inset,.01);
+            assertEquals(y,150+s.ty,.01);
+            assertFalse(s.canBridge(23));
+        }
+        s.destination(true);
+        assertTrue(s.project(23,200,150,1152,720,323));
+        assertTrue(200+s.tx+1152*s.scale*s.crop.inset>x);
+        assertTrue(150+s.ty<y);
+        assertTrue(s.project(23,200,150,1152,720,408));
+        assertEquals(70,150+s.ty,.01);
+    }
+
+    @Test public void unconfirmedReachCannotExtendTheReleaseOrIgnoreVeto() {
+        SwipeLift s=releasedReach();
+        assertTrue(s.project(23,40,50,1600,1000,322));
+        float y=50+s.ty;
+        assertTrue(s.project(23,40,50,1600,1000,323));
+        assertEquals(y,50+s.ty,.2);
+        assertFalse(s.project(23,40,50,1600,1000,408));
+        assertFalse(s.canBridge(23));
+        s=releasedReach();
+        s.destination(false);
+        assertTrue(s.project(23,40,50,1600,1000,306));
+        assertTrue(50+s.ty<y);
+        assertFalse(s.canBridge(23));
+        assertFalse(s.settle(23,true,411));
+    }
+
     @Test public void shortDiagonalNeverSelectsOnStraightOrLowGesture() {
         for (int[] a:new int[][]{{960,350},{1580,847},{1380,715},{1230,510}}) {
             SwipeLift s=new SwipeLift();
