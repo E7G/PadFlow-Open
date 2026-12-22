@@ -5,6 +5,105 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SwipeLiftTest {
+    private static float near(SwipeLift lift,boolean right) {
+        float left=lift.tx+lift.crop.pad;
+        return right ? 1920-left-lift.crop.width : left;
+    }
+
+    @Test public void leadingEdgeDoesNotRecedeAsWideThumbnailNarrows() {
+        for (boolean right:new boolean[]{true,false}) for (int step:new int[]{12,24,41,67}) {
+            SwipeLift lift=new SwipeLift();
+            assertTrue(lift.begin(4,1920,1200,1.75f,right?1152:768,960));
+            lift.project(4,0,0,1920,1200,0);
+            float previous=Float.MAX_VALUE;
+            for (int edge=350;edge>60;edge-=step) {
+                float y=86+(edge-82)*1109f/878;
+                float x=right?1920-edge:edge;
+                lift.move(x,y,400-edge);
+                assertTrue(lift.project(4,0,0,960,600,400-edge));
+                float gap=near(lift,right);
+                assertTrue("reversed "+previous+" -> "+gap,gap<=previous+.01f);
+                assertTrue(gap>=-.01f && gap<=edge && gap+lift.crop.width>=edge-.01f);
+                assertTrue(lift.project(4,0,0,960,600,402-edge));
+                assertEquals(gap,near(lift,right),.001f);
+                previous=gap;
+            }
+        }
+    }
+
+    @Test public void cornerCorrectionReleasesOnRetreatAndDoesNotFollowAcrossTheScreen() {
+        SwipeLift lift=new SwipeLift();
+        assertTrue(lift.begin(4,1920,1200,1.75f,768,960));
+        lift.project(4,0,0,1920,1200,0);
+        lift.move(235,279,200);
+        assertTrue(lift.project(4,0,0,960,600,200));
+        float start=near(lift,false);
+        lift.move(150,171,290);
+        assertTrue(lift.project(4,0,0,960,600,290));
+        float held=near(lift,false);
+        assertTrue(held<=start);
+        lift.move(152,172,295);
+        assertTrue(lift.project(4,0,0,960,600,295));
+        assertTrue(near(lift,false)<=held+4);
+        lift.move(960,200,510);
+        assertTrue(lift.project(4,0,0,960,600,510));
+        assertEquals(960,near(lift,false)+lift.crop.width*.4f,.001f);
+        lift.move(1838,86,720);
+        assertTrue(lift.project(4,0,0,960,600,720));
+        assertEquals(0,near(lift,true),.001f);
+        assertEquals(1,lift.corner);
+    }
+
+    @Test public void constrainedCornerLandsWithoutResettingOnUpOrLeakingIntoAnotherDrag() {
+        SwipeLift lift=new SwipeLift();
+        for (int i=0;i<3;i++) {
+            assertTrue(lift.begin(4,1920,1200,1.75f,768,960));
+            lift.project(4,0,0,1920,1200,0);
+            lift.move(228,270,180);
+            assertTrue(lift.project(4,0,0,960,600,180));
+            if (i==0) {
+                float gap=near(lift,false);
+                lift.move(162,93,240);
+                lift.pause(true);
+                assertTrue(lift.project(4,0,0,960,600,240));
+                float held=near(lift,false);
+                assertTrue(held<=gap && held<162-.4f*lift.crop.width);
+                lift.release(350);
+                lift.destination(true);
+                for(int ms=0;ms<=160;ms+=8) {
+                    float u=ms/160f;
+                    assertTrue(lift.project(4,0,0,960,600,350+ms));
+                    assertEquals(held+(21-held)*u*u*(3-2*u),near(lift,false),.001f);
+                }
+            } else {
+                assertEquals(228-.4f*lift.crop.width,near(lift,false),.001f);
+            }
+        }
+    }
+
+    @Test public void variedCropsAlwaysContainTheFingerOnBothSides() {
+        Random random=new Random(712);
+        SwipeLift lift=new SwipeLift();
+        for(int side=0;side<2;side++) for(int i=0;i<100;i++) {
+            assertTrue(lift.begin(4,1920,1200,1.75f,200+1520*random.nextFloat(),960));
+            lift.project(4,0,0,1920,1200,0);
+            // Only the fully acquired grip owns the surface, not the
+            // initial blend with Quickstep during selection.
+            lift.move(side==0 ? 82 : 1838,86,188);
+            assertEquals(1,lift.mix,0);
+            for(int step=0;step<80;step++) {
+                float gap=380*random.nextFloat();
+                float x=side==0 ? gap : 1920-gap;
+                lift.move(x,205*random.nextFloat(),200+step);
+                float w=540+690*random.nextFloat();
+                assertTrue(lift.project(4,0,0,w,w/1.6f,200+step));
+                float left=lift.tx+lift.crop.pad,right=left+lift.crop.width;
+                assertTrue(left>=-.001f && right<=1920.001f);
+                assertTrue(left<=x+.001f && x<=right+.001f);
+            }
+        }
+    }
+
     @Test public void uninterruptedDiagonalCrossesBeforeThePause() {
         for (int w:new int[]{1200,1920}) for (boolean right:new boolean[]{false,true}) {
             int h=3120-w;

@@ -147,6 +147,7 @@ final class SwipeLift {
 
     void clear() {
         id=corner=-1;
+        edgeSide=-1;
         stillSince=-1;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
         scale=1;
@@ -203,6 +204,38 @@ final class SwipeLift {
         return old!=corner;
     }
 
+    private int edgeSide=-1;
+    private float edgeDistance,edgeTop,edgeGap;
+    private boolean constrained;
+
+    // At the end of a diagonal a wide task can contract faster than the
+    // finger travels. Keep its nearer edge from retreating under the finger.
+    // Spend any correction on actual return travel, never on a frame timer.
+    private float followEdge(float left) {
+        if (width<=height || mix!=1 || crop.width>width) {
+            edgeSide=-1;
+            return left;
+        }
+        int side=x<width*.5f ? 0 : 1;
+        float distance=side==0 ? x : width-x;
+        float gap=side==0 ? left : Math.max(0,width-crop.width-left);
+        boolean limit=side==edgeSide && crop.pad>0 &&
+                (constrained || (distance<=edgeDistance && y<=edgeTop));
+        constrained=false;
+        if (limit && gap>edgeGap) {
+            float retreat=Math.max(0,distance-edgeDistance)+Math.max(0,y-edgeTop);
+            // Never move the far edge past the touch, even for an unusual aspect.
+            float cap=Math.max(distance-crop.width,edgeGap+retreat);
+            if (gap>cap) {
+                gap=cap;
+                left=side==0 ? gap : width-crop.width-gap;
+                constrained=true;
+            }
+        }
+        edgeSide=side; edgeDistance=distance; edgeTop=y; edgeGap=gap;
+        return left;
+    }
+
     // Use the first real, already cropped task rectangle to locate the grip.
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
@@ -221,14 +254,14 @@ final class SwipeLift {
             else strength*=1-t;
         }
         coverage=strength+(1-strength)*landing;
-        if (coverage<=0) { scale=1; tx=ty=0; return false; }
+        if (coverage<=0) { edgeSide=-1; scale=1; tx=ty=0; return false; }
         float compact=LiftDock.scale(width,height,density,w,h);
         float shrink=Math.max(0,Math.min(1,(oy-y-holdSlop)/Math.max(distance,oy-radius-holdSlop)));
         shrink=shrink*shrink*(3-2*shrink);
         float held=1+(compact-1)*shrink*mix;
         float approach=DockCrop.approach(Math.min(x,width-x),y,radius)*mix;
         crop.set(width,height,density,w,h,held,approach);
-        float leftGrip=LiftDock.grip(x,anchorX,crop.width,width);
+        float leftGrip=followEdge(LiftDock.grip(x,anchorX,crop.width,width));
         float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
         tx=(leftGrip-crop.pad-left)*strength;
         ty=(topGrip-top)*strength;
