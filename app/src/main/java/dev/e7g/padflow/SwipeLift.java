@@ -737,6 +737,15 @@ final class SwipeLift {
         return 1-t*t*(3-2*t);
     }
 
+    // Leave the constant-speed segment alone. At the start of the final
+    // ramp only 10% of vertical travel remains. A frame that skipped the
+    // ramp may qualify at rest, but cannot replace a real settle receipt.
+    boolean canOverlap(int task,long now) {
+        return paced() && canBridge(task) && timed && paged && !settled &&
+                edgeFrame-upAt>=EDGE_MS-16 &&
+                now>=edgeFrame && now-edgeFrame<=24 && now-upAt<=EDGE_MS+16;
+    }
+
     boolean settle(int task,boolean recents,long now) {
         if (settled) return false;
         if (!recents || !live() || task!=id || !released || corner<0 ||

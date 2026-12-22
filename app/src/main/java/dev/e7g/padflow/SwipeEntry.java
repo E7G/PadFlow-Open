@@ -56,6 +56,9 @@ final class SwipeEntry {
     private int barrierReports;
     private Object preparingController;
     private boolean attempted;
+    private boolean overlapQueued,awaitingSettle;
+    private long coverGeneration;
+    private final Runnable overlap=this::overlap;
     private float lastX,lastY;
     private final MotionEvent.PointerCoords point=new MotionEvent.PointerCoords();
     private boolean signalled;
@@ -260,6 +263,7 @@ final class SwipeEntry {
                         reject("settle"); return;
                     }
                     forgetSnap();
+                    awaitingSettle=false;
                     bindTime=SystemClock.uptimeMillis();
                     ShellEntry.liftPhase(1);
                     // Wait for the host call stack to unwind, not for the
@@ -324,7 +328,15 @@ final class SwipeEntry {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()!=main.getLooper()) return;
                 heldCard.after(p.thisObject);
-                if (modified!=null && writing==p.thisObject) restore();
+                if (modified!=null && writing==p.thisObject) {
+                    restore();
+                    if (QUICK_GUIDE && finishing && !overlapQueued && !attempted &&
+                            p.thisObject==simulator && !p.hasThrowable() &&
+                            lift.canOverlap(task,SystemClock.uptimeMillis())) {
+                        coverGeneration=RemoteDock.generation();
+                        overlapQueued=main.post(overlap);
+                    }
+                }
             }
         });
         // Install the observer last. An incompatible ROM leaves normal overview intact.
@@ -852,8 +864,27 @@ final class SwipeEntry {
         } catch (Throwable e) { fail(e); }
     }
 
-    private void prepare(long now) {
-        attempted=true;
+    // Outside the simulator's transaction and never from an input hook.
+    // A missed opportunity leaves the ordinary post-settle path intact.
+    private void overlap() {
+        long now=SystemClock.uptimeMillis();
+        if (!finishing || handler==null || attempted || !lift.canOverlap(task,now) ||
+                coverGeneration!=RemoteDock.generation()) return;
+        try {
+            if (!sameRelease() || (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
+                    callMethod(overview,"getTaskViewByTaskId",task)!=card ||
+                    android.animation.ValueAnimator.getDurationScale()!=1 ||
+                    getObjectField(handler,"mRecentsAnimationController")!=
+                            getObjectField(overview,"mRecentsAnimationController")) return;
+            prepare(now,true);
+        } catch (Throwable error) {
+            if (preparation!=null) fail(error);
+            else snapshot.reset();
+        }
+    }
+
+    private void prepare(long now,boolean earlyCover) {
+        attempted=!earlyCover;
         if (!lift.canBridge(task) || !chip.canPrepare(task,overview) ||
                 callMethod(overview,"getRunningTaskView")!=card) return;
         Object controller=getObjectField(overview,"mRecentsAnimationController");
@@ -864,6 +895,8 @@ final class SwipeEntry {
         preparingController=controller;
         LiftBarrier receipt=new LiftBarrier(task,lift.corner,RemoteDock.generation(),now);
         preparation=receipt;
+        attempted=true;
+        awaitingSettle=earlyCover;
         // Start only the launcher's static switch. Wait for both its actual
         // postFrameDrawn callback and gesture release, in either order.
         ShellEntry.liftPhase(2);
@@ -872,14 +905,15 @@ final class SwipeEntry {
             receipt.run();
             scheduleCheck(receipt);
         });
-        // A synchronous completion was already observed by this check.
-        main.removeCallbacks(check);
+        // Only the ordinary path is already inside check(). An early
+        // switch must never remove a reentrant settle notification.
+        if (!earlyCover) main.removeCallbacks(check);
     }
 
     // Neither callback can open a task directly. Queue a full revalidation
     // outside the host's callbacks and coalesce with the animation poll.
     private void scheduleCheck(LiftBarrier receipt) {
-        if (Looper.myLooper()!=main.getLooper() || preparation!=receipt) return;
+        if (Looper.myLooper()!=main.getLooper() || preparation!=receipt || awaitingSettle) return;
         root.removeCallbacks(check);
         main.removeCallbacks(check);
         main.post(check);
@@ -900,7 +934,7 @@ final class SwipeEntry {
     }
 
     private void check() {
-        if (handler==null || lift.handingOff()) return;
+        if (handler==null || lift.handingOff() || awaitingSettle) return;
         try {
             long now=SystemClock.uptimeMillis();
             if (!valid()) { reject("host"); return; }
@@ -910,7 +944,7 @@ final class SwipeEntry {
             if (callMethod(overview,"getTaskViewByTaskId",task)!=card ||
                     !OverviewEntry.sameTask(card,task)) { reject("card"); return; }
             boolean ready=preparation==null && chip.swipeReady(task);
-            if (!ready && !attempted) prepare(now);
+            if (!ready && !attempted) prepare(now,false);
             if (preparation!=null) {
                 boolean owner=chip.snapshot==snapshot && callMethod(overview,"getRunningTaskView")==card &&
                         getObjectField(overview,"mRecentsAnimationController")==preparingController;
@@ -963,6 +997,8 @@ final class SwipeEntry {
 
     private void clear() {
         forgetSnap();
+        if (overlapQueued) main.removeCallbacks(overlap);
+        overlapQueued=awaitingSettle=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; attempted=false;

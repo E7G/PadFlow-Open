@@ -21,6 +21,60 @@ public class SwipeLiftTest {
         return s;
     }
 
+    private static SwipeLift releasedEdge(int side, boolean page, boolean settle) {
+        SwipeLift s=docked(side);
+        s.releaseAt(side==0?82:1838,86,220,true,true);
+        s.paceEdge(1,60,236);
+        s.destination(true);
+        if (page) assertEquals(96,s.alignPage(23,350,237,1,false));
+        if (settle) assertEquals(96,s.alignSettle(23,350,238,1));
+        return s;
+    }
+
+    @Test public void overlappingTheStaticSwitchCannotCommitOrMoveTheLiveTask() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=releasedEdge(side,true,true);
+            assertFalse(s.canOverlap(23,280)); // no projected frame
+            for (int i=0;i<=114;i++) {
+                assertTrue(s.project(23,0,0,1920,1200,220+i));
+                float y=s.ty;
+                assertEquals(i>=80 && i<=112,s.canOverlap(23,220+i));
+                if (s.canOverlap(23,220+i)) assertTrue(70-y<=7.001f);
+                assertFalse(s.canOverlap(24,220+i));
+                assertEquals(-1,s.take(23,true,220+i));
+                assertEquals(y,s.ty,0);
+            }
+            assertTrue(s.settle(23,true,335));
+            assertEquals(side,s.take(23,true,336));
+            assertEquals(-1,s.take(23,true,337));
+        }
+    }
+
+    @Test public void earlyCoverRejectsStaleFramesAndEitherUnalignedClock() {
+        for (int i=0;i<4;i++) {
+            SwipeLift s=releasedEdge(0,(i&1)!=0,(i&2)!=0);
+            assertTrue(s.project(23,0,0,1920,1200,300));
+            assertFalse(s.canOverlap(23,299));
+            assertEquals(i==3,s.canOverlap(23,324));
+            assertFalse(s.canOverlap(23,325));
+            assertTrue(s.project(23,0,0,1920,1200,322));
+            assertFalse(s.canOverlap(23,333));
+        }
+    }
+
+    @Test public void earlyCoverExpiresOnSettleRevocationOrCancellation() {
+        for (int i=0;i<3;i++) {
+            SwipeLift s=releasedEdge(1,true,true);
+            assertTrue(s.project(23,0,0,1920,1200,300));
+            assertTrue(s.canOverlap(23,301));
+            if (i==0) assertTrue(s.settle(23,true,302));
+            else if (i==1) { s.destination(false); s.destination(true); }
+            else s.clear();
+            assertFalse(s.canOverlap(23,303));
+            assertEquals(i==0?1:-1,s.take(23,true,304));
+        }
+    }
+
     @Test public void flushReleaseKeepsTheSamePeakSpeedAndExactDestination() {
         for (int side=0;side<=1;side++) {
             SwipeLift s=docked(side);
