@@ -54,6 +54,8 @@ final class SwipeEntry {
     private LiftBarrier preparation;
     private final BooleanSupplier aligned=snapshot::aligned, interactive=()->chip.swipeReady(task);
     private int barrierReports;
+    // Per launcher observer, learned only from successful handoffs.
+    private long lastCoverMs=-1;
     private Object preparingController;
     private boolean attempted;
     private boolean overlapQueued,awaitingSettle;
@@ -332,7 +334,7 @@ final class SwipeEntry {
                     restore();
                     if (QUICK_GUIDE && finishing && !overlapQueued && !attempted &&
                             p.thisObject==simulator && !p.hasThrowable() &&
-                            lift.canOverlap(task,SystemClock.uptimeMillis())) {
+                            lift.canStartCover(task,SystemClock.uptimeMillis(),lastCoverMs)) {
                         coverGeneration=RemoteDock.generation();
                         overlapQueued=main.post(overlap);
                     }
@@ -871,6 +873,12 @@ final class SwipeEntry {
         long now=SystemClock.uptimeMillis();
         if (!finishing || handler==null || attempted || !lift.canOverlap(task,now) ||
                 coverGeneration!=RemoteDock.generation()) return;
+        if (!lift.canStartCover(task,now,lastCoverMs)) {
+            // The queue consumed the remaining budget. A later projected
+            // frame can retry, but never loop by reposting this callback.
+            overlapQueued=false;
+            return;
+        }
         try {
             if (!sameRelease() || (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
                     callMethod(overview,"getTaskViewByTaskId",task)!=card ||
@@ -906,6 +914,7 @@ final class SwipeEntry {
             receipt.run();
             scheduleCheck(receipt);
         });
+        receipt.submitted(SystemClock.uptimeMillis());
         // Only the ordinary path is already inside check(). An early
         // switch must never remove a reentrant settle notification.
         if (!earlyCover) main.removeCallbacks(check);
@@ -964,9 +973,11 @@ final class SwipeEntry {
                 boolean launched=target.launchSwipe(task,destination,snapshot,accepted!=null);
                 if (preparation!=accepted || target!=chip) return;
                 if (!launched) { reject("shortcut"); return; }
+                if (accepted!=null) lastCoverMs=accepted.costMs();
                 if (accepted!=null && barrierReports++<8)
                     android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+
-                            " deferred="+accepted.waits()+" commitWake="+accepted.woken());
+                            " deferred="+accepted.waits()+" commitWake="+accepted.woken()+
+                            " setupMs="+lastCoverMs);
                 preparation=null; preparingController=null;
                 if (target.snapshot!=snapshot) clear();
             } else if (lift.live()) root.postOnAnimation(check);

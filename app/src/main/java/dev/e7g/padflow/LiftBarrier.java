@@ -11,6 +11,14 @@ final class LiftBarrier implements Runnable {
     private volatile boolean drawn;
     private boolean done,watching,woken;
     private int waits;
+    private long costMs=-1;
+
+    // Only charge synchronous setup, never time waiting for a frame.
+    void submitted(long at) {
+        if (!done && at>=started) costMs=at-started;
+    }
+
+    long costMs() { return costMs; }
 
     int waits() { return waits; }
     boolean woken() { return woken; }

@@ -50,6 +50,50 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void firstAndExpensiveCoversWaitForAnActualEndPose() {
+        for (int side=0;side<2;side++) for (long cost:new long[]{-1,9,36,Long.MAX_VALUE}) {
+            SwipeLift s=releasedEdge(side,true,true);
+            assertTrue(s.project(23,0,0,1920,1200,315));
+            assertTrue(s.canOverlap(23,315));
+            assertFalse(s.canStartCover(23,315,cost));
+            assertFalse(s.canStartCover(23,320,cost));
+            assertTrue(s.project(23,0,0,1920,1200,316));
+            assertEquals(70,s.ty,.001f);
+            assertTrue(s.canStartCover(23,320,cost));
+            assertFalse(s.canStartCover(24,320,cost));
+            assertFalse(s.canStartCover(23,333,cost));
+            assertEquals(-1,s.take(23,true,320));
+            assertTrue(s.settle(23,true,325));
+            assertFalse(s.canStartCover(23,325,cost));
+        }
+    }
+
+    @Test public void recheckHeadroomWhenPostedCoverRuns() {
+        SwipeLift s=releasedEdge(0,true,true);
+        assertTrue(s.project(23,0,0,1920,1200,300));
+        for (int cost=0;cost<=8;cost++) {
+            assertTrue(s.canStartCover(23,312-cost,cost));
+            assertFalse(s.canStartCover(23,313-cost,cost));
+        }
+        assertTrue(s.project(23,0,0,1920,1200,317));
+        assertTrue(s.canStartCover(23,331,8));
+        s.destination(false);
+        assertFalse(s.canStartCover(23,331,0));
+    }
+
+    @Test public void receiptMeasuresSubmissionNotDrawDelay() {
+        LiftBarrier b=new LiftBarrier(23,0,9,100);
+        assertEquals(-1,b.costMs());
+        b.submitted(99);
+        assertEquals(-1,b.costMs());
+        b.submitted(105);
+        assertEquals(LiftBarrier.State.WAIT,b.poll(23,0,9,180,true,()->true,()->true));
+        b.run();
+        assertEquals(LiftBarrier.State.ACCEPT,b.poll(23,0,9,220,true,()->true,()->true));
+        b.submitted(230);
+        assertEquals(5,b.costMs());
+    }
+
     @Test public void earlyCoverRejectsStaleFramesAndEitherUnalignedClock() {
         for (int i=0;i<4;i++) {
             SwipeLift s=releasedEdge(0,(i&1)!=0,(i&2)!=0);

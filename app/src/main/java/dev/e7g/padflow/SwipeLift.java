@@ -805,6 +805,15 @@ final class SwipeLift {
                 now>=edgeFrame && now-edgeFrame<=24 && now-upAt<=EDGE_MS+16;
     }
 
+    // At 60 Hz leave headroom for Quickstep to submit the last moving
+    // frame. With no accepted cost sample, or a busy frame, only overlap
+    // after a real end pose. Elapsed wall time alone is not an end pose.
+    boolean canStartCover(int task,long now,long costMs) {
+        if (!canOverlap(task,now)) return false;
+        if (edgeFrame-upAt>=EDGE_MS) return true;
+        return costMs>=0 && costMs<=8 && now-edgeFrame<=12-costMs;
+    }
+
     boolean settle(int task,boolean recents,long now) {
         if (settled) return false;
         if (!recents || !live() || task!=id || !released || corner<0 ||
