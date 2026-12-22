@@ -33,6 +33,34 @@ public class DockLaunchTest {
             assertFalse(a.covers(73,1,1010,a.toX,a.toY,a.toX+718*a.toScale,a.toY+888*a.toScale));
     }
 
+    @Test public void coveredClockRequiresTheSameRecentSwipe() {
+        for (int side=0;side<=1;side++) for (int turn=0;turn<=1;turn++) {
+            int w=turn==0 ? 1200 : 1920,h=turn==0 ? 1920 : 1200;
+            DockLaunch a=new DockLaunch(73,side,w,h,1.75f,0,0,718,888,turn,1000);
+            DockLaunch b=new DockLaunch(73,side,w,h,1.75f,0,0,718,888,turn,1000);
+            assertEquals(64,a.coveredDuration(a,300,100,59.94f,1,1320));
+            assertEquals(100,a.coveredDuration(b,300,100,60,1,1200));
+            assertEquals(100,a.coveredDuration(null,300,100,60,1,1200));
+            assertEquals(100,a.coveredDuration(a,300,100,60,1,999));
+            assertEquals(100,a.coveredDuration(a,300,100,60,1,1321));
+        }
+    }
+
+    @Test public void preserveOtherAnimationsAndClocks() {
+        for (float hz:new float[]{0,50,90,120,Float.NaN})
+            assertEquals(100,right.coveredDuration(right,300,100,hz,1,1100));
+        for (float scale:new float[]{0,.5f,1.5f,Float.NaN})
+            assertEquals(100,right.coveredDuration(right,300,100,60,scale,1100));
+        assertEquals(100,right.coveredDuration(right,200,100,60,1,1100));
+        assertEquals(80,right.coveredDuration(right,300,80,60,1,1100));
+        CardOrigin drag=CardOrigin.capture(1920,1200,1,760,320,1110,830);
+        for (DockLaunch a:new DockLaunch[]{new DockLaunch(73,1,601,156,718,888,1000),
+                new DockLaunch(73,1,601,156,718,888,1000,null,true),
+                DockLaunch.plan(73,1,1920,1200,1.75f,601,156,718,888,1,1000,drag),
+                DockLaunch.plan(73,-1,1920,1200,1.75f,601,156,718,888,1,1000,drag)})
+            assertEquals(100,a.coveredDuration(a,300,100,60,1,1100));
+    }
+
     @Test public void onlyExactPairedPullCanFinishAlphaBeforeTheCoverExits() {
         DockLaunch pull=new DockLaunch(73,1,601,156,718,888,1000,null,true);
         assertEquals(88,pull.fadeDuration(300,100,1));

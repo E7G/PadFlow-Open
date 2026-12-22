@@ -222,7 +222,15 @@ final class RemoteDock {
         if (duration!=original) {
             bounds.setDuration(duration);
             LiftSnapshot cover=landing.get();
-            if (cover!=null) cover.follow(pose,alpha);
+            if (cover!=null) {
+                cover.follow(pose,alpha);
+                long paired=cover.coveredDuration(pose,original,fade);
+                if (paired!=fade) {
+                    // Bounds submits the alpha, so keep both clocks in step.
+                    alpha.setDuration(paired);
+                    bounds.setDuration(paired);
+                }
+            }
         }
         if (pose.pairedPull) {
             long adjusted=pose.fadeDuration(original,fade,ValueAnimator.getDurationScale());

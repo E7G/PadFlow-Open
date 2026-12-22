@@ -94,6 +94,14 @@ final class DockLaunch {
 
     boolean fresh(long now) { return now>=issued && now-issued<=80; }
 
+    // Four refresh intervals including the last opaque transaction. A matching
+    // task number alone is not enough: it can be a different swipe.
+    long coveredDuration(DockLaunch owner,long original,long fade,float hz,float scale,long now) {
+        return owner==this && toScale<1 && now>=issued && now-issued<=320 &&
+                hz>=59 && hz<=61 && scale==1 && original==300 && fade==100 &&
+                boundsDuration(original,fade)==fade ? 64 : fade;
+    }
+
     // Only for an exact notification OPEN with an overlapping peer.
     // Keep the host bounds animator alive for the whole 100 ms: it also
     // submits the final opaque state. Never retime recents or a side tap.

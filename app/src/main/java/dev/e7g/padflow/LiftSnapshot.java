@@ -139,25 +139,39 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 card.getScaleY()==outSy && card.getTranslationX()==outTx && card.getTranslationY()==outTy;
     }
 
-    @Override public boolean onPreDraw() {
-        if (card==null) return true;
-        try {
-            if (!card.isAttachedToWindow() || !root.isAttachedToWindow() ||
+    private boolean staleCard() {
+        return !card.isAttachedToWindow() || !root.isAttachedToWindow() ||
                     chip.getParent()!=card || card.getRootView()!=root ||
                     root.getWidth()!=width || root.getHeight()!=height ||
                     root.getDisplay().getRotation()!=rotation ||
                     card.getAnimationMatrix()!=null || card.getRotation()!=0 ||
                     card.getRotationX()!=0 || card.getRotationY()!=0 ||
-                    !OverviewEntry.sameTask(card,id) || (boolean)callMethod(card,"isBeingDismissed")) {
+                    !OverviewEntry.sameTask(card,id) || (boolean)callMethod(card,"isBeingDismissed");
+    }
+
+    private boolean staleTile() {
+        return !ghost.isAttachedToWindow() || !thumb.isAttachedToWindow() ||
+                thumb.getRootView()!=root || !clip.intact() || card.getTransitionAlpha()!=0 ||
+                ghost.getVisibility()!=View.VISIBLE || thumb.getAlpha()!=1 ||
+                thumb.getLeft()!=tileLeft || thumb.getTop()!=tileTop ||
+                thumb.getWidth()!=tileWidth || thumb.getHeight()!=tileHeight ||
+                !local.equals(thumb.getMatrix());
+    }
+
+    long coveredDuration(DockLaunch launch,long original,long fade) {
+        if (launch!=pinned || draws==0 || staleCard() || staleTile()) return fade;
+        return launch.coveredDuration(pinned,original,fade,root.getDisplay().getRefreshRate(),
+                ValueAnimator.getDurationScale(),SystemClock.elapsedRealtime());
+    }
+
+    @Override public boolean onPreDraw() {
+        if (card==null) return true;
+        try {
+            if (staleCard()) {
                 reset(); return true;
             }
             if (pinned!=null) {
-                if (!ghost.isAttachedToWindow() || !thumb.isAttachedToWindow() ||
-                        thumb.getRootView()!=root || !clip.intact() || card.getTransitionAlpha()!=0 ||
-                        ghost.getVisibility()!=View.VISIBLE || thumb.getAlpha()!=1 ||
-                        thumb.getLeft()!=tileLeft || thumb.getTop()!=tileTop ||
-                        thumb.getWidth()!=tileWidth || thumb.getHeight()!=tileHeight ||
-                        !local.equals(thumb.getMatrix())) reset();
+                if (staleTile()) reset();
                 else draws++;
                 return true;
             }
