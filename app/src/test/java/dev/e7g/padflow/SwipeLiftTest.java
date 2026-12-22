@@ -416,6 +416,41 @@ public class SwipeLiftTest {
         assertEquals(350,g.alignPage(23,350,423,1,false));
     }
 
+    @Test public void absorbNeedsBothTimingsAndSameCommittedDrop() {
+        drop(); g.destination(true);
+        assertEquals(-1,g.absorbedEdge(23,204,false,true));
+        assertEquals(160,g.alignPage(23,350,205,1,false));
+        assertEquals(-1,g.absorbedEdge(23,206,false,true));
+        assertEquals(160,g.alignSettle(23,350,207,1));
+        assertEquals(-1,g.absorbedEdge(24,280,false,true));
+        assertEquals(-1,g.absorbedEdge(23,280,true,true));
+        assertEquals(-1,g.absorbedEdge(23,280,false,false));
+        assertEquals(-1,g.absorbedEdge(23,280,true,false));
+        assertEquals(-1,g.absorbedEdge(23,199,false,true));
+        assertEquals(1,g.absorbedEdge(23,280,false,true));
+        assertEquals(-1,g.absorbedEdge(23,361,false,true));
+        g.destination(false);
+        assertEquals(-1,g.absorbedEdge(23,281,false,true));
+    }
+
+    @Test public void settledResetAndUnshortenedPageLeaveEdgesAlone() {
+        for (int side=0;side<=1;side++) {
+            var l=approaching(1920,1200,side);
+            l.pause(true); l.release(510); l.destination(true);
+            l.alignPage(42,350,512,1,false);
+            l.alignSettle(42,350,514,1);
+            assertEquals(side,l.absorbedEdge(42,585,side==0,side==1));
+            assertTrue(l.settle(42,true,590));
+            assertEquals(-1,l.absorbedEdge(42,596,side==0,side==1));
+            l.clear();
+            assertEquals(-1,l.absorbedEdge(42,599,side==0,side==1));
+        }
+        drop(); g.destination(true);
+        g.alignPage(23,350,205,1,true);
+        g.alignSettle(23,350,207,1);
+        assertEquals(-1,g.absorbedEdge(23,280,false,true));
+    }
+
     @Test public void pageCannotRaceASupersedingGesture() {
         drop(); g.destination(true);
         assertEquals(160,g.alignSettle(23,350,203,1));

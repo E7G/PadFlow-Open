@@ -146,6 +146,8 @@ final class SwipeEntry {
     void install(ClassLoader loader) {
         Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
+        try { observeAbsorb(loader); }
+        catch (Throwable missing) { ShellEntry.report(missing); }
         try { alignSettle(swipe); }
         catch (Throwable missing) { ShellEntry.report(missing); }
         findAndHookMethod(Q+"GestureState",loader,"setEndTarget",Q+"GestureState$GestureEndTarget",
@@ -211,6 +213,7 @@ final class SwipeEntry {
                                     callMethod(gesture,"getEndTarget")==recentsTarget,SystemClock.uptimeMillis())) {
                         clear(); return;
                     }
+                    forgetSnap();
                     bindTime=SystemClock.uptimeMillis();
                     // Wait for the host call stack to unwind, not for the
                     // launcher's decorative control to finish fading in.
@@ -281,7 +284,7 @@ final class SwipeEntry {
     }
 
     private Object endScope;
-    private boolean reportedPage,reportedSettle;
+    private boolean reportedPage,reportedSettle,reportedReturn;
 
     private boolean sameRelease() {
         return valid() && getObjectField(handler,"mGestureState")==gesture &&
@@ -290,6 +293,64 @@ final class SwipeEntry {
                 !(boolean)callMethod(overview,"isSplitSelectionActive") &&
                 !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
                 OverviewEntry.sameTask(card,task);
+    }
+
+    private android.widget.OverScroller returning;
+    private EdgeEffect startLeft,startRight;
+    private int returnEnd;
+
+    private void forgetSnap() {
+        returning=null;
+        startLeft=startRight=null;
+    }
+
+    private void rememberSnap() {
+        if (android.os.Build.VERSION.SDK_INT!=37 || !"clover".equals(android.os.Build.DEVICE)) return;
+        try {
+            if (!(getObjectField(overview,"mEdgeGlowLeft") instanceof EdgeEffect left) ||
+                    !(getObjectField(overview,"mEdgeGlowRight") instanceof EdgeEffect right) ||
+                    !left.isFinished() || !right.isFinished() || left.getDistance()!=0 || right.getDistance()!=0 ||
+                    getBooleanField(overview,"mIsBeingDragged") ||
+                    !getBooleanField(overview,"mIsPageInTransition")) return;
+            android.widget.OverScroller scroll=(android.widget.OverScroller)callMethod(overview,"getScroller");
+            if (scroll.isFinished() || scroll.getCurrX()==scroll.getFinalX() ||
+                    (int)callMethod(scroll,"getDuration")!=SwipeLift.LANDING_MS) return;
+            returnEnd=scroll.getFinalX();
+            startLeft=left; startRight=right;
+            returning=scroll;
+        } catch (Throwable unavailable) { forgetSnap(); }
+    }
+
+    // Clover calls this after onAbsorb and abortScrollerAnimation(false)
+    // but before drawing the new edge. Leave the scroll position, haptic,
+    // chosen page and transition-end callback under Quickstep's control.
+    private void observeAbsorb(ClassLoader loader) {
+        if (android.os.Build.VERSION.SDK_INT!=37 || !"clover".equals(android.os.Build.DEVICE)) return;
+        findAndHookMethod(Q+"views.RecentsView",loader,"onEdgeAbsorbingScroll",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || returning==null || p.thisObject!=overview) return;
+                android.widget.OverScroller scroll=returning;
+                EdgeEffect left=startLeft,right=startRight;
+                forgetSnap();
+                try {
+                    if (p.hasThrowable() || !finishing || endScope!=null || !scroll.isFinished() ||
+                            scroll.getFinalX()!=returnEnd || scroll.getCurrX()!=returnEnd ||
+                            callMethod(overview,"getScroller")!=scroll ||
+                            getObjectField(overview,"mEdgeGlowLeft")!=left ||
+                            getObjectField(overview,"mEdgeGlowRight")!=right ||
+                            !getBooleanField(overview,"mIsPageInTransition") ||
+                            getBooleanField(overview,"mIsBeingDragged") || !sameRelease()) return;
+                    int edge=lift.absorbedEdge((int)callMethod(gesture,"getTopRunningTaskId"),
+                            SystemClock.uptimeMillis(),!left.isFinished(),!right.isFinished());
+                    if (edge<0) return;
+                    (edge==0 ? left : right).finish();
+                    if (!reportedReturn) {
+                        reportedReturn=true;
+                        android.util.Log.d("PadFlowLift","return edge");
+                    }
+                } catch (Throwable unavailable) { /* retain native return */ }
+            }
+        });
     }
 
     // Quickstep uses the same duration for the parallel end animation and
@@ -311,8 +372,9 @@ final class SwipeEntry {
         findAndHookMethod(Q+"views.RecentsView",swipe.getClassLoader(),"snapToPage",
                 int.class,int.class,int.class,boolean.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (Looper.myLooper()!=main.getLooper() || endScope==null ||
-                        p.thisObject!=overview || !finishing || !lift.canBridge(task)) return;
+                if (Looper.myLooper()!=main.getLooper() || p.thisObject!=overview) return;
+                forgetSnap();
+                if (endScope==null || !finishing || !lift.canBridge(task)) return;
                 try {
                     if (!sameRelease() || (int)p.args[0]<0) return;
                     int original=(int)p.args[2];
@@ -338,7 +400,10 @@ final class SwipeEntry {
                     long original=(long)p.args[2];
                     long duration=lift.alignSettle((int)callMethod(gesture,"getTopRunningTaskId"),
                             original,SystemClock.uptimeMillis(),android.animation.ValueAnimator.getDurationScale());
-                    if (duration!=original) p.args[2]=duration;
+                    if (duration!=original) {
+                        p.args[2]=duration;
+                        rememberSnap();
+                    }
                     if (!reportedSettle) {
                         reportedSettle=true;
                         android.util.Log.d("PadFlowLift","settle "+original+" -> "+duration);
@@ -635,6 +700,7 @@ final class SwipeEntry {
     }
 
     private void clear() {
+        forgetSnap();
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; attempted=false;
         main.removeCallbacks(idle);

@@ -290,6 +290,16 @@ final class SwipeLift {
         return LANDING_MS;
     }
 
+    // A returning pager can hit the opposite limit AFTER the finger has
+    // left and after the ordinary stretch has already finished. Only the
+    // synchronous absorb event of our shortened snap is eligible.
+    int absorbedEdge(int task,long now,boolean leftActive,boolean rightActive) {
+        if (!canBridge(task) || !timed || !paged || settled || now<upAt ||
+                now-upAt>LANDING_MS || leftActive==rightActive) return -1;
+        int edge=leftActive ? 0 : 1;
+        return edge==corner ? edge : -1;
+    }
+
     boolean settle(int task,boolean recents,long now) {
         if (settled) return false;
         if (!recents || !live() || task!=id || !released || corner<0 ||
