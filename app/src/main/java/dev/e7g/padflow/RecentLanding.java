@@ -23,6 +23,7 @@ final class RecentLanding {
     void cancel() { side=-1; }
     boolean pending() { return side>=0; }
     boolean lifted() { return pending() && swipe; }
+    int swipeSide() { return lifted() ? side : -1; }
 
     // Only the matching Shell animator or its completed transition can skip
     // the compatibility delay. Never revive a stale, hidden or cancelled hint.

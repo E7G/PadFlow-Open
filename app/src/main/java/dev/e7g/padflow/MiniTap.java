@@ -3,6 +3,46 @@ package dev.e7g.padflow;
 /** Per-task single taps, display-wide ordering for doubles. All times are input uptime. */
 final class MiniTap {
     static final int WINDOW_MS=200;
+    // One real finger contact on the arriving child. Never retain an
+    // event or commit an action while Shell may still abort the OPEN.
+    static final class Arrival {
+        private long down=-1,up=-1;
+        private float x,y;
+        private int pointer;
+
+        boolean active() { return down>=0; }
+        boolean complete() { return up>=0; }
+        void clear() { down=up=-1; }
+
+        boolean start(int side,Motion m,long time,int id,float px,float py) {
+            clear();
+            if ((side!=0 && side!=1) || time<0 || id<0) return false;
+            float scale=LiftDock.scale(m.displayWidth,m.displayHeight,m.density,m.w,m.h);
+            float width=m.w*scale,height=m.h*scale;
+            float left=LiftDock.left(side,m.displayWidth,m.density,width);
+            float top=LiftDock.top(m.displayHeight,m.density);
+            if (!(px>=left && px<left+width && py>=top && py<top+height)) return false;
+            pointer=id; down=time; x=px; y=py;
+            return true;
+        }
+
+        void track(long gesture,long now,int id,float px,float py,int slop,boolean end) {
+            float dx=px-x,dy=py-y;
+            if (!active() || complete() || gesture!=down || now<down || now-down>400 ||
+                    id!=pointer || !(dx*dx+dy*dy<=slop*slop)) { clear(); return; }
+            if (end) { up=now; x=px; y=py; }
+        }
+
+        boolean transfer(MiniTap taps,long now) {
+            if (!complete() || now<up || now-down>400) { clear(); return false; }
+            taps.interrupt();
+            taps.down(down,down,x,y);
+            taps.up(up,x,y);
+            clear();
+            return taps.pending();
+        }
+    }
+
     static final class Group {
         private MiniTap current;
         void interrupt() {

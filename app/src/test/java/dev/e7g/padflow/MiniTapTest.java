@@ -11,6 +11,69 @@ public class MiniTapTest {
         tap.down(down,down,100,90);
         assertFalse(tap.up(up,100,90));
     }
+    private static Motion opening() {
+        Motion m=new Motion(1.75f,new EdgeSlots());
+        m.sync(0,49,1920,1102,718,888,601,156,1920,1200);
+        return m;
+    }
+
+    @Test public void arrivalUsesOriginalTapClockAndSupportsASecondTap() {
+        MiniTap.Arrival hold=new MiniTap.Arrival();
+        Motion m=opening();
+        assertTrue(hold.start(0,m,1000,2,132,209));
+        hold.track(1000,1012,2,135,209,14,false);
+        hold.track(1000,1025,2,135,210,14,true);
+        assertTrue(hold.complete());
+        assertFalse(a.pending());
+        assertTrue(m.reserveCorner(0));
+        assertTrue(hold.transfer(a,1070));
+        assertEquals(1200,a.deadline());
+        assertFalse(hold.transfer(a,1080));
+        a.down(1195,1195,132,209);
+        assertTrue(a.up(1220,132,209));
+    }
+
+    @Test public void arrivalIsScopedToRawCornerAndActualContact() {
+        MiniTap.Arrival hold=new MiniTap.Arrival();
+        Motion m=opening();
+        for (int side:new int[]{-1,0,2}) assertFalse(hold.start(side,m,10,0,1787,209));
+        assertFalse(hold.start(1,m,10,0,960,600));
+        assertFalse(hold.start(1,m,10,0,1787,349));
+        assertFalse(hold.start(1,m,10,0,Float.NaN,209));
+        for (int n=0;n<7;n++) {
+            assertTrue(hold.start(1,m,10,0,1787,209));
+            hold.track(n==0 ? 11:10,n==1 ? 9:75,n==2 ? 1:0,n==3 ? 1820:1787,209,14,n!=4);
+            if (n==5) hold.clear();
+            assertFalse(hold.transfer(a,n==6 ? 411:110));
+            assertFalse(hold.active());
+            assertFalse(a.pending());
+        }
+    }
+
+    @Test public void arrivalCanEndAfterTheTaskLandsAndRejectsReturningDrags() {
+        MiniTap.Arrival hold=new MiniTap.Arrival();
+        Motion m=opening();
+        assertTrue(hold.start(1,m,10,0,1787,209));
+        hold.track(10,20,0,1787,230,14,false);
+        hold.track(10,30,0,1787,209,14,true);
+        assertFalse(hold.complete());
+        assertTrue(hold.start(1,m,100,0,1787,209));
+        assertTrue(m.reserveCorner(1));
+        hold.track(100,185,0,1787,209,14,true);
+        assertTrue(hold.transfer(a,185));
+        assertEquals(300,a.deadline());
+    }
+
+    @Test public void onlySwipeTicketCanAdvertiseAnEarlyCorner() {
+        RecentLanding l=new RecentLanding();
+        l.offer(0,1);
+        assertEquals(-1,l.swipeSide());
+        l.offer(1,2,true);
+        assertEquals(1,l.swipeSide());
+        l.cancel();
+        assertEquals(-1,l.swipeSide());
+    }
+
     @Test public void firstPressDurationCountsTowardTheDeadline() {
         for(int duration:new int[]{0,1,45,120,199,200,260,1200}) {
             a.clear();

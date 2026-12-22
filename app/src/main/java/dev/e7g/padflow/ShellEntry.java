@@ -75,7 +75,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                     TaskWindow w=windows.get(info.taskId);
                     if (w==null) return;
                     try {
-                        if (!w.update(info,handoff.arrivals)) drop(info.taskId);
+                        if (!w.update(info,handoff.arrivals,null)) drop(info.taskId);
                         else if (slots.openFocus.waiting()) resumePlacement();
                     } catch (Throwable failure) {
                         drop(info.taskId); report(failure);
@@ -108,7 +108,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             windows.put(id,w);
                             w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
                                     android.os.SystemClock.elapsedRealtime()));
-                            if (!w.update(info,handoff.arrivals)) drop(id);
+                            if (!w.update(info,handoff.arrivals,relay.ticket)) drop(id);
                             else w.acceptHint(relay.ticket);
                         } catch (Throwable failure) {
                             drop(id); report(failure);

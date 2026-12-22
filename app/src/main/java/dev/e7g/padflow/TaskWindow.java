@@ -195,9 +195,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 header.reusable(m) && footer.reusable(m);
     }
 
-    boolean update(RunningTaskInfo info) { return update(info,null); }
+    boolean update(RunningTaskInfo info) { return update(info,null,null); }
 
-    boolean update(RunningTaskInfo info,SideBridge arrivals) {
+    boolean update(RunningTaskInfo info,SideBridge arrivals,CornerTicket initial) {
         if (closed || !ShellEntry.eligible(info) || !task.isValid()) return false;
         Object current=getObjectField(info,"token");
         if (current==null || (token!=null && !current.equals(token))) return false;
@@ -209,6 +209,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
+            if (arrivalQueued) cancelTap();
+            discardArrival();
             clearLayoutPress();
             captionAfterDrop=false;
             hideCaption();
@@ -303,6 +305,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
                 getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
         if (!reuse || !m.atHome() || m.fit.active()) drawn=null;
+        if (initial!=null && firstVisible && acceptLateHint && initial.deliver(info.taskId,
+                appearedAt,SystemClock.elapsedRealtime(),landing)) acceptLateHint=false;
+        if (firstVisible && landing.lifted() && barTransition==null && ox==0 && oy==0 &&
+                m.atHome() && !m.fit.active() && slots.keyboardTop()==Integer.MAX_VALUE &&
+                !(boolean)callMethod(info,"hasParentTask") && !locked() &&
+                bounds.width()==DockCrop.taskWidth(Math.round(m.displayWidth),m.density) &&
+                bounds.height()==DockCrop.taskHeight(Math.round(m.displayHeight),m.density) &&
+                handler.postDelayed(expireArrival,360)) arrivingSide=landing.swipeSide();
         if (resizeAck) {
             localCrop.set(0,0,bounds.width(),bounds.height());
             frame.setCrop(task,localCrop);
@@ -605,6 +615,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     boolean keyboardChanged(SurfaceControl.Transaction tx) {
+        if (arrivalQueued) cancelTap();
+        discardArrival();
         if (driver!=null) { stopDriver(); request(); }
         clearLayoutPress();
         captionAfterDrop=false;
@@ -686,7 +698,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                        SideBridge mounting) {
         if (driver!=null) { stopDriver(); request(); }
         restoreLeadAlpha(frame);
-        Motion.Mode visual=m.visualMode();
+        // The parent already carries Quickstep's corner transform. Size
+        // our own hit surface now, without moving or reserving the task.
+        Motion.Mode visual=arrivingSide>=0 ? Motion.Mode.MINI : m.visualMode();
         boolean layout=drawn!=visual || (visual!=Motion.Mode.NORMAL && header.rightSide()!=m.dockedRight());
         if (layout) {
             layers.schedule();
@@ -1064,6 +1078,57 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return true;
     }
 
+    private final MiniTap.Arrival arrival=new MiniTap.Arrival();
+    private int arrivingSide=-1;
+    private boolean arrivalQueued;
+    private final Runnable expireArrival=this::discardArrival;
+
+    private void discardArrival() {
+        arrival.clear();
+        if (arrivingSide<0) return;
+        arrivingSide=-1;
+        handler.removeCallbacks(expireArrival);
+        if (!closed && header!=null && m.mode==Motion.Mode.NORMAL) request();
+    }
+
+    private void arrivalLanded(int side) {
+        if (arrivingSide<0) return;
+        handler.removeCallbacks(expireArrival);
+        if (arrivingSide!=side || !lastFocused || locked()) arrival.clear();
+        arrivingSide=-1;
+        if (arrival.complete()) queueArrival();
+    }
+
+    private boolean arrivalReady() {
+        int displayRotation=context.getDisplay().getRotation();
+        return lastFocused && idle() && rotation==displayRotation && !locked() &&
+                getBooleanField(currentInfo,"isVisible");
+    }
+
+    private void queueArrival() {
+        if (m.mode!=Motion.Mode.MINI || !arrivalReady()) {
+            arrival.clear();
+            return;
+        }
+        if (arrival.transfer(miniTap,SystemClock.uptimeMillis()))
+            arrivalQueued=handler.postAtTime(restoreMini,miniTap.deadline());
+    }
+
+    private void arrivalContact(GripLayer view,MotionEvent e) {
+        int action=e.getActionMasked();
+        if (view!=header || !arrivalReady() || e.getPointerCount()!=1 ||
+                !e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) ||
+                e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER) {
+            arrival.clear();
+        } else if (action==MotionEvent.ACTION_DOWN) {
+            arrival.start(arrivingSide,m,e.getDownTime(),e.getPointerId(0),e.getRawX(),e.getRawY());
+        } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_MOVE) {
+            arrival.track(e.getDownTime(),e.getEventTime(),e.getPointerId(0),
+                    e.getRawX(),e.getRawY(),slop,action==MotionEvent.ACTION_UP);
+            if (arrivingSide<0 && arrival.complete()) queueArrival();
+        } else arrival.clear();
+    }
+
     void acceptHint(CornerTicket ticket) {
         if (!acceptLateHint || closed || !ticket.deliver(currentInfo.taskId,appearedAt,
                 SystemClock.elapsedRealtime(),landing)) return;
@@ -1092,6 +1157,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void animateCorner(int side) {
+        discardArrival();
         m.begin();
         m.end(Motion.Grip.MOVE,side==0?m.left:m.right,m.top,0,0,0,0,false,System.nanoTime());
         if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
@@ -1121,6 +1187,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             boolean lifted=landing.lifted();
             int side=claim();
             if (side<0 || !entry.begin(animator,m,side,f,lifted)) return null;
+            discardArrival();
             // The system drives these frames. Do not race it with a local spring.
             handler.postDelayed(entryTimeout,1800);
             transformed=true;
@@ -1214,7 +1281,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // A lifted task has already shrunk in the launcher. Preserve its
             // edge in Shell's own finish transaction instead of replaying
             // a second animation from the ordinary centered bounds.
-            if (!m.reserveCorner(side)) return;
+            if (!m.reserveCorner(side)) { discardArrival(); return; }
+            arrivalLanded(side);
             request();
         }
         // A focus/reorder transition can overwrite an unchanged compact task.
@@ -1570,6 +1638,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void cancelCorner() {
+        discardArrival();
         slots.openFocus.cancel();
         opening=false;
         acceptLateHint=false;
@@ -2158,6 +2227,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed || entry.active() || header==null) return false;
         OpenFocus.Dispatch order=null;
         try {
+            if (arrivingSide>=0 || (arrival.active() && e.getActionMasked()!=MotionEvent.ACTION_DOWN)) {
+                arrivalContact(view,e);
+                return false;
+            }
+            arrival.clear();
             if (!pending.isEmpty()) {
                 if (acceptResizePress) holdResizePress(view,startGrip,e);
                 else if (slidePress!=null || (slideSent>=0 && sentPlan!=null))
@@ -2191,6 +2265,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     recover();
                 if (closed || header==null) return false;
                 handler.removeCallbacks(restoreMini);
+                arrivalQueued=false;
                 if (m.visualMode()==Motion.Mode.MINI)
                     miniTap.down(e.getEventTime(),e.getDownTime(),e.getRawX(),e.getRawY());
                 else miniTap.interrupt();
@@ -3017,6 +3092,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void cancelTap() {
+        arrivalQueued=false;
         miniTap.clear();
         handler.removeCallbacks(restoreMini);
     }
@@ -3029,6 +3105,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void stopGesture() {
+        discardArrival();
         previewEvent("stop");
         clearFirstStep();
         clearPreview();
