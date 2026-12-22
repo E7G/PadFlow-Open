@@ -74,6 +74,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private final Runnable publishMove=this::publishMove;
     private boolean directTouch;
+    private int miniFrames;
+    private static int miniReports;
     private float downX,downY;
     private boolean dragged,scheduled,commit,closed,transformed;
     private SlideBatch slide;
@@ -2311,7 +2313,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 boolean finger=tracking && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
                         e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER;
                 boolean title=finger && movableTitle();
-                directTouch=title && lastFocused;
+                boolean mini=finger && steadyMini();
+                directTouch=mini || (title && lastFocused);
                 if (title) {
                     titleDrop.begin(m.displayWidth,m.displayHeight,m.density,e.getEventTime(),downX,downY);
                     if (!lastFocused) titleDrop.waitForFocus();
@@ -2319,8 +2322,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // A batched, extrapolated MOVE can overshoot a fast BAR lift
                 // and look like a reversal at UP. Request raw delivery instead
                 // of weakening the close threshold or ignoring a real reversal.
-                // Only top-grip translation uses the delayed frame latch.
-                if (title || (finger && grip==Motion.Grip.BAR))
+                // Keep miniature translation independent of title lift and split targeting.
+                if (title || mini || (finger && grip==Motion.Grip.BAR))
                     view.requestUnbufferedDispatch(e);
                 if (tracking) velocity.sample(e.getEventTime(),downX,downY);
                 return false;
@@ -2456,7 +2459,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     }
                     return false;
                 }
-                if (directTouch && dragged && latch.armed() && simpleMove() && task.isValid()) {
+                if (directTouch && dragged && latch.armed() && canSampleMove() && task.isValid()) {
                     // The handler would otherwise discard this timeline on
                     // recycle and leave a two-vsync gap before the return.
                     motionQueue.removeCallbacks(publishMove);
@@ -2597,11 +2600,25 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 slots.keyboardTop()==Integer.MAX_VALUE && !commit;
     }
 
+    private boolean steadyMini() {
+        return lastFocused && tracking && source==header && header!=null && grip==Motion.Grip.MOVE &&
+                drawn==Motion.Mode.MINI && lastZone==Motion.FREE && m.miniTranslationOnly() &&
+                transformed && m.w==bounds.width() && m.h==bounds.height() &&
+                viewport.sy==m.scale && viewport.height==m.h && !viewport.adjusted &&
+                imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE && offsetX==0 && offsetY==0 &&
+                !commit && driver==null && !landing.pending() && barTransition==null &&
+                !leadAlpha && !pullTarget.active() && !veil.visible() && !veil.moving();
+    }
+
+    private boolean canSampleMove() {
+        return m.mode==Motion.Mode.MINI ? steadyMini() : simpleMove();
+    }
+
     private boolean lateMove(Choreographer.FrameData pulse) {
         if (!directTouch) return false;
         if (latch.armed()) motionQueue.removeCallbacks(publishMove);
         if (!latch.needsCatchUp() && dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
-                simpleMove()) {
+                canSampleMove()) {
             long now=System.nanoTime();
             boolean pair=m.lift.rising() && titleStart.active() && directPositionReady();
             boolean hold=pair && titleStart.liftOnly(now,m.x,m.y);
@@ -2639,13 +2656,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (latch.dirty()) request();
                 return;
             }
-            if (!simpleMove() || TitleDrop.target(lastZone) || pullTarget.withdrawing()) { request(); return; }
+            if (!canSampleMove() || TitleDrop.target(lastZone) || pullTarget.withdrawing()) { request(); return; }
             if (!task.isValid()) { detach.run(); return; }
             if (lift) {
                 if (!directPositionReady()) { request(); return; }
                 samples.reset();
             }
-            long back=samples.sample(latch.sampleTime(),m.x,m.y,m.density);
+            // Keep a small margin for dispatch jitter on the miniature.
+            // This changes the sampling phase, not the submission deadline.
+            boolean mini=m.mode==Motion.Mode.MINI;
+            long target=latch.sampleTime()-(mini ? 4_000_000L : 0);
+            long back=samples.sample(target,m.x,m.y,m.density,mini);
             if (back>0) {
                 latch.input();
                 request();
@@ -2667,8 +2688,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             frame.setPosition(task,m.lift.left(samples.x,m.w*m.scale),samples.y).setFrameTimeline(id);
             // Even at its native origin a fitted task still owns a matrix;
             // resetTask must clear it on detach or handoff.
-            transformed=m.lift.factor!=1 || m.fit.active() || samples.x!=bounds.left || samples.y!=bounds.top;
+            transformed=m.scale!=1 || m.lift.factor!=1 || m.fit.active() ||
+                    samples.x!=bounds.left || samples.y!=bounds.top;
             frame.apply();
+            if (m.mode==Motion.Mode.MINI) miniFrames++;
             if (lift) {
                 heldLifts++;
                 if (titleStart.changed(samples.x,samples.y)) joinedLifts++;
@@ -3099,6 +3122,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void recycle() {
+        if (miniFrames>0) {
+            if (miniReports<8) {
+                miniReports++;
+                android.util.Log.d("PadFlowLift","mini frames="+miniFrames);
+            }
+            miniFrames=0;
+        }
         grabbed=settledGrab=null;
         if (heldLifts!=0 || promptLifts!=0) {
             if (liftReports++<12) android.util.Log.d("PadFlowPlace",

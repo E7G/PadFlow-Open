@@ -588,6 +588,14 @@ final class Motion {
 
     // MOVE is expressed in physical display pixels even when the task is
     // projected. Only the exact resting matrix can skip the layout pass.
+    // A move may catch a resize, a tab, or the last frame of a docking
+    // animation. Only the settled mini transform is safe to reuse.
+    boolean miniTranslationOnly() {
+        return mode==Mode.MINI && visualMode()==Mode.MINI && !animating() && !departing &&
+                !projectionPending && !gridDrag && !carrySize && !lift.rising() && lift.factor==1 &&
+                scale>0 && scale==miniScale && scaleX()==scale && extraX==0;
+    }
+
     boolean translationOnly() {
         return mode==Mode.NORMAL && visualMode()==Mode.NORMAL && !animating() &&
                 scale>0 && scale==fit.zoom && extraX==0 && !gridDrag && !carrySize;
