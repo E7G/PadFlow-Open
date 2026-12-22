@@ -70,6 +70,12 @@ final class SwipeLift {
             last=next=gate=-1;
         }
         boolean pending() { return gesture!=null; }
+        // Only a matched idle recheck has already waited for this MOVE.
+        // A live MOVE updates last first, so it cannot inherit the wait.
+        long fadeWait(long now) {
+            return pending() && tries>0 && now>last && now-gate<=MAX_WAIT ? now-last : 0;
+        }
+
         long lastMove() { return last; }
         boolean arm(Object state,int id,Object current,long time) {
             return arm(state,id,current,time,0);

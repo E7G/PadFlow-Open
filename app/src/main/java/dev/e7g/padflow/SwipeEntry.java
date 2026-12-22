@@ -619,7 +619,9 @@ final class SwipeEntry {
         boolean rising=approach.sample(lastX,lastY,host.getWidth(),host.getHeight(),
                 host.getResources().getDisplayMetrics().density,time-down);
         if (!paused && !rising) return false;
-        if (!attach(current)) return false;
+        long wait=!paused && lastY>=host.getHeight()*.5f && approach.fastRise(lastX,lastY)
+                ? preview.fadeWait(time) : 0;
+        if (!attach(current,wait)) return false;
         main.removeCallbacks(retry);
         update(time,false);
         stopPreview();
@@ -660,7 +662,7 @@ final class SwipeEntry {
         }
     }
 
-    private boolean attach(Object current) {
+    private boolean attach(Object current,long wait) {
         if (getBooleanField(current,"mIsSwipeForSplit") ||
                 getBooleanField(current,"mContinuingLastGesture")) return false;
         gesture=getObjectField(current,"mGestureState");
@@ -690,7 +692,7 @@ final class SwipeEntry {
         crop=(Rect)getObjectField(candidate,"mTmpCropRect");
         simulator=candidate;
         handler=current;
-        hint.show(root,lift);
+        hint.show(root,lift,wait);
         shown=true;
         dirty=true; posted=true;
         root.postOnAnimation(redraw);

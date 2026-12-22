@@ -54,12 +54,20 @@ final class LiftCue {
     }
 
     void begin(long now,float speed) {
-        start=now;
+        begin(now,speed,0);
+    }
+
+    // At normal speed count part of a verified quiet interval towards
+    // entry. Never skip the remaining 120 ms, or borrow time for a drop.
+    void begin(long now,float speed,long wait) {
+        long credit=speed==1 && wait>0 && wait<=SwipeLift.Preview.FIRST+SwipeLift.Preview.MAX_WAIT
+                ? Math.min(wait,80L) : 0;
+        start=now-credit;
         leaving=false;
         float scale=Float.isFinite(speed) ? Math.max(0,Math.min(speed,10)) : 0;
         in=Math.round(200*scale);
         out=Math.round(150*scale);
-        alpha=in==0?1:0;
+        alpha=TargetPose.fraction(credit,in);
         left=right=guide=0;
         rim=false;
         phase=NONE;

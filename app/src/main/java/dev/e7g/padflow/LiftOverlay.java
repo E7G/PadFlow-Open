@@ -26,14 +26,14 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             invalidateSelf();
     }
 
-    void show(View host,SwipeLift lift) {
+    void show(View host,SwipeLift lift,long wait) {
         remove();
         drawn=false; cues=peakGuide=0;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
-        compactLane="clover".equals(android.os.Build.DEVICE) &&
-                LiftCue.compactLane(width,lift.height,radius);
-        cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale());
+        boolean clover="clover".equals(android.os.Build.DEVICE);
+        compactLane=clover && LiftCue.compactLane(width,lift.height,radius);
+        cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale(),clover ? wait : 0);
         root=host;
         setBounds(0,0,width,Math.min(lift.height,3*radius+Math.round(.1f*radius)+2));
         host.addOnAttachStateChangeListener(this);

@@ -6,6 +6,64 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    @Test public void matchedIdleCheckCreditsOnlyTheCurrentFingerHold() {
+        var pending=new SwipeLift.Preview();
+        Object state=new Object(),owner=new Object();
+        assertTrue(pending.arm(state,8,owner,1052,1072));
+        assertEquals(0,pending.fadeWait(1095));
+        for (long time:new long[]{1096,1120,1144,1168})
+            assertTrue(pending.attempt(time,state,8,owner));
+        // The fourth check is valid even though no more checks can run.
+        assertEquals(116,pending.fadeWait(1168));
+        cue.begin(1168,1,pending.fadeWait(1168));
+        assertEquals(TargetPose.fraction(80,200),cue.alpha,0);
+        assertTrue(cue.frame(1248));
+        assertTrue(cue.alpha>.9f);
+        assertFalse(cue.frame(1288));
+        assertEquals(0,pending.fadeWait(1193));
+        pending.moved(1200);
+        assertEquals(0,pending.fadeWait(1200));
+        pending.clear();
+        assertEquals(0,pending.fadeWait(1224));
+    }
+
+    @Test public void shortWaitCannotChangeExitOrLandingTime() {
+        cue.begin(300,1,47);
+        assertEquals(TargetPose.fraction(47,200),cue.alpha,0);
+        cue.frame(316);
+        float atRelease=cue.alpha;
+        cue.end(316,false);
+        assertFalse(cue.landing());
+        assertEquals(0,cue.delay(316));
+        assertTrue(cue.frame(391));
+        assertEquals(atRelease*.5f,cue.alpha,.001f);
+        assertFalse(cue.frame(466));
+        cue.begin(600,1,80);
+        cue.update(50,20,1200,189,1,0,true);
+        cue.frame(730);
+        cue.end(730,true);
+        assertEquals(160,cue.delay(730));
+        assertEquals(1,cue.alpha,0);
+    }
+
+    @Test public void staleTimesAndNonstandardAnimationSpeedsNeverBorrowTime() {
+        for (long wait:new long[]{0,-10,193,Long.MAX_VALUE}) {
+            cue.begin(300,1,wait);
+            assertEquals(0,cue.alpha,0);
+            assertTrue(cue.frame(400));
+            assertEquals(.5f,cue.alpha,.001f);
+        }
+        for (float speed:new float[]{.5f,2,5}) {
+            cue.begin(300,speed,120);
+            assertEquals(0,cue.alpha,0);
+            assertTrue(cue.frame(300+(long)(100*speed)));
+            assertEquals(.5f,cue.alpha,.001f);
+        }
+        cue.begin(300,0,120);
+        assertEquals(1,cue.alpha,0);
+        assertFalse(cue.frame(300));
+    }
+
     @Test public void shortHoldDirectionsClearLiveCardAndStatusCaption() {
         assertTrue(LiftCue.compactLane(1920,1200,189));
         assertFalse(LiftCue.compactLane(1200,1920,189));
