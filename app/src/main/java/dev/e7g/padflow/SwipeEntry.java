@@ -138,7 +138,8 @@ final class SwipeEntry {
             int edge=lift.takeRecoil((int)callMethod(gesture,"getTopRunningTaskId"),
                     SystemClock.uptimeMillis(),left.getDistance(),right.getDistance());
             if (edge<0) return;
-            (edge==0?left:right).onRelease();
+            releasedEdge=edge==0 ? left : right;
+            releasedEdge.onRelease();
             overview.postInvalidateOnAnimation();
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
@@ -147,6 +148,8 @@ final class SwipeEntry {
         Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
         try { observeAbsorb(loader); }
+        catch (Throwable missing) { ShellEntry.report(missing); }
+        try { observeRecoil(loader); }
         catch (Throwable missing) { ShellEntry.report(missing); }
         try { alignSettle(swipe); }
         catch (Throwable missing) { ShellEntry.report(missing); }
@@ -211,7 +214,7 @@ final class SwipeEntry {
                     if (p.hasThrowable() || !finishing || !valid() ||
                             !lift.settle((int)callMethod(gesture,"getTopRunningTaskId"),
                                     callMethod(gesture,"getEndTarget")==recentsTarget,SystemClock.uptimeMillis())) {
-                        clear(); return;
+                        reject("settle"); return;
                     }
                     forgetSnap();
                     bindTime=SystemClock.uptimeMillis();
@@ -298,10 +301,13 @@ final class SwipeEntry {
     private android.widget.OverScroller returning;
     private EdgeEffect startLeft,startRight;
     private int returnEnd;
+    private EdgeEffect releasedEdge,tail;
+    private float previousDistance;
+    private boolean reportedTail;
 
     private void forgetSnap() {
         returning=null;
-        startLeft=startRight=null;
+        startLeft=startRight=tail=null;
     }
 
     private void rememberSnap() {
@@ -309,12 +315,20 @@ final class SwipeEntry {
         try {
             if (!(getObjectField(overview,"mEdgeGlowLeft") instanceof EdgeEffect left) ||
                     !(getObjectField(overview,"mEdgeGlowRight") instanceof EdgeEffect right) ||
-                    !left.isFinished() || !right.isFinished() || left.getDistance()!=0 || right.getDistance()!=0 ||
                     getBooleanField(overview,"mIsBeingDragged") ||
                     !getBooleanField(overview,"mIsPageInTransition")) return;
             android.widget.OverScroller scroll=(android.widget.OverScroller)callMethod(overview,"getScroller");
-            if (scroll.isFinished() || scroll.getCurrX()==scroll.getFinalX() ||
-                    (int)callMethod(scroll,"getDuration")!=SwipeLift.LANDING_MS) return;
+            if (scroll.isFinished() || (int)callMethod(scroll,"getDuration")!=SwipeLift.LANDING_MS) return;
+            if (scroll.getCurrX()==scroll.getFinalX()) {
+                EdgeEffect active=lift.corner==0 ? right : left;
+                EdgeEffect idle=lift.corner==0 ? left : right;
+                if (releasedEdge!=active || active.isFinished() || !idle.isFinished() ||
+                        idle.getDistance()!=0 || overview.getScrollX()!=scroll.getFinalX()) return;
+                previousDistance=active.getDistance();
+                if (!(previousDistance>0 && previousDistance<=1)) return;
+                tail=active;
+            } else if (!left.isFinished() || !right.isFinished() ||
+                    left.getDistance()!=0 || right.getDistance()!=0) return;
             returnEnd=scroll.getFinalX();
             startLeft=left; startRight=right;
             returning=scroll;
@@ -331,7 +345,9 @@ final class SwipeEntry {
                 if (Looper.myLooper()!=main.getLooper() || returning==null || p.thisObject!=overview) return;
                 android.widget.OverScroller scroll=returning;
                 EdgeEffect left=startLeft,right=startRight;
+                boolean stationary=tail!=null;
                 forgetSnap();
+                if (stationary) return;
                 try {
                     if (p.hasThrowable() || !finishing || endScope!=null || !scroll.isFinished() ||
                             scroll.getFinalX()!=returnEnd || scroll.getCurrX()!=returnEnd ||
@@ -349,6 +365,46 @@ final class SwipeEntry {
                         android.util.Log.d("PadFlowLift","return edge");
                     }
                 } catch (Throwable unavailable) { /* retain native return */ }
+            }
+        });
+    }
+
+    // Unlike onAbsorb, this stretch existed before UP. The host advances
+    // it on draw. Fade its translation, not the scroll position or live
+    // task. Let PagedView observe the end in its own draw/compute path.
+    private void observeRecoil(ClassLoader loader) {
+        if (android.os.Build.VERSION.SDK_INT!=37 || !"clover".equals(android.os.Build.DEVICE)) return;
+        findAndHookMethod(Q+"views.RecentsView",loader,"getUndampedOverScrollShift",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (tail==null || endScope!=null || p.thisObject!=overview || Looper.myLooper()!=main.getLooper()) return;
+                boolean keep=false;
+                try {
+                    if (p.hasThrowable() || !(p.getResult() instanceof Float raw) ||
+                            !finishing || returning==null ||
+                            returning.getFinalX()!=returnEnd || returning.getCurrX()!=returnEnd ||
+                            overview.getScrollX()!=returnEnd || tail.isFinished() ||
+                            callMethod(overview,"getScroller")!=returning ||
+                            getObjectField(overview,"mEdgeGlowLeft")!=startLeft ||
+                            getObjectField(overview,"mEdgeGlowRight")!=startRight ||
+                            !(tail==startLeft ? startRight : startLeft).isFinished() ||
+                            !getBooleanField(overview,"mIsPageInTransition") ||
+                            getBooleanField(overview,"mIsBeingDragged") || !sameRelease()) return;
+                    float distance=tail.getDistance();
+                    if (distance>previousDistance) return;
+                    float weight=lift.recoilWeight((int)callMethod(gesture,"getTopRunningTaskId"),
+                            SystemClock.uptimeMillis(),raw,distance,overview.getWidth());
+                    if (weight<0) return;
+                    previousDistance=distance;
+                    if (weight==0) {
+                        tail.finish();
+                        if (!reportedTail) {
+                            reportedTail=true;
+                            android.util.Log.d("PadFlowLift","stationary recoil");
+                        }
+                    } else keep=true;
+                    if (weight<1) p.setResult(raw*weight);
+                } catch (Throwable unavailable) { /* retain native return */ }
+                finally { if (!keep) forgetSnap(); }
             }
         });
     }
@@ -554,6 +610,7 @@ final class SwipeEntry {
             return;
         }
         if (change) {
+            releasedEdge=null;
             signalled=false;
             main.removeCallbacks(dwell);
             if (lift.corner>=0) main.postAtTime(dwell,time+SwipeLift.DWELL_MS);
@@ -647,14 +704,23 @@ final class SwipeEntry {
         main.removeCallbacks(check);
     }
 
+    // A visible drop target is not a launch receipt. On a cold launcher
+    // distinguish pre-launch rejection stages without logging task details.
+    private void reject(String reason) {
+        if (samples<=14 && lift.corner>=0) android.util.Log.d("PadFlowLift","drop stopped: "+reason);
+        clear();
+    }
+
     private void check() {
         if (handler==null || lift.handingOff()) return;
         try {
             long now=SystemClock.uptimeMillis();
-            if (!valid() || now-bindTime>550 || callMethod(gesture,"getEndTarget")!=recentsTarget ||
-                    (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
-                    callMethod(overview,"getTaskViewByTaskId",task)!=card ||
-                    !OverviewEntry.sameTask(card,task)) { clear(); return; }
+            if (!valid()) { reject("host"); return; }
+            if (now-bindTime>550) { reject("timeout"); return; }
+            if (callMethod(gesture,"getEndTarget")!=recentsTarget ||
+                    (int)callMethod(gesture,"getTopRunningTaskId")!=task) { reject("target"); return; }
+            if (callMethod(overview,"getTaskViewByTaskId",task)!=card ||
+                    !OverviewEntry.sameTask(card,task)) { reject("card"); return; }
             boolean ready=chip.swipeReady(task);
             if (!ready && !attempted) prepare(now);
             if (preparation!=null) {
@@ -662,7 +728,7 @@ final class SwipeEntry {
                         getObjectField(overview,"mRecentsAnimationController")==preparingController;
                 LiftBarrier.State state=preparation.poll(task,lift.corner,RemoteDock.generation(),now,
                         owner,ready && snapshot.aligned());
-                if (state==LiftBarrier.State.DROP) { clear(); return; }
+                if (state==LiftBarrier.State.DROP) { reject("cover"); return; }
                 ready=state==LiftBarrier.State.ACCEPT;
             }
             int destination=lift.take(task,ready,now);
@@ -671,7 +737,7 @@ final class SwipeEntry {
                 main.removeCallbacks(idle);
                 main.postDelayed(idle,560);
                 boolean prepared=preparation!=null;
-                if (!target.launchSwipe(task,destination,snapshot,prepared)) { clear(); return; }
+                if (!target.launchSwipe(task,destination,snapshot,prepared)) { reject("shortcut"); return; }
                 preparation=null; preparingController=null;
                 if (target.snapshot!=snapshot) clear();
             } else if (lift.live()) root.postOnAnimation(check);
@@ -701,6 +767,7 @@ final class SwipeEntry {
 
     private void clear() {
         forgetSnap();
+        releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; attempted=false;
         main.removeCallbacks(idle);

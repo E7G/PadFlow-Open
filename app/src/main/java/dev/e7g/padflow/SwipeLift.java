@@ -300,6 +300,20 @@ final class SwipeLift {
         return edge==corner ? edge : -1;
     }
 
+    // The pager can snap to its *current* X while a previously released
+    // stretch still moves the grid behind the live tile. Attenuate only
+    // that stretch in the second half of the landing. A negative result
+    // hands all subsequent draws back to Quickstep.
+    float recoilWeight(int task,long now,float shift,float distance,int span) {
+        if (!canBridge(task) || !timed || !paged || !recoiling || settled ||
+                now<upAt || now-upAt>2*LANDING_MS || span!=width ||
+                !(distance>0 && distance<=1) || !Float.isFinite(shift) ||
+                (corner==0 ? shift>=0 : shift<=0) ||
+                Math.abs(Math.abs(shift)-distance*span)>.5f) return -1;
+        float t=Math.max(0,Math.min(1,(now-upAt)*2f/LANDING_MS-1));
+        return 1-t*t*(3-2*t);
+    }
+
     boolean settle(int task,boolean recents,long now) {
         if (settled) return false;
         if (!recents || !live() || task!=id || !released || corner<0 ||

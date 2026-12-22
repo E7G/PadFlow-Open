@@ -389,6 +389,62 @@ public class SwipeLiftTest {
         }
     }
 
+    private void stretch(int side) {
+        begin();
+        g.move(side==0?65:1135,64,100);
+        assertEquals(1-side,g.takeRecoil(23,190,side==0?0:.5f,side==0?.5f:0));
+        g.release(200);
+        g.destination(true);
+    }
+
+    @Test public void zeroTravelStretchFadesOnlyDuringSecondHalf() {
+        for(int side=0;side<2;side++) {
+            stretch(side);
+            assertEquals(160,g.alignPage(23,350,201,1,false));
+            assertEquals(160,g.alignSettle(23,350,202,1));
+            for(int step:new int[]{7,11,17,33}) {
+                float previous=Float.POSITIVE_INFINITY;
+                for(int ms=0;ms<=230;ms+=step) {
+                    float distance=.54f*(float)Math.exp(-.019*ms);
+                    float raw=(side==0?-1200:1200)*distance;
+                    float weight=g.recoilWeight(23,200+ms,raw,distance,1200);
+                    assertTrue(weight>=0 && weight<=1);
+                    if(ms<=80) assertEquals(1,weight,0);
+                    if(ms>=160) assertEquals(0,weight,0);
+                    assertTrue(Math.abs(raw)*weight<=previous);
+                    previous=Math.abs(raw)*weight;
+                }
+            }
+            assertEquals(.5f,g.recoilWeight(23,320,side==0?-60:60,.05f,1200),.00001f);
+            assertEquals(-1,g.take(23,true,370));
+            assertTrue(g.settle(23,true,390));
+            assertEquals(-1,g.recoilWeight(23,390,side==0?-60:60,.05f,1200),0);
+            assertEquals(side,g.take(23,true,400));
+        }
+    }
+
+    @Test public void staleOrUnrelatedStretchNeverGetsShortened() {
+        stretch(0);
+        assertEquals(-1,g.recoilWeight(23,330,-60,.05f,1200),0);
+        g.alignPage(23,350,201,1,false);
+        assertEquals(-1,g.recoilWeight(23,330,-60,.05f,1200),0);
+        g.alignSettle(23,350,202,1);
+        for(float raw:new float[]{0,60,-65,Float.NaN,Float.NEGATIVE_INFINITY})
+            assertEquals(-1,g.recoilWeight(23,330,raw,.05f,1200),0);
+        for(float distance:new float[]{-.01f,0,1.1f,Float.NaN,Float.POSITIVE_INFINITY})
+            assertEquals(-1,g.recoilWeight(23,330,-60,distance,1200),0);
+        assertEquals(-1,g.recoilWeight(23,330,-96,.05f,1920),0);
+        assertEquals(-1,g.recoilWeight(24,330,-60,.05f,1200),0);
+        assertEquals(-1,g.recoilWeight(23,199,-60,.05f,1200),0);
+        assertEquals(-1,g.recoilWeight(23,521,-60,.05f,1200),0);
+        g.destination(false);
+        assertEquals(-1,g.recoilWeight(23,330,-60,.05f,1200),0);
+        drop(); g.destination(true);
+        g.alignPage(23,350,201,1,false);
+        g.alignSettle(23,350,202,1);
+        assertEquals(-1,g.recoilWeight(23,330,60,.05f,1200),0);
+    }
+
     @Test public void onlyTheMatchingRecentsSettleUsesLandingTimeOnce() {
         drop();
         assertEquals(350,g.alignSettle(23,350,201,1));
