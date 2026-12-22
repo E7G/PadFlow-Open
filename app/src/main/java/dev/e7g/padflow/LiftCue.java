@@ -9,6 +9,8 @@ final class LiftCue {
     private static final int CONFIRMED_MS=64;
     private long confirmed=-1;
     private float confirmedFrom;
+    private int creditMs;
+    int credit() { return creditMs; }
     private boolean leaving,normalSpeed;
     float alpha,left,right;
     int phase,side;
@@ -116,6 +118,7 @@ final class LiftCue {
         long credit=speed==1 && wait>0 && wait<=SwipeLift.Preview.FIRST+SwipeLift.Preview.MAX_WAIT
                 ? Math.min(wait,80L) : 0;
         start=now-credit;
+        creditMs=0;
         confirmed=-1;
         leaving=false;
         normalSpeed=speed==1;
@@ -185,11 +188,18 @@ final class LiftCue {
 
     // Only the verified quiet callback can shorten the remaining fade.
     // Capture the last drawn opacity, not the age of an earlier MOVE.
-    void confirmGuide(long now) {
+    void confirmGuide(long now) { confirmGuide(now,now,true); }
+
+    void confirmGuide(long now,long due,boolean drawn) {
         if (!normalSpeed || leaving || phase!=NONE || guide!=1 || alpha>=1 ||
                 confirmed>=0 || now<start || now-start>=in-CONFIRMED_MS) return;
-        confirmed=now;
+        // Only before the first draw can the late host consume part of
+        // the verified hold. Never jump forward on an already visible cue.
+        creditMs=!drawn && due>=0 && due<=now && now-due<=SwipeLift.Preview.MAX_WAIT
+                ? (int)Math.min(now-due,SwipeLift.Preview.INTERVAL) : 0;
+        confirmed=now-creditMs;
         confirmedFrom=alpha;
+        if (creditMs>0) frame(now);
     }
 
     boolean frame(long now) {

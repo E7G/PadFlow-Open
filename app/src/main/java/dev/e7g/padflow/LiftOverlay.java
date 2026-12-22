@@ -67,10 +67,12 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         if (changed) invalidateSelf();
     }
 
-    void revealGuide(float x,float y,SwipeLift lift,long now) {
+    int guideCredit() { return cue.credit(); }
+
+    void revealGuide(float x,float y,SwipeLift lift,long now,long due) {
         if (root==null) return;
         point(x,y,lift,false);
-        if (travelFade) cue.confirmGuide(now);
+        if (travelFade) cue.confirmGuide(now,due,drawn);
     }
 
     boolean covers(SwipeLift lift,float x,float y) {

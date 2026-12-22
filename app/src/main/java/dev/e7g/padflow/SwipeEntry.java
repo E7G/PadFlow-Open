@@ -27,7 +27,7 @@ final class SwipeEntry {
     private static final boolean QUICK_GUIDE=android.os.Build.VERSION.SDK_INT==37 &&
             "clover".equals(android.os.Build.DEVICE);
     private long firstMove,attached,source,entered;
-    private boolean early,woke,fresh;
+    private boolean early,woke,fresh,quietWake;
     private long remote;
     private int retries,samples;
     private final Runnable retry=this::retryAttach;
@@ -86,7 +86,7 @@ final class SwipeEntry {
                     !(boolean)callMethod(overview,"isSplitSelectionActive") &&
                     !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
                     OverviewEntry.sameTask(card,task) && lift.revealGuide(now))
-                hint.revealGuide(lastX,lastY,lift,now);
+                hint.revealGuide(lastX,lastY,lift,now,due);
         } catch (Throwable unsupported) { /* optional cue only */ }
     }
 
@@ -347,6 +347,7 @@ final class SwipeEntry {
                 if (Looper.myLooper()!=main.getLooper() || p.hasThrowable() ||
                         consumer==null || handler!=null || finishing || paused) return;
                 Object current=p.thisObject;
+                long sample;
                 try {
                     if (getObjectField(consumer,"mInteractionHandler")!=current) return;
                     long now=SystemClock.uptimeMillis();
@@ -361,11 +362,20 @@ final class SwipeEntry {
                             (boolean)callMethod(state,"isHandlingAtomicEvent") ||
                             !(getObjectField(current,"mRecentsView") instanceof View grid) ||
                             !grid.isAttachedToWindow()) return;
-                    if (!preview.wake(down,now,state,(int)callMethod(state,"getTopRunningTaskId"),
-                            current,getBooleanField(current,"mGestureStarted"),lastY,
-                            grid.getRootView().getHeight())) return;
+                    View host=grid.getRootView();
+                    int id=(int)callMethod(state,"getTopRunningTaskId");
+                    boolean started=getBooleanField(current,"mGestureStarted");
+                    if (approach.quietLane(lastX,lastY,host.getWidth(),host.getHeight(),
+                            host.getResources().getDisplayMetrics().density) &&
+                            preview.wakeQuiet(down,now,state,id,current,started)) {
+                        sample=now;
+                        quietWake=true;
+                    } else {
+                        if (!preview.wake(down,now,state,id,current,started,lastY,host.getHeight())) return;
+                        sample=preview.lastMove();
+                    }
                 } catch (RuntimeException | LinkageError unsupported) { return; }
-                try { woke=connect(current,preview.lastMove()); }
+                try { woke=connect(current,sample); }
                 catch (Throwable failure) { fail(failure); }
             }
         });
@@ -583,7 +593,7 @@ final class SwipeEntry {
                 lastX=e.getRawX(); lastY=e.getRawY();
                 approach.start(lastX,lastY);
                 firstMove=attached=source=entered=-1;
-                early=woke=fresh=false;
+                early=woke=fresh=quietWake=false;
                 remote=-1;
                 nextTry=down+SwipeLift.Preview.FIRST;
                 retries=0; askedPause=false; checkedDue=-1;
@@ -667,16 +677,24 @@ final class SwipeEntry {
         preview.clear();
     }
 
+    private void finishPolling(long now) {
+        if (QUICK_GUIDE && remote<0 && approach.fastRise(lastX,lastY) &&
+                preview.awaitHost(down,now)) return;
+        stopPreview();
+    }
+
     private void schedulePreview(long now) {
         long due=preview.due(now);
-        if (due<0 || !main.postAtTime(checkPreview,due)) stopPreview();
+        if (due<0) finishPolling(now);
+        else if (!main.postAtTime(checkPreview,due)) stopPreview();
     }
 
     private void checkPreview() {
         long now=SystemClock.uptimeMillis();
         long due=preview.due(now);
-        if (due<0 || consumer==null || handler!=null || finishing || paused ||
+        if (consumer==null || handler!=null || finishing || paused ||
                 !approach.upward(lastX,lastY)) { stopPreview(); return; }
+        if (due<0) { finishPolling(now); return; }
         if (now<due) { schedulePreview(now); return; }
         try {
             Object current=getObjectField(consumer,"mInteractionHandler");
@@ -749,6 +767,7 @@ final class SwipeEntry {
                     " attachedMs="+attached+" firstDrawMs="+hint.firstDraw(down)+
                     " firstPhase="+hint.firstPhase()+" remoteMs="+remote+" woke="+woke+
                     " fresh="+fresh+" bothSpan="+hint.bothSpan()+
+                    " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
                     " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down));
             finishing=true;
             consumer=null;

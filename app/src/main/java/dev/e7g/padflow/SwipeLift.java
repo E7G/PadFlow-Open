@@ -12,7 +12,7 @@ final class SwipeLift {
         private float downX,downY;
         private int width,height;
         float x,y;
-        private static final int DIAGONAL_MS=85;
+        private static final int DIAGONAL_MS=85, STRAIGHT_MS=165;
         private boolean checkedEarly;
         boolean crossed;
         void start(float px,float py) {
@@ -32,6 +32,16 @@ final class SwipeLift {
         // its actual screen size and the ordinary age test are still required.
         boolean fastRise(float px,float py) {
             return upward(px,py) && downY>0 && py<=downY*GUIDE_LIMIT;
+        }
+
+        // An idle host callback may supply the clock, never new travel.
+        // Keep the working band clear of both the edge and corner pickup.
+        boolean quietLane(float px,float py,int w,int h,float d) {
+            if (!fastRise(px,py) || w<=0 || h<=0 || !(d>0) || !Float.isFinite(d) ||
+                    py<h*.5f || py>h*GUIDE_LIMIT || Math.abs(px-downX)>6*d) return false;
+            int edge=2*cornerRadius(w,h,d);
+            return px>=edge && px<=w-edge && downX>=edge && downX<=w-edge &&
+                    (!crossed || (width==w && height==h && Math.abs(px-x)<=6*d));
         }
 
         // A MOVE at 72–84 ms can start the normal 24 ms cooldown even
@@ -73,7 +83,7 @@ final class SwipeLift {
                 width=w; height=h;
                 crossed=true;
             }
-            return age>=DIAGONAL_MS && (side>=Math.min(42*d,w*.065f) || age>=165);
+            return age>=DIAGONAL_MS && (side>=Math.min(42*d,w*.065f) || age>=STRAIGHT_MS);
         }
     }
 
@@ -83,13 +93,15 @@ final class SwipeLift {
         static final int FIRST=72, INTERVAL=24, MAX_WAIT=120;
         private static final int MAX_TRIES=4;
         private int tries,task;
-        private boolean awakened;
+        private boolean awakened,hostOnly;
+        private long idleWake=-1;
         private long freshAfter=-1;
         private Object gesture,owner;
         private long last=-1,next=-1,gate=-1;
         void clear() {
             tries=0;
-            awakened=false;
+            awakened=hostOnly=false;
+            idleWake=-1;
             freshAfter=-1;
             gesture=owner=null;
             last=next=gate=-1;
@@ -98,6 +110,7 @@ final class SwipeLift {
         // Only a matched idle recheck has already waited for this MOVE.
         // A live MOVE updates last first, so it cannot inherit the wait.
         long fadeWait(long now) {
+            if (idleWake>=0) return now==idleWake ? now-last : 0;
             return pending() && tries>0 && now>last && now-gate<=MAX_WAIT ? now-last : 0;
         }
 
@@ -115,6 +128,8 @@ final class SwipeLift {
             return true;
         }
         void moved(long time) {
+            if (hostOnly) { clear(); return; }
+            idleWake=-1;
             if (pending() && time>last) {
                 last=time;
                 gate=Math.max(time,gate);
@@ -122,8 +137,32 @@ final class SwipeLift {
             }
         }
         long due(long now) {
-            return pending() && tries<MAX_TRIES && now>=last && now-gate<=MAX_WAIT ? next : -1;
+            return pending() && !hostOnly && tries<MAX_TRIES && now>=last && now-gate<=MAX_WAIT ? next : -1;
         }
+        private boolean quietWindow(long down,long now) {
+            return pending() && !awakened && owner!=null && tries>0 &&
+                    down>=0 && last>=down && now>=last && now-down<=240 &&
+                    now-last>=FIRST && now-last<=FIRST+MAX_WAIT;
+        }
+
+        // Four polls may finish before the very first remote target. No
+        // extra timer: keep the owner only for its own start callback.
+        boolean awaitHost(long down,long now) {
+            if (due(now)>=0 || !quietWindow(down,now)) return false;
+            hostOnly=true;
+            freshAfter=-1;
+            return true;
+        }
+
+        boolean wakeQuiet(long down,long now,Object state,int id,Object current,boolean started) {
+            if (!started || !quietWindow(down,now) || now-down<Approach.STRAIGHT_MS ||
+                    gesture!=state || task!=id || owner!=current) return false;
+            awakened=true;
+            freshAfter=-1;
+            idleWake=now;
+            return true;
+        }
+
         // A real host callback may precede the next eligible MOVE. Only
         // revisit a recent sample in the guide band, never inside a corner.
         // Neither consume an idle attempt nor move its original deadline.

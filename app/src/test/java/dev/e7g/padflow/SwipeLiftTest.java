@@ -919,6 +919,85 @@ public class SwipeLiftTest {
         }
     }
 
+    private static SwipeLift.Preview beforeColdHost(Object state,Object owner) {
+        var p=new SwipeLift.Preview();
+        assertTrue(p.arm(state,42,owner,1052,1072));
+        for (long time:new long[]{1096,1120,1144,1168})
+            assertEquals(Step.ATTACH,p.attempt(time,state,42,owner,true));
+        assertEquals(-1,p.due(1168));
+        return p;
+    }
+
+    @Test public void lateHostUsesTheSameFingerWithoutAnotherPollOrAReadyCorner() {
+        for (int age=168;age<=240;age++) for (int w:new int[]{1920,1200}) {
+            Object state=new Object(),owner=new Object();
+            var p=beforeColdHost(state,owner);
+            assertTrue(p.awaitHost(1000,1168));
+            long now=1000+age;
+            assertEquals(-1,p.due(now));
+            assertEquals(Step.STOP,p.attempt(now,state,42,owner,true));
+            assertTrue(p.wakeQuiet(1000,now,state,42,owner,true));
+            assertFalse(p.wakeQuiet(1000,now,state,42,owner,true));
+            assertEquals(age-52,p.fadeWait(now));
+            assertEquals(0,p.fadeWait(now+1));
+            int h=3120-w,y=h==1200?906:1428;
+            var a=new SwipeLift.Approach();
+            a.start(w/2f,h-5);
+            assertTrue(a.quietLane(w/2f,y,w,h,1.75f));
+            assertTrue(a.sample(w/2f,y,w,h,1.75f,age));
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(42,w,h,1.75f,a.x,a.y));
+            lift.move(w/2f,y,now,p.lastMove());
+            assertEquals(1124,lift.guideDue());
+            assertTrue(lift.revealGuide(now));
+            assertEquals(0,lift.mix,0);
+            assertEquals(-1,lift.pauseDue());
+            assertFalse(lift.ready(now));
+            lift.release(now+40);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void parkedCallbackLosesItsAuthorityOnEveryNewInputOrMismatch() {
+        Object state=new Object(),owner=new Object();
+        for (int i=0;i<8;i++) {
+            var p=beforeColdHost(state,owner);
+            assertTrue(p.awaitHost(1000,1168));
+            if (i==0) p.clear();
+            if (i==1) p.moved(1169);
+            if (i==2) p.moved(1052);
+            assertFalse(p.wakeQuiet(1000,i==3?1241:1212,i==4?new Object():state,
+                    i==5?41:42,i==6?new Object():owner,i!=7));
+            assertEquals(0,p.fadeWait(1212));
+            assertEquals(-1,p.due(1212));
+        }
+    }
+
+    @Test public void anIdleCallbackNeverClaimsMovingInputOrAnUnseenOwner() {
+        var p=new SwipeLift.Preview();
+        Object state=new Object(),owner=new Object();
+        assertTrue(p.arm(state,42,null,1095));
+        assertFalse(p.wakeQuiet(1000,1167,state,42,owner,true));
+        assertEquals(Step.ATTACH,p.attempt(1119,state,42,owner,true));
+        assertFalse(p.awaitHost(1000,1167));
+        assertFalse(p.wakeQuiet(1000,1166,state,42,owner,true));
+        assertTrue(p.wakeQuiet(1000,1167,state,42,owner,true));
+        assertFalse(p.wake(1000,1167,state,42,owner,true,836,1200));
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertTrue(path.quietLane(970,836,1920,1200,1.75f));
+        assertFalse(path.quietLane(971,836,1920,1200,1.75f));
+        assertFalse(path.quietLane(960,599,1920,1200,1.75f));
+        assertFalse(path.quietLane(960,913,1920,1200,1.75f));
+        assertFalse(path.quietLane(82,86,1920,1200,1.75f));
+        assertFalse(path.quietLane(Float.NaN,836,1920,1200,1.75f));
+        path.start(308,1195);
+        assertFalse(path.quietLane(308,836,1920,1200,1.75f));
+        path.start(960,1195);
+        assertTrue(path.sample(1200,888,1920,1200,1.75f,110));
+        assertFalse(path.quietLane(960,836,1920,1200,1.75f));
+    }
+
     @Test public void noHandlerNeverExtendsTheFourChecksOrDeadline() {
         Object state=new Object();
         for (Object current:new Object[]{null,new Object()}) {

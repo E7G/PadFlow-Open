@@ -512,6 +512,41 @@ public class LiftCueTest {
         }
     }
 
+    @Test public void lateFirstDrawCountsOnlyVerifiedQuietTime() {
+        for (int late:new int[]{0,5,15,24,40,97,120}) {
+            cue.begin(1210,1,150);
+            cue.guide(1);
+            cue.confirmGuide(1210,1210-late,false);
+            int credit=Math.min(late,24);
+            assertEquals(credit,cue.credit());
+            assertTrue(cue.alpha<.56f);
+            cue.frame(1210+40-credit);
+            assertTrue(Math.round(cue.alpha*255)>=200);
+            assertFalse(cue.frame(1210+64-credit));
+            cue.end(1300,false);
+            assertTrue(cue.frame(1375));
+            assertEquals(.5f,cue.alpha,.001f);
+        }
+    }
+
+    @Test public void visibleOrStaleConfirmationsNeverAdvanceTheFade() {
+        for (long due:new long[]{-1,1079,1170,1201}) {
+            cue.begin(1200,1,80);
+            assertEquals(0,cue.credit());
+            cue.guide(1);
+            float old=cue.alpha;
+            cue.confirmGuide(1200,due,due==1170);
+            assertEquals(0,cue.credit());
+            assertEquals(old,cue.alpha,0);
+        }
+        for (float speed:new float[]{0,.5f,2}) {
+            cue.begin(1200,speed,80);
+            cue.guide(1);
+            cue.confirmGuide(1200,1160,false);
+            assertEquals(0,cue.credit());
+        }
+    }
+
     @Test public void confirmedThumbHoldReachesContrastBeforeTheShortRelease() {
         for (int width:new int[]{1920,1200}) for (int side:new int[]{7,25}) {
             int x=width*side/32,h=3120-width,y=width==1920 ? 892 : 1428;
