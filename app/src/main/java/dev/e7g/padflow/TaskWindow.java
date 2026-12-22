@@ -298,11 +298,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         SideBridge mounting=firstVisible && ox==0 && oy==0 && barTransition==null ? arrivals : null;
         if (header==null) {
             if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.BEGIN);
-            header=new GripLayer(context,this,false,task);
+            header=new GripLayer(context,this,false);
             header.updateDots(info.taskDescription,night,focused);
             if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.TOP_HOST);
-            footer=new GripLayer(context,this,true,task);
-            if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.BOTH_HOSTS);
+            footer=new GripLayer(context,this,true);
         }
         m.sync(stable.left,stable.top,stable.right,stable.bottom,
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
@@ -707,6 +706,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean layout=drawn!=visual || (visual!=Motion.Mode.NORMAL && header.rightSide()!=m.dockedRight());
         if (layout) {
             layers.schedule();
+            if (visual==Motion.Mode.NORMAL) {
+                footer.ensureHost();
+                if (mounting!=null)
+                    mounting.mounting(currentInfo,token,rotation,bounds,SideArrival.BOTH_HOSTS);
+            }
             // Size the hidden input host before the CHANGE. Otherwise the
             // first visible mini frame still carries a 133x42 header buffer.
             boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
@@ -2137,6 +2141,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         cancelTap();
         try {
             if (locked()) return false;
+            // Only a confirmed restore needs the lower host. Do this before
+            // starting its clock, not on the first frame or first tap of a double.
+            if (m.mode==Motion.Mode.MINI) footer.ensureHost();
             m.begin();
             commit=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,System.nanoTime())==Motion.Action.COMMIT;
             if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);

@@ -40,7 +40,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     private Choreographer clock;
     private SurfaceControl.Transaction pulse;
 
-    GripLayer(Context ctx, TaskWindow owner, boolean lower, SurfaceControl task) {
+    GripLayer(Context ctx, TaskWindow owner, boolean lower) {
         super(ctx);
         this.owner=owner;
         this.lower=lower;
@@ -54,8 +54,16 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         barHeight=Math.round(24*d);
         paint.setStrokeCap(Paint.Cap.ROUND);
         setContentDescription(lower ? "两角缩放，拉到同侧屏幕底角全屏，中间上甩关闭或下拉全屏" : "拖动小窗，轻点打开窗口菜单");
+        if (!lower) ensureHost();
+    }
+
+    // Compact windows use only the upper input host. Keep the footer View
+    // for gesture identity, but don't create an invisible window and layer.
+    void ensureHost() {
+        if (host!=null) return;
+        Context ctx=getContext();
         try {
-            SurfaceControl.Builder b=new SurfaceControl.Builder().setParent(task)
+            SurfaceControl.Builder b=new SurfaceControl.Builder().setParent(owner.layerTask())
                     .setName(lower ? "PadFlow/foot" : "PadFlow/grip");
             callMethod(b,"setContainerLayer");
             layer=b.build();
@@ -93,7 +101,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
 
     void layoutFor(Motion m, SurfaceControl.Transaction tx,Motion.Mode visual) {
         boolean compact=visual!=Motion.Mode.NORMAL;
-        if (lower && compact) { tx.setVisibility(layer,false); return; }
+        if (lower && compact) { hideUntilReady(tx); return; }
         // Stretch a small, mostly transparent input surface over a compact task. No
         // full task-sized buffer, screenshot, readback or second app instance.
         // A fitted parent has a smaller matrix, not a smaller task buffer.
@@ -178,10 +186,11 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     }
 
     void hideUntilReady(SurfaceControl.Transaction tx) {
-        tx.setVisibility(layer,false);
+        if (layer!=null) tx.setVisibility(layer,false);
     }
 
     void opacity(SurfaceControl.Transaction tx,float alpha) {
+        if (layer==null) return;
         visibility=alpha;
         if (!lower && mode==Motion.Mode.NORMAL) {
             if (alpha==0) {

@@ -22,6 +22,25 @@ public class GripProjectionTest {
         assertEquals(bottom*sy,(p.bottomY+56*p.vertical)*sy,.001);
     }
 
+    @Test public void absentFooterNeverPublishesOrConsumesTheFirstNormalProjection() {
+        for (int i=0;i<20;i++) {
+            assertEquals(0,p.update(718,888,.312f,.312f,273,338,0,0,true));
+            assertFalse(p.nativeAt(718,888));
+        }
+        assertEquals(TOP|BOTTOM,p.update(718,888,1,1,133,42,718,56,true));
+        assertTrue(p.nativeAt(718,888));
+        assertEquals(292.5f,p.topX,.001);
+        assertEquals(832,p.bottomY,.001);
+    }
+
+    @Test public void aDetachedFooterDoesNotOverwriteTheCachedPair() {
+        assertEquals(TOP|BOTTOM,pose(.65f,.52f,553,true));
+        assertEquals(0,p.update(718,888,1,1,133,42,0,0,true));
+        check(.65f,.52f,553);
+        assertEquals(TOP|BOTTOM,p.update(718,888,1,1,133,42,718,56,true));
+        assertEquals(0,p.update(718,888,1,1,133,42,718,56,false));
+    }
+
     @Test public void onlyAConfirmedNativePairMayReuseBothBuffers() {
         assertFalse(p.nativeAt(0,0));
         assertFalse(p.nativeAt(631,888));
