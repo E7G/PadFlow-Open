@@ -222,6 +222,7 @@ final class SwipeLift {
 
     void clear() {
         landingMs=LANDING_MS;
+        pin=Pin.NONE;
         id=corner=-1;
         edgeSide=-1;
         lastPosition=stillSince=guideAt=-1;
@@ -453,6 +454,36 @@ final class SwipeLift {
         return x>=l && x<r && y>=t && y<b && px>=l && px<r && py>=t && py<b;
     }
 
+    // A final outward sample can travel farther than ordinary jitter without
+    // pulling the compact tile off the edge. Check the last projected grip,
+    // not just the hit zone. Only the cross axis can use stationary slop.
+    enum Pin { NONE, STALE, INSET, MOTION, TOP, GRIP, FIXED }
+    private Pin pin=Pin.NONE;
+    Pin pin() { return pin; }
+
+    private Pin pinnedStep(float px,float py) {
+        if (!LiftCue.compactLane(width,height,radius) || edgeSide!=corner ||
+                coverage!=1 || mix!=1 || edgeTop!=y ||
+                edgeDistance!=(corner==0 ? x : width-x)) return Pin.STALE;
+        if (edgeGap!=0) return Pin.INSET;
+        float dx=corner==0 ? x-px : px-x,dy=y-py,limit=48*density;
+        if (!(dx*dx+dy*dy<=limit*limit)) return Pin.MOTION;
+        if (dx<0 || dy<0) {
+            // Resampled diagonals can drift across the direction of travel.
+            // Keep only a predominantly outward UP, strictly closer to the
+            // same corner. Never grant this tolerance to MOVE or pause.
+            float drift=-Math.min(dx,dy),edge=edgeDistance-dx;
+            if (drift>6*density || 4*drift>Math.max(dx,dy) ||
+                    edge*edge+py*py>=edgeDistance*edgeDistance+y*y) return Pin.MOTION;
+        }
+        // Only retain an already pinned pose: the last horizontal grip was
+        // either clamped directly or capped by followEdge on a wide crop.
+        if (LiftDock.grip(y,anchorY,crop.height,height)!=0) return Pin.TOP;
+        if (crop.pad>0 && edgeDistance<=crop.width) return Pin.FIXED;
+        float left=LiftDock.grip(x,anchorX,crop.width,width);
+        return left==(corner==0 ? 0 : width-crop.width) ? Pin.FIXED : Pin.GRIP;
+    }
+
     // UP can report a slightly different position after a long silence.
     // Process it normally first: leaving the corner always wins. Only the
     // projection and the landing clock may retain the already held pose.
@@ -461,7 +492,11 @@ final class SwipeLift {
         int side=corner;
         float fromX=x,fromY=y;
         boolean held=close && covered && ready(time) && stationary(time) && lastPosition>=0 &&
-                time-lastPosition>=STILL_MS && closeStep(px,py);
+                time-lastPosition>=STILL_MS;
+        if (held && !closeStep(px,py)) {
+            pin=pinnedStep(px,py);
+            held=pin==Pin.FIXED;
+        }
         move(px,py,time);
         if (!live()) return false;
         held=held && corner==side && mix==1 && stillSince==time;

@@ -49,6 +49,97 @@ public class LiftCueTest {
         }
     }
 
+    private SwipeLift pinned(int side,float edge,float y) {
+        SwipeLift s=corner(side,false,true);
+        float x=side==0 ? edge:s.width-edge;
+        s.move(x,y,124);
+        assertTrue(s.project(23,0,0,s.width,s.height,130));
+        int l=Math.round(s.tx+s.crop.pad),t=Math.round(s.ty);
+        assertTrue(cue.tile(s.width,s.radius,l,t,l+224,t+277));
+        assertTrue(cue.shortTrip(s,1));
+        return s;
+    }
+
+    @Test public void clampedOutwardReleaseKeepsTheIdenticalPoseOnBothSides() {
+        for (int side=0;side<2;side++) for (int edge:new int[]{82,98}) {
+            SwipeLift s=pinned(side,edge,140);
+            float tx=s.tx,ty=s.ty,x=side==0 ? 82:1838;
+            assertTrue(s.withinTile(x,86,cue.l,cue.t,cue.r,cue.b));
+            assertTrue(s.releaseAt(x,86,260,true,true));
+            assertEquals(118,s.landingMs());
+            s.destination(true);
+            assertTrue(s.project(23,0,0,1920,1200,260));
+            assertEquals(tx,s.tx,.001f);
+            assertEquals(ty,s.ty,.001f);
+            s.destination(false);
+            assertEquals(160,s.landingMs());
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void wideCropWithGripInsideTheEdgeStaysPinnedWithoutRetreat() {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,672,960));
+        s.project(23,0,0,1920,1200,0);
+        s.move(106,265,50);
+        assertTrue(s.project(23,0,0,1920,1200,50));
+        s.move(98,140,100);
+        s.pause(true);
+        assertTrue(s.project(23,0,0,1920,1200,120));
+        assertTrue(s.crop.pad>0);
+        assertTrue(LiftDock.grip(98,.35f,s.crop.width,1920)>0);
+        assertEquals(0,s.tx+s.crop.pad,.01f);
+        assertTrue(s.releaseAt(82,86,250,true,true));
+        assertEquals(SwipeLift.Pin.FIXED,s.pin());
+        s.clear();
+        assertEquals(SwipeLift.Pin.NONE,s.pin());
+    }
+
+    @Test public void pinnedDoesNotIncludeAnUnclampedGripOrAnOldProjection() {
+        for (int side=0;side<2;side++) {
+            float x=side==0 ? 82:1838;
+            SwipeLift s=pinned(side,124,110);
+            assertFalse(s.releaseAt(x,86,260,true,true));
+            assertEquals(160,s.landingMs());
+            s=pinned(side,82,140);
+            s.move(x,132,144);
+            assertFalse(s.releaseAt(x,86,260,true,true));
+            assertEquals(160,s.landingMs());
+        }
+    }
+
+    @Test public void crossAxisDriftNeedsOutwardTravelAndACloserCorner() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=pinned(side,82,140);
+            float tx=s.tx,ty=s.ty;
+            assertTrue(s.releaseAt(side==0 ? 90:1830,86,260,true,true));
+            assertEquals(118,s.landingMs());
+            s.destination(true);
+            assertTrue(s.project(23,0,0,1920,1200,260));
+            assertEquals(tx,s.tx,.001f);
+            assertEquals(ty,s.ty,.001f);
+        }
+        assertFalse(pinned(0,82,140).releaseAt(92,108,260,true,true));
+        assertFalse(pinned(0,44,156).releaseAt(4,166,260,true,true));
+        assertFalse(pinned(0,82,140).releaseAt(82,175,260,true,true));
+        assertFalse(pinned(0,82,140).releaseAt(82,Float.NaN,260,true,true));
+    }
+
+    @Test public void pinnedCannotExpandTheZoneOrSkipSilence() {
+        assertFalse(pinned(0,82,140).releaseAt(82,86,229,true,true));
+        assertFalse(pinned(0,82,140).releaseAt(82,86,260,true,false));
+        assertFalse(pinned(0,82,140).releaseAt(82,86,260,false,true));
+        assertFalse(pinned(0,82,140).releaseAt(82,55,260,true,true));
+        assertTrue(pinned(0,82,140).releaseAt(82,56,260,true,true));
+        assertFalse(pinned(0,82,140).releaseAt(93,86,260,true,true));
+        assertFalse(pinned(0,82,140).releaseAt(40,151,260,true,true));
+        assertFalse(heldCorner(0,true).releaseAt(82,40,260,true,true));
+        SwipeLift s=pinned(0,82,140);
+        s.pause(false);
+        assertFalse(s.releaseAt(82,86,260,true,true));
+        assertEquals(-1,s.corner);
+    }
+
     @Test public void recentMoveEvenInsideTheDeadZoneDoesNotMaskAnUpShift() {
         SwipeLift s=heldCorner(0,true);
         s.move(85,88,230);
