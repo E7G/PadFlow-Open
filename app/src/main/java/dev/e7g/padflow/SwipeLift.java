@@ -200,9 +200,16 @@ final class SwipeLift {
     // so a horizontal switch never gains a delayed direction label.
     private boolean guideLane() {
         float rise=oy-y;
-        return corner<0 && x>=width*.25f && x<=width*.75f &&
-                rise>=holdSlop && (y<=height*GUIDE_LIMIT || rise>=holdSlop*2) &&
-                Math.abs(x-ox)<=rise*1.32f;
+        if (corner>=0 || rise<holdSlop || (y>height*GUIDE_LIMIT && rise<holdSlop*2) ||
+                Math.abs(x-ox)>rise*1.32f) return false;
+        float quarter=width*.25f;
+        if (x>=quarter && x<=width-quarter) return true;
+        // Two-handed tablet use: a straight lift can start outside the
+        // middle half. Both the band crossing and the current point must
+        // be on this side, clear of the edge. Allow slop at the seam.
+        boolean left=x<quarter;
+        float origin=left ? ox : width-ox;
+        return origin>=radius && origin<=quarter+holdSlop && (left ? x : width-x)>=radius;
     }
 
     // The visible guide must not depend on a barely started crop blend.

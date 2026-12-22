@@ -591,6 +591,75 @@ public class SwipeLiftTest {
         return lift;
     }
 
+    private static SwipeLift thumbRise(int w,int x,int dx) {
+        int h=3120-w, y=h==1200 ? 892 : 1428;
+        var path=new SwipeLift.Approach();
+        path.start(x,h-5);
+        assertTrue(path.sample(x+dx,y,w,h,1.75f,184));
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(8,w,h,1.75f,path.x,path.y));
+        lift.move(x+dx,y,184,130);
+        return lift;
+    }
+
+    @Test public void bothThumbLanesRevealOnlyAfterARealHold() {
+        for (int w:new int[]{1920,1200}) for (int side:new int[]{-1,1}) {
+            int x=w*(side<0 ? 7 : 25)/32;
+            var lift=thumbRise(w,x,0);
+            float mix=lift.mix;
+            if (w==1920) assertEquals(0,mix,0);
+            assertEquals(202,lift.guideDue());
+            assertFalse(lift.revealGuide(201));
+            assertTrue(lift.revealGuide(202));
+            assertEquals(1,lift.paintedGuide(),0);
+            assertEquals(mix,lift.mix,0);
+            assertEquals(-1,lift.pauseDue());
+            assertFalse(lift.ready(305));
+            lift.release(305);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void thumbGuideCanContinueDiagonallyButCannotGrantPause() {
+        for (int x:new int[]{420,1500}) {
+            int sign=x<960?-1:1;
+            var lift=thumbRise(1920,x,0);
+            assertTrue(lift.revealGuide(202));
+            assertEquals(1,lift.paintedGuide(),0);
+            for (int i=1;i<=12;i++) {
+                lift.move(x+sign*i*13,892-i*31,210+i*16);
+                assertEquals(1,lift.paintedGuide(),0);
+                assertFalse(lift.ready(210+i*16));
+            }
+            lift.move(sign<0?82:1838,86,620);
+            assertTrue(lift.project(8,0,0,1920,1200,630));
+            assertFalse(lift.ready(800));
+            lift.pause(true);
+            assertTrue(lift.ready(800));
+            lift.release(801);
+            assertEquals(sign<0?0:1,lift.corner);
+        }
+    }
+
+    @Test public void thumbBandExcludesPagingRetreatAndExtremeEdges() {
+        for (int x:new int[]{420,1500}) {
+            var lift=thumbRise(1920,x,0);
+            lift.move(x+(x<960?-110:110),892,190);
+            assertFalse(lift.revealGuide(300));
+            lift=thumbRise(1920,x,0);
+            lift.move(x,927,190);
+            assertFalse(lift.revealGuide(300));
+            lift=thumbRise(1920,x,0);
+            lift.move(x+14,892,198);
+            assertFalse(lift.revealGuide(212));
+            assertTrue(lift.revealGuide(270));
+            lift.clear();
+            assertFalse(lift.revealGuide(500));
+        }
+        for (int x:new int[]{188,1732})
+            assertEquals(-1,thumbRise(1920,x,0).guideDue());
+    }
+
     @Test public void shortUprightHoldGetsDirectionsButNotACorner() {
         var lift=shortRise(1920,0);
         assertEquals(198,lift.guideDue());
