@@ -86,7 +86,7 @@ final class SwipeEntry {
                     !(boolean)callMethod(overview,"isSplitSelectionActive") &&
                     !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
                     OverviewEntry.sameTask(card,task) && lift.revealGuide(now))
-                hint.point(lastX,lastY,lift,false);
+                hint.revealGuide(lastX,lastY,lift,now);
         } catch (Throwable unsupported) { /* optional cue only */ }
     }
 
@@ -748,7 +748,8 @@ final class SwipeEntry {
                     " moveMs="+firstMove+" sampleMs="+source+" attemptMs="+entered+
                     " attachedMs="+attached+" firstDrawMs="+hint.firstDraw(down)+
                     " firstPhase="+hint.firstPhase()+" remoteMs="+remote+" woke="+woke+
-                    " fresh="+fresh+" bothSpan="+hint.bothSpan());
+                    " fresh="+fresh+" bothSpan="+hint.bothSpan()+
+                    " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down));
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);

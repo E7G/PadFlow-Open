@@ -512,6 +512,97 @@ public class LiftCueTest {
         }
     }
 
+    @Test public void confirmedThumbHoldReachesContrastBeforeTheShortRelease() {
+        for (int width:new int[]{1920,1200}) for (int side:new int[]{7,25}) {
+            int x=width*side/32,h=3120-width,y=width==1920 ? 892 : 1428;
+            SwipeLift lift=new SwipeLift();
+            assertTrue(lift.begin(8,width,h,1.75f,x,h*.8f));
+            lift.move(x,y,184,130);
+            cue.begin(184,1,54);
+            cue.update(x,y,width,lift.radius,lift.mix,lift.corner,false);
+            cue.guide(lift.paintedGuide());
+            cue.frame(201);
+            float before=cue.alpha;
+            assertTrue(lift.revealGuide(202));
+            cue.guide(lift.paintedGuide());
+            cue.confirmGuide(202);
+            assertEquals(before,cue.alpha,0);
+            assertTrue(cue.frame(218));
+            float first=cue.alpha;
+            assertTrue(first>before && first<.6f);
+            assertTrue(cue.frame(234));
+            assertTrue(cue.alpha>first && cue.alpha<.8f);
+            assertTrue(cue.frame(250));
+            assertTrue(cue.alpha>=.8f);
+            assertFalse(cue.frame(266));
+            assertEquals(1,cue.alpha,0);
+            assertFalse(lift.ready(310));
+            lift.release(310);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void confirmedFadeIsMonotonicBoundedAndDoesNotRestart() {
+        for (int phase=0;phase<17;phase++) for (int credit:new int[]{0,32,54,80}) {
+            cue.begin(500,1,credit);
+            cue.guide(1);
+            cue.frame(500);
+            cue.confirmGuide(500);
+            float prev=cue.alpha;
+            for (int dt=phase;dt<90;dt+=17) {
+                cue.confirmGuide(500+dt);
+                cue.frame(500+dt);
+                float a=cue.alpha;
+                assertTrue(a>=prev && a<=1 && a>=TargetPose.fraction(credit+dt,200));
+                assertTrue(a-prev<.4f);
+                cue.frame(499+dt);
+                assertEquals(a,cue.alpha,0);
+                prev=a;
+            }
+            assertEquals(1,cue.alpha,0);
+        }
+    }
+
+    @Test public void unconfirmedOrWithdrawnGuideKeepsOrdinaryClock() {
+        for (int path=0;path<6;path++) {
+            cue.begin(100,1);
+            cue.guide(path==1 ? .99f : 1);
+            if (path!=0) cue.confirmGuide(path==2 ? 99 : 100);
+            if (path==3) cue.guide(0);
+            if (path==4) cue.update(82,86,1920,189,1,0,false);
+            if (path==5) cue.begin(100,1);
+            assertTrue(cue.frame(164));
+            assertEquals(TargetPose.fraction(64,200),cue.alpha,0);
+        }
+        for (float speed:new float[]{0,.5f,1.5f,2}) {
+            cue.begin(100,speed);
+            cue.guide(1);
+            cue.confirmGuide(100);
+            cue.frame(164);
+            assertEquals(TargetPose.fraction(64,Math.round(200*speed)),cue.alpha,0);
+        }
+    }
+
+    @Test public void releaseDuringConfirmationCannotPromoteOrRestartFade() {
+        cue.begin(100,1,60);
+        cue.guide(1);
+        cue.confirmGuide(100);
+        cue.frame(132);
+        float atRelease=cue.alpha;
+        cue.end(132,false);
+        cue.confirmGuide(138);
+        assertFalse(cue.landing());
+        assertTrue(cue.frame(207));
+        assertEquals(atRelease*.5f,cue.alpha,.001f);
+        assertFalse(cue.frame(282));
+        cue.begin(300,1);
+        cue.frame(446);
+        cue.guide(1);
+        cue.confirmGuide(446);
+        cue.frame(464);
+        assertEquals(TargetPose.fraction(164,200),cue.alpha,0);
+    }
+
     @Test public void matchedIdleCheckCreditsOnlyTheCurrentFingerHold() {
         var pending=new SwipeLift.Preview();
         Object state=new Object(),owner=new Object();

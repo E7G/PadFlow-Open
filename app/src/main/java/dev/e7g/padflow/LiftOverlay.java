@@ -15,7 +15,8 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private boolean queued,drawn,compactLane,travelFade;
     private int cues,peakGuide,peakPick,guideSpan;
     private int nearFloor;
-    private long first=-1;
+    private long first=-1,firstContrast=-1;
+    long guideContrast(long down) { return firstContrast<0 ? -1 : firstContrast-down; }
     private int initial=-1;
     long firstDraw(long down) { return first<0 ? -1 : first-down; }
     int firstPhase() { return initial; }
@@ -41,7 +42,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         remove();
         drawn=false; cues=peakGuide=peakPick=guideSpan=0;
         nearFloor=256;
-        first=initial=-1;
+        first=firstContrast=initial=-1;
         firstStrong=bothStart=-1;
         span=0;
         width=lift.width; radius=lift.radius;
@@ -64,6 +65,12 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         changed|=cue.guide(lift.paintedGuide());
         if (travelFade) changed|=cue.follow(y,lift.height,lift.mix);
         if (changed) invalidateSelf();
+    }
+
+    void revealGuide(float x,float y,SwipeLift lift,long now) {
+        if (root==null) return;
+        point(x,y,lift,false);
+        if (travelFade) cue.confirmGuide(now);
     }
 
     boolean covers(SwipeLift lift,float x,float y) {
@@ -216,6 +223,9 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         int a=p.getAlpha();
         peakGuide=Math.max(peakGuide,a);
         if (a<200) { firstStrong=-1; return; }
+        // Once fully opaque the overlay can stop invalidating itself. Do
+        // not keep it drawing just to grow the diagnostic span.
+        if (firstContrast<0) firstContrast=SystemClock.uptimeMillis();
         long now=root.getDrawingTime();
         if (firstStrong<0) firstStrong=now;
         guideSpan=Math.max(guideSpan,(int)(now-firstStrong));

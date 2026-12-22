@@ -6,6 +6,9 @@ final class LiftCue {
     private long start,release;
     private int in,out;
     private float from;
+    private static final int CONFIRMED_MS=64;
+    private long confirmed=-1;
+    private float confirmedFrom;
     private boolean leaving,normalSpeed;
     float alpha,left,right;
     int phase,side;
@@ -78,6 +81,7 @@ final class LiftCue {
 
     boolean guide(float amount) {
         if (leaving || guide==amount) return false;
+        if (amount!=1) confirmed=-1;
         guide=amount;
         return true;
     }
@@ -112,6 +116,7 @@ final class LiftCue {
         long credit=speed==1 && wait>0 && wait<=SwipeLift.Preview.FIRST+SwipeLift.Preview.MAX_WAIT
                 ? Math.min(wait,80L) : 0;
         start=now-credit;
+        confirmed=-1;
         leaving=false;
         normalSpeed=speed==1;
         directions=-1;
@@ -152,6 +157,7 @@ final class LiftCue {
         int next=corner>=0 ? (ready?READY:HOLD) : Math.max(a,b)>0 ? NEAR : NONE;
         if (next==phase && a==left && b==right) return false;
         if (next<HOLD || corner!=side) rim=false;
+        if (next!=NONE) confirmed=-1;
         phase=next;
         left=a; right=b;
         side=phase==NONE?-1:corner>=0?corner:a>b?0:1;
@@ -164,6 +170,7 @@ final class LiftCue {
     void end(long now,boolean landed) { end(now,landed,SwipeLift.LANDING_MS); }
 
     void end(long now,boolean landed,int landingMs) {
+        confirmed=-1;
         guide=0;
         rim=false;
         if (leaving) {
@@ -176,9 +183,23 @@ final class LiftCue {
         release=now+(phase==READY && out!=0 ? landingMs : 0);
     }
 
+    // Only the verified quiet callback can shorten the remaining fade.
+    // Capture the last drawn opacity, not the age of an earlier MOVE.
+    void confirmGuide(long now) {
+        if (!normalSpeed || leaving || phase!=NONE || guide!=1 || alpha>=1 ||
+                confirmed>=0 || now<start || now-start>=in-CONFIRMED_MS) return;
+        confirmed=now;
+        confirmedFrom=alpha;
+    }
+
     boolean frame(long now) {
         if (!leaving) {
             alpha=Math.max(alpha,TargetPose.fraction(now-start,in));
+            if (confirmed>=0 && now>confirmed && alpha<1) {
+                float t=Math.min(1,(now-confirmed)/(float)CONFIRMED_MS);
+                float floor=confirmedFrom+(1-confirmedFrom)*(t*t*(3-2*t));
+                alpha=Math.max(alpha,floor);
+            }
             return alpha<1;
         }
         alpha=from*(1-TargetPose.fraction(now-release,out));
