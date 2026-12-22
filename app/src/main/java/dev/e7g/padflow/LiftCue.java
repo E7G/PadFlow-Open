@@ -22,6 +22,15 @@ final class LiftCue {
         return width==1920 && height==1200 && radius==189;
     }
 
+    // A narrow portrait tile can be just as close as the landscape one.
+    // The split text layout is independent of this release decision.
+    boolean shortTrip(SwipeLift lift,int rotation) {
+        if (phase!=READY || !rim) return false;
+        boolean portrait=rotation==0 && lift.width==1200 && lift.height==1920 && lift.radius==189;
+        return (portrait || compactLane(lift.width,lift.height,lift.radius)) &&
+                lift.nearDock(side,l,t,r,b);
+    }
+
     float splitWeight() {
         if (leaving || phase>=HOLD) return 0;
         return phase==NONE ? 1 : 1-Math.max(left,right);

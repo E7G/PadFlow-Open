@@ -6,6 +6,78 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    private SwipeLift corner(int side,boolean portrait,boolean ready) {
+        SwipeLift s=new SwipeLift();
+        int w=portrait ? 1200:1920, h=3120-w;
+        assertTrue(s.begin(23,w,h,1.75f,w/2f,h*.8f));
+        s.project(23,0,0,w,h,0);
+        float x=side==0 ? 82:w-82;
+        assertTrue(s.move(x,86,100));
+        assertTrue(s.project(23,0,0,w,h,130));
+        s.pause(true);
+        cue.begin(0,1);
+        cue.update(x,86,w,s.radius,s.mix,s.corner,ready && s.ready(206));
+        return s;
+    }
+
+    @Test public void portraitUsesTheMeasuredRimWithoutSplittingTheLabel() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=corner(side,true,true);
+            int x=side==0 ? 0:1006;
+            assertFalse(LiftCue.compactLane(s.width,s.height,s.radius));
+            assertFalse(cue.shortTrip(s,0));
+            assertTrue(cue.tile(s.width,s.radius,x,0,x+192,276));
+            assertTrue(cue.shortTrip(s,0));
+            assertFalse(cue.shortTrip(s,2));
+            s.release(206,cue.shortTrip(s,0));
+            s.destination(true);
+            assertEquals(118,s.alignPage(23,350,207,1,false));
+            assertEquals(118,s.alignSettle(23,350,208,1));
+            assertTrue(s.project(23,0,0,1200,1920,324));
+            assertEquals(side==0 ? 21:987,s.tx+s.crop.pad,1);
+            assertEquals(70,s.ty,.01f);
+            assertTrue(s.settle(23,true,350));
+            assertEquals(side,s.take(23,true,480));
+        }
+    }
+
+    @Test public void portraitRejectsUnreadyDistantWrongSizeAndStaleRims() {
+        SwipeLift s=corner(0,true,false);
+        assertTrue(cue.tile(1200,189,0,0,192,277));
+        assertFalse(cue.shortTrip(s,0));
+        cue.update(82,86,1200,189,1,0,true);
+        assertTrue(cue.shortTrip(s,0));
+        assertTrue(cue.tile(1200,189,0,0,224,277));
+        assertFalse(cue.shortTrip(s,0));
+        assertTrue(cue.tile(1200,189,0,170,192,447));
+        assertFalse(cue.shortTrip(s,0));
+        assertTrue(cue.tile(1200,189,0,0,192,277));
+        assertTrue(s.move(1118,86,212));
+        assertFalse(cue.shortTrip(s,0));
+    }
+
+    @Test public void portraitJitterOrChangedDestinationKeepsTheOrdinaryClock() {
+        for (boolean moved:new boolean[]{false,true}) {
+            SwipeLift s=corner(0,true,true);
+            assertTrue(cue.tile(1200,189,0,0,192,277));
+            if (moved) s.move(60,86,200);
+            s.release(206,cue.shortTrip(s,0));
+            s.destination(moved);
+            assertEquals(SwipeLift.LANDING_MS,s.landingMs());
+        }
+    }
+
+    @Test public void landscapeRetainsItsShortTripOnEitherSide() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=corner(side,false,true);
+            int x=side==0 ? 0:1696;
+            assertTrue(cue.tile(1920,189,x,0,x+224,277));
+            assertTrue(cue.shortTrip(s,1));
+            cue.end(207,true,118);
+            assertFalse(cue.shortTrip(s,1));
+        }
+    }
+
     @Test public void matchedIdleCheckCreditsOnlyTheCurrentFingerHold() {
         var pending=new SwipeLift.Preview();
         Object state=new Object(),owner=new Object();
