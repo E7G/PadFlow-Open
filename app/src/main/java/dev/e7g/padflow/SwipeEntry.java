@@ -188,6 +188,7 @@ final class SwipeEntry {
                 try {
                     if (handler!=getObjectField(p.thisObject,"this$0")) return;
                     lift.pause((boolean)p.args[0]);
+                    if (lift.corner<0) hint.point(lastX,lastY,lift,false);
                     signal();
                 } catch (Throwable e) { fail(e); }
             }
@@ -267,6 +268,7 @@ final class SwipeEntry {
                     mask.apply(clip,transform,mapped,lift.crop,1);
                     transform.postScale(lift.scale,lift.scale,mapped.left,mapped.top);
                     transform.postTranslate(lift.tx,lift.ty);
+                    if (!finishing && lift.corner>=0) hint.project(transform,clip);
                 } catch (Throwable e) { restore(); fail(e); }
             }
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -599,7 +601,7 @@ final class SwipeEntry {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             lift.release(time);
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
-                    " quick="+askedPause+" ready="+signalled+" drop="+lift.corner);
+                    " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);

@@ -6,6 +6,67 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    @Test public void outlineOnlyFollowsTheSelectedCropUntilRelease() {
+        cue.begin(0,1);
+        assertFalse(cue.tile(1920,189,0,0,224,276));
+        cue.update(82,86,1920,189,1,0,false);
+        assertTrue(cue.tile(1920,189,0,0,224,276));
+        assertTrue(cue.rim);
+        assertEquals(224,cue.r);
+        assertEquals(276,cue.b);
+        assertFalse(cue.tile(1920,189,0,0,224.3f,276));
+        cue.update(82,86,1920,189,1,0,true);
+        assertTrue(cue.rim);
+        cue.update(1838,86,1920,189,1,1,false);
+        assertFalse(cue.rim);
+        assertFalse(cue.tile(1920,189,0,0,224,276));
+        assertTrue(cue.tile(1920,189,1696,0,1920,277));
+        assertEquals(1696,cue.l);
+        cue.update(1838,86,1920,189,1,1,true);
+        cue.end(300,true);
+        assertFalse(cue.rim);
+        assertFalse(cue.tile(1920,189,1696,0,1920,277));
+        assertTrue(cue.landing());
+    }
+
+    @Test public void badProjectionAndWithdrawalClearTheOutline() {
+        cue.begin(0,1);
+        cue.update(82,86,1200,189,1,0,false);
+        for (float[] bad:new float[][]{{0,0,1200,1920},{0,0,Float.NaN,277},
+                {200,0,392,277},{0,200,192,477},{30,0,30,277}}) {
+            assertTrue(cue.tile(1200,189,0,0,192,277));
+            assertTrue(cue.tile(1200,189,bad[0],bad[1],bad[2],bad[3]));
+            assertFalse(cue.rim);
+        }
+        assertTrue(cue.tile(1200,189,0,0,192,277));
+        cue.update(600,640,1200,189,1,-1,false);
+        assertFalse(cue.rim);
+    }
+
+    @Test public void guideCanAppearBeforeTheCornerButNeverArmsIt() {
+        var lift=new SwipeLift();
+        cue.begin(0,1);
+        assertTrue(lift.begin(8,1920,1200,1.75f,960,960));
+        lift.move(960,836,220);
+        assertEquals(0,lift.guide(),0);
+        lift.pause(true);
+        assertTrue(cue.guide(lift.guide()));
+        assertEquals(1,cue.guide,0);
+        assertFalse(cue.guide(lift.guide()));
+        assertFalse(lift.ready(550));
+        lift.pause(false);
+        assertEquals(0,lift.guide(),0);
+        lift.move(1370,560,570);
+        assertEquals(1,lift.guide(),0);
+        assertEquals(-1,lift.corner);
+        lift.release(800);
+        assertEquals(0,lift.guide(),0);
+        cue.end(800,false);
+        assertEquals(0,cue.guide,0);
+        assertFalse(cue.guide(1));
+        assertEquals(-1,lift.corner);
+    }
+
     @Test public void motionWithoutDiagonalIntentStaysIdle() {
         cue.begin(0,1);
         assertFalse(cue.update(20,30,1920,189,0,-1,false));

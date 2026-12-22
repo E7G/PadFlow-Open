@@ -10,6 +10,36 @@ final class LiftCue {
     float alpha,left,right;
     int phase,side;
 
+    float guide;
+    int l,t,r,b;
+    boolean rim;
+
+    boolean guide(float amount) {
+        if (leaving || guide==amount) return false;
+        guide=amount;
+        return true;
+    }
+
+    // The live tile is above the launcher. The original quarter disk can
+    // be completely behind it. Outline only a compact tile in this corner,
+    // just outside its projected crop. Never change the actual hit region.
+    boolean tile(int width,int radius,float x,float y,float right,float bottom) {
+        if (leaving || phase<HOLD) return false;
+        float near=side==0 ? x : width-right;
+        if (!Float.isFinite(x+y+right+bottom) || near< -1 || near>radius+1 ||
+                y< -1 || y>radius+1 || right<=x || bottom<=y ||
+                right-x>2*radius || bottom-y>2*radius) {
+            boolean clear=rim;
+            rim=false;
+            return clear;
+        }
+        int x0=Math.round(x),y0=Math.round(y),x1=Math.round(right),y1=Math.round(bottom);
+        if (rim && l==x0 && t==y0 && r==x1 && b==y1) return false;
+        l=x0; t=y0; r=x1; b=y1;
+        rim=true;
+        return true;
+    }
+
     void begin(long now,float speed) {
         start=now;
         leaving=false;
@@ -17,7 +47,8 @@ final class LiftCue {
         in=Math.round(200*scale);
         out=Math.round(150*scale);
         alpha=in==0?1:0;
-        left=right=0;
+        left=right=guide=0;
+        rim=false;
         phase=NONE;
         side=-1;
     }
@@ -33,6 +64,7 @@ final class LiftCue {
         }
         int next=corner>=0 ? (ready?READY:HOLD) : Math.max(a,b)>0 ? NEAR : NONE;
         if (next==phase && a==left && b==right) return false;
+        if (next<HOLD || corner!=side) rim=false;
         phase=next;
         left=a; right=b;
         side=phase==NONE?-1:corner>=0?corner:a>b?0:1;
@@ -43,6 +75,8 @@ final class LiftCue {
     // A valid release stays readable during the 160 ms landing. Quickstep
     // can revoke that hold but cannot restart the fade or promote a miss.
     void end(long now,boolean landed) {
+        guide=0;
+        rim=false;
         if (leaving) {
             if (!landed) { release=Math.min(now,release); phase=NONE; }
             return;

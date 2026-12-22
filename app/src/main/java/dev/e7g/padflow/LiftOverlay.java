@@ -13,24 +13,35 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private View root;
     private int width,radius,rotation;
     private boolean queued,drawn;
+    private int cues;
+    private final RectF tile=new RectF();
     boolean drewTargets() { return drawn; }
+    int cues() { return cues; }
+
+    void project(Matrix transform,Rect clip) {
+        if (root==null || cue.phase<LiftCue.HOLD || cue.landing()) return;
+        tile.set(clip);
+        if (transform.mapRect(tile) && cue.tile(width,radius,tile.left,tile.top,tile.right,tile.bottom))
+            invalidateSelf();
+    }
 
     void show(View host,SwipeLift lift) {
         remove();
-        drawn=false;
+        drawn=false; cues=0;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
         cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale());
         root=host;
-        setBounds(0,0,width,radius+2);
+        setBounds(0,0,width,Math.min(lift.height,3*radius+Math.round(.1f*radius)+2));
         host.addOnAttachStateChangeListener(this);
         host.getOverlay().add(this);
         run();
     }
 
     void point(float x,float y,SwipeLift lift,boolean ready) {
-        if (root!=null && cue.update(x,y,width,radius,lift.mix,lift.corner,ready))
-            invalidateSelf();
+        if (root==null) return;
+        boolean changed=cue.update(x,y,width,radius,lift.mix,lift.corner,ready);
+        if (cue.guide(lift.guide()) || changed) invalidateSelf();
     }
 
     void end(boolean landed) {
@@ -99,14 +110,31 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             c.drawText("迷你窗",x,y+r*.294f,p);
         }
         // Keep the action readable when the task or finger covers the corner.
-        if (cue.phase==LiftCue.NONE) return;
-        float cx=width*.5f,cy=r*.62f;
-        float opacity=Math.max(cue.left,cue.right);
+        float opacity=cue.phase==LiftCue.NONE ? cue.guide :
+                Math.max(cue.guide,Math.max(cue.left,cue.right));
+        if (opacity<=0) return;
         boolean ready=cue.phase==LiftCue.READY;
+        if (cue.rim) {
+            // Both strokes sit outside the task, including the rounded
+            // corners. The inner one stays legible on a light wallpaper.
+            float gap=r*.043f,round=r*.155f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(r*.046f);
+            tint(0x10233b,.72f);
+            c.drawRoundRect(cue.l-gap,cue.t-gap,cue.r+gap,cue.b+gap,round,round,p);
+            p.setStrokeWidth(r*.026f);
+            tint(ready?0x43f3b6:0x77c4ff,1);
+            c.drawRoundRect(cue.l-gap,cue.t-gap,cue.r+gap,cue.b+gap,round,round,p);
+            p.setStyle(Paint.Style.FILL);
+            cues|=ready?4:2;
+        }
+        if (cue.phase==LiftCue.NONE) cues|=1;
+        float cx=width*.5f,cy=r*.62f;
         tint(ready?0x086758:0x152a45,.94f*opacity);
         c.drawRoundRect(cx-r*.89f,cy-r*.193f,cx+r*.89f,cy+r*.193f,r*.193f,r*.193f,p);
         String action=cue.landing()?(cue.side==0?"停靠左上角":"停靠右上角"):
                 ready?"松手停靠迷你窗":cue.phase==LiftCue.HOLD?"稍作停留":
+                cue.phase==LiftCue.NONE?"拖至左上角或右上角":
                 cue.side==0?"拖至左上角":"拖至右上角";
         tint(Color.WHITE,opacity);
         p.setTextSize(r*.14f);

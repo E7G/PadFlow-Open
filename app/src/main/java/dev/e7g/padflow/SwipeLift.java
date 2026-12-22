@@ -291,6 +291,14 @@ final class SwipeLift {
     // The host alone grants a pause, and can revoke it while paging.
     void pause(boolean current) { if (live() && !released) paused=current; }
 
+    // Give a straight hold the same discoverability as a diagonal once
+    // Quickstep confirms the pause. Never promote that hint to a hit.
+    float guide() {
+        if (!live() || released) return 0;
+        if (paused && Math.abs(x-ox)<=holdSlop && y<=oy) return 1;
+        return mix;
+    }
+
     boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=DWELL_MS; }
 
     // Physical pager edges, not drop sides: a rightward pull stretches
