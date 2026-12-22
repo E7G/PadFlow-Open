@@ -12,6 +12,34 @@ public class MiniTapTest {
         tap.down(down,down,100,90);
         assertFalse(tap.up(up,100,90));
     }
+    @Test public void feedbackUsesInputTimeAndExpiresWithoutUp() {
+        MiniTap.Press press=new MiniTap.Press();
+        assertFalse(press.visible(0));
+        assertTrue(press.begin(100,148));
+        assertEquals(300,press.deadline());
+        assertTrue(press.visible(299));
+        assertFalse(press.visible(300));
+        assertFalse(press.begin(100,301));
+        assertFalse(press.begin(401,400));
+        assertFalse(press.begin(-1,0));
+        assertEquals(-1,press.deadline());
+    }
+
+    @Test public void feedbackCancelAndRepressDoNotChangeDoubleTap() {
+        MiniTap.Press press=new MiniTap.Press();
+        assertTrue(press.begin(0,0));
+        tap(a,0,40);
+        assertTrue(press.clear());
+        assertFalse(press.clear());
+        assertFalse(press.visible(50));
+        assertTrue(press.begin(180,191));
+        a.down(180,180,100,90);
+        assertTrue(press.visible(201));
+        assertTrue(a.up(225,100,90));
+        assertFalse(a.pending());
+        assertTrue(press.clear());
+    }
+
     private static Motion opening() {
         Motion m=new Motion(1.75f,new EdgeSlots());
         m.sync(0,49,1920,1102,718,888,601,156,1920,1200);

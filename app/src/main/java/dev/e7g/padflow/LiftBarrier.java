@@ -5,6 +5,18 @@ import java.util.function.BooleanSupplier;
 /** Per-switch receipt. A late host frame can only mark its own receipt; it has
  * no reference to the launcher, task objects, or a runnable that opens a window. */
 final class LiftBarrier implements Runnable {
+    // On a cold clover launcher let Quickstep finish the first gesture
+    // before asking for its static tile. Never replay a failed switch.
+    static final class Startup {
+        private boolean warm;
+        boolean serial(boolean clover) { return clover && !warm; }
+        void submitted() { warm=true; }
+        void lostCover() { warm=false; }
+        static boolean current(long release,long generation,Object expected,Object actual) {
+            return release==generation && expected==actual;
+        }
+    }
+
     enum State { WAIT, WATCH_ALIGNMENT, ACCEPT, DROP }
     private final int task,side;
     private final long generation,started;

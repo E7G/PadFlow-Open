@@ -212,6 +212,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
+            if (header!=null) header.releaseMiniPress();
             if (arrivalQueued) cancelTap();
             discardArrival();
             clearLayoutPress();
@@ -1094,6 +1095,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final Runnable expireArrival=this::discardArrival;
 
     private void discardArrival() {
+        if (arrival.active() && header!=null) header.releaseMiniPress();
         arrival.clear();
         if (arrivingSide<0) return;
         arrivingSide=-1;
@@ -1179,13 +1181,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER) {
             arrival.clear();
         } else if (action==MotionEvent.ACTION_DOWN) {
-            arrival.start(arrivingSide,m,e.getDownTime(),e.getPointerId(0),e.getRawX(),e.getRawY());
+            if (arrival.start(arrivingSide,m,e.getDownTime(),e.getPointerId(0),e.getRawX(),e.getRawY()))
+                view.pressMini(e.getDownTime());
         } else if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_MOVE) {
             arrival.track(e.getDownTime(),e.getEventTime(),e.getPointerId(0),
                     e.getRawX(),e.getRawY(),slop,action==MotionEvent.ACTION_UP);
             if (arrivingSide<0 && arrival.complete()) queueArrival();
             else if (arrivingSide<0 && arrival.dragging()) resumeArrival(false);
         } else arrival.clear();
+        if ((!arrival.active() && !arrivalQueued || arrival.dragging()) && header!=null)
+            header.releaseMiniPress();
     }
 
     private GripLayer standby;
@@ -2487,6 +2492,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER;
                 boolean title=finger && movableTitle();
                 boolean mini=finger && steadyMini();
+                if (finger && view==header && lastFocused && m.visualMode()==Motion.Mode.MINI)
+                    view.pressMini(e.getDownTime());
                 directTouch=mini || (title && lastFocused);
                 if (title) {
                     titleDrop.begin(m.displayWidth,m.displayHeight,m.density,e.getEventTime(),downX,downY);
@@ -2525,6 +2532,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             float dx=x-downX, dy=y-downY;
             boolean crossed=!dragged && (continued || dx*dx+dy*dy>slop*slop);
             if (crossed) {
+                view.releaseMiniPress();
                 dragged=true;
                 if (grip==Motion.Grip.MOVE) veil.interruptDraw();
             }
@@ -3340,6 +3348,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void cancelTapCallbacks() {
+        if (header!=null) header.releaseMiniPress();
         if (arrivalQueued) handler.removeCallbacks(maximizeArrival);
         arrivalQueued=false;
         handler.removeCallbacks(restoreMini);

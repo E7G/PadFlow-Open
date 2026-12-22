@@ -140,6 +140,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         }
         settlingMouse=false;
         hover=null;
+        if (visual!=Motion.Mode.MINI) releaseMiniPress();
         mode=visual;
         if (!lower) {
             stopPulse();
@@ -212,6 +213,28 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
             if (!lower && mode==Motion.Mode.NORMAL)
                 CaptionDots.trace(false,dotLight,Math.round(alpha*255));
         }
+    }
+
+    private final MiniTap.Press miniPress=new MiniTap.Press();
+    private final Runnable expirePress=this::releaseMiniPress;
+    private static int pressReports;
+    private boolean reportPress;
+
+    void pressMini(long down) {
+        if (lower || mode!=Motion.Mode.MINI || !isAttachedToWindow()) return;
+        removeCallbacks(expirePress);
+        long now=android.os.SystemClock.uptimeMillis();
+        if (miniPress.begin(down,now)) {
+            reportPress=pressReports<8;
+            postDelayed(expirePress,miniPress.deadline()-now);
+        }
+        invalidate();
+    }
+
+    void releaseMiniPress() {
+        if (!miniPress.clear()) return;
+        removeCallbacks(expirePress);
+        invalidate();
     }
 
     void pressTitle(boolean pressed) {
@@ -384,9 +407,22 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
                 c.drawRoundRect(2*u,2*u,getWidth()-2*u,getHeight()-2*u,16*u,16*u,paint);
             }
         } else if (mode==Motion.Mode.MINI) {
+            // Reuse the mini border buffer. No resize or change of hit area
+            // while the recognizer still accepts a second tap or a drag.
+            boolean pressed=zone<0 && miniPress.visible(android.os.SystemClock.uptimeMillis());
+            if (pressed) {
+                paint.setColor(0x1cffffff);
+                c.drawRoundRect(d,d,getWidth()-d,getHeight()-d,13*d,13*d,paint);
+                if (reportPress) {
+                    reportPress=false;
+                    pressReports++;
+                    long age=android.os.SystemClock.uptimeMillis()-miniPress.deadline()+MiniTap.WINDOW_MS;
+                    android.util.Log.d("PadFlowLift","mini press draw ms="+age);
+                }
+            }
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth((zone>=0 ? 2 : 1)*d);
-            paint.setColor(zone>=0 ? 0xff63e4c8 : 0x66ffffff);
+            paint.setStrokeWidth((zone>=0 || pressed ? 2 : 1)*d);
+            paint.setColor(zone>=0 ? 0xff63e4c8 : pressed ? 0xffffffff : 0x66ffffff);
             c.drawRoundRect(d,d,getWidth()-d,getHeight()-d,13*d,13*d,paint);
             corners(c,11*d,getWidth());
             if (zone==CornerDrop.FULL) caption(c,cx,cy,"松手全屏");
@@ -450,6 +486,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     }
 
     void release() {
+        releaseMiniPress();
         stopPulse();
         if (pulse!=null) { pulse.close(); pulse=null; }
         icon=null; fallback=null;

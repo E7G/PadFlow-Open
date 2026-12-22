@@ -88,6 +88,9 @@ final class SwipeEntry {
     private boolean finishing,dirty,posted,shown,wasFollowing,paused;
     private long down,bindTime;
     private LiftBarrier preparation;
+    private final LiftBarrier.Startup startup=new LiftBarrier.Startup();
+    private long releaseGeneration;
+    private Object serialController;
     private final BooleanSupplier aligned=snapshot::aligned, interactive=()->chip.swipeReady(task);
     private int barrierReports;
     // Per launcher observer, learned only from successful handoffs.
@@ -316,6 +319,8 @@ final class SwipeEntry {
                     forgetSnap();
                     cancelFrame();
                     awaitingSettle=false;
+                    if (startup.serial(QUICK_GUIDE))
+                        serialController=getObjectField(overview,"mRecentsAnimationController");
                     bindTime=SystemClock.uptimeMillis();
                     ShellEntry.liftPhase(1);
                     // Wait for the host call stack to unwind, not for the
@@ -383,6 +388,7 @@ final class SwipeEntry {
                 if (modified!=null && writing==p.thisObject) {
                     restore();
                     if (QUICK_GUIDE && finishing && !overlapQueued && !attempted &&
+                            !startup.serial(true) &&
                             p.thisObject==simulator && !p.hasThrowable() &&
                             lift.canStartCover(task,SystemClock.uptimeMillis(),lastCoverMs)) {
                         coverGeneration=RemoteDock.generation();
@@ -835,6 +841,7 @@ final class SwipeEntry {
                     " fresh="+fresh+" bothSpan="+hint.bothSpan()+
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
                     " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down));
+            releaseGeneration=RemoteDock.generation();
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);
@@ -1048,15 +1055,25 @@ final class SwipeEntry {
                     (int)callMethod(gesture,"getTopRunningTaskId")!=task) { reject("target"); return; }
             if (callMethod(overview,"getTaskViewByTaskId",task)!=card ||
                     !OverviewEntry.sameTask(card,task)) { reject("card"); return; }
+            boolean serial=startup.serial(QUICK_GUIDE);
+            if (serial && (!LiftBarrier.Startup.current(releaseGeneration,RemoteDock.generation(),
+                    serialController,getObjectField(overview,"mRecentsAnimationController")) ||
+                    !sameRelease())) { reject("serial owner"); return; }
             boolean ready=preparation==null && chip.swipeReady(task);
-            if (!ready && !attempted) prepare(now,false);
+            if (!serial && !ready && !attempted) prepare(now,false);
             if (preparation!=null) {
                 boolean owner=chip.snapshot==snapshot && callMethod(overview,"getRunningTaskView")==card &&
                         getObjectField(overview,"mRecentsAnimationController")==preparingController;
                 LiftBarrier.State state=preparation.poll(task,lift.corner,RemoteDock.generation(),now,
                         owner,aligned,interactive);
                 if (state==LiftBarrier.State.WATCH_ALIGNMENT) watchAlignment(preparation);
-                if (state==LiftBarrier.State.DROP) { reject("cover"); return; }
+                if (state==LiftBarrier.State.DROP) {
+                    startup.lostCover();
+                    reject(chip.snapshot!=snapshot ? "cover tile" :
+                            callMethod(overview,"getRunningTaskView")!=card ? "cover running" :
+                            !owner ? "cover controller" : "cover receipt");
+                    return;
+                }
                 ready=state==LiftBarrier.State.ACCEPT;
             }
             int destination=lift.take(task,ready,now);
@@ -1068,6 +1085,9 @@ final class SwipeEntry {
                 boolean launched=target.launchSwipe(task,destination,snapshot,accepted!=null);
                 if (preparation!=accepted || target!=chip) return;
                 if (!launched) { reject("shortcut"); return; }
+                startup.submitted();
+                if (serial && samples<=14)
+                    android.util.Log.d("PadFlowLift","serial switch waitMs="+(now-bindTime));
                 if (accepted!=null) lastCoverMs=accepted.costMs();
                 if (accepted!=null && barrierReports++<8)
                     android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+
@@ -1111,7 +1131,7 @@ final class SwipeEntry {
         overlapQueued=awaitingSettle=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
-        preparation=null; preparingController=null; attempted=false;
+        preparation=null; preparingController=null; serialController=null; attempted=false;
         main.removeCallbacks(idle);
         main.removeCallbacks(check);
         stopPreview();

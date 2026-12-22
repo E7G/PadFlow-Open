@@ -3,6 +3,27 @@ package dev.e7g.padflow;
 /** Per-task single taps, display-wide ordering for doubles. All times are input uptime. */
 final class MiniTap {
     static final int WINDOW_MS=200;
+    // Visual acknowledgement only. Never advance the gesture clock or
+    // depend on a matching UP (a different host can finish this gesture).
+    static final class Press {
+        private long start=-1;
+        boolean begin(long down,long now) {
+            start=down;
+            if (visible(now)) return true;
+            clear();
+            return false;
+        }
+        boolean visible(long now) {
+            return start>=0 && now>=start && now-start<WINDOW_MS;
+        }
+        long deadline() { return start<0 ? -1 : start+WINDOW_MS; }
+        boolean clear() {
+            boolean changed=start>=0;
+            start=-1;
+            return changed;
+        }
+    }
+
     // Track real contacts on the arriving child. Never retain an
     // event or commit an action while Shell may still abort the OPEN.
     static final class Arrival {

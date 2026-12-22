@@ -9,6 +9,29 @@ import static org.junit.Assert.assertTrue;
 public class LiftBarrierTest {
     private final LiftBarrier receipt=new LiftBarrier(31,1,5,100);
 
+    @Test public void onlyFirstCloverHandoffAndNextAfterLossAreSerial() {
+        LiftBarrier.Startup startup=new LiftBarrier.Startup();
+        assertFalse(startup.serial(false));
+        assertTrue(startup.serial(true));
+        assertTrue(startup.serial(true));
+        startup.submitted();
+        assertFalse(startup.serial(true));
+        startup.lostCover();
+        assertTrue(startup.serial(true));
+        assertFalse(startup.serial(false));
+        startup.submitted();
+        assertFalse(startup.serial(true));
+    }
+
+    @Test public void serialWaitRejectsReplacementOrNewInteraction() {
+        Object controller=new Object();
+        assertTrue(LiftBarrier.Startup.current(4,4,controller,controller));
+        assertFalse(LiftBarrier.Startup.current(4,5,controller,controller));
+        assertFalse(LiftBarrier.Startup.current(4,4,controller,null));
+        assertFalse(LiftBarrier.Startup.current(4,4,controller,new Object()));
+        assertFalse(LiftBarrier.Startup.current(4,4,null,controller));
+    }
+
     private static boolean unexpected() {
         throw new AssertionError("View check before its prerequisite");
     }
