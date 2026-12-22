@@ -281,6 +281,95 @@ public class SwipeLiftTest {
         assertFalse(path.crossed);
     }
 
+    @Test public void oneFastMoveCanLandBetweenTheFirstPollAndItsRetry() {
+        for (int side:new int[]{-1,1}) for (int age=85;age<96;age++) {
+            var path=new SwipeLift.Approach();
+            path.start(960,1195);
+            assertFalse(path.sample(960+side*249,876,1920,1200,1.75f,72));
+            int x=960+side*320;
+            assertFalse(path.firstDiagonal(84,x,784,false));
+            assertTrue(path.firstDiagonal(age,x,784,false));
+            assertTrue(path.sample(x,784,1920,1200,1.75f,age));
+            assertFalse(path.firstDiagonal(age,x,784,false));
+            assertFalse(path.firstDiagonal(96,x,784,true));
+        }
+    }
+
+    @Test public void readyCallbackCanUseOneFreshSampleWithoutBorrowingDwellOrRetries() {
+        var p=new SwipeLift.Preview();
+        Object state=new Object(),owner=new Object();
+        assertTrue(p.arm(state,42,null,1073));
+        assertFalse(p.wake(1000,1090,state,42,owner,true,704,1200));
+        p.moved(1090);
+        assertTrue(p.wake(1000,1102,state,42,owner,true,704,1200));
+        assertFalse(p.wake(1000,1103,state,42,owner,true,704,1200));
+        assertEquals(1090,p.lastMove());
+        assertEquals(1114,p.due(1103));
+        assertEquals(0,p.fadeWait(1103));
+        assertEquals(Step.STOP,p.attempt(1114,state,42,new Object(),true));
+        for (int i=0;i<4;i++)
+            assertEquals(Step.ATTACH,p.attempt(1114+24*i,state,42,owner,true));
+        p.clear();
+        assertFalse(p.wake(1000,1103,state,42,owner,true,704,1200));
+        assertTrue(p.arm(state,42,owner,1091));
+        assertTrue(p.wake(1000,1103,state,42,owner,true,704,1200));
+    }
+
+    @Test public void lateWrongOrCornerCallbacksCannotClaimTheGuideBand() {
+        Object state=new Object(),owner=new Object();
+        for (int h:new int[]{1200,1920}) {
+            var p=new SwipeLift.Preview();
+            assertTrue(p.arm(state,7,owner,1100));
+            float y=h*.5f;
+            assertFalse(p.wake(1000,1099,state,7,owner,true,y,h));
+            assertFalse(p.wake(1000,1124,state,7,owner,true,y,h));
+            assertFalse(p.wake(1000,1110,state,7,null,true,y,h));
+            assertFalse(p.wake(1000,1110,state,7,new Object(),true,y,h));
+            assertFalse(p.wake(1000,1110,new Object(),7,owner,true,y,h));
+            assertFalse(p.wake(1000,1110,state,8,owner,true,y,h));
+            assertFalse(p.wake(1000,1110,state,7,owner,false,y,h));
+            for (float bad:new float[]{Float.NaN,86,h*.31f,h*.77f})
+                assertFalse(p.wake(1000,1110,state,7,owner,true,bad,h));
+            assertEquals(Step.ATTACH,p.attempt(1124,state,7,owner,true));
+            assertFalse(p.wake(1000,1125,state,7,owner,true,y,h));
+            p.moved(1130);
+            assertTrue(p.wake(1000,1153,state,7,owner,true,y,h));
+        }
+    }
+
+    @Test public void callbackWithOldInputCanOnlyAdvanceOneMatchingFreshMove() {
+        Object state=new Object(),owner=new Object();
+        for (int i=0;i<7;i++) {
+            var p=new SwipeLift.Preview();
+            assertTrue(p.arm(state,42,null,1090));
+            assertFalse(p.wake(1000,1130,state,42,owner,true,731,1200));
+            assertFalse(p.fresh(1000,1129,1131,state,42,owner));
+            assertTrue(p.awaitingMove());
+            assertEquals(i==0,p.fresh(1000,1134,i==1?1154:i==2?1133:1138,
+                    i==3?null:state,i==6?43:42,i==4?null:i==5?new Object():owner));
+            assertFalse(p.fresh(1000,1135,1139,state,42,owner));
+            p.clear();
+            assertFalse(p.awaitingMove());
+        }
+    }
+
+    @Test public void extraPollNeverReplacesARegularTryOrAHostDecision() {
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertFalse(path.firstDiagonal(85,960,790,false));
+        assertFalse(path.firstDiagonal(86,1420,1070,false));
+        assertFalse(path.firstDiagonal(87,Float.NaN,785,false));
+        assertFalse(path.firstDiagonal(88,1240,780,true));
+        assertFalse(path.firstDiagonal(89,1250,770,false));
+        path.start(960,1195);
+        assertFalse(path.firstDiagonal(96,1280,780,false));
+        path.start(960,1195);
+        assertTrue(path.firstDiagonal(86,1240,790,false));
+        assertFalse(path.sample(1240,790,1200,1920,1.75f,86));
+        assertFalse(path.crossed);
+        assertFalse(path.firstDiagonal(90,1250,760,false));
+    }
+
     @Test public void horizontalSwitchAndShortCentralFlingAreNotEarlyPreviews() {
         var path=new SwipeLift.Approach();
         path.start(960,1195);

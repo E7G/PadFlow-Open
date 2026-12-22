@@ -62,6 +62,20 @@ final class LiftCue {
         return phase==NONE ? 1 : 1-Math.max(left,right);
     }
 
+    // A cold launcher may draw its first frame already near a corner.
+    // Keep the alternative visible briefly, without changing the selected
+    // action, rim, hit test or any permission to release.
+    private long directions=-1;
+    float alternative(float split,long now,float opacity) {
+        if (!normalSpeed || leaving || directions==-2) return split;
+        if (phase==READY) { directions=-2; return split; }
+        if (directions<0 && opacity*alpha>=.8f) directions=now;
+        if (directions<0 || now<directions) return split;
+        long age=now-directions;
+        if (age>=112) { directions=-2; return split; }
+        return Math.max(split,1-TargetPose.fraction(age-64,48));
+    }
+
     boolean guide(float amount) {
         if (leaving || guide==amount) return false;
         guide=amount;
@@ -100,6 +114,7 @@ final class LiftCue {
         start=now-credit;
         leaving=false;
         normalSpeed=speed==1;
+        directions=-1;
         float scale=Float.isFinite(speed) ? Math.max(0,Math.min(speed,10)) : 0;
         in=Math.round(200*scale);
         out=Math.round(150*scale);

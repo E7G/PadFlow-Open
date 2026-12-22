@@ -24,6 +24,11 @@ final class SwipeEntry {
     private final SwipeLift.Preview preview=new SwipeLift.Preview();
     private final Runnable checkPreview=this::checkPreview;
     private long nextTry;
+    private static final boolean QUICK_GUIDE=android.os.Build.VERSION.SDK_INT==37 &&
+            "clover".equals(android.os.Build.DEVICE);
+    private long firstMove,attached,source,entered;
+    private boolean early,woke,fresh;
+    private long remote;
     private int retries,samples;
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
@@ -178,6 +183,10 @@ final class SwipeEntry {
     void install(ClassLoader loader) {
         Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
+        if (QUICK_GUIDE) {
+            try { observeReady(swipe); }
+            catch (RuntimeException | LinkageError missing) { /* input callbacks still work */ }
+        }
         try { observeAbsorb(loader); }
         catch (Throwable missing) { ShellEntry.report(missing); }
         try { observeRecoil(loader); }
@@ -324,6 +333,39 @@ final class SwipeEntry {
                 if (Looper.myLooper()!=main.getLooper()) return;
                 try { observe(p.thisObject,(MotionEvent)p.args[0]); }
                 catch (Throwable e) { fail(e); }
+            }
+        });
+    }
+
+    // Clover installs the remote handles and sets up the running card
+    // before this method returns. Do not wait for another batch of input.
+    private void observeReady(Class<?> swipe) {
+        findAndHookMethod(swipe,"onRecentsAnimationStart",Q+"RecentsAnimationController",
+                Q+"RecentsAnimationTargets","android.window.TransitionInfo",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || p.hasThrowable() ||
+                        consumer==null || handler!=null || finishing || paused) return;
+                Object current=p.thisObject;
+                try {
+                    if (getObjectField(consumer,"mInteractionHandler")!=current) return;
+                    long now=SystemClock.uptimeMillis();
+                    remote=now-down;
+                    if (!preview.pending() || !approach.upward(lastX,lastY) ||
+                            p.args[0]==null || p.args[1]==null ||
+                            getObjectField(current,"mRecentsAnimationController")!=p.args[0] ||
+                            getObjectField(current,"mRecentsAnimationTargets")!=p.args[1]) return;
+                    Object state=getObjectField(consumer,"mGestureState");
+                    if (state==null || getObjectField(current,"mGestureState")!=state ||
+                            callMethod(state,"getEndTarget")!=null ||
+                            (boolean)callMethod(state,"isHandlingAtomicEvent") ||
+                            !(getObjectField(current,"mRecentsView") instanceof View grid) ||
+                            !grid.isAttachedToWindow()) return;
+                    if (!preview.wake(down,now,state,(int)callMethod(state,"getTopRunningTaskId"),
+                            current,getBooleanField(current,"mGestureStarted"),lastY,
+                            grid.getRootView().getHeight())) return;
+                } catch (RuntimeException | LinkageError unsupported) { return; }
+                try { woke=connect(current,preview.lastMove()); }
+                catch (Throwable failure) { fail(failure); }
             }
         });
     }
@@ -539,6 +581,9 @@ final class SwipeEntry {
                 consumer=owner; down=e.getDownTime();
                 lastX=e.getRawX(); lastY=e.getRawY();
                 approach.start(lastX,lastY);
+                firstMove=attached=source=entered=-1;
+                early=woke=fresh=false;
+                remote=-1;
                 nextTry=down+SwipeLift.Preview.FIRST;
                 retries=0; askedPause=false; checkedDue=-1;
                 main.postDelayed(idle,8000);
@@ -552,6 +597,7 @@ final class SwipeEntry {
         if (handler==null && a==MotionEvent.ACTION_UP) { clear(); return; }
         long time=e.getEventTime();
         if (handler==null) {
+            if (firstMove<0) firstMove=SystemClock.uptimeMillis()-down;
             preview.moved(time);
             if (time<down+SwipeLift.Preview.FIRST) {
                 if (!paused && !preview.pending() && time>=down && approach.fastRise(lastX,lastY))
@@ -559,11 +605,24 @@ final class SwipeEntry {
                 return;
             }
             boolean tryNow=time>=nextTry;
-            if (!tryNow && (paused || preview.pending() || !approach.upward(lastX,lastY))) return;
+            boolean gap=QUICK_GUIDE && !paused && approach.firstDiagonal(time-down,lastX,lastY,tryNow);
+            boolean check=!paused && preview.awaitingMove() && approach.fastRise(lastX,lastY);
+            if (!tryNow && !gap && !check &&
+                    (paused || preview.pending() || !approach.upward(lastX,lastY))) return;
             Object current=getObjectField(owner,"mInteractionHandler");
-            if (tryNow) {
-                nextTry=time+SwipeLift.Preview.INTERVAL;
+            boolean recent=false;
+            if (check && !tryNow && !gap && current!=null) {
+                Object state=getObjectField(owner,"mGestureState");
+                if (state!=null && getObjectField(current,"mGestureState")==state &&
+                        !(boolean)callMethod(state,"isHandlingAtomicEvent"))
+                    recent=preview.fresh(down,time,SystemClock.uptimeMillis(),state,
+                            (int)callMethod(state,"getTopRunningTaskId"),current);
+            }
+            if (tryNow || gap || recent) {
+                if (tryNow) nextTry=time+SwipeLift.Preview.INTERVAL;
                 if (current!=null && connect(current,time)) {
+                    early=gap;
+                    fresh=recent;
                     noteBatch(e,time);
                     return;
                 }
@@ -657,7 +716,11 @@ final class SwipeEntry {
         if (!paused && !rising) return false;
         long wait=!paused && lastY>=host.getHeight()*.5f && approach.fastRise(lastX,lastY)
                 ? preview.fadeWait(time) : 0;
+        long start=SystemClock.uptimeMillis();
         if (!attach(current,wait)) return false;
+        source=time-down;
+        entered=start-down;
+        attached=SystemClock.uptimeMillis()-down;
         main.removeCallbacks(retry);
         update(time,false);
         stopPreview();
@@ -676,7 +739,11 @@ final class SwipeEntry {
                     " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs()+
                     " pickAlpha="+hint.peakPick()+" near="+close+" pin="+lift.pin()+" original="+original+
                     " renewed="+lift.renewed()+" guideSpan="+hint.guideSpan()+
-                    " nearFloor="+hint.nearFloor());
+                    " nearFloor="+hint.nearFloor()+" gap="+early+
+                    " moveMs="+firstMove+" sampleMs="+source+" attemptMs="+entered+
+                    " attachedMs="+attached+" firstDrawMs="+hint.firstDraw(down)+
+                    " firstPhase="+hint.firstPhase()+" remoteMs="+remote+" woke="+woke+
+                    " fresh="+fresh+" bothSpan="+hint.bothSpan());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);

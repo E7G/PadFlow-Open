@@ -283,6 +283,44 @@ public class LiftCueTest {
         }
     }
 
+    @Test public void lateFirstDrawKeepsBothChoicesButNeverDelaysReady() {
+        for (int side=0;side<2;side++) {
+            cue.begin(0,1);
+            assertFalse(cue.frame(210));
+            cue.update(side==0?210:1710,86,1920,189,1,-1,false);
+            float split=cue.splitWeight();
+            assertTrue(split<.5f);
+            assertEquals(1,cue.alternative(split,215,1),0);
+            cue.update(side==0?82:1838,86,1920,189,1,side,false);
+            assertEquals(1,cue.alternative(0,279,1),0);
+            assertEquals(LiftCue.HOLD,cue.phase);
+            assertEquals(0,cue.splitWeight(),0);
+            assertEquals(.5f,cue.alternative(0,303,1),.001f);
+            cue.update(side==0?82:1838,86,1920,189,1,side,true);
+            assertEquals(0,cue.alternative(0,304,1),0);
+            assertEquals(LiftCue.READY,cue.phase);
+            cue.end(305,true);
+            assertEquals(0,cue.alternative(0,306,1),0);
+        }
+    }
+
+    @Test public void normalGuideDoesNotRestartOnRetreatOrChangeCustomSpeeds() {
+        cue.begin(0,1);
+        cue.frame(200);
+        assertEquals(1,cue.alternative(1,210,1),0);
+        assertEquals(.2f,cue.alternative(.2f,322,1),0);
+        assertEquals(.1f,cue.alternative(.1f,340,1),0);
+        cue.begin(350,1);
+        assertEquals(.1f,cue.alternative(.1f,352,1),0);
+        cue.frame(550);
+        assertEquals(1,cue.alternative(.1f,551,1),0);
+        cue.end(552,false);
+        assertEquals(0,cue.alternative(0,553,1),0);
+        cue.begin(600,2);
+        cue.frame(1100);
+        assertEquals(.1f,cue.alternative(.1f,1100,1),0);
+    }
+
     @Test public void travelRevealsBothTargetsBeforeTheLastHalfOfAQuickDiagonal() {
         for (int h:new int[]{1200,1920}) for (int side=0;side<2;side++) {
             int w=3120-h;

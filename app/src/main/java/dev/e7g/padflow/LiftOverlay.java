@@ -15,9 +15,15 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private boolean queued,drawn,compactLane,travelFade;
     private int cues,peakGuide,peakPick,guideSpan;
     private int nearFloor;
+    private long first=-1;
+    private int initial=-1;
+    long firstDraw(long down) { return first<0 ? -1 : first-down; }
+    int firstPhase() { return initial; }
     int nearFloor() { return nearFloor==256 ? -1 : nearFloor; }
     int peakPick() { return peakPick; }
-    private long firstStrong;
+    private long firstStrong,bothStart;
+    private int span;
+    int bothSpan() { return span; }
     int guideSpan() { return guideSpan; }
     int peakGuide() { return peakGuide; }
     private final RectF tile=new RectF();
@@ -35,7 +41,9 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         remove();
         drawn=false; cues=peakGuide=peakPick=guideSpan=0;
         nearFloor=256;
-        firstStrong=-1;
+        first=initial=-1;
+        firstStrong=bothStart=-1;
+        span=0;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
         boolean clover="clover".equals(android.os.Build.DEVICE);
@@ -108,7 +116,11 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     @Override public void draw(Canvas c) {
         if (root==null || cue.alpha<=0) return;
-        drawn=true;
+        if (!drawn) {
+            first=SystemClock.uptimeMillis();
+            initial=cue.phase;
+            drawn=true;
+        }
         float r=radius;
         p.setTextAlign(Paint.Align.CENTER);
         p.setStrokeCap(Paint.Cap.ROUND);
@@ -137,7 +149,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         float opacity=cue.phase==LiftCue.NONE ? cue.guide :
                 Math.max(cue.guide,Math.max(cue.left,cue.right));
         if (opacity<=0 || cue.phase!=LiftCue.NONE) firstStrong=-1;
-        if (opacity<=0) return;
+        if (opacity<=0) { bothStart=-1; return; }
         boolean ready=cue.phase==LiftCue.READY;
         if (cue.rim) {
             // Both strokes sit outside the task, including the rounded
@@ -157,14 +169,20 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         float cx=width*.5f,cy=r*.62f;
         if (compactLane) {
             float split=cue.splitWeight();
+            float opposite=travelFade ? cue.alternative(split,root.getDrawingTime(),opacity) : split;
             if (travelFade && cue.phase!=LiftCue.NONE) {
                 // Keep one instruction at full guide contrast throughout
                 // the approach. Only fade the opposite direction.
-                if (split>0) {
+                if (opposite>0) {
                     boolean left=cue.side==0;
                     direction(c,cx+(left ? LiftCue.LABEL_OFFSET : -LiftCue.LABEL_OFFSET),
-                            left ? "拖至右上角" : "拖至左上角",opacity*split);
-                }
+                            left ? "拖至右上角" : "拖至左上角",opacity*opposite);
+                    recordBoth();
+                    if (opposite>split && !queued) {
+                        queued=true;
+                        root.postOnAnimation(this);
+                    }
+                } else bothStart=-1;
                 float half=cue.labelHalf(split);
                 label(c,cue.labelCenter(cx,half),LiftCue.LABEL_Y,half,LiftCue.LABEL_HEIGHT,
                         cue.action(),opacity,ready);
@@ -175,7 +193,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             if (split>0) {
                 direction(c,cx-LiftCue.LABEL_OFFSET,"拖至左上角",opacity*split);
                 direction(c,cx+LiftCue.LABEL_OFFSET,"拖至右上角",opacity*split);
-                if (split>=1) { recordGuide(); return; }
+                if (split>=1) { recordGuide(); recordBoth(); return; }
                 opacity*=1-split;
             }
         }
@@ -184,6 +202,15 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         else if (cue.phase>=LiftCue.HOLD && !cue.landing())
             peakPick=Math.max(peakPick,p.getAlpha());
     }
+    // Unlike guideSpan, this includes frames which already have a
+    // selected side. The opposite label always has the lower opacity.
+    private void recordBoth() {
+        if (p.getAlpha()<200) { bothStart=-1; return; }
+        long now=root.getDrawingTime();
+        if (bothStart<0) bothStart=now;
+        span=Math.max(span,(int)(now-bothStart));
+    }
+
     // Longest span between high-contrast direction draws, not panel time.
     private void recordGuide() {
         int a=p.getAlpha();

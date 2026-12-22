@@ -12,10 +12,12 @@ final class SwipeLift {
         private float downX,downY;
         private int width,height;
         float x,y;
+        private static final int DIAGONAL_MS=85;
+        private boolean checkedEarly;
         boolean crossed;
         void start(float px,float py) {
             downX=px; downY=py;
-            crossed=false;
+            crossed=checkedEarly=false;
         }
         boolean upward(float px,float py) {
             if (py<0 || px<0 || !Float.isFinite(px+py+downX+downY)) return false;
@@ -30,6 +32,20 @@ final class SwipeLift {
         // its actual screen size and the ordinary age test are still required.
         boolean fastRise(float px,float py) {
             return upward(px,py) && downY>0 && py<=downY*GUIDE_LIMIT;
+        }
+
+        // A MOVE at 72–84 ms can start the normal 24 ms cooldown even
+        // though a diagonal can never attach then. Permit one real MOVE
+        // in the gap. No alarm, and a miss must not defer the regular try.
+        boolean firstDiagonal(long age,float px,float py,boolean regular) {
+            if (checkedEarly || age<DIAGONAL_MS) return false;
+            if (regular || age>=Preview.FIRST+Preview.INTERVAL) {
+                checkedEarly=true;
+                return false;
+            }
+            if (!fastRise(px,py) || Math.abs(px-downX)<(downY-py)*.25f) return false;
+            checkedEarly=true;
+            return true;
         }
 
         boolean sample(float px,float py,int w,int h,float d,long age) {
@@ -57,7 +73,7 @@ final class SwipeLift {
                 width=w; height=h;
                 crossed=true;
             }
-            return age>=85 && (side>=Math.min(42*d,w*.065f) || age>=165);
+            return age>=DIAGONAL_MS && (side>=Math.min(42*d,w*.065f) || age>=165);
         }
     }
 
@@ -67,10 +83,14 @@ final class SwipeLift {
         static final int FIRST=72, INTERVAL=24, MAX_WAIT=120;
         private static final int MAX_TRIES=4;
         private int tries,task;
+        private boolean awakened;
+        private long freshAfter=-1;
         private Object gesture,owner;
         private long last=-1,next=-1,gate=-1;
         void clear() {
             tries=0;
+            awakened=false;
+            freshAfter=-1;
             gesture=owner=null;
             last=next=gate=-1;
         }
@@ -104,6 +124,38 @@ final class SwipeLift {
         long due(long now) {
             return pending() && tries<MAX_TRIES && now>=last && now-gate<=MAX_WAIT ? next : -1;
         }
+        // A real host callback may precede the next eligible MOVE. Only
+        // revisit a recent sample in the guide band, never inside a corner.
+        // Neither consume an idle attempt nor move its original deadline.
+        boolean wake(long down,long now,Object state,int id,Object current,boolean started,
+                     float y,int height) {
+            if (awakened || !started || current==null || gesture!=state || task!=id ||
+                    (owner!=null && current!=owner) || down<0 || last<down || now<last ||
+                    now-down>240 || due(now)<0 || height<=0 || !(y>=0 && y<height)) return false;
+            // A stale batch cannot stand in for current input. Let the
+            // next fresh MOVE use the prepared host instead, once only.
+            if (last-down<Approach.DIAGONAL_MS || now-last>=INTERVAL || due(now)<=now ||
+                    y<height*.32f || y>height*GUIDE_LIMIT) {
+                owner=current;
+                freshAfter=now;
+                return false;
+            }
+            owner=current;
+            awakened=true;
+            freshAfter=-1;
+            return true;
+        }
+
+        boolean awaitingMove() { return freshAfter>=0; }
+
+        boolean fresh(long down,long time,long now,Object state,int id,Object current) {
+            if (freshAfter<0 || time<freshAfter) return false;
+            long ready=freshAfter;
+            freshAfter=-1;
+            return pending() && task==id && gesture==state && owner==current && current!=null &&
+                    time-down>=Approach.DIAGONAL_MS && now>=time && now-ready<INTERVAL;
+        }
+
         enum Step { STOP, WAIT, ATTACH }
 
         // The final MOVE may precede both creation and start of the host
