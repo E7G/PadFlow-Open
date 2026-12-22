@@ -148,6 +148,7 @@ final class RecentFreeform implements View.OnClickListener {
         try {
             if (valid(false)) {
                 OverviewEntry.stage(4096,"finish overview");
+                if (side>=0 && source==null) ShellEntry.liftPhase(4);
                 callMethod(overview,"finishRecentsAnimation",true,false,(Runnable)this::open);
                 return;
             }
@@ -211,6 +212,7 @@ final class RecentFreeform implements View.OnClickListener {
 
     private void open() {
         try {
+            if (side>=0 && source==null) ShellEntry.liftPhase(5);
             if (!valid(true)) return;
             OverviewEntry.stage(8192,"request window");
             View root=card.getRootView();
@@ -237,6 +239,7 @@ final class RecentFreeform implements View.OnClickListener {
                         card.getClass().getClassLoader()),"UI_HELPER_EXECUTOR");
                 Handler main=new Handler(Looper.getMainLooper());
                 Context context=card.getContext();
+                if (side>=0 && source==null) ShellEntry.liftPhase(6);
                 worker.execute(()->submit(launch,manager,options,main,context));
                 RemoteDock.preview(launch,originChip,source,early);
                 return;
@@ -254,12 +257,15 @@ final class RecentFreeform implements View.OnClickListener {
     }
 
     private void submit(DockLaunch launch,Object manager,ActivityOptions options,Handler main,Context context) {
+        if (side>=0 && source==null) ShellEntry.liftPhase(7);
         if (!RemoteDock.current(launch)) return;
         try {
             if (launch.fresh(SystemClock.elapsedRealtime())) {
                 // Don't leave a landing hint for a cancelled or expired launch.
                 if (!launch.expanding) CornerRelay.send(context,launch.task,side,true);
+                if (side>=0 && source==null) ShellEntry.liftPhase(8);
                 if ((boolean)callMethod(manager,"startActivityFromRecents",launch.task,options)) {
+                    if (side>=0 && source==null) ShellEntry.liftPhase(9);
                     main.post(()->workspace(launch));
                     return;
                 }

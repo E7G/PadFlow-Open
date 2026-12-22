@@ -296,13 +296,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // Local to this initial install. A real commit can arrive during
         // either host constructor or setView; never wait or post a poll.
         SideBridge mounting=firstVisible && ox==0 && oy==0 && barTransition==null ? arrivals : null;
-        if (header==null) {
-            if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.BEGIN);
-            header=new GripLayer(context,this,false);
-            header.updateDots(info.taskDescription,night,focused);
-            if (mounting!=null) mounting.mounting(info,token,r,bounds,SideArrival.TOP_HOST);
-            footer=new GripLayer(context,this,true);
-        }
+        boolean staged=firstVisible && standby!=null;
+        if (firstVisible && !staged) createGrips(info,mounting,night,focused,null);
         m.sync(stable.left,stable.top,stable.right,stable.bottom,
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
                 getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
@@ -315,12 +310,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 bounds.width()==DockCrop.taskWidth(Math.round(m.displayWidth),m.density) &&
                 bounds.height()==DockCrop.taskHeight(Math.round(m.displayHeight),m.density) &&
                 handler.postDelayed(expireArrival,360)) arrivingSide=landing.swipeSide();
+        if (staged) {
+            GripLayer ready=takeStandby();
+            createGrips(info,mounting,night,focused,ready);
+        }
         if (resizeAck) {
             localCrop.set(0,0,bounds.width(),bounds.height());
             frame.setCrop(task,localCrop);
         }
         // Don't overwrite Shell's launch transition. Only reset a transform that we own.
         paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active(),null,false,mounting);
+        if (firstVisible && arrivingSide>=0) ShellEntry.liftPhase(14);
         if (ox==0 && oy==0 && !(boolean)callMethod(info,"hasParentTask")) {
             if (firstVisible && ReopenPlacement.outside(m)) {
                 // Hidden/detached tasks can miss the entire rotation. The
@@ -715,6 +715,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // first visible mini frame still carries a 133x42 header buffer.
             boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
             header.layoutFor(m,frame,prepare ? Motion.Mode.MINI : visual);
+            if (mounting!=null && arrivingSide>=0) ShellEntry.liftPhase(13);
             if (mounting!=null && !prepare && visual==Motion.Mode.NORMAL)
                 mounting.mounting(currentInfo,token,rotation,bounds,SideArrival.TOP_LAYOUT);
             footer.layoutFor(m,frame,visual);
@@ -1185,11 +1186,85 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } else arrival.clear();
     }
 
+    private GripLayer standby;
+    private RecentLanding.Stage stagedSize;
+    private final Runnable prime=this::primeHeader, expirePrime=this::clearStandby;
+
+    private void createGrips(RunningTaskInfo info,SideBridge mounting,boolean night,
+                             boolean focused,GripLayer prepared) {
+        header=prepared;
+        if (mounting!=null) mounting.mounting(info,token,rotation,bounds,SideArrival.BEGIN);
+        ShellEntry.liftPhase(11);
+        if (header==null) header=new GripLayer(context,this,false);
+        ShellEntry.liftPhase(12);
+        header.updateDots(info.taskDescription,night,focused);
+        if (mounting!=null) mounting.mounting(info,token,rotation,bounds,SideArrival.TOP_HOST);
+        footer=new GripLayer(context,this,true);
+    }
+
+    // Do not hold up onTaskAppeared. A matching hint can arrive while
+    // the organizer is still waiting for the first visible configuration.
+    private void primeHeader() {
+        GripLayer candidate=null;
+        try {
+            if (closed || header!=null || standby!=null || barTransition!=null ||
+                    !landing.lifted() || !task.isValid() || currentInfo==null ||
+                    getBooleanField(currentInfo,"isVisible") || !ShellEntry.eligible(currentInfo) ||
+                    !token.equals(getObjectField(currentInfo,"token")) ||
+                    (boolean)callMethod(currentInfo,"hasParentTask") || locked() ||
+                    slots.keyboardTop()!=Integer.MAX_VALUE) return;
+            Object layout=callMethod(displays,"getDisplayLayout",0);
+            if (layout==null) return;
+            RecentLanding.Stage stage=landing.stage(getIntField(currentInfo,"userId"),
+                    getIntField(layout,"mRotation"),getIntField(layout,"mWidth"),
+                    getIntField(layout,"mHeight"),m.density,SystemClock.elapsedRealtime());
+            if (stage==null) return;
+            ShellEntry.liftPhase(16);
+            candidate=new GripLayer(context,this,false);
+            candidate.primeMini(stage.width(),stage.height());
+            if (closed || header!=null || !handler.postDelayed(expirePrime,RecentLanding.Stage.TTL))
+                return;
+            stagedSize=stage;
+            standby=candidate;
+            candidate=null;
+            ShellEntry.liftPhase(17);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // The ordinary visible install is independent of this preparation.
+        } finally {
+            if (candidate!=null) candidate.release();
+        }
+    }
+
+    private GripLayer takeStandby() {
+        if (stagedSize==null || !stagedSize.matches(m.slotUser,rotation,bounds.width(),
+                bounds.height(),arrivingSide,SystemClock.elapsedRealtime())) {
+            clearStandby();
+            return null;
+        }
+        handler.removeCallbacks(expirePrime);
+        GripLayer result=standby;
+        standby=null; stagedSize=null;
+        ShellEntry.liftPhase(18);
+        return result;
+    }
+
+    private void clearStandby() {
+        handler.removeCallbacks(prime);
+        handler.removeCallbacks(expirePrime);
+        if (standby!=null) standby.release();
+        standby=null; stagedSize=null;
+    }
+
     void acceptHint(CornerTicket ticket) {
         if (!acceptLateHint || closed || !ticket.deliver(currentInfo.taskId,appearedAt,
                 SystemClock.elapsedRealtime(),landing)) return;
         acceptLateHint=false;
         scheduleCorner(false);
+        if (header==null && landing.lifted() && "clover".equals(android.os.Build.DEVICE) &&
+                !getBooleanField(currentInfo,"isVisible")) {
+            ShellEntry.liftPhase(15);
+            handler.post(prime);
+        }
     }
 
     private void scheduleCorner(boolean geometryChanged) {
@@ -1694,6 +1769,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void cancelCorner() {
+        clearStandby();
         discardArrival();
         slots.openFocus.cancel();
         opening=false;
@@ -3269,6 +3345,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void releaseGrips() {
+        clearStandby();
         veil.release();
         if (bubbleHit.clear()) bubbleEdge.changed(bubbleHit);
         if (header!=null) header.release();

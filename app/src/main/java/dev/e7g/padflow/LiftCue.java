@@ -35,6 +35,16 @@ final class LiftCue {
                 lift.nearDock(side,l,t,r,b);
     }
 
+    // The first drawable frame may already be inside a corner. Give
+    // direction even then, without falsely advertising a successful drop.
+    String action() {
+        if (landing()) return side==0 ? "停靠左上角" : "停靠右上角";
+        if (phase==READY) return side==0 ? "左上角 · 松手停靠" : "右上角 · 松手停靠";
+        if (phase==HOLD) return side==0 ? "左上角 · 稍作停留" : "右上角 · 稍作停留";
+        if (phase==NONE) return "拖至左上角或右上角";
+        return side==0 ? "拖至左上角" : "拖至右上角";
+    }
+
     float splitWeight() {
         if (leaving || phase>=HOLD) return 0;
         return phase==NONE ? 1 : 1-Math.max(left,right);

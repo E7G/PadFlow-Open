@@ -103,6 +103,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             if (ctx==null || organizer==null) return;
                             exitAnimation.cancel(id);
                             closeAnimation.cancel(id);
+                            liftPhase(10);
                             TaskWindow w=new TaskWindow(ctx,organizer,decor,displays,leash,slots,miniTaps,
                                     bubbleEdge,caption,exitAnimation,closeAnimation,layers,windows,()->drop(id));
                             windows.put(id,w);
@@ -226,6 +227,14 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         Object mixed=getObjectField(controller,"desktopMixedTransitionHandler");
         Object close=getObjectField(mixed,"closeDesktopTaskTransitionHandler");
         return (Handler)getObjectField(close,"animHandler");
+    }
+
+    // Fixed phase codes only. No task, coordinates, title or user data.
+    // 1-3 Quickstep settle / static switch / drawn; 4-6 finish / open / queue;
+    // 7-9 worker / request / accepted; 10 task appears; 11-14 input setup.
+    // 15-18 hidden swipe hint / prepare / inert host / matching adoption.
+    static void liftPhase(int phase) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.lift",phase);
     }
 
     static void report(Throwable failure) {

@@ -252,9 +252,16 @@ final class SwipeEntry {
                     }
                     forgetSnap();
                     bindTime=SystemClock.uptimeMillis();
+                    ShellEntry.liftPhase(1);
                     // Wait for the host call stack to unwind, not for the
                     // launcher's decorative control to finish fading in.
-                    main.post(check);
+                    // A pending traversal can hold synchronous messages for
+                    // several frames on first launch. Keep the same Handler
+                    // and cancellation identity, never run inline or ahead of
+                    // queued input. All ownership and draw checks still apply.
+                    android.os.Message next=android.os.Message.obtain(main,check);
+                    if ("clover".equals(android.os.Build.DEVICE)) next.setAsynchronous(true);
+                    main.sendMessage(next);
                 } catch (Throwable e) { fail(e); }
             }
         });
@@ -667,7 +674,7 @@ final class SwipeEntry {
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
                     " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
                     " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs()+
-                    " near="+close+" pin="+lift.pin()+" original="+original+
+                    " pickAlpha="+hint.peakPick()+" near="+close+" pin="+lift.pin()+" original="+original+
                     " renewed="+lift.renewed()+" guideSpan="+hint.guideSpan());
             finishing=true;
             consumer=null;
@@ -766,7 +773,9 @@ final class SwipeEntry {
         preparation=receipt;
         // Start only the launcher's static switch. Wait for both its actual
         // postFrameDrawn callback and gesture release, in either order.
+        ShellEntry.liftPhase(2);
         callMethod(overview,"switchToScreenshot",(Runnable)()->{
+            ShellEntry.liftPhase(3);
             receipt.run();
             scheduleCheck(receipt);
         });

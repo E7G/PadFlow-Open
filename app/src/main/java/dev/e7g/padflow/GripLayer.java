@@ -24,6 +24,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     private SurfaceControlViewHost host;
     private Object manager;
     private int width,height;
+    private boolean primed;
     private FooterGeometry strip;
     private Motion.Mode mode;
     private Motion motion;
@@ -63,7 +64,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         if (host!=null) return;
         Context ctx=getContext();
         try {
-            SurfaceControl.Builder b=new SurfaceControl.Builder().setParent(owner.layerTask())
+            SurfaceControl.Builder b=new SurfaceControl.Builder().setParent(owner.layerTask()).setHidden(true)
                     .setName(lower ? "PadFlow/foot" : "PadFlow/grip");
             callMethod(b,"setContainerLayer");
             layer=b.build();
@@ -99,6 +100,36 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         }
     }
 
+    // Pre-render only our own inert mini border. No task transform, no
+    // visibility transaction and no touchable or focusable input window.
+    void primeMini(int taskWidth,int taskHeight) {
+        if (lower || width!=0 || mode!=null) throw new IllegalStateException();
+        int w=Math.min(taskWidth,Math.round(156*d));
+        mode=Motion.Mode.MINI;
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sizeHost(w,compactHeight(w,taskWidth,taskHeight),true);
+    }
+
+    private static int compactHeight(int w,float taskWidth,float taskHeight) {
+        return Math.max(1,Math.min((int)taskHeight,Math.round(w*taskHeight/taskWidth)));
+    }
+
+    private void sizeHost(int w,int h,boolean inert) {
+        if (width==w && height==h && primed==inert) return;
+        WindowManager.LayoutParams lp=new WindowManager.LayoutParams(w,h,
+                WindowManager.LayoutParams.TYPE_APPLICATION,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL |
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED |
+                (inert ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0), PixelFormat.TRANSLUCENT);
+        lp.setTitle("PadFlow");
+        if (width==0) callMethod(host,"setView",this,lp);
+        else callMethod(host,"relayout",lp);
+        if (primed && !inert) setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        primed=inert;
+        width=w; height=h;
+    }
+
     void layoutFor(Motion m, SurfaceControl.Transaction tx,Motion.Mode visual) {
         boolean compact=visual!=Motion.Mode.NORMAL;
         if (lower && compact) { hideUntilReady(tx); return; }
@@ -110,20 +141,10 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int visibleWidth=Math.max(1,Math.round(m.w*unit));
         if (lower && strip==null) strip=new FooterGeometry(m.displayWidth,m.displayHeight);
         int w=lower ? strip.buffer : Math.min(visibleWidth,Math.round((compact ? 156 : 76)*d));
-        int h=compact ? Math.max(1,Math.min((int)m.h,Math.round(w*m.h/m.w))) :
+        int h=compact ? compactHeight(w,m.w,m.h) :
                 lower ? cornerHeight : Math.round(24*d);
         if (visual==Motion.Mode.TAB) w=h=m.bubble.size;
-        if (width!=w || height!=h) {
-            WindowManager.LayoutParams lp=new WindowManager.LayoutParams(w,h,
-                    WindowManager.LayoutParams.TYPE_APPLICATION,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL |
-                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
-            lp.setTitle("PadFlow");
-            if (width==0) callMethod(host,"setView",this,lp);
-            else callMethod(host,"relayout",lp);
-            width=w; height=h;
-        }
+        sizeHost(w,h,false);
         if (lower && strip.update(visibleWidth,span,barSpan)) {
             Region hit=new Region(0,0,strip.corner,h);
             hit.union(new Rect(w-strip.corner,0,w,h));
@@ -303,11 +324,13 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     }
 
     @Override public PointerIcon onResolvePointerIcon(MotionEvent e,int index) {
+        if (primed || motion==null) return null;
         if (!e.isFromSource(InputDevice.SOURCE_MOUSE)) return super.onResolvePointerIcon(e,index);
         return PointerIcon.getSystemIcon(getContext(),GripPointer.icon(pointer(e,index),mode));
     }
 
     @Override public boolean onHoverEvent(MotionEvent e) {
+        if (primed || motion==null) return false;
         if (!e.isFromSource(InputDevice.SOURCE_MOUSE)) return super.onHoverEvent(e);
         Motion.Grip next=e.getActionMasked()==MotionEvent.ACTION_HOVER_EXIT ? null : pointer(e,0);
         if (next!=hover) {
@@ -319,6 +342,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (primed || motion==null) return false;
         Motion.Grip grip=null;
         if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
             settlingMouse=false;
@@ -333,6 +357,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     }
 
     @Override public boolean performClick() {
+        if (primed || motion==null) return false;
         if (lower) return false;
         super.performClick();
         return owner.captionClick();

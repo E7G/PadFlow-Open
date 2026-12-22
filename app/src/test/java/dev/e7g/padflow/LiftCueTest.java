@@ -501,6 +501,32 @@ public class LiftCueTest {
         assertTrue(2*LiftCue.LABEL_HALF>5*189*.14f);
     }
 
+    @Test public void firstDrawInsideCornerNamesSideBeforeAndAfterPermission() {
+        for (int side=0;side<2;side++) {
+            String label=side==0 ? "左上角":"右上角";
+            float x=side==0 ? 82:1838;
+            cue.begin(0,1);
+            assertEquals("拖至左上角或右上角",cue.action());
+            cue.update(x,86,1920,189,1,side,false);
+            assertEquals(label+" · 稍作停留",cue.action());
+            cue.update(x,86,1920,189,1,side,true);
+            assertEquals(label+" · 松手停靠",cue.action());
+            cue.end(200,true,118);
+            assertEquals("停靠"+label,cue.action());
+        }
+    }
+
+    @Test public void changingOrLeavingACornerNeverRetainsTheOldAction() {
+        cue.begin(0,1);
+        cue.update(82,86,1920,189,1,0,true);
+        cue.update(1838,86,1920,189,1,1,false);
+        assertEquals("右上角 · 稍作停留",cue.action());
+        cue.update(1700,86,1920,189,1,-1,false);
+        assertEquals("拖至右上角",cue.action());
+        cue.update(960,650,1920,189,1,-1,false);
+        assertEquals("拖至左上角或右上角",cue.action());
+    }
+
     @Test public void twoDirectionsBlendIntoOneAsFingerNearsEitherCorner() {
         for (int side=0;side<=1;side++) {
             cue.begin(0,1);

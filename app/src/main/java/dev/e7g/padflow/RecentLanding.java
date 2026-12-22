@@ -25,6 +25,25 @@ final class RecentLanding {
     boolean lifted() { return pending() && swipe; }
     int swipeSide() { return lifted() ? side : -1; }
 
+    // One per invisible clover swipe. This is not an input lease. A
+    // different user, display geometry, side or late callback starts fresh.
+    record Stage(int user,int rotation,int width,int height,int side,long at) {
+        static final int TTL=240;
+        boolean matches(int uid,int r,int w,int h,int corner,long now) {
+            return uid==user && rotation==r && width==w && height==h &&
+                    side==corner && now>=at && now-at<=TTL;
+        }
+    }
+
+    Stage stage(int uid,int rotation,int sw,int sh,float density,long now) {
+        if (!lifted() || visible || uid<0 || density!=1.75f ||
+                now<deadline-1600 || now>deadline-1600+120 ||
+                !(rotation==1 && sw==1920 && sh==1200 ||
+                  rotation==0 && sw==1200 && sh==1920)) return null;
+        return new Stage(uid,rotation,DockCrop.taskWidth(sw,density),
+                DockCrop.taskHeight(sh,density),side,now);
+    }
+
     // Only the matching Shell animator or its completed transition can skip
     // the compatibility delay. Never revive a stale, hidden or cancelled hint.
     int takeForShell(long now,boolean shown,boolean focused) {

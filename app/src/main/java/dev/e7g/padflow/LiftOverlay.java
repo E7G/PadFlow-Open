@@ -13,7 +13,8 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private View root;
     private int width,radius,rotation;
     private boolean queued,drawn,compactLane,travelFade;
-    private int cues,peakGuide,guideSpan;
+    private int cues,peakGuide,peakPick,guideSpan;
+    int peakPick() { return peakPick; }
     private long firstStrong;
     int guideSpan() { return guideSpan; }
     int peakGuide() { return peakGuide; }
@@ -30,7 +31,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     void show(View host,SwipeLift lift,long wait) {
         remove();
-        drawn=false; cues=peakGuide=guideSpan=0;
+        drawn=false; cues=peakGuide=peakPick=guideSpan=0;
         firstStrong=-1;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
@@ -162,12 +163,11 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         }
         tint(ready?0x086758:0x152a45,.94f*opacity);
         c.drawRoundRect(cx-r*.89f,cy-r*.193f,cx+r*.89f,cy+r*.193f,r*.193f,r*.193f,p);
-        String action=cue.landing()?(cue.side==0?"停靠左上角":"停靠右上角"):
-                ready?"松手停靠迷你窗":cue.phase==LiftCue.HOLD?"稍作停留":
-                cue.phase==LiftCue.NONE?"拖至左上角或右上角":
-                cue.side==0?"拖至左上角":"拖至右上角";
+        String action=cue.action();
         tint(Color.WHITE,opacity);
         if (cue.phase==LiftCue.NONE) recordGuide();
+        else if (cue.phase>=LiftCue.HOLD && !cue.landing())
+            peakPick=Math.max(peakPick,p.getAlpha());
         p.setTextSize(r*.14f);
         c.drawText(action,cx,cy-(p.ascent()+p.descent())*.5f,p);
     }

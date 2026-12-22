@@ -8,6 +8,48 @@ import static dev.e7g.padflow.Motion.Grip.MOVE;
 public class CornerTicketTest {
     private final CornerTicket hints=new CornerTicket();
 
+    @Test public void stageOnlyBeforeFirstVisibleAuthorizedSwipe() {
+        RecentLanding l=new RecentLanding();
+        assertNull(l.stage(0,1,1920,1200,1.75f,100));
+        l.offer(1,100);
+        assertNull(l.stage(0,1,1920,1200,1.75f,100));
+        l.offer(1,100,true);
+        assertNull(l.stage(0,1,1920,1200,1.75f,99));
+        assertNotNull(l.stage(0,1,1920,1200,1.75f,220));
+        assertNull(l.stage(0,1,1920,1200,1.75f,221));
+        assertEquals(420,l.delay(230,true,true,true));
+        assertNull(l.stage(0,1,1920,1200,1.75f,210));
+        l.cancel();
+        assertNull(l.stage(0,1,1920,1200,1.75f,210));
+    }
+
+    @Test public void preparedHeaderRequiresSameUserRotationSizeAndSide() {
+        RecentLanding l=new RecentLanding();
+        l.offer(0,100,true);
+        RecentLanding.Stage s=l.stage(10,1,1920,1200,1.75f,120);
+        assertTrue(s.matches(10,1,718,888,0,360));
+        assertFalse(s.matches(10,1,718,888,0,361));
+        assertFalse(s.matches(10,1,718,888,0,119));
+        assertFalse(s.matches(0,1,718,888,0,150));
+        assertFalse(s.matches(10,0,718,888,0,150));
+        assertFalse(s.matches(10,1,718,888,-1,150));
+        assertFalse(s.matches(10,1,718,888,1,150));
+        assertFalse(s.matches(10,1,717,888,0,150));
+        assertFalse(s.matches(10,1,718,887,0,150));
+        assertTrue(l.pending());
+    }
+
+    @Test public void noHiddenHostForUnknownDisplayGeometry() {
+        RecentLanding l=new RecentLanding();
+        l.offer(1,500,true);
+        assertNull(l.stage(-1,0,1200,1920,1.75f,510));
+        assertNull(l.stage(0,2,1200,1920,1.75f,510));
+        assertNull(l.stage(0,1,1200,1920,1.75f,510));
+        assertNull(l.stage(0,1,1920,1200,2,510));
+        assertNull(l.stage(0,0,1200,1921,1.75f,510));
+        assertTrue(l.stage(0,0,1200,1920,1.75f,510).matches(0,0,718,1033,1,530));
+    }
+
     @Test public void invisibleLaunchWaitsForVisibleGeometryAndFocus() {
         RecentLanding l=new RecentLanding();
         l.offer(1,100);
