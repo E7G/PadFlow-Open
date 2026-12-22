@@ -242,7 +242,10 @@ final class SwipeLift {
     }
 
     static final int LANDING_MS=160, SHORT_MS=118;
+    private static final int EDGE_MS=96;
     private int landingMs=LANDING_MS;
+    private long edgeFrame;
+    boolean paced() { return landingMs==EDGE_MS; }
     int landingMs() { return landingMs; }
     private int id=-1;
     int width,height,radius,corner=-1;
@@ -373,6 +376,24 @@ final class SwipeLift {
         return left;
     }
 
+    // One 16 ms ramp at either end, with constant velocity between.
+    // Max slope 1/80 per ms, below the short smoothstep peak of 1.5/118.
+    // Only the already compact edge pose uses the launcher animation clock.
+    private float progress(long now) {
+        if (!paced()) {
+            float t=Math.min(1,Math.max(0,(now-upAt)/(float)landingMs));
+            return t*t*(3-2*t);
+        }
+        edgeFrame=Math.max(edgeFrame,now);
+        long elapsed=edgeFrame-upAt;
+        if (elapsed>=EDGE_MS) return 1;
+        float ramp=16, span=EDGE_MS-ramp;
+        if (elapsed<ramp) return elapsed*elapsed/(2*ramp*span);
+        float tail=EDGE_MS-elapsed;
+        if (tail<ramp) return 1-tail*tail/(2*ramp*span);
+        return (elapsed-ramp*.5f)/span;
+    }
+
     // Use the first real, already cropped task rectangle to locate the grip.
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
@@ -385,8 +406,7 @@ final class SwipeLift {
         }
         float strength=mix,landing=0;
         if (released) {
-            float t=Math.min(1,Math.max(0,(now-upAt)/(float)landingMs));
-            t=t*t*(3-2*t);
+            float t=progress(now);
             if (recents && corner>=0) landing=t;
             else strength*=1-t;
         }
@@ -583,6 +603,22 @@ final class SwipeLift {
         if (held) { x=fromX; y=fromY; }
         finishRelease(time,close && side==corner && (held || stationary(time)));
         return held;
+    }
+
+    // Called only for a covered short trip on clover. Require the actual
+    // projected tile to be flush, not just the finger inside the drop zone.
+    // A stale UP or a grip moving back into the screen keeps the old clock.
+    void paceEdge(int rotation,float hz,long now) {
+        if (!released || landingMs!=SHORT_MS || recents || settled || corner<0 ||
+                rotation!=1 || !LiftCue.compactLane(width,height,radius) ||
+                !(hz>=59 && hz<=61) || now<upAt || now-upAt>16 ||
+                coverage!=1 || mix!=1 || edgeSide!=corner || edgeGap!=0 ||
+                LiftDock.grip(edgeTop,anchorY,crop.height,height)!=0 ||
+                LiftDock.grip(y,anchorY,crop.height,height)!=0) return;
+        float distance=corner==0 ? x : width-x;
+        if (!sameGrip(x,y) && !(constrained && distance<=edgeDistance && y<=edgeTop)) return;
+        edgeFrame=upAt;
+        landingMs=EDGE_MS;
     }
 
     private boolean stationary(long time) {

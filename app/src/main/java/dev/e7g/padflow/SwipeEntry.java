@@ -306,8 +306,9 @@ final class SwipeEntry {
                     mapped.set(clip);
                     if (!transform.mapRect(mapped)) return;
                     dirty=false;
-                    if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),
-                            SystemClock.uptimeMillis())) return;
+                    long clock=lift.paced() ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
+                            : SystemClock.uptimeMillis();
+                    if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
                     // The host copies this matrix into its own SurfaceTransaction.
                     // Restore it immediately after that call, even on exceptions.
                     save.set(transform);
@@ -732,7 +733,11 @@ final class SwipeEntry {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             boolean close=hint.nearDock(lift);
             boolean original=lift.hasOriginal();
-            boolean held=lift.releaseAt(lastX,lastY,time,close,close && hint.covers(lift,lastX,lastY));
+            boolean covered=close && hint.covers(lift,lastX,lastY);
+            boolean held=lift.releaseAt(lastX,lastY,time,close,covered);
+            if (covered && lift.landingMs()==SwipeLift.SHORT_MS && root!=null &&
+                    root.getDisplay()!=null && root.getDisplay().getRotation()==rotation)
+                lift.paceEdge(rotation,root.getDisplay().getRefreshRate(),SystemClock.uptimeMillis());
             if (!lift.live()) { clear(); return; }
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
                     " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+

@@ -21,6 +21,61 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void flushReleaseKeepsTheSamePeakSpeedAndExactDestination() {
+        for (int side=0;side<=1;side++) {
+            SwipeLift s=docked(side);
+            s.releaseAt(side==0?82:1838,86,220,true,true);
+            s.paceEdge(1,60,236);
+            assertTrue(s.paced());
+            s.destination(true);
+            assertEquals(96,s.alignPage(23,350,237,1,false));
+            assertEquals(96,s.alignSettle(23,350,238,1));
+            float last=0;
+            for (int i=0;i<=96;i++) {
+                assertTrue(s.project(23,0,0,1920,1200,220+i));
+                assertTrue(s.ty>=last && s.ty-last<=70/80f+.001f);
+                if (i==16 || i==48 || i==80 || i==96)
+                    assertEquals(i==16?7:i==48?35:i==80?63:70,s.ty,.01f);
+                last=s.ty;
+                assertTrue(s.project(23,0,0,1920,1200,219+i));
+                assertEquals(last,s.ty,.001f);
+            }
+            assertEquals(21,near(s,side==1),.01f);
+            assertEquals(-1,s.take(23,true,320));
+            assertTrue(s.settle(23,true,330));
+            assertEquals(side,s.take(23,true,360));
+        }
+    }
+
+    @Test public void pacingCannotChangeEligibilityOrLeakIntoNextSwipe() {
+        for (int i=0;i<9;i++) {
+            SwipeLift s=docked(0);
+            if (i==6) s.pause(false);
+            if (i==7) s.move(960,400,210);
+            s.release(220,true);
+            s.paceEdge(i==0?3:1,i==1?90:i==2?Float.NaN:i==3?58:60,i==4?237:i==5?219:220);
+            assertEquals(i==8,s.paced());
+            if (i==8) {
+                s.destination(false);
+                assertFalse(s.paced());
+                assertEquals(-1,s.corner);
+            }
+            assertEquals(i<6?118:160,s.landingMs());
+            s.clear();
+            assertFalse(s.paced());
+        }
+    }
+
+    @Test public void closeButNotFlushRetainsShortTrip() {
+        SwipeLift s=docked(0);
+        s.move(144,80,150);
+        assertTrue(s.project(23,0,0,1920,1200,180));
+        assertTrue(near(s,false)>0);
+        s.release(280,true);
+        s.paceEdge(1,60,280);
+        assertEquals(118,s.landingMs());
+    }
+
     @Test public void shortTripNeedsTheActualCropOnTheSelectedSide() {
         for (int side=0;side<2;side++) {
             SwipeLift s=docked(side);
