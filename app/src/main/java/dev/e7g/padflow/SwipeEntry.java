@@ -661,7 +661,8 @@ final class SwipeEntry {
 
     // Observation only. Never feed history to the host or replay a MOVE.
     private void noteBatch(MotionEvent e,long time) {
-        if (lift.corner<0 || !LiftCue.compactLane(lift.width,lift.height,lift.radius)) return;
+        if (lift.corner<0 || !(LiftCue.compactLane(lift.width,lift.height,lift.radius) ||
+                (QUICK_GUIDE && LiftCue.portraitLane(lift.width,lift.height,lift.radius,rotation)))) return;
         int i=e.getHistorySize()-1;
         if (i<0 || e.getX()!=lastX || e.getY()!=lastY) return;
         e.getPointerCoords(0,point);

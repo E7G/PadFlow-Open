@@ -291,6 +291,7 @@ final class SwipeLift {
     private static final int EDGE_MS=96;
     private int landingMs=LANDING_MS;
     private long edgeFrame;
+    private boolean portraitFlush,portraitRelease;
     boolean paced() { return landingMs==EDGE_MS; }
     int landingMs() { return landingMs; }
     private int id=-1;
@@ -323,6 +324,7 @@ final class SwipeLift {
 
     void clear() {
         landingMs=LANDING_MS;
+        portraitFlush=portraitRelease=false;
         pin=Pin.NONE;
         original=false;
         id=corner=-1;
@@ -346,6 +348,7 @@ final class SwipeLift {
     // the visible corner. Keep the full corner dwell from attachment.
     boolean move(float px,float py,long time,long lastMove) {
         if (!live() || released) return false;
+        portraitFlush=false;
         if (!Float.isFinite(px) || !Float.isFinite(py) || px<0 || py<0 || px>=width || py>=height) {
             clear(); return false;
         }
@@ -443,6 +446,7 @@ final class SwipeLift {
     // Use the first real, already cropped task rectangle to locate the grip.
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
+        if (!released) portraitFlush=false;
         if (task!=id || !live() || !(w>0 && h>0) ||
                 !Float.isFinite(left+top+w+h)) return false;
         if (!anchored) {
@@ -466,6 +470,10 @@ final class SwipeLift {
         crop.set(width,height,density,w,h,held,approach);
         float leftGrip=followEdge(LiftDock.grip(x,anchorX,crop.width,width));
         float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
+        // A tall task is cropped vertically. Never apply the wide tile's
+        // horizontal retreat cap; remember only a naturally clamped pose.
+        if (!released && width<height && corner>=0 && approach==1 && strength==1)
+            portraitFlush=topGrip==0 && leftGrip==(corner==0 ? 0 : width-crop.width);
         tx=(leftGrip-crop.pad-left)*strength;
         ty=(topGrip-top)*strength;
         scale=crop.zoom;
@@ -603,6 +611,11 @@ final class SwipeLift {
     Pin pin() { return pin; }
 
     private Pin pinnedStep(float px,float py) {
+        if (portraitFlush && original && sameGrip(x,y) && sameGrip(originalX,originalY) &&
+                sameGrip(px,py)) {
+            float dx=px-x,dy=py-y,rx=px-originalX,ry=py-originalY,limit=48*density;
+            if (dx*dx+dy*dy<=limit*limit && rx*rx+ry*ry<=1) return Pin.ORIGINAL;
+        }
         if (!LiftCue.compactLane(width,height,radius) || edgeSide!=corner ||
                 coverage!=1 || mix!=1 || edgeTop!=y ||
                 edgeDistance!=(corner==0 ? x : width-x)) return Pin.STALE;
@@ -643,10 +656,13 @@ final class SwipeLift {
             pin=pinnedStep(px,py);
             held=pin==Pin.FIXED || pin==Pin.ORIGINAL;
         }
+        // Check the real UP before a quiet release restores the last MOVE.
+        boolean flush=covered && portraitFlush && sameGrip(px,py);
         move(px,py,time);
         if (!live()) return false;
         held=held && corner==side && mix==1 && stillSince==time;
         if (held) { x=fromX; y=fromY; }
+        portraitRelease=flush && corner==side;
         finishRelease(time,close && side==corner && (held || stationary(time)));
         return held;
     }
@@ -656,13 +672,18 @@ final class SwipeLift {
     // A stale UP or a grip moving back into the screen keeps the old clock.
     void paceEdge(int rotation,float hz,long now) {
         if (!released || landingMs!=SHORT_MS || recents || settled || corner<0 ||
-                rotation!=1 || !LiftCue.compactLane(width,height,radius) ||
                 !(hz>=59 && hz<=61) || now<upAt || now-upAt>16 ||
-                coverage!=1 || mix!=1 || edgeSide!=corner || edgeGap!=0 ||
-                LiftDock.grip(edgeTop,anchorY,crop.height,height)!=0 ||
-                LiftDock.grip(y,anchorY,crop.height,height)!=0) return;
-        float distance=corner==0 ? x : width-x;
-        if (!sameGrip(x,y) && !(constrained && distance<=edgeDistance && y<=edgeTop)) return;
+                coverage!=1 || mix!=1) return;
+        if (LiftCue.portraitLane(width,height,radius,rotation)) {
+            if (!portraitRelease || !sameGrip(x,y)) return;
+        } else {
+            if (rotation!=1 || !LiftCue.compactLane(width,height,radius) ||
+                    edgeSide!=corner || edgeGap!=0 ||
+                    LiftDock.grip(edgeTop,anchorY,crop.height,height)!=0 ||
+                    LiftDock.grip(y,anchorY,crop.height,height)!=0) return;
+            float distance=corner==0 ? x : width-x;
+            if (!sameGrip(x,y) && !(constrained && distance<=edgeDistance && y<=edgeTop)) return;
+        }
         edgeFrame=upAt;
         landingMs=EDGE_MS;
     }

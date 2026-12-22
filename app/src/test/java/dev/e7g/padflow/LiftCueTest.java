@@ -490,6 +490,68 @@ public class LiftCueTest {
         assertFalse(cue.shortTrip(s,0));
     }
 
+    @Test public void portraitPacesOnlyTheMeasuredGripThroughBothLauncherClocks() {
+        for (int side=0;side<=1;side++) {
+            SwipeLift s=heldCorner(side,true);
+            float x=side==0?82:1118;
+            s.releaseAt(x,86,260,cue.shortTrip(s,0),true);
+            s.paceEdge(0,60,265);
+            assertEquals(96,s.landingMs());
+            s.destination(true);
+            assertEquals(96,s.alignPage(23,350,268,1,false));
+            assertEquals(96,s.alignSettle(23,350,269,1));
+            float last=0;
+            for (int ms=0;ms<=96;ms++) {
+                float left=300-ms,top=420+ms;
+                assertTrue(s.project(23,left,top,600,960,260+ms));
+                float y=top+s.ty;
+                assertTrue(y>=last && y-last<=.876f);
+                assertEquals(ms>=80,s.canOverlap(23,260+ms));
+                assertEquals(-1,s.take(23,true,260+ms));
+                last=y;
+            }
+            assertEquals(70,last,.001f);
+            assertEquals(side==0?21:987,204+s.tx+s.crop.pad,1);
+            assertTrue(s.settle(23,true,390));
+            assertEquals(side,s.take(23,true,394));
+        }
+    }
+
+    @Test public void tallCropNeedsCurrentProjectionAndActualUpOnTheEdge() {
+        for (int i=0;i<8;i++) {
+            SwipeLift s=heldCorner(0,true);
+            if (i==0) s.move(81,86,135); // newer point without a projection
+            if (i==1) assertFalse(s.project(23,0,0,0,1920,190));
+            if (i==2) {
+                s.move(107,86,136);
+                assertTrue(s.project(23,0,0,1200,1920,140));
+                assertTrue(s.tx>0);
+            }
+            s.releaseAt(i==3?107:82,86,260,true,i!=4);
+            s.paceEdge(i==5?2:0,i==6?90:60,i==7?277:262);
+            assertEquals(118,s.landingMs());
+        }
+    }
+
+    @Test public void portraitResamplingCannotTurnRetreatIntoAnEdgeDrop() {
+        for (int side=0;side<=1;side++) for (int i=0;i<6;i++) {
+            SwipeLift s=heldCorner(side,true);
+            float x=side==0?82:1118;
+            s.original(x,130,i==1?87:92,100);
+            if (i==2) s.move(x,86,140);
+            if (i==3) s.pause(false);
+            boolean held=s.releaseAt(i==4?(side==0?120:1080):x,i==5?133:130,260,true,true);
+            assertEquals(i==0,held);
+            assertEquals(i==0,s.pin()==SwipeLift.Pin.ORIGINAL);
+            s.paceEdge(0,60,262);
+            assertEquals(i==0,s.paced());
+            s.destination(false);
+            assertFalse(s.paced());
+            assertFalse(s.canOverlap(23,340));
+            assertEquals(-1,s.corner);
+        }
+    }
+
     @Test public void portraitJitterOrChangedDestinationKeepsTheOrdinaryClock() {
         for (boolean moved:new boolean[]{false,true}) {
             SwipeLift s=corner(0,true,true);
