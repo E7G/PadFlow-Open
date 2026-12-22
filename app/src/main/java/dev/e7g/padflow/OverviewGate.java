@@ -86,11 +86,23 @@ final class OverviewGate {
     private int bound=-1;
     private long next;
     private float progress;
-    private boolean supported;
+    private boolean supported,quiet;
+
+    // A confirmed corner drop passes through RECENTS, not its button.
+    // Continue tracking progress and eligibility while the button is hidden.
+    boolean hideButton(Object host,Object owner,boolean attached,boolean moving) {
+        if (quiet || !supported || host==null || host!=owner || !attached || moving || bound<0) return false;
+        quiet=true;
+        return true;
+    }
+
+    boolean hidden() { return quiet; }
+    void restoreButton() { quiet=false; }
+    boolean fading() { return supported && bound>=0 && progress>.75f; }
 
     void bind(int id) {
         bound=id;
-        supported=false;
+        supported=quiet=false;
         progress=0;
         next=0;
     }
@@ -102,7 +114,7 @@ final class OverviewGate {
     void support(boolean available) { supported=available; }
 
     float alpha() {
-        return supported && bound>=0 ? Math.max(0, (progress-.75f)*4) : 0;
+        return !quiet && fading() ? (progress-.75f)*4 : 0;
     }
 
     boolean ready() { return alpha()>=.98f; }

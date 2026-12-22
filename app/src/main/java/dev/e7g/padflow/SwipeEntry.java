@@ -33,6 +33,42 @@ final class SwipeEntry {
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
     private final LiftSnapshot snapshot=new LiftSnapshot();
+    private View landingRoot;
+    private final java.util.ArrayList<OverviewEntry.Chip> buttons=new java.util.ArrayList<>();
+    private int avoidedFades,buttonReports;
+
+    // Join only chips that actually update in this launcher. No grid walk
+    // and no changes to Quickstep's own TaskViews or their launch policy.
+    boolean hideButton(OverviewEntry.Chip item) {
+        if (landingRoot==null) return false;
+        if (!item.gate.hidden()) {
+            if (item.gate.hideButton(landingRoot,item.getRootView(),
+                    item.isAttachedToWindow(),item.drag.moving())) buttons.add(item);
+            return false; // let display() apply the first invisible state
+        }
+        if (item.gate.fading() && item.snapshot==null && item.bridge==null) avoidedFades++;
+        return true;
+    }
+
+    void forgetButton(OverviewEntry.Chip item) {
+        if (!item.gate.hidden()) return;
+        item.gate.restoreButton();
+        buttons.remove(item);
+    }
+
+    private void restoreButtons() {
+        if (landingRoot==null) return;
+        landingRoot=null;
+        while (!buttons.isEmpty()) {
+            OverviewEntry.Chip item=buttons.remove(buttons.size()-1);
+            item.gate.restoreButton();
+            try { if (item.isAttachedToWindow()) item.display(); }
+            catch (RuntimeException failure) { ShellEntry.report(failure); }
+        }
+        if (buttonReports++<8)
+            android.util.Log.d("PadFlowLift","button updates skipped="+avoidedFades);
+        avoidedFades=0;
+    }
     private final RectF mapped=new RectF();
     private final Matrix save=new Matrix();
     private final LiveClip mask=new LiveClip();
@@ -204,7 +240,20 @@ final class SwipeEntry {
                 if (p.thisObject!=gesture || !finishing || Looper.myLooper()!=main.getLooper()) return;
                 boolean accepted=!p.hasThrowable() && p.args[0]==recentsTarget;
                 lift.destination(accepted);
-                if (!accepted) hint.end(false,lift.landingMs());
+                if (!accepted) {
+                    restoreButtons();
+                    hint.end(false,lift.landingMs());
+                } else if (QUICK_GUIDE && lift.canBridge(task) && landingRoot==null) {
+                    try {
+                        if (valid()) {
+                            landingRoot=root;
+                            chip.display();
+                        }
+                    } catch (RuntimeException failure) {
+                        restoreButtons();
+                        ShellEntry.report(failure);
+                    }
+                }
             }
         });
         // The pause timeout can fire with a perfectly still finger. Do not
@@ -265,6 +314,7 @@ final class SwipeEntry {
                         reject("settle"); return;
                     }
                     forgetSnap();
+                    cancelFrame();
                     awaitingSettle=false;
                     bindTime=SystemClock.uptimeMillis();
                     ShellEntry.liftPhase(1);
@@ -336,7 +386,8 @@ final class SwipeEntry {
                             p.thisObject==simulator && !p.hasThrowable() &&
                             lift.canStartCover(task,SystemClock.uptimeMillis(),lastCoverMs)) {
                         coverGeneration=RemoteDock.generation();
-                        overlapQueued=main.post(overlap);
+                        if (lift.waitForFrame(lastCoverMs)) waitForFrame();
+                        else overlapQueued=main.post(overlap);
                     }
                 }
             }
@@ -867,6 +918,50 @@ final class SwipeEntry {
         } catch (Throwable e) { fail(e); }
     }
 
+    private android.view.ViewTreeObserver frameOwner;
+    private Runnable frameReady;
+    private String frameStatus="direct";
+
+    // One opportunity per release, not a second completion barrier. A
+    // missing or late commit leaves Quickstep's normal settle untouched.
+    private void waitForFrame() {
+        overlapQueued=true;
+        frameStatus="unavailable";
+        if (root==null || !root.isAttachedToWindow() || !root.isHardwareAccelerated()) return;
+        android.view.ViewTreeObserver observer=root.getViewTreeObserver();
+        if (!observer.isAlive()) return;
+        frameOwner=observer;
+        frameReady=new Runnable() {
+            @Override public void run() {
+                if (Looper.myLooper()!=main.getLooper() || frameReady!=this) return;
+                frameOwner=null;
+                frameReady=null;
+                frameStatus="late";
+                if (!attempted && lift.canStartCover(task,SystemClock.uptimeMillis(),lastCoverMs) &&
+                        main.post(overlap)) frameStatus="posted";
+            }
+        };
+        try {
+            observer.registerFrameCommitCallback(frameReady);
+            frameStatus="waiting";
+        } catch (RuntimeException unavailable) {
+            frameOwner=null;
+            frameReady=null;
+        }
+    }
+
+    private void cancelFrame() {
+        if (frameReady==null) return;
+        Runnable callback=frameReady;
+        android.view.ViewTreeObserver observer=frameOwner;
+        frameReady=null;
+        frameOwner=null;
+        frameStatus="settled";
+        try {
+            if (observer.isAlive()) observer.unregisterFrameCommitCallback(callback);
+        } catch (RuntimeException unavailable) { /* stale identity is inert */ }
+    }
+
     // Outside the simulator's transaction and never from an input hook.
     // A missed opportunity leaves the ordinary post-settle path intact.
     private void overlap() {
@@ -977,7 +1072,7 @@ final class SwipeEntry {
                 if (accepted!=null && barrierReports++<8)
                     android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+
                             " deferred="+accepted.waits()+" commitWake="+accepted.woken()+
-                            " setupMs="+lastCoverMs);
+                            " setupMs="+lastCoverMs+" frame="+frameStatus);
                 preparation=null; preparingController=null;
                 if (target.snapshot!=snapshot) clear();
             } else if (lift.live()) root.postOnAnimation(check);
@@ -1008,6 +1103,9 @@ final class SwipeEntry {
     }
 
     private void clear() {
+        cancelFrame();
+        frameStatus="direct";
+        restoreButtons();
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
         overlapQueued=awaitingSettle=false;

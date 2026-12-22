@@ -79,6 +79,65 @@ public final class OverviewGateTest {
         card.support(true);
     }
 
+    @Test public void hiddenButtonDoesNotAuthorizeClicksOrRejectTheConfirmedSwipe() {
+        settled();
+        assertTrue(card.hideButton(this,this,true,false));
+        assertTrue(card.hidden());
+        assertTrue(card.fading());
+        assertEquals(0,card.alpha(),0);
+        assertFalse(card.ready());
+        assertFalse(card.accept(7,true,false,100));
+        assertFalse(card.acceptSwipe(8,1,false,100));
+        assertFalse(card.acceptSwipe(7,1,true,100));
+        assertTrue(card.acceptSwipe(7,1,false,100));
+        card.restoreButton();
+        assertTrue(card.ready());
+        assertFalse(card.accept(7,true,false,101));
+        assertTrue(card.accept(7,true,false,701));
+    }
+
+    @Test public void doNotHideAnotherGridOrStealADrag() {
+        assertFalse(card.hideButton(this,this,true,false));
+        settled();
+        assertFalse(card.hideButton(null,null,true,false));
+        assertFalse(card.hideButton(this,new Object(),true,false));
+        assertFalse(card.hideButton(this,this,false,false));
+        assertFalse(card.hideButton(this,this,true,true));
+        assertTrue(card.ready());
+    }
+
+    @Test public void unhideAtLatestProgressAndNeverReviveOldBinding() {
+        settled();
+        assertTrue(card.hideButton(this,this,true,false));
+        assertFalse(card.hideButton(this,this,true,false));
+        card.progress(.875f);
+        assertEquals(0,card.alpha(),0);
+        card.restoreButton();
+        assertEquals(.5f,card.alpha(),0);
+        assertTrue(card.hideButton(this,this,true,false));
+        card.bind(12);
+        assertFalse(card.hidden());
+        assertFalse(card.acceptSwipe(7,1,false,100));
+        card.support(true);
+        card.progress(1);
+        assertTrue(card.accept(12,true,false,100));
+    }
+
+    @Test public void unsupportedAndCancelledStatesStayInertOnReturn() {
+        settled();
+        assertTrue(card.hideButton(this,this,true,false));
+        card.support(false);
+        assertFalse(card.fading());
+        card.restoreButton();
+        assertFalse(card.ready());
+        assertFalse(card.hideButton(this,this,true,false));
+        card.support(true);
+        assertTrue(card.hideButton(this,this,true,false));
+        card.progress(Float.NaN);
+        card.restoreButton();
+        assertFalse(card.ready());
+    }
+
     @Test public void rejectsUntilCardIsSettled() {
         card.bind(7);
         card.support(true);

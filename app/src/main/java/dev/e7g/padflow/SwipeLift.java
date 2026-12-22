@@ -814,6 +814,14 @@ final class SwipeLift {
         return costMs>=0 && costMs<=8 && now-edgeFrame<=12-costMs;
     }
 
+    // A projected end pose isn't necessarily committed by RenderThread.
+    // Keep expensive setup out of the last wide launcher traversal.
+    boolean waitForFrame(long costMs) {
+        return paced() && recents && corner>=0 && timed && paged && !settled &&
+                LiftCue.compactLane(width,height,radius) && edgeFrame-upAt>=EDGE_MS &&
+                (costMs<0 || costMs>8);
+    }
+
     boolean settle(int task,boolean recents,long now) {
         if (settled) return false;
         if (!recents || !live() || task!=id || !released || corner<0 ||

@@ -119,7 +119,7 @@ final class OverviewEntry {
                     int id=single(card);
                     if (id<0) return;
                     if (chip==null) {
-                        chip=new Chip(card,swipe.heldCard);
+                        chip=new Chip(card,swipe);
                         int margin=chip.dp(14);
                         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(chip.dp(76),chip.dp(40),
                                 Gravity.BOTTOM|Gravity.END);
@@ -224,10 +224,12 @@ final class OverviewEntry {
         CardBridge bridge;
         final Runnable check=this::refresh;
         boolean probing;
-        Chip(FrameLayout owner,LiveCard held) {
+        private final SwipeEntry swipe;
+        Chip(FrameLayout owner,SwipeEntry swipe) {
             super(owner.getContext());
             card=owner;
-            drag=new TaskDrag(this,card,held);
+            this.swipe=swipe;
+            drag=new TaskDrag(this,card,swipe.heldCard);
             setId(ID);
             setSaveEnabled(false);
             setVisibility(INVISIBLE);
@@ -252,6 +254,7 @@ final class OverviewEntry {
             if (snapshot!=null) snapshot.reset();
             drag.reset();
             removeCallbacks(check);
+            swipe.forgetButton(this);
             gate.bind(-1);
             probing=false;
             setEnabled(false);
@@ -279,6 +282,7 @@ final class OverviewEntry {
             drag.reset();
             removeCallbacks(check);
             probing=false;
+            swipe.forgetButton(this);
             gate.support(false);
             display();
             super.onDetachedFromWindow();
@@ -302,13 +306,17 @@ final class OverviewEntry {
         }
 
         void display() {
+            if (swipe.hideButton(this)) return;
             float alpha=snapshot==null && bridge==null ? gate.alpha() : 0;
             if (!gate.ready()) drag.reset();
             // The button is a sibling of the clipped thumbnail. Make it
             // transparent and inert until the drag releases its view pose.
-            setAlpha(drag.moving() ? 0 : alpha);
-            setEnabled(!drag.moving() && gate.ready());
-            setVisibility(alpha>0 ? VISIBLE : INVISIBLE);
+            float opacity=drag.moving() ? 0 : alpha;
+            boolean enabled=!drag.moving() && gate.ready();
+            int visibility=alpha>0 ? VISIBLE : INVISIBLE;
+            if (getAlpha()!=opacity) setAlpha(opacity);
+            if (isEnabled()!=enabled) setEnabled(enabled);
+            if (getVisibility()!=visibility) setVisibility(visibility);
         }
 
         @Override public String toString() {

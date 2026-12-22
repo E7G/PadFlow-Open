@@ -81,6 +81,33 @@ public class SwipeLiftTest {
         assertFalse(s.canStartCover(23,331,0));
     }
 
+    @Test public void expensiveWideCoverUsesOnlyTheCommittedEndOpportunity() {
+        for (int side=0;side<2;side++) for (long cost:new long[]{-1,0,8,9,41}) {
+            SwipeLift s=releasedEdge(side,true,true);
+            assertTrue(s.project(23,0,0,1920,1200,315));
+            assertFalse(s.waitForFrame(cost));
+            assertTrue(s.project(23,0,0,1920,1200,316));
+            assertEquals(cost<0 || cost>8,s.waitForFrame(cost));
+            assertTrue(s.canStartCover(23,332,cost));
+            assertFalse(s.canStartCover(23,333,cost));
+            assertTrue(s.settle(23,true,336));
+            assertFalse(s.waitForFrame(cost));
+            assertFalse(s.canStartCover(23,336,cost));
+            assertEquals(side,s.take(23,true,340));
+        }
+    }
+
+    @Test public void unalignedOrRevokedCoverNeverArmsACommit() {
+        for (int i=0;i<3;i++) {
+            SwipeLift s=releasedEdge(0,i!=0,i!=1);
+            assertTrue(s.project(23,0,0,1920,1200,316));
+            if (i==2) s.destination(false);
+            assertFalse(s.waitForFrame(-1));
+            s.clear();
+            assertFalse(s.waitForFrame(65));
+        }
+    }
+
     @Test public void receiptMeasuresSubmissionNotDrawDelay() {
         LiftBarrier b=new LiftBarrier(23,0,9,100);
         assertEquals(-1,b.costMs());
