@@ -54,7 +54,7 @@ public class RotationTest {
         assertEquals(y,upper.y,.05);
     }
 
-    @Test public void miniKeepsRightEdgeAndCommitsVisibleHomeWhenRestored() {
+    @Test public void miniKeepsRightEdgeAndRemapsOverflowingHomeOnRestore() {
         Motion m=new Motion(1.75f);
         m.sync(0,49,1200,1850,718,1033,241,443,1200,1920);
         assertTrue(m.reserveCorner(1));
@@ -65,11 +65,108 @@ public class RotationTest {
         m.begin();
         assertEquals(Motion.Action.COMMIT,m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,1));
         m.step(Long.MAX_VALUE);
-        assertEquals(241,m.x,0);
-        assertEquals(1130,m.y+m.h,0);
+        // Both axes now use the original normal window's available travel.
+        assertEquals(601,m.x,0);
+        assertEquals(74,m.y,0);
+        assertEquals(241,m.homeX,0);
         assertEquals(1,m.scale,0);
         assertEquals(443,m.homeY,0); // unacknowledged placement
         assertFalse(m.fitRestored());
+    }
+
+    private static Motion compact() {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1200,1822,718,1033,241,443,1200,1920);
+        assertTrue(m.reserveCorner(0));
+        return m;
+    }
+
+    private static Motion.Action restore(Motion m) {
+        m.begin();
+        Motion.Action result=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,1);
+        m.step(Long.MAX_VALUE);
+        return result;
+    }
+
+    @Test public void compactRestoreUsesNativeHomeNotTheDockOrTemporaryInsets() {
+        Motion m=compact();
+        for(int i=0;i<5;i++) m.sync(0,49,1920,1102,718,1033,241,443,1920,1200);
+        assertEquals(Motion.Action.COMMIT,restore(m));
+        assertEquals(601,m.x,0);
+        assertEquals(60,m.y,0);
+        assertEquals(1,m.scale,0);
+        assertEquals(241,m.homeX,0);
+        m.sync(0,49,1920,1102,718,1033,601,60,1920,1200);
+        assertTrue(m.atHome());
+    }
+
+    @Test public void compactRoundTripPreservesPixelsEvenWithOnlyTwentyPixelsOfTravel() {
+        Motion m=compact();
+        for (int i=0;i<12;i++) {
+            m.slotRotation=1;
+            m.sync(0,49,1920,1102,718,1033,241,443,1920,1200);
+            assertEquals(Motion.Action.COMMIT,restore(m));
+            assertEquals(60,m.y,0);
+            m.sync(0,49,1920,1102,718,1033,601,60,1920,1200);
+            assertTrue(m.reserveCorner(1));
+            m.slotRotation=0;
+            m.sync(0,49,1200,1822,718,1033,601,60,1200,1920);
+            assertEquals(Motion.Action.COMMIT,restore(m));
+            assertEquals(241,m.x,0);
+            assertEquals(443,m.y,0);
+            m.sync(0,49,1200,1822,718,1033,241,443,1200,1920);
+            assertTrue(m.reserveCorner(0));
+        }
+    }
+
+    @Test public void normalRotationOnlyReversesAnAcknowledgedCompactPlacement() {
+        for(int change=0;change<4;change++) {
+            Motion m=compact();
+            m.slotRotation=1;
+            m.sync(0,49,1920,1102,718,1033,241,443,1920,1200);
+            assertEquals(Motion.Action.COMMIT,restore(m));
+            m.liveRotation.reset(); // TaskWindow submits a position-only WCT
+            if (change==2) m.slotUser++;
+            m.sync(0,49,1920,1102,718,1033,601,change==1 ? 61 : 60,1920,1200);
+            LiveRotation.Layout p=new LiveRotation.Layout(0,1200,1920,0,49,1200,change==3 ? 1810 : 1822);
+            LiveRotation.Hop hop=m.liveRotation.preview(m,1,p,false);
+            assertNotNull(hop);
+            assertEquals(change==0,hop.reverse());
+            assertEquals(change==0 ? 443 : change==1 ? 493 : change==2 ? 456 : 449,hop.end().y());
+        }
+    }
+
+    @Test public void compactRestoreMapsSideTabToTheSameTravelFraction() {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1920,1102,718,888,1080,156,1920,1200);
+        m.begin();
+        m.end(Motion.Grip.MOVE,1918,512,650,0,0,0,false,0);
+        m.step(Long.MAX_VALUE);
+        assertEquals(Motion.Mode.TAB,m.mode);
+        m.sync(0,49,1200,1822,718,888,1080,156,1200,1920);
+        assertEquals(Motion.Action.COMMIT,restore(m));
+        assertEquals(Motion.Mode.NORMAL,m.mode);
+        assertEquals(415,m.x,0);
+        assertEquals(623,m.y,0);
+    }
+
+    @Test public void legalOrReplacedHomesAreNeverRecentered() {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1200,1822,718,888,35,120,1200,1920);
+        assertTrue(m.reserveCorner(1));
+        m.sync(0,49,1920,1102,718,888,35,120,1920,1200);
+        assertEquals(Motion.Action.NONE,restore(m));
+        assertEquals(35,m.x,0);
+        assertEquals(120,m.y,0);
+        for (int i=0;i<4;i++) {
+            m=compact();
+            int x=i==1 ? 301 : 241;
+            if (i==0) m.slotUser++;
+            m.sync(0,49,1920,1102,i==2 ? 715 : 718,1033,x,443,i==3 ? 1919 : 1920,1200);
+            assertEquals(Motion.Action.COMMIT,restore(m));
+            assertEquals(x,m.x,0);
+            assertEquals(69,m.y,0);
+        }
     }
 
     @Test public void portraitCorrectsOnlyTheOverflowingAxisOnce() {

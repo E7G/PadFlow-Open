@@ -112,7 +112,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final Runnable timeout=this::recover;
     private final Runnable reconcileRotation=this::settleRotation;
     private final Runnable confirmRotation=this::confirmRotation;
-    private final LiveRotation liveRotation=new LiveRotation();
+    private final LiveRotation liveRotation;
     private final Runnable settleReopen=()->restoreHome(true);
     private final Runnable afterReopen=()->restoreHome(false);
     private boolean reopening;
@@ -141,6 +141,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         this.decor=decor; this.displays=displays;
         this.slots=slots;
         m=new Motion(context.getResources().getDisplayMetrics().density,slots);
+        liveRotation=m.liveRotation;
         m.stableFront=()->normalForPlacement(true);
         m.projectionChanged=()->{
             if (!closed && header!=null && source==null && !entry.active() &&

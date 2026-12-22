@@ -33,6 +33,8 @@ final class Motion {
     private boolean departing,tabFromMini;
     final PinBubble bubble;
     final RotationFit fit=new RotationFit();
+    final LiveRotation liveRotation=new LiveRotation();
+    private final ReopenPlacement.Anchor compactHome=new ReopenPlacement.Anchor();
     final MoveLift lift=new MoveLift();
     private boolean dropping,caughtDrop;
     private float tabPull;
@@ -58,6 +60,7 @@ final class Motion {
     // A hidden task releases its space, not its docking intent. sync() will
     // resolve a fresh destination on the current display when it reappears.
     void suspend() {
+        compactHome.clear();
         resetTransient();
         fit.clearClamp();
         slots.hide(this); durationNs=0; returning=null; departing=false;
@@ -104,6 +107,7 @@ final class Motion {
         miniBoundary=(int)((miniScale+.1f*fit.zoom)*w)/w;
         limits(-1,-1,0);
         homeX=fit.x; homeY=fit.y;
+        compactHome.layout(this);
         slots.show(this,false);
         if (mode == Mode.NORMAL) {
             x=homeX; y=homeY; scale=fit.zoom;
@@ -687,7 +691,9 @@ final class Motion {
             else if (mode!=Mode.NORMAL) normal();
             else if (grip==Grip.MOVE) toMini(nearest(x+w*scale/2,y+h*scale/2));
             else normal();
-            if (fitRestored()) action=Action.COMMIT;
+            // A tap restores the normal task, not the mini's corner. Only
+            // remap an unchanged native home that no longer fits after rotation.
+            if ((restoring && compactHome.restore(this)) || fitRestored()) action=Action.COMMIT;
             if (restoring && mode==Mode.NORMAL && slots.avoidOnRestore(this)) action=Action.COMMIT;
         } else if (grip==Grip.BAR) {
             boolean vertical=BottomPull.vertical(dx,dy);

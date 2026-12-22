@@ -36,6 +36,11 @@ final class LiveRotation {
 
     void remember(Home start,Home end) { source=start; expected=end; }
 
+    Home reverse(Home current,Layout to,int w,int h) {
+        return current.equals(expected) && source.layout.equals(to) && source.w==w && source.h==h
+                ? source : null;
+    }
+
     Hop preview(Motion m,int from,Layout to,boolean pair) {
         if (m.slotRotation!=from || from<0 || from>3 || !m.atHome() ||
                 (!pair && (m.fit.active() || m.fit.returningToNative())) ||
@@ -56,13 +61,10 @@ final class LiveRotation {
             if (!to.fits(w,h)) return null;
         }
         Home current=new Home(old,Math.round(m.x),Math.round(m.y),sw,sh);
-        Home next;
-        boolean reverse=current.equals(expected) && source.layout.equals(to) && source.w==w && source.h==h;
-        if (reverse) {
-            // In landscape a tall task may have just a few pixels of travel.
-            // Reverse that exact hop, not a twice-rounded travel fraction.
-            next=source;
-        } else {
+        // A tall task may have only a few pixels of vertical travel.
+        Home next=reverse(current,to,w,h);
+        boolean reverse=next!=null;
+        if (!reverse) {
             int pad=old.pad(sw,m.density),margin=to.pad(w,m.density);
             float u=RotationFit.fraction(m.x,old.left+pad,old.right-pad,sw);
             float v=RotationFit.fraction(m.y,old.top,old.bottom,sh);
