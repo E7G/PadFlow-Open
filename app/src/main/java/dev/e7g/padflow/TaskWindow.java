@@ -1220,8 +1220,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     getIntField(layout,"mHeight"),m.density,SystemClock.elapsedRealtime());
             if (stage==null) return;
             ShellEntry.liftPhase(16);
+            // Allocate the hidden parent and host only. Attaching a View here
+            // queues a traversal and input registration on the same Shell
+            // thread that must process visibility. First visible layout will
+            // setView once, after takeStandby validates the actual bounds.
             candidate=new GripLayer(context,this,false);
-            candidate.primeMini(stage.width(),stage.height());
             if (closed || header!=null || !handler.postDelayed(expirePrime,RecentLanding.Stage.TTL))
                 return;
             stagedSize=stage;
