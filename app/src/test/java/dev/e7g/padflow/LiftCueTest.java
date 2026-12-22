@@ -95,6 +95,61 @@ public class LiftCueTest {
         assertEquals(SwipeLift.Pin.NONE,s.pin());
     }
 
+    @Test public void extrapolationReturningToThePhysicalSampleKeepsBothGrips() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=heldCorner(side,false);
+            float px=side==0 ? 107:1813;
+            float tx=s.tx,ty=s.ty;
+            s.original(px,116,94,100);
+            assertTrue(s.hasOriginal());
+            assertTrue(s.releaseAt(px,116,260,true,true));
+            assertFalse(s.hasOriginal());
+            assertEquals(SwipeLift.Pin.ORIGINAL,s.pin());
+            assertEquals(118,s.landingMs());
+            s.destination(true);
+            assertTrue(s.project(23,0,0,1920,1200,260));
+            assertEquals(tx,s.tx,.001f);
+            assertEquals(ty,s.ty,.001f);
+        }
+    }
+
+    @Test public void predictionDoesNotHideActualMotionOrAMovingTile() {
+        for (int step=0;step<4;step++) {
+            SwipeLift s=heldCorner(0,false);
+            float x=step==2 ? 122:107;
+            s.original(x,116,95,100);
+            if (step==1) s.move(82,86,110);
+            assertFalse(s.releaseAt(x,step==0 ? 118:116,260,true,step!=3));
+            assertEquals(160,s.landingMs());
+        }
+    }
+
+    @Test public void staleForeignOrMalformedSamplesCannotRestoreARelease() {
+        SwipeLift s=heldCorner(0,false);
+        for (long[] pair:new long[][]{{87,100},{100,99},{101,100},{-1,100},{94,101}}) {
+            s.original(107,116,pair[0],pair[1]);
+            assertFalse(s.hasOriginal());
+        }
+        for (float x:new float[]{Float.NaN,-1,175,1813,1920}) {
+            s.original(x,116,94,100);
+            assertFalse(s.hasOriginal());
+        }
+        s.original(107,116,94,100);
+        s.clear();
+        assertFalse(s.hasOriginal());
+    }
+
+    @Test public void anOriginalSampleCannotOverrideTheHostOrQuietInterval() {
+        for (int step=0;step<3;step++) {
+            SwipeLift s=heldCorner(0,false);
+            s.original(107,116,94,100);
+            if (step==0) s.pause(false);
+            assertFalse(s.releaseAt(107,116,step==1 ? 205:260,step!=2,true));
+            assertEquals(160,s.landingMs());
+            if (step==0) assertEquals(-1,s.corner);
+        }
+    }
+
     @Test public void pinnedDoesNotIncludeAnUnclampedGripOrAnOldProjection() {
         for (int side=0;side<2;side++) {
             float x=side==0 ? 82:1838;

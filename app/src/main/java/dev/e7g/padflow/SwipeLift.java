@@ -223,6 +223,7 @@ final class SwipeLift {
     void clear() {
         landingMs=LANDING_MS;
         pin=Pin.NONE;
+        original=false;
         id=corner=-1;
         edgeSide=-1;
         lastPosition=stillSince=guideAt=-1;
@@ -249,6 +250,7 @@ final class SwipeLift {
         }
         quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS && closeStep(px,py);
+        original=false;
         x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.
@@ -454,10 +456,31 @@ final class SwipeLift {
         return x>=l && x<r && y>=t && y<b && px>=l && px<r && py>=t && py<b;
     }
 
+    // A resampled MOVE may extrapolate past the last real point. Only
+    // compare its immediate physical predecessor to UP, never to the pause
+    // detector. The next MOVE invalidates this one-sample observation.
+    private boolean original;
+    private float originalX,originalY;
+    boolean hasOriginal() { return original; }
+
+    void original(float px,float py,long sample,long time) {
+        original=false;
+        if (!live() || released || corner<0 || time!=lastPosition || sample<0 ||
+                time<sample || time-sample>12 || !(px>=0 && px<width && py>=0)) return;
+        float edge=corner==0 ? px : width-px;
+        if (!(edge*edge+py*py<=radius*radius)) return;
+        originalX=px; originalY=py; original=true;
+    }
+
+    private boolean sameGrip(float px,float py) {
+        return LiftDock.grip(py,anchorY,crop.height,height)==0 &&
+                LiftDock.grip(px,anchorX,crop.width,width)==(corner==0 ? 0 : width-crop.width);
+    }
+
     // A final outward sample can travel farther than ordinary jitter without
     // pulling the compact tile off the edge. Check the last projected grip,
     // not just the hit zone. Only the cross axis can use stationary slop.
-    enum Pin { NONE, STALE, INSET, MOTION, TOP, GRIP, FIXED }
+    enum Pin { NONE, STALE, INSET, MOTION, TOP, GRIP, FIXED, ORIGINAL }
     private Pin pin=Pin.NONE;
     Pin pin() { return pin; }
 
@@ -468,6 +491,11 @@ final class SwipeLift {
         if (edgeGap!=0) return Pin.INSET;
         float dx=corner==0 ? x-px : px-x,dy=y-py,limit=48*density;
         if (!(dx*dx+dy*dy<=limit*limit)) return Pin.MOTION;
+        if (original && (dx<0 || dy<0)) {
+            float rx=px-originalX,ry=py-originalY;
+            if (rx*rx+ry*ry<=1 && sameGrip(x,y) && sameGrip(originalX,originalY) &&
+                    sameGrip(px,py)) return Pin.ORIGINAL;
+        }
         if (dx<0 || dy<0) {
             // Resampled diagonals can drift across the direction of travel.
             // Keep only a predominantly outward UP, strictly closer to the
@@ -495,7 +523,7 @@ final class SwipeLift {
                 time-lastPosition>=STILL_MS;
         if (held && !closeStep(px,py)) {
             pin=pinnedStep(px,py);
-            held=pin==Pin.FIXED;
+            held=pin==Pin.FIXED || pin==Pin.ORIGINAL;
         }
         move(px,py,time);
         if (!live()) return false;

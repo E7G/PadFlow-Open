@@ -52,6 +52,7 @@ final class SwipeEntry {
     private Object preparingController;
     private boolean attempted;
     private float lastX,lastY;
+    private final MotionEvent.PointerCoords point=new MotionEvent.PointerCoords();
     private boolean signalled;
     private boolean waitingForStill,askedPause;
     private long checkedDue=-1;
@@ -555,7 +556,10 @@ final class SwipeEntry {
             Object current=getObjectField(owner,"mInteractionHandler");
             if (tryNow) {
                 nextTry=time+SwipeLift.Preview.INTERVAL;
-                if (current!=null && connect(current,time)) return;
+                if (current!=null && connect(current,time)) {
+                    noteBatch(e,time);
+                    return;
+                }
             }
             if (!paused && !preview.pending() && approach.upward(lastX,lastY))
                 armPreview(current,time);
@@ -563,6 +567,21 @@ final class SwipeEntry {
         }
         if (getObjectField(owner,"mInteractionHandler")!=handler || !valid()) { clear(); return; }
         update(time,a==MotionEvent.ACTION_UP);
+        if (a==MotionEvent.ACTION_MOVE) noteBatch(e,time);
+    }
+
+    // Observation only. Never feed history to the host or replay a MOVE.
+    private void noteBatch(MotionEvent e,long time) {
+        if (lift.corner<0 || !LiftCue.compactLane(lift.width,lift.height,lift.radius)) return;
+        int i=e.getHistorySize()-1;
+        if (i<0 || e.getX()!=lastX || e.getY()!=lastY) return;
+        e.getPointerCoords(0,point);
+        if (point.isResampled()) {
+            e.getHistoricalPointerCoords(0,i,point);
+            if (!point.isResampled())
+                lift.original(point.x,point.y,e.getHistoricalEventTime(i),time);
+        }
+        point.clear();
     }
 
     // No MOVE is guaranteed after the handler has seen the final point.
@@ -642,12 +661,14 @@ final class SwipeEntry {
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             boolean close=hint.nearDock(lift);
+            boolean original=lift.hasOriginal();
             boolean held=lift.releaseAt(lastX,lastY,time,close,close && hint.covers(lift,lastX,lastY));
             if (!lift.live()) { clear(); return; }
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
                     " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
                     " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs()+
-                    " near="+close+" pin="+lift.pin()+" renewed="+lift.renewed()+" guideSpan="+hint.guideSpan());
+                    " near="+close+" pin="+lift.pin()+" original="+original+
+                    " renewed="+lift.renewed()+" guideSpan="+hint.guideSpan());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);
