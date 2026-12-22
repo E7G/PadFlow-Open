@@ -186,7 +186,7 @@ final class SwipeEntry {
                 if (p.thisObject!=gesture || !finishing || Looper.myLooper()!=main.getLooper()) return;
                 boolean accepted=!p.hasThrowable() && p.args[0]==recentsTarget;
                 lift.destination(accepted);
-                if (!accepted) hint.end(false);
+                if (!accepted) hint.end(false,lift.landingMs());
             }
         });
         // The pause timeout can fire with a perfectly still finger. Do not
@@ -347,7 +347,7 @@ final class SwipeEntry {
                     getBooleanField(overview,"mIsBeingDragged") ||
                     !getBooleanField(overview,"mIsPageInTransition")) return;
             android.widget.OverScroller scroll=(android.widget.OverScroller)callMethod(overview,"getScroller");
-            if (scroll.isFinished() || (int)callMethod(scroll,"getDuration")!=SwipeLift.LANDING_MS) return;
+            if (scroll.isFinished() || (int)callMethod(scroll,"getDuration")!=lift.landingMs()) return;
             if (scroll.getCurrX()==scroll.getFinalX()) {
                 EdgeEffect active=lift.corner==0 ? right : left;
                 EdgeEffect idle=lift.corner==0 ? left : right;
@@ -633,14 +633,14 @@ final class SwipeEntry {
         if (!lift.live()) { clear(); return; }
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
-            lift.release(time);
+            lift.release(time,hint.nearDock(lift));
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
                     " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
                     " guideAlpha="+hint.peakGuide());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);
-            hint.end(lift.corner>=0);
+            hint.end(lift.corner>=0,lift.landingMs());
             stopTracking();
             main.removeCallbacks(idle);
             main.postDelayed(idle,1550);

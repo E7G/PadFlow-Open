@@ -27,6 +27,19 @@ public class LiftCueTest {
         assertEquals(0,pending.fadeWait(1224));
     }
 
+    @Test public void shortDockKeepsItsOwnHoldThenUsesTheNormalFade() {
+        cue.begin(0,1);
+        cue.update(82,86,1920,189,1,0,true);
+        cue.frame(210);
+        cue.end(210,true,118);
+        assertEquals(118,cue.delay(210));
+        assertTrue(cue.frame(328));
+        assertEquals(1,cue.alpha,0);
+        assertTrue(cue.frame(403));
+        assertEquals(.5f,cue.alpha,.001f);
+        assertFalse(cue.frame(478));
+    }
+
     @Test public void shortWaitCannotChangeExitOrLandingTime() {
         cue.begin(300,1,47);
         assertEquals(TargetPose.fraction(47,200),cue.alpha,0);

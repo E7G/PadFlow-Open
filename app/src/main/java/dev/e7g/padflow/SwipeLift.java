@@ -176,7 +176,9 @@ final class SwipeLift {
                 trigger-now>16 && trigger-now<=original;
     }
 
-    static final int LANDING_MS=160;
+    static final int LANDING_MS=160, SHORT_MS=118;
+    private int landingMs=LANDING_MS;
+    int landingMs() { return landingMs; }
     private int id=-1;
     int width,height,radius,corner=-1;
     private long entered,upAt;
@@ -206,6 +208,7 @@ final class SwipeLift {
     }
 
     void clear() {
+        landingMs=LANDING_MS;
         id=corner=-1;
         edgeSide=-1;
         stillSince=guideAt=-1;
@@ -310,7 +313,7 @@ final class SwipeLift {
         }
         float strength=mix,landing=0;
         if (released) {
-            float t=Math.min(1,Math.max(0,(now-upAt)/(float)LANDING_MS));
+            float t=Math.min(1,Math.max(0,(now-upAt)/(float)landingMs));
             t=t*t*(3-2*t);
             if (recents && corner>=0) landing=t;
             else strength*=1-t;
@@ -378,11 +381,26 @@ final class SwipeLift {
         return toRight ? 0 : 1;
     }
 
-    void release(long time) {
+    // Use the latest projected crop, not the finger's distance to the
+    // corner. A task can still be shrinking while the finger is stationary.
+    boolean nearDock(int side,int l,int t,int r,int b) {
+        if (corner<0 || side!=corner || mix!=1 || !following) return false;
+        int w=DockCrop.taskWidth(width,density),h=DockCrop.taskHeight(height,density);
+        float s=Math.min(.78f,LiftDock.scale(width,height,density,w,h));
+        if (Math.abs(r-l-w*s)>2 || Math.abs(b-t-h*s)>2) return false;
+        float dx=l-LiftDock.left(side,width,density,w*s),dy=t-LiftDock.top(height,density);
+        float limit=48*density;
+        return dx*dx+dy*dy<=limit*limit;
+    }
+
+    void release(long time) { release(time,false); }
+
+    void release(long time,boolean close) {
         if (!live() || released) return;
         upAt=time;
         released=true;
         if (!ready(time) || !anchored) corner=-1;
+        else if (close && stillSince>=0 && time-stillSince>=STILL_MS) landingMs=SHORT_MS;
     }
 
     // Target selection belongs entirely to the system. Revoking RECENTS
@@ -390,7 +408,10 @@ final class SwipeLift {
     void destination(boolean overview) {
         if (!released || !live()) return;
         recents=overview;
-        if (!overview) corner=-1;
+        if (!overview) {
+            corner=-1;
+            landingMs=LANDING_MS;
+        }
     }
 
     // Only shorten a known Quickstep settle. Never lengthen a fast release,
@@ -403,13 +424,13 @@ final class SwipeLift {
     int alignPage(int task,int duration,long now,float animatorScale,boolean immediate) {
         if (immediate || paged || !alignable(task,duration,now,animatorScale)) return duration;
         paged=true;
-        return LANDING_MS;
+        return landingMs;
     }
 
     long alignSettle(int task,long duration,long now,float animatorScale) {
         if (!alignable(task,duration,now,animatorScale)) return duration;
         timed=true;
-        return LANDING_MS;
+        return landingMs;
     }
 
     // A returning pager can hit the opposite limit AFTER the finger has
@@ -417,7 +438,7 @@ final class SwipeLift {
     // synchronous absorb event of our shortened snap is eligible.
     int absorbedEdge(int task,long now,boolean leftActive,boolean rightActive) {
         if (!canBridge(task) || !timed || !paged || settled || now<upAt ||
-                now-upAt>LANDING_MS || leftActive==rightActive) return -1;
+                now-upAt>landingMs || leftActive==rightActive) return -1;
         int edge=leftActive ? 0 : 1;
         return edge==corner ? edge : -1;
     }
@@ -428,11 +449,11 @@ final class SwipeLift {
     // hands all subsequent draws back to Quickstep.
     float recoilWeight(int task,long now,float shift,float distance,int span) {
         if (!canBridge(task) || !timed || !paged || !recoiling || settled ||
-                now<upAt || now-upAt>2*LANDING_MS || span!=width ||
+                now<upAt || now-upAt>2*landingMs || span!=width ||
                 !(distance>0 && distance<=1) || !Float.isFinite(shift) ||
                 (corner==0 ? shift>=0 : shift<=0) ||
                 Math.abs(Math.abs(shift)-distance*span)>.5f) return -1;
-        float t=Math.max(0,Math.min(1,(now-upAt)*2f/LANDING_MS-1));
+        float t=Math.max(0,Math.min(1,(now-upAt)*2f/landingMs-1));
         return 1-t*t*(3-2*t);
     }
 

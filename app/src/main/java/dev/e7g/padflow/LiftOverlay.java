@@ -47,10 +47,16 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         if (cue.guide(lift.guide()) || changed) invalidateSelf();
     }
 
-    void end(boolean landed) {
+    boolean nearDock(SwipeLift lift) {
+        return root!=null && compactLane && cue.phase==LiftCue.READY && cue.rim &&
+                android.os.Build.VERSION.SDK_INT==37 && ValueAnimator.getDurationScale()==1f &&
+                lift.nearDock(cue.side,cue.l,cue.t,cue.r,cue.b);
+    }
+
+    void end(boolean landed,int landingMs) {
         if (root==null) return;
         if (queued) root.removeCallbacks(this);
-        cue.end(SystemClock.uptimeMillis(),landed);
+        cue.end(SystemClock.uptimeMillis(),landed,landingMs);
         run();
     }
 

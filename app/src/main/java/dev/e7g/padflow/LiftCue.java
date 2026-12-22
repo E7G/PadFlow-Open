@@ -93,9 +93,11 @@ final class LiftCue {
     }
 
     // Start from the current opacity, not 1, even on a very short swipe.
-    // A valid release stays readable during the 160 ms landing. Quickstep
+    // A valid release stays readable during the landing. Quickstep
     // can revoke that hold but cannot restart the fade or promote a miss.
-    void end(long now,boolean landed) {
+    void end(long now,boolean landed) { end(now,landed,SwipeLift.LANDING_MS); }
+
+    void end(long now,boolean landed,int landingMs) {
         guide=0;
         rim=false;
         if (leaving) {
@@ -105,7 +107,7 @@ final class LiftCue {
         leaving=true;
         from=alpha;
         if (!landed || phase!=READY) phase=NONE;
-        release=now+(phase==READY && out!=0 ? SwipeLift.LANDING_MS : 0);
+        release=now+(phase==READY && out!=0 ? landingMs : 0);
     }
 
     boolean frame(long now) {

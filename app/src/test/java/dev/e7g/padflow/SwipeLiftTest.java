@@ -10,6 +10,85 @@ public class SwipeLiftTest {
         return right ? 1920-left-lift.crop.width : left;
     }
 
+    private static SwipeLift docked(int side) {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,845));
+        s.project(23,0,0,1920,1200,0);
+        s.move(side==0 ? 82:1838,86,100);
+        assertTrue(s.project(23,0,0,1920,1200,130));
+        s.pause(true);
+        return s;
+    }
+
+    @Test public void shortTripNeedsTheActualCropOnTheSelectedSide() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=docked(side);
+            int l=side==0 ? 0:1696;
+            assertTrue(s.nearDock(side,l,0,l+224,277));
+            assertFalse(s.nearDock(1-side,l,0,l+224,277));
+            assertFalse(s.nearDock(side,l,0,l+230,277));
+            assertFalse(s.nearDock(side,l,0,l+224,272));
+            assertFalse(s.nearDock(side,l,160,l+224,437));
+            s.move(960,400,240);
+            assertFalse(s.nearDock(side,l,0,l+224,277));
+        }
+    }
+
+    @Test public void closeReleaseUsesOneClockForTilePagerAndReturn() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=docked(side);
+            s.release(206,true);
+            assertEquals(118,s.landingMs());
+            assertEquals(350,s.alignSettle(23,350,207,1));
+            s.destination(true);
+            assertEquals(350,s.alignPage(23,350,208,.5f,false));
+            assertEquals(350,s.alignPage(23,350,208,1,true));
+            assertEquals(118,s.alignPage(23,350,209,1,false));
+            assertEquals(118,s.alignSettle(23,350,210,1));
+            assertEquals(side,s.absorbedEdge(23,324,side==0,side==1));
+            assertEquals(-1,s.absorbedEdge(23,325,side==0,side==1));
+            assertTrue(s.project(23,0,0,1920,1200,265));
+            assertEquals(35,s.ty,.01f);
+            assertTrue(s.project(23,0,0,1920,1200,324));
+            assertEquals(70,s.ty,.01f);
+            assertEquals(side==0 ? 21:1675,s.tx+s.crop.pad,1);
+            assertEquals(-1,s.take(23,true,325));
+            assertTrue(s.settle(23,true,336));
+            assertEquals(-1,s.take(23,false,350));
+            assertEquals(side,s.take(23,true,369));
+        }
+    }
+
+    @Test public void shortTripDoesNotPromoteAnUnsettledFingerOrMiss() {
+        for (int i=0;i<6;i++) {
+            SwipeLift s=docked(0);
+            if (i==0) s.pause(false);
+            if (i==1) s.move(65,50,194);
+            s.release(i==2 ? 205:220,i!=3);
+            if (i>=4) {
+                assertEquals(118,s.landingMs());
+                if (i==4) s.destination(false);
+                else s.clear();
+            }
+            assertEquals(160,s.landingMs());
+            if (i==0 || i>=4) assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void stationaryRecoilUsesShortTripButNotTheNextGesture() {
+        SwipeLift s=docked(0);
+        assertEquals(1,s.takeRecoil(23,210,0,.1f));
+        s.release(220,true);
+        s.destination(true);
+        assertEquals(118,s.alignPage(23,350,222,1,false));
+        assertEquals(118,s.alignSettle(23,350,223,1));
+        assertEquals(1,s.recoilWeight(23,279,-96,.05f,1920),0);
+        assertEquals(0,s.recoilWeight(23,338,-96,.05f,1920),0);
+        assertEquals(-1,s.recoilWeight(23,457,-96,.05f,1920),0);
+        assertTrue(s.begin(24,1920,1200,1.75f,960,820));
+        assertEquals(160,s.landingMs());
+    }
+
     @Test public void leadingEdgeDoesNotRecedeAsWideThumbnailNarrows() {
         for (boolean right:new boolean[]{true,false}) for (int step:new int[]{12,24,41,67}) {
             SwipeLift lift=new SwipeLift();
