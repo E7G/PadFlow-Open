@@ -291,6 +291,97 @@ public class SwipeLiftTest {
         assertFalse(path.sample(975,150,1920,1200,1.75f,242));
     }
 
+    private static SwipeLift lip(int dx) {
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertTrue(path.fastRise(960+dx,906));
+        var pending=new SwipeLift.Preview();
+        var owner=new Object();
+        var state=new Object();
+        assertTrue(pending.arm(state,8,owner,53,72));
+        long now=96;
+        while (true) {
+            assertTrue(pending.attempt(now,state,8,owner));
+            if (path.sample(960+dx,906,1920,1200,1.75f,now)) break;
+            now+=24;
+        }
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(8,1920,1200,1.75f,path.x,path.y));
+        lift.move(960+dx,906,now,pending.lastMove());
+        assertEquals(125,lift.guideDue());
+        assertEquals(0,lift.paintedGuide(),0);
+        assertTrue(lift.revealGuide(Math.max(125,now)));
+        assertEquals(1,lift.paintedGuide(),0);
+        return lift;
+    }
+
+    @Test public void quietNearQuarterRiseCanDrawButNotOpen() {
+        for (int dx:new int[]{-220,0,220}) {
+            var lift=lip(dx);
+            assertEquals(0,lift.mix,0);
+            assertFalse(lift.ready(350));
+            assertEquals(-1,lift.pauseDue());
+            lift.release(350);
+            assertEquals(0,lift.paintedGuide(),0);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void directionSurvivesTheGapUntilDiagonalTrackingTakesOver() {
+        for (int sign:new int[]{-1,1}) {
+            var lift=lip(sign*220);
+            for (int i=1;i<=14;i++) {
+                lift.move(960+sign*(220+i*11),906-i*16,230+i*8);
+                assertEquals(1,lift.paintedGuide(),0);
+                if (i==1) assertTrue(lift.mix<.1f);
+                assertFalse(lift.ready(600));
+            }
+            assertEquals(1,lift.mix,0);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void taskPauseCanHandBackTheLabelWithoutGrantingADrop() {
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(8,1920,1200,1.75f,960,960));
+        lift.move(960,836,120);
+        lift.pause(true);
+        assertEquals(1,lift.paintedGuide(),0);
+        lift.pause(false);
+        assertEquals(0,lift.guide(),0);
+        assertEquals(1,lift.paintedGuide(),0);
+        lift.move(990,796,240);
+        assertEquals(1,lift.paintedGuide(),0);
+        lift.move(1010,804,250);
+        assertEquals(1,lift.paintedGuide(),0);
+        lift.move(1010,808,254);
+        assertEquals(lift.mix,lift.paintedGuide(),0);
+        assertFalse(lift.ready(600));
+    }
+
+    @Test public void guideCannotCarryThroughPagingOrIntoTheNextTask() {
+        var lift=lip(220);
+        lift.move(1340,906,239);
+        assertEquals(lift.mix,lift.paintedGuide(),0);
+        lift.move(1180,906,250);
+        assertEquals(0,lift.paintedGuide(),0);
+        lift=lip(-220);
+        assertTrue(lift.begin(12,1920,1200,1.75f,960,960));
+        lift.move(960,906,300);
+        assertEquals(0,lift.paintedGuide(),0);
+        assertFalse(lift.revealGuide(350));
+    }
+
+    @Test public void jitterBudgetDoesNotAdmitLowOrHorizontalSwipes() {
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertFalse(path.fastRise(960,910));
+        assertFalse(path.fastRise(1540,906));
+        assertFalse(path.fastRise(920,990));
+        assertFalse(path.sample(1540,906,1920,1200,1.75f,180));
+        assertFalse(path.crossed);
+    }
+
     @Test public void fastStraightHoldBeforeFirstPollKeepsRealInputTime() {
         for (int height:new int[]{1200,1920}) {
             int width=3120-height;

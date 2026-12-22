@@ -2,6 +2,10 @@ package dev.e7g.padflow;
 
 /** A continuation of a system swipe. Quickstep still owns the final target. */
 final class SwipeLift {
+    // A short hold can finish just below the quarter-screen line. Allow
+    // one percent for the navigation inset and touch noise, for cues only.
+    private static final float GUIDE_LIMIT=.76f;
+
     // Remember the first upward crossing, not the late pause position.
     // This is geometry only; it does not grant a corner or a launch.
     static final class Approach {
@@ -25,7 +29,7 @@ final class SwipeLift {
         // Only queue a recheck for a substantial fast rise. A running card,
         // its actual screen size and the ordinary age test are still required.
         boolean fastRise(float px,float py) {
-            return upward(px,py) && downY>0 && py<=downY*.75f;
+            return upward(px,py) && downY>0 && py<=downY*GUIDE_LIMIT;
         }
 
         boolean sample(float px,float py,int w,int h,float d,long age) {
@@ -116,7 +120,7 @@ final class SwipeLift {
     static final int DWELL_MS=90, STILL_MS=106;
     private long stillSince;
     private long guideAt=-1;
-    private float guideX,guideY;
+    private float guideX,guideY,guidePeakY=Float.NaN;
     private boolean guiding;
 
     long guideDue() {
@@ -136,7 +140,7 @@ final class SwipeLift {
     private boolean guideLane() {
         float rise=oy-y;
         return corner<0 && x>=width*.25f && x<=width*.75f &&
-                rise>=holdSlop && (y<=height*.75f || rise>=holdSlop*2) &&
+                rise>=holdSlop && (y<=height*GUIDE_LIMIT || rise>=holdSlop*2) &&
                 Math.abs(x-ox)<=rise*1.32f;
     }
 
@@ -212,6 +216,7 @@ final class SwipeLift {
         id=corner=-1;
         edgeSide=-1;
         stillSince=guideAt=-1;
+        guidePeakY=Float.NaN;
         guiding=false;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
         scale=1;
@@ -365,6 +370,24 @@ final class SwipeLift {
         if (!live() || released) return 0;
         if (guiding || (paused && ((Math.abs(x-ox)<=holdSlop && y<=oy) || guideLane()))) return 1;
         return mix;
+    }
+
+    // A confirmed direction label must not blink out when the finger
+    // resumes moving but the crop is still barely following. The overlay
+    // alone samples this latch. Never feed it back into pause or mix.
+    float paintedGuide() {
+        float amount=guide();
+        if (!live() || released || mix>=1 || !guideLane()) {
+            guidePeakY=Float.NaN;
+        } else if (amount==1) {
+            guidePeakY=y;
+        } else if (y<=guidePeakY+6*density) {
+            guidePeakY=Math.min(y,guidePeakY);
+            return 1;
+        } else {
+            guidePeakY=Float.NaN;
+        }
+        return amount;
     }
 
     boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=DWELL_MS; }

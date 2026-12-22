@@ -44,7 +44,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     void point(float x,float y,SwipeLift lift,boolean ready) {
         if (root==null) return;
         boolean changed=cue.update(x,y,width,radius,lift.mix,lift.corner,ready);
-        if (cue.guide(lift.guide()) || changed) invalidateSelf();
+        if (cue.guide(lift.paintedGuide()) || changed) invalidateSelf();
     }
 
     boolean nearDock(SwipeLift lift) {
