@@ -20,6 +20,98 @@ public class LiftCueTest {
         return s;
     }
 
+    private SwipeLift heldCorner(int side,boolean portrait) {
+        SwipeLift s=corner(side,portrait,true);
+        int w=portrait ? 192:224,l=side==0 ? 0:s.width-w;
+        assertTrue(cue.tile(s.width,s.radius,l,0,l+w,277));
+        assertTrue(cue.shortTrip(s,portrait ? 0:1));
+        return s;
+    }
+
+    @Test public void quietUpOffsetKeepsTheLastProjectionOnBothSides() {
+        for (boolean portrait:new boolean[]{true,false}) for (int side=0;side<2;side++) {
+            SwipeLift s=heldCorner(side,portrait);
+            float x=side==0 ? 107:s.width-107;
+            float tx=s.tx,ty=s.ty;
+            assertTrue(s.withinTile(x,86,cue.l,cue.t,cue.r,cue.b));
+            assertTrue(s.releaseAt(x,86,252,true,true));
+            assertEquals(118,s.landingMs());
+            s.destination(true);
+            assertTrue(s.project(23,0,0,s.width,s.height,252));
+            assertEquals(tx,s.tx,.01f);
+            assertEquals(ty,s.ty,.01f);
+            assertEquals(118,s.alignSettle(23,350,254,1));
+            assertTrue(s.project(23,0,0,s.width,s.height,370));
+            assertEquals(70,s.ty,.01f);
+            assertTrue(s.settle(23,true,380));
+            assertEquals(side,s.take(23,true,390));
+        }
+    }
+
+    @Test public void recentMoveEvenInsideTheDeadZoneDoesNotMaskAnUpShift() {
+        SwipeLift s=heldCorner(0,true);
+        s.move(85,88,230);
+        assertFalse(s.releaseAt(107,86,252,true,true));
+        assertEquals(160,s.landingMs());
+        assertEquals(0,s.corner);
+    }
+
+    @Test public void anActualDragOrLargeReleaseStillUsesTheNormalClock() {
+        for (boolean dragged:new boolean[]{true,false}) {
+            SwipeLift s=heldCorner(0,true);
+            if (dragged) s.move(107,86,235);
+            assertFalse(s.releaseAt(dragged ? 107:136,86,252,true,true));
+            assertEquals(160,s.landingMs());
+            assertEquals(0,s.corner);
+        }
+    }
+
+    @Test public void correctionRequiresBothPointsInTheSameMeasuredTile() {
+        SwipeLift s=heldCorner(0,true);
+        assertFalse(s.withinTile(107,86,90,0,282,277));
+        assertFalse(s.withinTile(107,86,0,0,107,277));
+        assertFalse(s.releaseAt(107,86,252,true,false));
+        assertEquals(160,s.landingMs());
+        s=heldCorner(0,true);
+        assertFalse(s.releaseAt(107,86,252,false,true));
+        assertEquals(160,s.landingMs());
+    }
+
+    @Test public void upCannotRescueARevokedPauseOrChangedDestination() {
+        SwipeLift s=heldCorner(0,true);
+        s.pause(false);
+        assertFalse(s.releaseAt(107,86,252,true,true));
+        assertEquals(-1,s.corner);
+        s=heldCorner(0,true);
+        assertTrue(s.releaseAt(107,86,252,true,true));
+        s.destination(false);
+        assertEquals(160,s.landingMs());
+        assertFalse(s.settle(23,true,470));
+    }
+
+    @Test public void finalPointMustStillBeInTheOriginalCorner() {
+        for (float x:new float[]{1118,190,Float.NaN,-1}) {
+            SwipeLift s=heldCorner(0,true);
+            assertFalse(s.releaseAt(x,86,252,true,true));
+            assertEquals(-1,s.corner);
+            assertEquals(160,s.landingMs());
+        }
+        SwipeLift s=heldCorner(0,true);
+        s.move(158,86,240);
+        assertFalse(s.releaseAt(177,86,395,true,true));
+        assertEquals(-1,s.corner);
+    }
+
+    @Test public void unchangedReleaseStillLandsWithoutCorrectionAndCannotRepeat() {
+        SwipeLift s=heldCorner(0,true);
+        assertFalse(s.releaseAt(82,86,206,true,true));
+        assertEquals(118,s.landingMs());
+        assertFalse(s.releaseAt(107,86,350,true,true));
+        s.clear();
+        assertFalse(s.releaseAt(107,86,510,true,true));
+        assertEquals(160,s.landingMs());
+    }
+
     @Test public void portraitUsesTheMeasuredRimWithoutSplittingTheLabel() {
         for (int side=0;side<2;side++) {
             SwipeLift s=corner(side,true,true);

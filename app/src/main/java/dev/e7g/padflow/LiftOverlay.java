@@ -47,6 +47,10 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         if (cue.guide(lift.paintedGuide()) || changed) invalidateSelf();
     }
 
+    boolean covers(SwipeLift lift,float x,float y) {
+        return cue.rim && lift.withinTile(x,y,cue.l,cue.t,cue.r,cue.b);
+    }
+
     boolean nearDock(SwipeLift lift) {
         return root!=null && android.os.Build.VERSION.SDK_INT==37 &&
                 "clover".equals(android.os.Build.DEVICE) && cue.shortTrip(lift,rotation) &&

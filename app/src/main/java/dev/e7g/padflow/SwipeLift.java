@@ -118,7 +118,7 @@ final class SwipeLift {
     // the entire target during it. Keep a separate quiet interval,
     // allowing only small sensor jitter about a fixed point.
     static final int DWELL_MS=90, STILL_MS=106;
-    private long stillSince;
+    private long stillSince,lastPosition;
     private long guideAt=-1;
     private float guideX,guideY,guidePeakY=Float.NaN;
     private boolean guiding;
@@ -215,7 +215,7 @@ final class SwipeLift {
         landingMs=LANDING_MS;
         id=corner=-1;
         edgeSide=-1;
-        stillSince=guideAt=-1;
+        lastPosition=stillSince=guideAt=-1;
         guidePeakY=Float.NaN;
         guiding=false;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
@@ -236,7 +236,7 @@ final class SwipeLift {
         if (!Float.isFinite(px) || !Float.isFinite(py) || px<0 || py<0 || px>=width || py>=height) {
             clear(); return false;
         }
-        x=px; y=py;
+        x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.
         if (up < -holdSlop || (!following && up<holdSlop*.5f && Math.abs(x-ox)>width*.25f)) {
@@ -418,12 +418,41 @@ final class SwipeLift {
 
     void release(long time) { release(time,false); }
 
+    boolean withinTile(float px,float py,int l,int t,int r,int b) {
+        return x>=l && x<r && y>=t && y<b && px>=l && px<r && py>=t && py<b;
+    }
+
+    // UP can report a slightly different position after a long silence.
+    // Process it normally first: leaving the corner always wins. Only the
+    // projection and the landing clock may retain the already held pose.
+    boolean releaseAt(float px,float py,long time,boolean close,boolean covered) {
+        if (!live() || released) return false;
+        int side=corner;
+        float fromX=x,fromY=y,dx=px-x,dy=py-y,limit=18*density;
+        boolean held=close && covered && ready(time) && stationary(time) && lastPosition>=0 &&
+                time-lastPosition>=STILL_MS && dx*dx+dy*dy<=limit*limit;
+        move(px,py,time);
+        if (!live()) return false;
+        held=held && corner==side && mix==1 && stillSince==time;
+        if (held) { x=fromX; y=fromY; }
+        finishRelease(time,close && side==corner && (held || stationary(time)));
+        return held;
+    }
+
+    private boolean stationary(long time) {
+        return stillSince>=0 && time-stillSince>=STILL_MS;
+    }
+
     void release(long time,boolean close) {
+        finishRelease(time,close && stationary(time));
+    }
+
+    private void finishRelease(long time,boolean shorten) {
         if (!live() || released) return;
         upAt=time;
         released=true;
         if (!ready(time) || !anchored) corner=-1;
-        else if (close && stillSince>=0 && time-stillSince>=STILL_MS) landingMs=SHORT_MS;
+        else if (shorten) landingMs=SHORT_MS;
     }
 
     // Target selection belongs entirely to the system. Revoking RECENTS

@@ -629,14 +629,14 @@ final class SwipeEntry {
     }
 
     private void update(long time,boolean up) {
-        boolean change=lift.move(lastX,lastY,time,preview.lastMove());
-        if (!lift.live()) { clear(); return; }
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
-            lift.release(time,hint.nearDock(lift));
+            boolean close=hint.nearDock(lift);
+            boolean held=lift.releaseAt(lastX,lastY,time,close,close && hint.covers(lift,lastX,lastY));
+            if (!lift.live()) { clear(); return; }
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
                     " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
-                    " guideAlpha="+hint.peakGuide());
+                    " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);
@@ -646,6 +646,8 @@ final class SwipeEntry {
             main.postDelayed(idle,1550);
             return;
         }
+        boolean change=lift.move(lastX,lastY,time,preview.lastMove());
+        if (!lift.live()) { clear(); return; }
         if (change) {
             releasedEdge=null;
             signalled=false;
