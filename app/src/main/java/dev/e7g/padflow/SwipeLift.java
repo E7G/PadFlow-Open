@@ -124,11 +124,20 @@ final class SwipeLift {
         return true;
     }
 
-    // A stationary central finger can see the directions before the host
-    // grants a pause. This is paint only: never move the card or arm a hit.
+    // The origin is the working band, not DOWN. A quarter-screen rise
+    // can leave just over one slop above it. Keep the normal ascent cone
+    // so a horizontal switch never gains a delayed direction label.
+    private boolean guideLane() {
+        float rise=oy-y;
+        return corner<0 && x>=width*.25f && x<=width*.75f &&
+                rise>=holdSlop && (y<=height*.75f || rise>=holdSlop*2) &&
+                Math.abs(x-ox)<=rise*1.32f;
+    }
+
+    // The visible guide must not depend on a barely started crop blend.
+    // This is paint only: never move the card or arm a hit.
     private void trackGuide(long time,long lastMove) {
-        if (corner>=0 || mix!=0 || Math.abs(x-ox)>holdSlop || oy-y<holdSlop*2 ||
-                x<width*.25f || x>width*.75f || paused) {
+        if (paused || mix>=1 || !guideLane()) {
             guideAt=-1;
             guiding=false;
             return;
@@ -345,7 +354,7 @@ final class SwipeLift {
     // A guide is not a pause. Only Quickstep can authorize a drop.
     float guide() {
         if (!live() || released) return 0;
-        if ((paused || guiding) && Math.abs(x-ox)<=holdSlop && y<=oy) return 1;
+        if (guiding || (paused && ((Math.abs(x-ox)<=holdSlop && y<=oy) || guideLane()))) return 1;
         return mix;
     }
 

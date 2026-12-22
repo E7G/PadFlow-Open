@@ -12,8 +12,9 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private final LiftCue cue=new LiftCue();
     private View root;
     private int width,radius,rotation;
-    private boolean queued,drawn;
-    private int cues;
+    private boolean queued,drawn,compactLane;
+    private int cues,peakGuide;
+    int peakGuide() { return peakGuide; }
     private final RectF tile=new RectF();
     boolean drewTargets() { return drawn; }
     int cues() { return cues; }
@@ -27,9 +28,11 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     void show(View host,SwipeLift lift) {
         remove();
-        drawn=false; cues=0;
+        drawn=false; cues=peakGuide=0;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
+        compactLane="clover".equals(android.os.Build.DEVICE) &&
+                LiftCue.compactLane(width,lift.height,radius);
         cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale());
         root=host;
         setBounds(0,0,width,Math.min(lift.height,3*radius+Math.round(.1f*radius)+2));
@@ -130,6 +133,16 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         }
         if (cue.phase==LiftCue.NONE) cues|=1;
         float cx=width*.5f,cy=r*.62f;
+        if (compactLane) {
+            float split=cue.splitWeight();
+            if (split>0) {
+                direction(c,cx-LiftCue.LABEL_OFFSET,"拖至左上角",opacity*split);
+                direction(c,cx+LiftCue.LABEL_OFFSET,"拖至右上角",opacity*split);
+                if (cue.phase==LiftCue.NONE) peakGuide=Math.max(peakGuide,p.getAlpha());
+                if (split>=1) return;
+                opacity*=1-split;
+            }
+        }
         tint(ready?0x086758:0x152a45,.94f*opacity);
         c.drawRoundRect(cx-r*.89f,cy-r*.193f,cx+r*.89f,cy+r*.193f,r*.193f,r*.193f,p);
         String action=cue.landing()?(cue.side==0?"停靠左上角":"停靠右上角"):
@@ -137,9 +150,19 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                 cue.phase==LiftCue.NONE?"拖至左上角或右上角":
                 cue.side==0?"拖至左上角":"拖至右上角";
         tint(Color.WHITE,opacity);
+        if (cue.phase==LiftCue.NONE) peakGuide=Math.max(peakGuide,p.getAlpha());
         p.setTextSize(r*.14f);
         c.drawText(action,cx,cy-(p.ascent()+p.descent())*.5f,p);
     }
+    private void direction(Canvas c,float x,String text,float opacity) {
+        float y=LiftCue.LABEL_Y,h=LiftCue.LABEL_HEIGHT,w=LiftCue.LABEL_HALF;
+        tint(0x152a45,.94f*opacity);
+        c.drawRoundRect(x-w,y-h,x+w,y+h,h,h,p);
+        tint(Color.WHITE,opacity);
+        p.setTextSize(radius*.14f);
+        c.drawText(text,x,y-(p.ascent()+p.descent())*.5f,p);
+    }
+
     @Override public void setAlpha(int alpha) {}
     @Override public void setColorFilter(ColorFilter filter) {}
     @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }

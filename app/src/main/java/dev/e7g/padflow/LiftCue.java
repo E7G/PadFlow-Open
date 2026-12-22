@@ -14,6 +14,19 @@ final class LiftCue {
     int l,t,r,b;
     boolean rim;
 
+    // Measured clover landscape: the live card can cover the centre
+    // below y=70. Keep a gap for the 56 dp centre status-bar caption.
+    static final int LABEL_OFFSET=181, LABEL_HALF=100, LABEL_Y=34, LABEL_HEIGHT=24;
+
+    static boolean compactLane(int width,int height,int radius) {
+        return width==1920 && height==1200 && radius==189;
+    }
+
+    float splitWeight() {
+        if (leaving || phase>=HOLD) return 0;
+        return phase==NONE ? 1 : 1-Math.max(left,right);
+    }
+
     boolean guide(float amount) {
         if (leaving || guide==amount) return false;
         guide=amount;

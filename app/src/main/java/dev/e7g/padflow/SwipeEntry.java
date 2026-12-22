@@ -633,7 +633,8 @@ final class SwipeEntry {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             lift.release(time);
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
-                    " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues());
+                    " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
+                    " guideAlpha="+hint.peakGuide());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);

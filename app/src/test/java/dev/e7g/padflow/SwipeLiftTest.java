@@ -264,6 +264,92 @@ public class SwipeLiftTest {
         assertEquals(-1,preview.due(120));
     }
 
+    private static SwipeLift shortRise(int w,int offset) {
+        int h=3120-w;
+        float x=w/2f+offset, y=h==1200 ? 892 : 1428;
+        var path=new SwipeLift.Approach();
+        path.start(w/2f,h-5);
+        assertTrue(path.sample(x,y,w,h,1.75f,174));
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(8,w,h,1.75f,path.x,path.y));
+        lift.move(x,y,174,126);
+        return lift;
+    }
+
+    @Test public void shortUprightHoldGetsDirectionsButNotACorner() {
+        var lift=shortRise(1920,0);
+        assertEquals(198,lift.guideDue());
+        assertFalse(lift.revealGuide(197));
+        assertTrue(lift.revealGuide(198));
+        assertEquals(1,lift.guide(),0);
+        assertEquals(0,lift.mix,0);
+        assertEquals(-1,lift.pauseDue());
+        assertFalse(lift.ready(350));
+        lift.release(350);
+        assertEquals(-1,lift.corner);
+        assertEquals(0,lift.guide(),0);
+    }
+
+    @Test public void faintDiagonalCueIsPromotedWithoutMovingTheTile() {
+        for (int w:new int[]{1920,1200}) for (int sign:new int[]{-1,1}) {
+            var lift=shortRise(w,sign*(w==1920?250:288));
+            float mix=lift.mix;
+            assertTrue(mix>0 && mix<1);
+            if (w==1920) assertTrue(Math.round(255*mix)==2);
+            assertEquals(mix,lift.guide(),0);
+            assertTrue(lift.project(8,0,0,w,3120-w,184));
+            float x=lift.tx,y=lift.ty,scale=lift.scale;
+            assertTrue(lift.revealGuide(198));
+            assertEquals(1,lift.guide(),0);
+            assertEquals(mix,lift.mix,0);
+            assertEquals(x,lift.tx,0);
+            assertEquals(y,lift.ty,0);
+            assertEquals(scale,lift.scale,0);
+            assertFalse(lift.ready(360));
+            lift.release(360);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void guideNeverFollowsAPageSwitchOrRetreat() {
+        var lift=shortRise(1920,-250);
+        lift.move(712,891,185);
+        assertEquals(198,lift.guideDue());
+        lift.move(570,892,190);
+        assertEquals(-1,lift.guideDue());
+        assertFalse(lift.revealGuide(400));
+        lift=shortRise(1920,0);
+        lift.move(960,914,185);
+        assertFalse(lift.revealGuide(400));
+        lift=shortRise(1920,250);
+        assertTrue(lift.revealGuide(198));
+        lift.move(1210,934,200);
+        assertEquals(-1,lift.guideDue());
+        assertTrue(lift.mix<.01f);
+        assertEquals(lift.mix,lift.guide(),0);
+        lift.move(1210,940,210);
+        assertEquals(0,lift.guide(),0);
+        lift.clear();
+        assertFalse(lift.revealGuide(500));
+    }
+
+    @Test public void hostPauseAndCornerTakeOverFromShortDiagonalHint() {
+        var lift=shortRise(1920,250);
+        lift.pause(true);
+        assertEquals(1,lift.guide(),0);
+        assertEquals(-1,lift.guideDue());
+        lift.pause(false);
+        assertEquals(lift.mix,lift.guide(),0);
+        lift.move(1838,86,400);
+        assertTrue(lift.project(8,0,0,1920,1200,401));
+        assertFalse(lift.revealGuide(510));
+        assertFalse(lift.ready(510));
+        lift.pause(true);
+        assertTrue(lift.ready(510));
+        lift.release(520);
+        assertEquals(1,lift.corner);
+    }
+
     @Test public void centralCueWaitsForStillnessAndCannotAuthorizeADrop() {
         var lift=new SwipeLift();
         assertTrue(lift.begin(7,1920,1200,1.75f,960,960));

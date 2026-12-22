@@ -6,6 +6,39 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    @Test public void shortHoldDirectionsClearLiveCardAndStatusCaption() {
+        assertTrue(LiftCue.compactLane(1920,1200,189));
+        assertFalse(LiftCue.compactLane(1200,1920,189));
+        assertFalse(LiftCue.compactLane(1920,1200,160));
+        assertTrue(LiftCue.LABEL_Y-LiftCue.LABEL_HEIGHT>0);
+        for (int top:new int[]{70,82,107}) {
+            assertTrue(LiftCue.LABEL_Y+LiftCue.LABEL_HEIGHT<top);
+            assertTrue(.62f*189+.193f*189>top);
+        }
+        assertTrue(LiftCue.LABEL_OFFSET-LiftCue.LABEL_HALF>28*1.75f);
+        assertTrue(960-LiftCue.LABEL_OFFSET-LiftCue.LABEL_HALF>189);
+        assertTrue(2*LiftCue.LABEL_HALF>5*189*.14f);
+    }
+
+    @Test public void twoDirectionsBlendIntoOneAsFingerNearsEitherCorner() {
+        for (int side=0;side<=1;side++) {
+            cue.begin(0,1);
+            assertEquals(1,cue.splitWeight(),0);
+            float previous=1;
+            for (int d=378;d>=189;d--) {
+                cue.update(side==0?d:1920-d,0,1920,189,1,-1,false);
+                float weight=cue.splitWeight();
+                assertTrue(weight>=0 && weight<=previous && previous-weight<.01f);
+                previous=weight;
+            }
+            assertEquals(0,previous,0);
+            cue.update(side==0?82:1838,86,1920,189,1,side,true);
+            assertEquals(0,cue.splitWeight(),0);
+            cue.end(200,true);
+            assertEquals(0,cue.splitWeight(),0);
+        }
+    }
+
     @Test public void outlineOnlyFollowsTheSelectedCropUntilRelease() {
         cue.begin(0,1);
         assertFalse(cue.tile(1920,189,0,0,224,276));
