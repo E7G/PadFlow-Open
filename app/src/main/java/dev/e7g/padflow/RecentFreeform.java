@@ -1,5 +1,6 @@
 package dev.e7g.padflow;
 
+import android.animation.AnimatorSet;
 import android.app.ActivityOptions;
 import android.content.Context;
 import android.graphics.Matrix;
@@ -160,7 +161,9 @@ final class RecentFreeform implements View.OnClickListener {
     // Only after Quickstep's own task-id launch returned success. Its
     // freeform shortcut restores the workspace without starting HOME
     // over the new task. A later interaction invalidates this receipt.
-    private void workspace(DockLaunch launch) {
+    private void workspace(DockLaunch launch) { workspace(launch,null); }
+
+    private void workspace(DockLaunch launch,OverviewGate.GridWait wait) {
         try {
             if (!(host instanceof android.app.Activity owner) || owner.isDestroyed() ||
                     owner.isFinishing() || !(overview instanceof View grid) ||
@@ -170,16 +173,40 @@ final class RecentFreeform implements View.OnClickListener {
             Class<?> states=findClass("com.android.launcher3.LauncherState",host.getClass().getClassLoader());
             Object recents=getStaticObjectField(states,"OVERVIEW");
             Object manager=callMethod(host,"getStateManager");
-            if (!OverviewGate.leaveGrid(selection,RemoteDock.selection(),SystemClock.uptimeMillis()-start,
+            long now=SystemClock.uptimeMillis();
+            OverviewGate.Grid action=OverviewGate.grid(selection,RemoteDock.selection(),now-start,
                     callMethod(manager,"getState")==recents,callMethod(manager,"getCurrentStableState")==recents,
                     (boolean)callMethod(overview,"isSplitSelectionActive"),OverviewEntry.isModal(overview),
-                    (boolean)callMethod(overview,"isGestureActive"))) return;
+                    (boolean)callMethod(overview,"isGestureActive"));
+            if (action==OverviewGate.Grid.KEEP) return;
+            if (wait!=null) {
+                if (!wait.accept(now,manager,getIntField(getObjectField(manager,"mConfig"),"changeId"),
+                        action==OverviewGate.Grid.LEAVE,(boolean)callMethod(manager,"isInTransition"))) return;
+                android.util.Log.d("PadFlowLift","grid settled after receipt");
+            } else if (action==OverviewGate.Grid.UNSETTLED) {
+                if (side>=0 && source==null && grid.isShown() && OverviewEntry.sameTask(card,task))
+                    awaitGrid(manager,recents,launch,now);
+                return;
+            }
             if (launch!=null && side>=0 && source==null) {
                 try { RemoteDock.pin(launch,OverviewEntry.cover(card)); }
                 catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             }
             callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    // Quickstep writes mState at animation start, mCurrentStableState at
+    // completion. A successful task request can arrive between the writes.
+    private void awaitGrid(Object manager,Object recents,DockLaunch launch,long now) {
+        Object config=getObjectField(manager,"mConfig");
+        if (!(getObjectField(config,"currentAnimation") instanceof AnimatorSet animation)) return;
+        OverviewGate.GridWait wait=OverviewGate.GridWait.arm(now,now-start,manager,
+                getIntField(config,"changeId"),side>=0 && source==null,
+                callMethod(manager,"getTargetState")==recents,animation.isStarted());
+        if (wait==null) return;
+        if (wait.listen(new Handler(Looper.getMainLooper()),animation,()->workspace(launch,wait)))
+            android.util.Log.d("PadFlowLift","await grid transition");
     }
 
     private void open() {

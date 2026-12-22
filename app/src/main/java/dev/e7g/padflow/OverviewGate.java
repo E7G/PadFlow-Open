@@ -1,5 +1,11 @@
 package dev.e7g.padflow;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.os.Handler;
+import android.os.SystemClock;
+
 /** A card is pooled by Quickstep. Never send a click to a task from a previous binding. */
 final class OverviewGate {
     static boolean forwarded(boolean enabled,boolean visible,boolean resumed,
@@ -10,10 +16,71 @@ final class OverviewGate {
 
     // A successful freeform launch can leave the launcher itself in
     // OVERVIEW. Never send HOME (that would minimize the new window).
-    static boolean leaveGrid(long request,long current,long age,boolean active,boolean stable,
-                             boolean split,boolean modal,boolean gesturing) {
-        return request==current && age>=0 && age<=900 && active && stable &&
-                !split && !modal && !gesturing;
+    private static final long MAX_AGE=900;
+
+    enum Grid { KEEP, UNSETTLED, LEAVE }
+
+    static Grid grid(long request,long current,long age,boolean active,boolean stable,
+                     boolean split,boolean modal,boolean gesturing) {
+        if (request!=current || age<0 || age>MAX_AGE || !active || split || modal || gesturing)
+            return Grid.KEEP;
+        return stable ? Grid.LEAVE : Grid.UNSETTLED;
+    }
+
+    // Only the original transition may complete a receipt. No frame polling,
+    // no new launch, and no delayed HOME if another interaction wins.
+    static final class GridWait {
+        final long deadline;
+        private final Object owner;
+        private final int change;
+        private boolean ended,closed;
+
+        private GridWait(long now,long age,Object manager,int change) {
+            deadline=now+Math.min(160,MAX_AGE-age);
+            this.owner=manager;
+            this.change=change;
+        }
+
+        static GridWait arm(long now,long age,Object manager,int change,
+                            boolean swipe,boolean toGrid,boolean running) {
+            if (age<0 || age>=MAX_AGE || manager==null || !swipe || !toGrid || !running) return null;
+            return new GridWait(now,age,manager,change);
+        }
+
+        boolean listen(Handler main,AnimatorSet animation,Runnable check) {
+            class Listener extends AnimatorListenerAdapter implements Runnable {
+                @Override public void run() {
+                    cancel();
+                    animation.removeListener(this);
+                    main.removeCallbacks(this);
+                }
+                @Override public void onAnimationCancel(Animator a) { run(); }
+                @Override public void onAnimationEnd(Animator a) {
+                    animation.removeListener(this);
+                    main.removeCallbacks(this);
+                    // Read stable state only after the host finishes its own listeners.
+                    if (a==animation && end(SystemClock.uptimeMillis())) main.post(check);
+                }
+            }
+            Listener listener=new Listener();
+            if (!main.postAtTime(listener,deadline)) return false;
+            animation.addListener(listener);
+            return true;
+        }
+
+        void cancel() { closed=true; }
+
+        boolean end(long now) {
+            if (closed || ended || now>deadline) return false;
+            ended=true;
+            return true;
+        }
+
+        boolean accept(long now,Object manager,int id,boolean stable,boolean moving) {
+            if (!ended || closed) return false;
+            closed=true;
+            return now<=deadline && owner==manager && change==id && stable && !moving;
+        }
     }
 
     private int bound=-1;

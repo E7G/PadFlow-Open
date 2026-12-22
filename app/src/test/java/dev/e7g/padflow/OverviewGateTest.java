@@ -4,13 +4,57 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
-    @Test public void returnOnlyForCurrentStableOverviewAndRecentReceipt() {
-        assertTrue(OverviewGate.leaveGrid(4,4,220,true,true,false,false,false));
-        assertFalse(OverviewGate.leaveGrid(4,5,220,true,true,false,false,false));
-        for (long age:new long[]{-1,901})
-            assertFalse(OverviewGate.leaveGrid(4,4,age,true,true,false,false,false));
-        for (int i=0;i<5;i++)
-            assertFalse(OverviewGate.leaveGrid(4,4,220,i!=0,i!=1,i==2,i==3,i==4));
+    @Test public void onlyCurrentUncontestedOverviewCanOwnAReceipt() {
+        assertEquals(OverviewGate.Grid.LEAVE,OverviewGate.grid(4,4,220,true,true,false,false,false));
+        assertEquals(OverviewGate.Grid.UNSETTLED,OverviewGate.grid(4,4,220,true,false,false,false,false));
+        for (boolean stable:new boolean[]{true,false}) {
+            assertEquals(OverviewGate.Grid.KEEP,OverviewGate.grid(4,5,220,true,stable,false,false,false));
+            for (long age:new long[]{-1,901})
+                assertEquals(OverviewGate.Grid.KEEP,OverviewGate.grid(4,4,age,true,stable,false,false,false));
+            for (int i=0;i<4;i++)
+                assertEquals(OverviewGate.Grid.KEEP,OverviewGate.grid(4,4,220,i!=0,stable,i==1,i==2,i==3));
+        }
+    }
+
+    @Test public void earlyReceiptCanLeaveOnlyOnceAfterStableCompletion() {
+        Object host=new Object();
+        var wait=OverviewGate.GridWait.arm(1100,100,host,7,true,true,true);
+        assertNotNull(wait);
+        assertEquals(1260,wait.deadline);
+        assertFalse(wait.accept(1101,host,7,true,false));
+        assertTrue(wait.end(1150));
+        assertFalse(wait.end(1151));
+        assertTrue(wait.accept(1152,host,7,true,false));
+        assertFalse(wait.accept(1153,host,7,true,false));
+    }
+
+    @Test public void unrelatedTransitionsCannotScheduleADeferredExit() {
+        for (int i=0;i<4;i++)
+            assertNull(OverviewGate.GridWait.arm(100,10,i==0 ? null:this,1,i!=1,i!=2,i!=3));
+        for (long age:new long[]{-1,900,901})
+            assertNull(OverviewGate.GridWait.arm(1200,age,this,1,true,true,true));
+    }
+
+    @Test public void cancellationRetargetingAndNewAnimationRetireTheReceipt() {
+        for (int i=0;i<5;i++) {
+            var wait=OverviewGate.GridWait.arm(1000,90,this,1,true,true,true);
+            if (i==0) wait.cancel();
+            assertEquals(i!=0,wait.end(1012));
+            assertFalse(wait.accept(1013,i==1 ? new Object():this,i==2 ? 2:1,i!=3,i==4));
+            assertFalse(wait.accept(1014,this,1,true,false));
+        }
+    }
+
+    @Test public void callbackAndPostedReturnShareTheOriginalDeadline() {
+        for (int age:new int[]{120,830,899}) {
+            var wait=OverviewGate.GridWait.arm(1000,age,this,0,true,true,true);
+            long due=1000+Math.min(160,900-age);
+            assertEquals(due,wait.deadline);
+            assertTrue(wait.end(due-1));
+            assertFalse(wait.accept(due+1,this,0,true,false));
+            wait=OverviewGate.GridWait.arm(1000,age,this,0,true,true,true);
+            assertFalse(wait.end(due+1));
+        }
     }
 
     private final OverviewGate card=new OverviewGate();
