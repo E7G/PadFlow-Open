@@ -14,6 +14,8 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private int width,radius,rotation;
     private boolean queued,drawn,compactLane,travelFade;
     private int cues,peakGuide,peakPick,guideSpan;
+    private int nearFloor;
+    int nearFloor() { return nearFloor==256 ? -1 : nearFloor; }
     int peakPick() { return peakPick; }
     private long firstStrong;
     int guideSpan() { return guideSpan; }
@@ -32,6 +34,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     void show(View host,SwipeLift lift,long wait) {
         remove();
         drawn=false; cues=peakGuide=peakPick=guideSpan=0;
+        nearFloor=256;
         firstStrong=-1;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
@@ -154,6 +157,21 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         float cx=width*.5f,cy=r*.62f;
         if (compactLane) {
             float split=cue.splitWeight();
+            if (travelFade && cue.phase!=LiftCue.NONE) {
+                // Keep one instruction at full guide contrast throughout
+                // the approach. Only fade the opposite direction.
+                if (split>0) {
+                    boolean left=cue.side==0;
+                    direction(c,cx+(left ? LiftCue.LABEL_OFFSET : -LiftCue.LABEL_OFFSET),
+                            left ? "拖至右上角" : "拖至左上角",opacity*split);
+                }
+                float half=cue.labelHalf(split);
+                label(c,cue.labelCenter(cx,half),LiftCue.LABEL_Y,half,LiftCue.LABEL_HEIGHT,
+                        cue.action(),opacity,ready);
+                if (cue.phase==LiftCue.NEAR) nearFloor=Math.min(nearFloor,p.getAlpha());
+                else if (!cue.landing()) peakPick=Math.max(peakPick,p.getAlpha());
+                return;
+            }
             if (split>0) {
                 direction(c,cx-LiftCue.LABEL_OFFSET,"拖至左上角",opacity*split);
                 direction(c,cx+LiftCue.LABEL_OFFSET,"拖至右上角",opacity*split);
@@ -161,15 +179,10 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                 opacity*=1-split;
             }
         }
-        tint(ready?0x086758:0x152a45,.94f*opacity);
-        c.drawRoundRect(cx-r*.89f,cy-r*.193f,cx+r*.89f,cy+r*.193f,r*.193f,r*.193f,p);
-        String action=cue.action();
-        tint(Color.WHITE,opacity);
+        label(c,cx,cy,r*.89f,r*.193f,cue.action(),opacity,ready);
         if (cue.phase==LiftCue.NONE) recordGuide();
         else if (cue.phase>=LiftCue.HOLD && !cue.landing())
             peakPick=Math.max(peakPick,p.getAlpha());
-        p.setTextSize(r*.14f);
-        c.drawText(action,cx,cy-(p.ascent()+p.descent())*.5f,p);
     }
     // Longest span between high-contrast direction draws, not panel time.
     private void recordGuide() {
@@ -182,8 +195,11 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     }
 
     private void direction(Canvas c,float x,String text,float opacity) {
-        float y=LiftCue.LABEL_Y,h=LiftCue.LABEL_HEIGHT,w=LiftCue.LABEL_HALF;
-        tint(0x152a45,.94f*opacity);
+        label(c,x,LiftCue.LABEL_Y,LiftCue.LABEL_HALF,LiftCue.LABEL_HEIGHT,text,opacity,false);
+    }
+
+    private void label(Canvas c,float x,float y,float w,float h,String text,float opacity,boolean ready) {
+        tint(ready?0x086758:0x152a45,.94f*opacity);
         c.drawRoundRect(x-w,y-h,x+w,y+h,h,h,p);
         tint(Color.WHITE,opacity);
         p.setTextSize(radius*.14f);

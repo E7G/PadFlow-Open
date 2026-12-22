@@ -17,6 +17,18 @@ final class LiftCue {
     // Measured clover landscape: the live card can cover the centre
     // below y=70. Keep a gap for the 56 dp centre status-bar caption.
     static final int LABEL_OFFSET=181, LABEL_HALF=100, LABEL_Y=34, LABEL_HEIGHT=24;
+    // Keep the inside edge fixed clear of the status caption. At full
+    // width the longest instruction still clears the outer tile rim.
+    static final int ACTION_HALF=146;
+
+    float labelHalf(float split) {
+        return LABEL_HALF+(ACTION_HALF-LABEL_HALF)*(1-split);
+    }
+
+    float labelCenter(float center,float half) {
+        float shift=LABEL_OFFSET+half-LABEL_HALF;
+        return side==0 ? center-shift : center+shift;
+    }
 
     static boolean compactLane(int width,int height,int radius) {
         return width==1920 && height==1200 && radius==189;
@@ -39,8 +51,8 @@ final class LiftCue {
     // direction even then, without falsely advertising a successful drop.
     String action() {
         if (landing()) return side==0 ? "停靠左上角" : "停靠右上角";
-        if (phase==READY) return side==0 ? "左上角 · 松手停靠" : "右上角 · 松手停靠";
-        if (phase==HOLD) return side==0 ? "左上角 · 稍作停留" : "右上角 · 稍作停留";
+        if (phase==READY) return side==0 ? "左上角·松手停靠" : "右上角·松手停靠";
+        if (phase==HOLD) return side==0 ? "左上角·稍作停留" : "右上角·稍作停留";
         if (phase==NONE) return "拖至左上角或右上角";
         return side==0 ? "拖至左上角" : "拖至右上角";
     }
@@ -104,7 +116,9 @@ final class LiftCue {
     boolean follow(float y,int height,float mix) {
         if (!normalSpeed || leaving || alpha>=1 || !(guide>0) || !(mix>0 && mix<=1) ||
                 height<=0 || !(y>=0 && y<height*SwipeLift.GUIDE_LIMIT)) return false;
-        float t=Math.min(1,(SwipeLift.GUIDE_LIMIT-y/height)/(SwipeLift.GUIDE_LIMIT-.40f));
+        // Complete the travel ramp before the two-radius approach zone.
+        // Even at full-speed the crop's actual pickup still caps the fade.
+        float t=Math.min(1,(SwipeLift.GUIDE_LIMIT-y/height)/(SwipeLift.GUIDE_LIMIT-.56f));
         float reveal=Math.min(mix,t*t*(3-2*t));
         if (reveal<=alpha) return false;
         alpha=reveal;

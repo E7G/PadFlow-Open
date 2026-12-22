@@ -283,19 +283,77 @@ public class LiftCueTest {
         }
     }
 
+    @Test public void travelRevealsBothTargetsBeforeTheLastHalfOfAQuickDiagonal() {
+        for (int h:new int[]{1200,1920}) for (int side=0;side<2;side++) {
+            int w=3120-h;
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(12,w,h,1.75f,w*.5f,h*.8f));
+            cue.begin(100,1);
+            float y=h*.58f,x=side==0 ? .32f*w : .68f*w;
+            lift.move(x,y,120);
+            cue.update(x,y,w,189,lift.mix,lift.corner,false);
+            cue.guide(lift.paintedGuide());
+            assertTrue(cue.follow(y,h,lift.mix));
+            assertTrue(cue.alpha>.96f);
+            assertEquals(LiftCue.NONE,cue.phase);
+            assertEquals(1,cue.splitWeight(),0);
+            assertEquals(-1,lift.corner);
+            assertFalse(lift.ready(500));
+        }
+    }
+
+    @Test public void approachingChipKeepsItsInsideEdgeAndClearsTheMaximumTile() {
+        for (int side=0;side<2;side++) {
+            cue.begin(0,1);
+            float previous=LiftCue.LABEL_HALF;
+            for (int d=378;d>=189;d--) {
+                cue.update(side==0?d:1920-d,0,1920,189,1,-1,false);
+                if (cue.phase==LiftCue.NONE) continue;
+                assertEquals(side,cue.side);
+                float half=cue.labelHalf(cue.splitWeight());
+                assertTrue(half>=previous && half-previous<.4f);
+                float center=cue.labelCenter(960,half);
+                float edge=side==0?center:1920-center;
+                assertEquals(879,edge+half,.001f);
+                assertTrue(edge-half>189*(3+.043f+.046f/2)+1);
+                previous=half;
+            }
+            assertEquals(LiftCue.ACTION_HALF,previous,0);
+            for (boolean ready:new boolean[]{false,true}) {
+                cue.update(side==0?82:1838,86,1920,189,1,side,ready);
+                assertEquals(previous,cue.labelHalf(cue.splitWeight()),0);
+                assertTrue(2*previous>cue.action().length()*189*.14f+2*LiftCue.LABEL_HEIGHT);
+            }
+        }
+    }
+
+    @Test public void chipDoesNotKeepAnExpandedSideWhenTheFingerCrossesBack() {
+        cue.begin(0,1);
+        cue.update(86,82,1920,189,1,0,true);
+        assertEquals(733,cue.labelCenter(960,cue.labelHalf(cue.splitWeight())),0);
+        cue.update(960,417,1920,189,1,-1,false);
+        assertEquals(-1,cue.side);
+        assertEquals(100,cue.labelHalf(cue.splitWeight()),0);
+        cue.update(1834,82,1920,189,1,1,false);
+        assertEquals(1187,cue.labelCenter(960,cue.labelHalf(cue.splitWeight())),0);
+        assertEquals("右上角·稍作停留",cue.action());
+        cue.end(100,false);
+        assertFalse(cue.landing());
+    }
+
     @Test public void travelFadeIsSmoothBoundedAndNeverRunsBackwards() {
         cue.begin(0,1);
         cue.guide(1);
         assertFalse(cue.follow(912,1200,1));
-        assertTrue(cue.follow(696,1200,1));
+        assertTrue(cue.follow(792,1200,1));
         assertEquals(.5f,cue.alpha,.001f);
-        assertFalse(cue.follow(721,1200,1));
+        assertFalse(cue.follow(817,1200,1));
         assertFalse(cue.follow(460,1200,.4f));
         assertTrue(cue.frame(40));
         assertEquals(.5f,cue.alpha,.001f);
         assertTrue(cue.frame(170));
         assertTrue(cue.alpha>.94f);
-        assertFalse(cue.follow(700,1200,1));
+        assertFalse(cue.follow(712,1200,1));
         assertFalse(cue.frame(200));
     }
 
@@ -323,7 +381,7 @@ public class LiftCueTest {
         }
         cue.begin(0,1);
         cue.guide(1);
-        cue.follow(696,1200,1);
+        cue.follow(792,1200,1);
         cue.end(25,false);
         assertFalse(cue.follow(0,1200,1));
         assertTrue(cue.frame(100));
@@ -508,9 +566,9 @@ public class LiftCueTest {
             cue.begin(0,1);
             assertEquals("拖至左上角或右上角",cue.action());
             cue.update(x,86,1920,189,1,side,false);
-            assertEquals(label+" · 稍作停留",cue.action());
+            assertEquals(label+"·稍作停留",cue.action());
             cue.update(x,86,1920,189,1,side,true);
-            assertEquals(label+" · 松手停靠",cue.action());
+            assertEquals(label+"·松手停靠",cue.action());
             cue.end(200,true,118);
             assertEquals("停靠"+label,cue.action());
         }
@@ -520,7 +578,7 @@ public class LiftCueTest {
         cue.begin(0,1);
         cue.update(82,86,1920,189,1,0,true);
         cue.update(1838,86,1920,189,1,1,false);
-        assertEquals("右上角 · 稍作停留",cue.action());
+        assertEquals("右上角·稍作停留",cue.action());
         cue.update(1700,86,1920,189,1,-1,false);
         assertEquals("拖至右上角",cue.action());
         cue.update(960,650,1920,189,1,-1,false);

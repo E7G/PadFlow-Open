@@ -675,7 +675,8 @@ final class SwipeEntry {
                     " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
                     " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs()+
                     " pickAlpha="+hint.peakPick()+" near="+close+" pin="+lift.pin()+" original="+original+
-                    " renewed="+lift.renewed()+" guideSpan="+hint.guideSpan());
+                    " renewed="+lift.renewed()+" guideSpan="+hint.guideSpan()+
+                    " nearFloor="+hint.nearFloor());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);
