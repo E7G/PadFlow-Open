@@ -24,6 +24,15 @@ public final class OverviewGateTest {
         assertFalse(OverviewGate.retryCandidate(8,100,null));
     }
 
+    @Test public void releaseOnlyInsideLiveGestureWithFreshClock() {
+        assertTrue(OverviewGate.releaseBeforeSwitch(13,100,700,715));
+        assertFalse(OverviewGate.releaseBeforeSwitch(-1,100,700,715));
+        assertFalse(OverviewGate.releaseBeforeSwitch(13,701,700,715));
+        assertFalse(OverviewGate.releaseBeforeSwitch(13,100,700,699));
+        assertFalse(OverviewGate.releaseBeforeSwitch(13,100,700,749));
+        assertFalse(OverviewGate.releaseBeforeSwitch(13,100,2501,2502));
+    }
+
     @Test public void onlyOrdinaryQuickSwitchTargetsAreFullscreen() {
         assertTrue(OverviewGate.fullscreenSwitch(true,0,0,0,5,0,false));
         assertTrue(OverviewGate.fullscreenSwitch(true,0,0,0,1,5,false));

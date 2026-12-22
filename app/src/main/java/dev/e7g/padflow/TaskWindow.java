@@ -2280,6 +2280,23 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
+    // Once mode=1, clover reports false and ignores setAlwaysOnTop(false)
+    // even if the stored flag would become effective on the next mode=5.
+    void beforeFullscreen(int user) {
+        if (!raised || !idle() || !aboveRecents(user) || lastFocused || barTransition!=null ||
+                (int)callStaticMethod(android.os.UserHandle.class,"myUserId")!=user) return;
+        lowerForExit();
+        if (!raised) android.util.Log.d("PadFlowLift","quick release applied");
+        handler.postDelayed(restoreAfterSwitch,650);
+    }
+
+    private final Runnable restoreAfterSwitch=()->{
+        if (!closed && exiting && header!=null && !raised) {
+            exiting=false;
+            if (lastFocused) keepVisible();
+        }
+    };
+
     boolean aboveRecents(int user) {
         if (exiting || closed || !task.isValid() || header==null ||
                 getIntField(currentInfo,"userId")!=user || locked()) return false;
@@ -3556,6 +3573,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     void close(RunningTaskInfo next) {
         if (closed) return;
         closed=true;
+        handler.removeCallbacks(restoreAfterSwitch);
         lowerForExit();
         stopDriver();
         layers.schedule();

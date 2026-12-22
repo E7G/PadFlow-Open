@@ -7,13 +7,60 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.SystemClock;
 
-/** A direction hint only. The receiver cannot start, move to front or select tasks. */
+/** Only Trebuchet may send a direction or finish a matching Shell quick switch.
+ * The receiver never launches, focuses or chooses an application. */
 final class CornerRelay extends BroadcastReceiver {
     private static final String ACTION="dev.e7g.padflow.RECENT_CORNER";
     private static final String ACCESS="android.permission.MANAGE_ACTIVITY_TASKS";
     private static final String LAUNCHER="com.android.launcher3";
     final CornerTicket ticket=new CornerTicket();
     private boolean installed;
+    private volatile Switch pending;
+    private record Switch(long started,android.os.Handler shell,java.util.function.IntConsumer finish) {}
+
+    // An offer lives only for the active recents controller and its Shell loop.
+    void offerSwitch(java.util.function.IntConsumer finish) {
+        android.os.Handler shell=new android.os.Handler(android.os.Looper.myLooper());
+        Switch offer=new Switch(SystemClock.elapsedRealtime(),shell,finish);
+        pending=offer;
+        shell.postDelayed(()->{ if (pending==offer) pending=null; },2500);
+    }
+
+    static void beforeFullscreen(int id) {
+        if (android.os.Looper.myLooper()==android.os.Looper.getMainLooper()) return;
+        try {
+            Context app=android.app.AndroidAppHelper.currentApplication();
+            if (app==null) return;
+            java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+            android.os.ResultReceiver response=new android.os.ResultReceiver(null) {
+                @Override protected void onReceiveResult(int code,android.os.Bundle data) { done.countDown(); }
+            };
+            long start=SystemClock.elapsedRealtime();
+            Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
+                    .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
+                    .putExtra("task",id).putExtra("release",response).putExtra("time",start);
+            app.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
+            long wait=60-(SystemClock.elapsedRealtime()-start);
+            if (wait>0) done.await(wait,java.util.concurrent.TimeUnit.MILLISECONDS);
+            android.util.Log.d("PadFlowLift","quick release ms="+(SystemClock.elapsedRealtime()-start));
+        } catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+        catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+    }
+
+    private void finishSwitch(int id,long time,android.os.ResultReceiver reply) {
+        Switch s=pending;
+        if (s!=null && OverviewGate.releaseBeforeSwitch(id,s.started,time,SystemClock.elapsedRealtime())
+                && s.shell.post(()->{
+                    try {
+                        if (pending!=s || !OverviewGate.releaseBeforeSwitch(id,s.started,time,
+                                SystemClock.elapsedRealtime())) return;
+                        pending=null;
+                        s.finish.accept(id);
+                    } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+                    finally { reply.send(0,null); }
+                })) return;
+        reply.send(0,null);
+    }
 
     static void send(Context context,int id,int corner) {
         send(context,id,corner,false);
@@ -43,6 +90,11 @@ final class CornerRelay extends BroadcastReceiver {
         try {
             if (!ACTION.equals(intent.getAction()) || !LAUNCHER.equals(getSentFromPackage()) ||
                     getSentFromUid()!=context.getPackageManager().getPackageUid(LAUNCHER,0)) return;
+            android.os.ResultReceiver reply=intent.getParcelableExtra("release",android.os.ResultReceiver.class);
+            if (reply!=null) {
+                finishSwitch(intent.getIntExtra("task",-1),intent.getLongExtra("time",-1),reply);
+                return;
+            }
             ticket.offer(intent.getIntExtra("task",-1),intent.getIntExtra("corner",-1),
                     intent.getLongExtra("time",-1),SystemClock.elapsedRealtime(),
                     intent.getBooleanExtra("swipe",false));

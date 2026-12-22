@@ -250,6 +250,13 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                         home=true;
                     }
                     if (!home) return;
+                    Object transition=getObjectField(ctrl,"mFinishCB");
+                    relay.offerSwitch(id->{
+                        if (!handoff.available() || getObjectField(ctrl,"mFinishCB")!=transition ||
+                                getObjectField(ctrl,"mInfo")!=info) return;
+                        TaskWindow w=windows.get(id);
+                        if (w!=null) w.beforeFullscreen(user);
+                    });
                     android.util.Log.d("PadFlowLift","preserve recents front");
                     p.setResult(null);
                 } catch (Throwable unsupported) { report(unsupported); }

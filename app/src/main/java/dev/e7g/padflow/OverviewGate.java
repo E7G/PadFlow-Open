@@ -16,6 +16,11 @@ final class OverviewGate {
                 (window==5 || window==1) && (requested==0 || requested==5);
     }
 
+    static boolean releaseBeforeSwitch(int id,long started,long request,long now) {
+        return id>=0 && started>=0 && request>=started && request-started<=2400 &&
+                now>=request && now-request<=48;
+    }
+
     static boolean retryCandidate(int id,long age,int[] started) {
         return id>=0 && age>=0 && age<=500 && started!=null && started.length==1 && started[0]==id;
     }
