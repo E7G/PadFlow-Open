@@ -2223,6 +2223,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             m.begin();
             commit=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,System.nanoTime())==Motion.Action.COMMIT;
             if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
+            else if (m.startingTap() && drawn==Motion.Mode.MINI && arrivingSide<0 &&
+                    barTransition==null && barPose==null && task.isValid() &&
+                    "clover".equals(android.os.Build.DEVICE)) {
+                // The single tap is confirmed. Lay out the normal input hosts
+                // at the exact compact pose now, not inside the first moving
+                // vsync. Keep the original clock and skip the double-tap path.
+                paint(true,null);
+            }
             request();
             return true;
         } catch (Throwable failure) { fail(failure); return false; }
@@ -3050,7 +3058,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     return;
                 }
                 m.stepLinked(pulse.getFrameTimeNanos());
-            } else m.step(pulse.getFrameTimeNanos());
+            } else m.stepFrame(pulse.getFrameTimeNanos());
             if (lateMove(pulse)) return;
             if (linked && firstStep!=null) firstStep.watch(pulse.getFrameTimeNanos());
             long id=linked ? pulse.getPreferredFrameTimeline().getVsyncId() : -1;

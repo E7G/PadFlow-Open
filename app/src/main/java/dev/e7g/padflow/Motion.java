@@ -29,6 +29,10 @@ final class Motion {
     private static final double TAP_FREQ=Math.sqrt(TAP_OMEGA*TAP_OMEGA-TAP_DECAY*TAP_DECAY);
     private static final double TAP_END=response(.4,TAP_DECAY,TAP_FREQ);
     private float tapFraction=-1;
+    private long tapPulse;
+    // The peak slope of the normalized tap curve is below .161 per
+    // 60 Hz pulse. Leave some jitter margin without replaying lost frames.
+    private static final float TAP_STEP=.165f;
     private static final double REST_DISTANCE=.5*.75, REST_SPEED=REST_DISTANCE*1000/60;
     Mode mode = Mode.NORMAL;
     private final EdgeSlots slots;
@@ -803,6 +807,7 @@ final class Motion {
             startExtra=extraX=fromExtra;
             startNs=now;
             tapFraction=expand && mode==Mode.NORMAL ? 0 : -1;
+            tapPulse=now;
             durationNs=liftOnly ? 160_000_000L : departing ? 180_000_000L : returning!=null ? 210_000_000L :
                     mode==Mode.NORMAL ? 200_000_000L : 265_000_000L;
         }
@@ -994,7 +999,13 @@ final class Motion {
         y=startY+(targetY-startY)*f;
     }
 
-    void step(long now) {
+    boolean startingTap() { return tapFraction==0 && animating(); }
+
+    // Only real display callbacks consume a step. Absolute seeks (including
+    // animation-disabled completion) retain their original semantics.
+    void stepFrame(long now) { step(now,true); }
+    void step(long now) { step(now,false); }
+    private void step(long now,boolean frame) {
         if (!animating()) return;
         if (now-startNs>=durationNs) {
             landAnimation();
@@ -1014,7 +1025,18 @@ final class Motion {
             // Keep the natural launch speed. Compress only the long tail to
             // land inside the existing 200 ms budget without snapping the radius.
             double u=(double)elapsed/durationNs;
-            f=tapFraction=(float)(response(.2*u*(1+u*u),TAP_DECAY,TAP_FREQ)/TAP_END);
+            f=(float)(response(.2*u*(1+u*u),TAP_DECAY,TAP_FREQ)/TAP_END);
+            if (frame) {
+                if (now<=tapPulse) return;
+                // After a stall, share the missing travel across the remaining
+                // pulses instead of jumping on the next one. Keep the deadline:
+                // repeated misses may leave too few pulses for the usual cap.
+                long slots=1+(durationNs-elapsed)/FRAME_60;
+                float limit=Math.max(TAP_STEP,(1-tapFraction)/slots);
+                f=Math.max(tapFraction,Math.min(f,tapFraction+limit));
+            }
+            tapPulse=now;
+            tapFraction=f;
         } else {
             float t=7f*elapsed/durationNs;
             f=(float)((1-(1+t)*Math.exp(-t))/(1-8*Math.exp(-7)));

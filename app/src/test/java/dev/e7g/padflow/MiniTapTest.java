@@ -64,6 +64,67 @@ public class MiniTapTest {
         }
     }
 
+    @Test public void normalVsyncUsesOriginalTapResponse() {
+        for (int hz:new int[]{60,90,120}) for (int phase=0;phase<16;phase++) {
+            Motion a=opening(),b=opening();
+            restore(a,1); restore(b,1);
+            assertTrue(a.startingTap());
+            for (long ns=phase*1_000_000L*60/hz;ns<220_000_000L;ns+=1_000_000_000L/hz) {
+                a.stepFrame(ns);
+                b.step(ns);
+                assertEquals(b.scale,a.scale,0);
+                assertEquals(b.x,a.x,0);
+                assertEquals(radius(b),radius(a),0);
+            }
+            assertTrue(a.atHome());
+            assertFalse(a.startingTap());
+        }
+    }
+
+    @Test public void lostTwoPulsesDoNotJumpAcrossTheScreen() {
+        for (int side=0;side<2;side++) for (int lost=0;lost<=8;lost++) {
+            Motion m=opening();
+            restore(m,side);
+            float x=m.x,y=m.y,s=m.scale,prev=0;
+            for (int i=0;i<=12;i++) {
+                if (i==lost || i==lost+1) continue;
+                long now=11_000_000L+i*16_666_667L;
+                m.stepFrame(now);
+                float f=(m.scale-s)/(1-s);
+                assertTrue(f>=prev && f-prev<=.16501f);
+                assertEquals(x+(m.homeX-x)*f,m.x,.001f);
+                assertEquals(y+(m.homeY-y)*f,m.y,.001f);
+                assertEquals(21+11*f,radius(m),.001f);
+                float drawn=m.scale;
+                m.stepFrame(now);
+                m.stepFrame(now-2_000_000L);
+                assertEquals(drawn,m.scale,0);
+                prev=f;
+            }
+            assertTrue(m.atHome());
+        }
+    }
+
+    @Test public void severeStallStillFinishesOnTimeAndRegrabCancelsRecovery() {
+        Motion m=opening();
+        restore(m,1);
+        float s=m.scale;
+        m.stepFrame(10_000_000L);
+        m.stepFrame(160_000_000L);
+        assertTrue((m.scale-s)/(1-s)>.32f);
+        m.stepFrame(180_000_000L);
+        m.stepFrame(200_000_000L);
+        assertTrue(m.atHome());
+        restore(m,0);
+        m.stepFrame(11_000_000L);
+        m.stepFrame(61_000_000L);
+        float drawn=m.scale;
+        m.beginMove();
+        m.stepFrame(205_000_000L);
+        assertEquals(drawn,m.scale,0);
+        assertFalse(m.startingTap());
+    }
+
     @Test public void tapRestoresExactlyEvenWithoutFrames() {
         Motion m=opening();
         restore(m,1);
