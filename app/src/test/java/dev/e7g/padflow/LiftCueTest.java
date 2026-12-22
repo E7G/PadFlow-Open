@@ -552,6 +552,120 @@ public class LiftCueTest {
         }
     }
 
+    private SwipeLift portraitRim(int side,float edge) {
+        SwipeLift s=corner(side,true,true);
+        float x=side==0 ? edge:1200-edge;
+        s.move(x,86,140);
+        assertTrue(s.project(23,0,0,1200,1920,148));
+        int l=Math.round(s.tx+s.crop.pad);
+        assertTrue(cue.tile(1200,189,l,0,l+192,277));
+        assertTrue(cue.shortTrip(s,0));
+        return s;
+    }
+
+    @Test public void portraitRimKeepsTheLastDrawnPoseWithoutAnOutwardJump() {
+        for (int side=0;side<2;side++) for (int edge:new int[]{82,103,112,116}) {
+            SwipeLift s=portraitRim(side,edge);
+            float x=side==0 ? 108:1092;
+            float start=s.tx+s.crop.pad;
+            s.original(x,130,132,140);
+            assertTrue(s.releaseAt(x,130,260,true,true));
+            assertEquals(SwipeLift.Pin.RIM,s.pin());
+            s.paceEdge(0,60,269);
+            assertTrue(s.paced());
+            s.destination(true);
+            assertEquals(96,s.alignPage(23,350,270,1,false));
+            assertEquals(96,s.alignSettle(23,350,271,1));
+            float prev=start,top=0;
+            for (int i=0;i<=96;i++) {
+                float left=310-i;
+                assertTrue(s.project(23,left,430,600,960,260+i));
+                float pos=left+s.tx+s.crop.pad,y=430+s.ty;
+                if (i==0) assertEquals(start,pos,.001f);
+                assertTrue((pos-prev)*(side==0?1:-1)>=-.001f);
+                assertTrue(Math.abs(pos-prev)<=21/80f+.001f);
+                assertTrue(y>=top && y-top<=70/80f+.001f);
+                assertEquals(i>=80,s.canOverlap(23,260+i));
+                assertEquals(-1,s.take(23,true,260+i));
+                prev=pos; top=y;
+            }
+            assertEquals(side==0?21:987,prev,1);
+            assertEquals(70,top,.001f);
+            assertTrue(s.settle(23,true,400));
+            assertEquals(side,s.take(23,true,410));
+        }
+    }
+
+    @Test public void displacedUpKeepsVisualOriginButNotShortClock() {
+        for (int side=0;side<=1;side++) {
+            SwipeLift s=portraitRim(side,110);
+            float start=s.tx+s.crop.pad;
+            assertFalse(s.releaseAt(side==0?164:1036,86,260,true,true));
+            s.paceEdge(0,60,261);
+            assertFalse(s.paced());
+            assertEquals(160,s.landingMs());
+            s.destination(true);
+            assertEquals(160,s.alignSettle(23,350,270,1));
+            float prev=start;
+            for (int i=0;i<=160;i++) {
+                float left=310-i;
+                assertTrue(s.project(23,left,430,600,960,260+i));
+                float pos=left+s.tx+s.crop.pad;
+                if (i==0) assertEquals(start,pos,.001f);
+                assertTrue((pos-prev)*(side==0?1:-1)>=-.001f);
+                assertTrue(Math.abs(pos-prev)<.1f);
+                assertFalse(s.canOverlap(23,260+i));
+                assertEquals(-1,s.take(23,true,260+i));
+                prev=pos;
+            }
+            assertEquals(side==0?21:987,prev,1);
+            assertTrue(s.settle(23,true,425));
+            assertEquals(side,s.take(23,true,430));
+        }
+    }
+
+    @Test public void displacedUpNeedsCoveredStillRimAndSameRecentsCorner() {
+        for (int i=0;i<8;i++) {
+            SwipeLift s=portraitRim(0,i==5?125:i==6?78:110);
+            if (i==1) s.move(124,86,248);
+            if (i==2) s.pause(false);
+            assertFalse(s.releaseAt(i==3?194:164,86,260,i!=7,i!=0));
+            s.destination(i!=4);
+            assertFalse(s.paced());
+            if (i==2 || i==3 || i==4) assertEquals(-1,s.corner);
+            assertTrue(s.project(23,0,0,1200,1920,260));
+            assertTrue(s.tx+s.crop.pad>60);
+        }
+    }
+
+    @Test public void physicalPortraitHoldDoesNotRequireSyntheticHistory() {
+        for (int side=0;side<=1;side++) for (int edge:new int[]{104,116,118,135}) {
+            SwipeLift s=portraitRim(side,edge);
+            s.releaseAt(side==0 ? edge:1200-edge,86,260,true,true);
+            s.paceEdge(0,60,261);
+            assertEquals(edge<118,s.paced());
+            s.destination(false);
+            assertFalse(s.paced());
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void rimMustNotConvertRealRetreatStaleOrUncoveredMotion() {
+        for (int side=0;side<2;side++) for (int i=0;i<12;i++) {
+            SwipeLift s=portraitRim(side,i==0 ? 121:103);
+            float physical=side==0?110:1090;
+            if (i!=1) s.original(physical,130,i==2?126:134,140);
+            if (i==3) s.move(physical,86,155);
+            if (i==4) s.pause(false);
+            if (i==5) assertFalse(s.project(23,0,0,0,1920,150));
+            float x=i==6 ? (side==0?125:1075):physical;
+            s.releaseAt(x,i==7?132:130,i==8?205:260,i!=9,i!=10);
+            s.paceEdge(i==11?2:0,60,i==8?210:264);
+            assertFalse(s.paced());
+            if (i!=11) assertNotEquals(SwipeLift.Pin.RIM,s.pin());
+        }
+    }
+
     @Test public void portraitJitterOrChangedDestinationKeepsTheOrdinaryClock() {
         for (boolean moved:new boolean[]{false,true}) {
             SwipeLift s=corner(0,true,true);
