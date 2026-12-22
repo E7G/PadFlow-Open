@@ -4,6 +4,41 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void fullscreenConversionOnlyAcknowledgesAnExactSidebarLaunch() {
+        var gate=new SideArrival(32,1,0,100);
+        assertFalse(conversion(gate,200));
+        assertTrue(gate.arm(32,1,150));
+        for (int i=0;i<11;i++)
+            assertFalse(gate.conversion(i==0?6:1,i==1?1:0,i==2?1:6,i!=3,i!=4,i!=5,
+                    i==6?2:1,i==7?0:1,i==8?0:1,i==9?1:0,i!=10,200));
+        assertFalse(conversion(gate,149));
+        assertFalse(conversion(gate,391));
+        assertFalse(gate.commit(1,200));
+        assertTrue(conversion(gate,200));
+        assertFalse(gate.needsReady());
+        assertFalse(conversion(gate,201));
+        assertFalse(gate.match(1,0,1,true,201));
+        assertFalse(gate.commit(0,220));
+        assertFalse(gate.commit(1,391));
+        assertTrue(gate.commit(1,390));
+        assertFalse(gate.commit(1,390));
+    }
+
+    private boolean conversion(SideArrival gate,long now) {
+        return gate.conversion(1,0,6,true,true,true,1,1,1,0,true,now);
+    }
+
+    @Test public void conversionNeverSubstitutesForAPairOrNotification() {
+        var gate=new SideArrival(32,1,0,100);
+        assertTrue(gate.arm(32,1,150));
+        gate.pair(140);
+        assertFalse(conversion(gate,200));
+        assertTrue(gate.match(1,0,1,true,201));
+        var pull=new SideArrival.Target(1,0,98,156,718,888).observe(1,150,160,null);
+        assertFalse(conversion(pull,200));
+        assertTrue(pull.match(1,0,1,true,201));
+    }
+
     @Test public void currentCheckIsSingleUseAndDoesNotConsumeNormalLaunch() {
         SideArrival a=new SideArrival(32,1,0,100);
         assertFalse(a.checkCurrent(11,1,100,101));

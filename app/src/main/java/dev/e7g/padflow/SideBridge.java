@@ -280,6 +280,7 @@ final class SideBridge {
                 IBinder cookie=m.getData().getBinder(SideArrival.COOKIE);
                 if (cookie!=null && gate.arm(m.sendingUid,display.getRotation(),SystemClock.elapsedRealtime())) {
                     Pending w=new Pending(shell,display,gate,cookie,m.replyTo);
+                    w.landing=new Rect(rect);
                     SideLanding.Plan latest=current[0];
                     if (latest!=null && m.getData().containsKey(SideTap.ICON) &&
                             latest.target(rect.left,rect.top,rect.width(),rect.height())) w.plan=latest;
@@ -326,6 +327,7 @@ final class SideBridge {
         SideLanding.Plan plan;
         SideArrival.Target target;
         Object incoming;
+        private Rect landing;
         Messenger reply;
         Pending(Handler shell,Display display,SideArrival gate,IBinder cookie,Messenger reply) {
             this.shell=shell; this.display=display; this.gate=gate; this.cookie=cookie; this.reply=reply;
@@ -413,13 +415,38 @@ final class SideBridge {
 
         private boolean returningPull;
 
+        @SuppressWarnings("deprecation")
+        private boolean converted(Object info,Object change,RunningTaskInfo task,int mode) {
+            if (landing==null || reply==null || target!=null || gate.paired() ||
+                    Build.VERSION.SDK_INT!=37 || !"clover".equals(Build.DEVICE) ||
+                    display.getDisplayId()!=0 || (int)callMethod(change,"getStartDisplayId")!=0) return false;
+            boolean cookieMatch=(boolean)callMethod(task,"containsLaunchCookie",cookie);
+            if (!cookieMatch) return false;
+            Rect before=(Rect)callMethod(change,"getStartAbsBounds");
+            Rect after=(Rect)callMethod(change,"getEndAbsBounds");
+            if (before==null || after==null || !before.contains(after) || before.equals(after)) return false;
+            android.graphics.Point size=new android.graphics.Point();
+            display.getRealSize(size);
+            return gate.conversion((int)callMethod(info,"getType"),(int)callMethod(info,"getFlags"),mode,
+                    callMethod(change,"getParent")==null && !(boolean)callMethod(task,"hasParentTask"),
+                    before.left==0 && before.top==0 && before.right==size.x && before.bottom==size.y,
+                    landing.equals(after),(int)callMethod(change,"getStartRotation"),
+                    (int)callMethod(change,"getEndRotation"),display.getRotation(),getIntField(task,"userId"),
+                    cookieMatch,SystemClock.elapsedRealtime());
+        }
+
         void observe(Object transition,Object info,SurfaceControl.Transaction start) {
             if (start==null || (int)callMethod(info,"getRootCount")!=1) return;
             for (Object change:(List<?>)callMethod(info,"getChanges")) {
                 int mode=(int)callMethod(change,"getMode");
-                if ((mode!=1 && mode!=3) || (int)callMethod(change,"getEndDisplayId")!=0 ||
+                if ((mode!=1 && mode!=3 && !(mode==6 && landing!=null)) || (int)callMethod(change,"getEndDisplayId")!=0 ||
                         !(callMethod(change,"getTaskInfo") instanceof RunningTaskInfo task) ||
                         !ShellEntry.eligible(task)) continue;
+                if (mode==6) {
+                    if (!converted(info,change,task,mode)) continue;
+                    listen(start);
+                    return;
+                }
                 long observed=SystemClock.elapsedRealtime();
                 boolean exact=pairedToken!=null && pairedMode==mode && pairedToken.equals(getObjectField(task,"token"));
                 if (gate.paired() && (mode==3 || gate.late(observed)) && !exact) continue;
@@ -455,13 +482,7 @@ final class SideBridge {
                     if (root && from==to && plan!=null && plan.target(end.left,end.top,end.width(),end.height()))
                         incoming=getObjectField(task,"token");
                 }
-                // Timestamp the actual confirmation, not READY. Keep all
-                // validation and task access on the original Shell queue.
-                start.addTransactionCommittedListener(Runnable::run,()->{
-                    long stamp=System.nanoTime();
-                    gate.confirm(stamp);
-                    shell.post(()->committed(stamp,SideArrival.QUEUE));
-                });
+                listen(start);
                 // An exact cookie-matched OPEN has its own transition now.
                 // Picker can request normal dismissal, but neither the peer
                 // nor its preview may move on this advisory message.
@@ -473,6 +494,16 @@ final class SideBridge {
                 }
                 return;
             }
+        }
+
+        // Timestamp the actual confirmation, not READY. Keep all
+        // validation and task access on the original Shell queue.
+        private void listen(SurfaceControl.Transaction start) {
+            start.addTransactionCommittedListener(Runnable::run,()->{
+                long stamp=System.nanoTime();
+                gate.confirm(stamp);
+                shell.post(()->committed(stamp,SideArrival.QUEUE));
+            });
         }
 
         private static void release(Messenger picker) {

@@ -277,7 +277,7 @@ final class SideArrival {
 
     // Only the sidebar can leave early. An advisory never consumes the
     // OPEN or supplies the confirmation that authorizes a peer move.
-    private boolean advised;
+    private boolean advised,converted;
 
     boolean advise(int mode,int taskUser,int orientation,boolean cookie,long now) {
         if (advised || matched || pull || (mode!=1 && !(paired() && mode==3)) || taskUser!=user || !cookie ||
@@ -286,7 +286,21 @@ final class SideArrival {
         return true;
     }
 
-    boolean needsReady() { return matched && !pull && !advised && !done; }
+    boolean needsReady() { return matched && !pull && !advised && !converted && !done; }
+
+    // OPEN may contain a CHANGE for the root and an OPEN for its child.
+    // Acknowledge the root only, without a READY, peer move or longer wait.
+    boolean conversion(int type,int flags,int mode,boolean root,boolean fullscreen,boolean exact,
+                       int from,int to,int orientation,int owner,boolean cookie,long now) {
+        if (pull || paired() || advised || matched || !live(orientation,now) || !cookie ||
+                type!=1 || flags!=0 || mode!=6 || !root || !fullscreen || !exact ||
+                orientation<0 || orientation>3 || from!=rotation || to!=rotation || owner!=user)
+            return false;
+        converted=true;
+        matched=true;
+        matchedAt=now;
+        return true;
+    }
 
     boolean match(int mode,int taskUser,int orientation,boolean cookie,long now) {
         return match(mode,taskUser,orientation,cookie,now,false);
