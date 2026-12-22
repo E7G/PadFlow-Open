@@ -22,6 +22,12 @@ final class SwipeLift {
             return rise>0 && (Math.abs(px-downX)<=rise*1.32f || rise>=.30f*downY);
         }
 
+        // Only queue a recheck for a substantial fast rise. A running card,
+        // its actual screen size and the ordinary age test are still required.
+        boolean fastRise(float px,float py) {
+            return upward(px,py) && downY>0 && py<=downY*.75f;
+        }
+
         boolean sample(float px,float py,int w,int h,float d,long age) {
             if (w<=0 || h<=0 || !(d>0) || age<0 ||
                     !Float.isFinite(px+py+downX+downY+d) || px<0 || px>=w || py<0 || py>=h ||
@@ -54,32 +60,38 @@ final class SwipeLift {
     // The last MOVE can precede the host's task, layout or animation
     // handles. Only revisit an idle stroke. Never replay or retain input.
     static final class Preview {
-        static final int INTERVAL=24, MAX_WAIT=120;
+        static final int FIRST=72, INTERVAL=24, MAX_WAIT=120;
         private int tries,task;
         private Object gesture,owner;
-        private long last=-1,next=-1;
+        private long last=-1,next=-1,gate=-1;
         void clear() {
             tries=0;
             gesture=owner=null;
-            last=next=-1;
+            last=next=gate=-1;
         }
         boolean pending() { return gesture!=null; }
         long lastMove() { return last; }
         boolean arm(Object state,int id,Object current,long time) {
-            if (pending() || state==null || id<0 || time<0) return false;
+            return arm(state,id,current,time,0);
+        }
+        boolean arm(Object state,int id,Object current,long time,long firstPoll) {
+            if (pending() || state==null || id<0 || time<0 ||
+                    firstPoll<0 || firstPoll-time>FIRST) return false;
             gesture=state; task=id; owner=current;
             last=time;
-            next=time+INTERVAL;
+            gate=Math.max(time,firstPoll);
+            next=gate+INTERVAL;
             return true;
         }
         void moved(long time) {
             if (pending() && time>last) {
                 last=time;
-                next=time+INTERVAL;
+                gate=Math.max(time,gate);
+                next=gate+INTERVAL;
             }
         }
         long due(long now) {
-            return pending() && tries<4 && now>=last && now-last<=MAX_WAIT ? next : -1;
+            return pending() && tries<4 && now>=last && now-gate<=MAX_WAIT ? next : -1;
         }
         boolean attempt(long now,Object state,int id,Object current) {
             long due=due(now);
@@ -97,6 +109,39 @@ final class SwipeLift {
     // allowing only small sensor jitter about a fixed point.
     static final int DWELL_MS=90, STILL_MS=106;
     private long stillSince;
+    private long guideAt=-1;
+    private float guideX,guideY;
+    private boolean guiding;
+
+    long guideDue() {
+        return !live() || released || paused || guiding ? -1 : guideAt;
+    }
+
+    boolean revealGuide(long now) {
+        long due=guideDue();
+        if (due<0 || now<due) return false;
+        guiding=true;
+        return true;
+    }
+
+    // A stationary central finger can see the directions before the host
+    // grants a pause. This is paint only: never move the card or arm a hit.
+    private void trackGuide(long time,long lastMove) {
+        if (corner>=0 || mix!=0 || Math.abs(x-ox)>holdSlop || oy-y<holdSlop*2 ||
+                x<width*.25f || x>width*.75f || paused) {
+            guideAt=-1;
+            guiding=false;
+            return;
+        }
+        float dx=x-guideX,dy=y-guideY,jitter=6*density;
+        if (guideAt<0 || dx*dx+dy*dy>jitter*jitter) {
+            long since=guideAt<0 && lastMove>=0 && lastMove<=time &&
+                    time-lastMove<=Preview.FIRST+Preview.MAX_WAIT ? lastMove : time;
+            guideX=x; guideY=y;
+            guideAt=since+72;
+            guiding=false;
+        }
+    }
     private float stillX,stillY;
 
     long pauseDue() {
@@ -148,7 +193,8 @@ final class SwipeLift {
     void clear() {
         id=corner=-1;
         edgeSide=-1;
-        stillSince=-1;
+        stillSince=guideAt=-1;
+        guiding=false;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
         scale=1;
         coverage=mix=tx=ty=0;
@@ -191,6 +237,7 @@ final class SwipeLift {
         mix=t*t*(3-2*t);
         int old=corner;
         corner=up>=holdSlop*2 && side*side+y*y<=radius*radius ? (x<width*.5f?0:1) : -1;
+        trackGuide(time,lastMove);
         if (old!=corner) { entered=time; recoiling=false; }
         if (corner<0) stillSince=-1;
         else {
@@ -289,13 +336,16 @@ final class SwipeLift {
     }
 
     // The host alone grants a pause, and can revoke it while paging.
-    void pause(boolean current) { if (live() && !released) paused=current; }
+    void pause(boolean current) {
+        if (!live() || released) return;
+        paused=current;
+        if (current) { guideAt=-1; guiding=false; }
+    }
 
-    // Give a straight hold the same discoverability as a diagonal once
-    // Quickstep confirms the pause. Never promote that hint to a hit.
+    // A guide is not a pause. Only Quickstep can authorize a drop.
     float guide() {
         if (!live() || released) return 0;
-        if (paused && Math.abs(x-ox)<=holdSlop && y<=oy) return 1;
+        if ((paused || guiding) && Math.abs(x-ox)<=holdSlop && y<=oy) return 1;
         return mix;
     }
 

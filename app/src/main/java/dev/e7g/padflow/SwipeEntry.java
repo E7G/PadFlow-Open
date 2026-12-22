@@ -54,6 +54,33 @@ final class SwipeEntry {
     private long checkedDue=-1;
     private final Runnable checkStill=this::checkStill;
 
+    private boolean guidePosted;
+    private final Runnable showGuide=this::showGuide;
+
+    private void trackGuide() {
+        long due=lift.guideDue();
+        if (due>=0 && !guidePosted) guidePosted=main.postAtTime(showGuide,due);
+    }
+
+    private void showGuide() {
+        guidePosted=false;
+        if (handler==null || consumer==null || finishing || !shown) return;
+        long now=SystemClock.uptimeMillis(),due=lift.guideDue();
+        if (due<0) return;
+        if (now<due) { trackGuide(); return; }
+        try {
+            if (valid() && getObjectField(consumer,"mInteractionHandler")==handler &&
+                    getObjectField(handler,"mGestureState")==gesture &&
+                    callMethod(gesture,"getEndTarget")==null &&
+                    !(boolean)callMethod(gesture,"isHandlingAtomicEvent") &&
+                    (int)callMethod(gesture,"getTopRunningTaskId")==task &&
+                    !(boolean)callMethod(overview,"isSplitSelectionActive") &&
+                    !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
+                    OverviewEntry.sameTask(card,task) && lift.revealGuide(now))
+                hint.point(lastX,lastY,lift,false);
+        } catch (Throwable unsupported) { /* optional cue only */ }
+    }
+
     private void trackStill() {
         long due=lift.pauseDue();
         if (due<0) {
@@ -499,7 +526,7 @@ final class SwipeEntry {
                 consumer=owner; down=e.getDownTime();
                 lastX=e.getRawX(); lastY=e.getRawY();
                 approach.start(lastX,lastY);
-                nextTry=down+72;
+                nextTry=down+SwipeLift.Preview.FIRST;
                 retries=0; askedPause=false; checkedDue=-1;
                 main.postDelayed(idle,8000);
             }
@@ -512,8 +539,12 @@ final class SwipeEntry {
         if (handler==null && a==MotionEvent.ACTION_UP) { clear(); return; }
         long time=e.getEventTime();
         if (handler==null) {
-            if (time<down+72) return;
             preview.moved(time);
+            if (time<down+SwipeLift.Preview.FIRST) {
+                if (!paused && !preview.pending() && time>=down && approach.fastRise(lastX,lastY))
+                    armPreview(getObjectField(owner,"mInteractionHandler"),time);
+                return;
+            }
             boolean tryNow=time>=nextTry;
             if (!tryNow && (paused || preview.pending() || !approach.upward(lastX,lastY))) return;
             Object current=getObjectField(owner,"mInteractionHandler");
@@ -534,7 +565,8 @@ final class SwipeEntry {
     private void armPreview(Object current,long time) {
         try {
             Object state=getObjectField(consumer,"mGestureState");
-            if (state!=null && preview.arm(state,(int)callMethod(state,"getTopRunningTaskId"),current,time))
+            if (state!=null && preview.arm(state,(int)callMethod(state,"getTopRunningTaskId"),
+                    current,time,down+SwipeLift.Preview.FIRST))
                 schedulePreview(time);
         } catch (Throwable unsupported) { stopPreview(); }
     }
@@ -618,6 +650,7 @@ final class SwipeEntry {
             if (lift.corner>=0) main.postAtTime(dwell,time+SwipeLift.DWELL_MS);
         }
         trackStill();
+        trackGuide();
         hint.point(lastX,lastY,lift,signalled);
         if (lift.mix>0 || wasFollowing) {
             wasFollowing=lift.mix>0;
@@ -760,6 +793,8 @@ final class SwipeEntry {
     }
 
     private void stopTracking() {
+        if (guidePosted) main.removeCallbacks(showGuide);
+        guidePosted=false;
         if (waitingForStill) main.removeCallbacks(checkStill);
         waitingForStill=false;
         main.removeCallbacks(dwell);

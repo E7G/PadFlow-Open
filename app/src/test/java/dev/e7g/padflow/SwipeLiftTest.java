@@ -212,6 +212,96 @@ public class SwipeLiftTest {
         assertFalse(path.sample(975,150,1920,1200,1.75f,242));
     }
 
+    @Test public void fastStraightHoldBeforeFirstPollKeepsRealInputTime() {
+        for (int height:new int[]{1200,1920}) {
+            int width=3120-height;
+            float x=width*.5f,y=height*.69f;
+            var path=new SwipeLift.Approach();
+            var preview=new SwipeLift.Preview();
+            Object state=new Object(),owner=new Object();
+            path.start(x,height-5);
+            assertTrue(path.fastRise(x,y));
+            assertTrue(preview.arm(state,7,null,1042,1072));
+            preview.moved(1052);
+            assertEquals(1052,preview.lastMove());
+            assertEquals(1096,preview.due(1053));
+            for (long at:new long[]{1096,1120,1144,1168}) {
+                assertTrue(preview.attempt(at,state,7,owner));
+                assertEquals(at>=1165,path.sample(x,y,width,height,1.75f,at-1000));
+            }
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(7,width,height,1.75f,path.x,path.y));
+            lift.move(x,y,1168,preview.lastMove());
+            assertTrue(lift.revealGuide(1168));
+            assertEquals(1,lift.guide(),0);
+            assertEquals(0,lift.mix,0);
+            assertEquals(-1,lift.pauseDue());
+            assertFalse(lift.ready(1300));
+            lift.release(1300);
+            assertEquals(-1,lift.corner);
+            assertEquals(0,lift.guide(),0);
+        }
+    }
+
+    @Test public void earlyQueueIsBoundedAndDoesNotAdmitLowPaging() {
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertFalse(path.fastRise(960,915));
+        assertFalse(path.fastRise(1760,887));
+        assertFalse(path.fastRise(Float.NaN,800));
+        assertTrue(path.fastRise(740,810));
+        Object state=new Object();
+        var preview=new SwipeLift.Preview();
+        assertFalse(preview.arm(state,7,null,40,113));
+        assertTrue(preview.arm(state,7,null,40,72));
+        assertEquals(-1,preview.due(193));
+        preview.clear();
+        assertTrue(preview.arm(state,7,null,41,72));
+        preview.moved(93);
+        assertEquals(117,preview.due(94));
+        assertFalse(preview.attempt(117,state,8,new Object()));
+        preview.clear();
+        assertEquals(-1,preview.due(120));
+    }
+
+    @Test public void centralCueWaitsForStillnessAndCannotAuthorizeADrop() {
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(7,1920,1200,1.75f,960,960));
+        lift.move(960,850,180);
+        lift.move(963,846,195);
+        assertEquals(252,lift.guideDue());
+        lift.move(960,810,225);
+        assertFalse(lift.revealGuide(296));
+        assertTrue(lift.revealGuide(297));
+        assertFalse(lift.revealGuide(298));
+        assertEquals(1,lift.guide(),0);
+        lift.move(960,786,301);
+        assertEquals(0,lift.guide(),0);
+        lift.move(82,86,355);
+        assertEquals(-1,lift.guideDue());
+        assertTrue(lift.project(7,0,0,1920,1200,370));
+        assertFalse(lift.ready(500));
+        lift.release(500);
+        assertEquals(-1,lift.corner);
+    }
+
+    @Test public void unconfirmedHintRetiresOnReversalPauseAndClear() {
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(7,1920,1200,1.75f,960,960));
+        lift.move(960,836,171);
+        assertTrue(lift.revealGuide(244));
+        lift.move(960,914,260);
+        assertEquals(0,lift.guide(),0);
+        assertEquals(-1,lift.guideDue());
+        lift.move(960,836,280);
+        lift.pause(true);
+        lift.pause(false);
+        assertFalse(lift.revealGuide(405));
+        lift.move(960,820,411);
+        lift.clear();
+        assertFalse(lift.revealGuide(600));
+    }
+
     @Test public void straightLiftCanRevealAfterLastMoveWithoutAGrantedPause() {
         var path=new SwipeLift.Approach();
         var pending=new SwipeLift.Preview();
