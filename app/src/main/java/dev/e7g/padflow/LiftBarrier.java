@@ -17,6 +17,13 @@ final class LiftBarrier implements Runnable {
         }
     }
 
+    // A static thumbnail can detach before the last live write. This
+    // grace is for projection only, never a receipt for starting a task.
+    static boolean liveTail(long elapsed,long release,long generation,Object controller,Object current) {
+        return elapsed>=0 && elapsed<=160 && controller!=null &&
+                Startup.current(release,generation,controller,current);
+    }
+
     enum State { WAIT, WATCH_ALIGNMENT, ACCEPT, DROP }
     private final int task,side;
     private final long generation,started;

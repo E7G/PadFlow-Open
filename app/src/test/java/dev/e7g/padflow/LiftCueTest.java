@@ -7,6 +7,19 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    @Test public void shortPortraitPickupShowsHoldBeforeReady() {
+        for (int side=0;side<2;side++) {
+            LiftCue cue=new LiftCue();
+            cue.begin(100,1);
+            cue.guide(1);
+            cue.update(side==0?331:869,1280,1200,189,1,side,false);
+            assertTrue(cue.follow(1280,1920,1));
+            assertEquals(1f,cue.alpha,0);
+            assertEquals(LiftCue.HOLD,cue.phase);
+            assertEquals(side==0?"分屏·稍作停留":"小窗·稍作停留",cue.action());
+        }
+    }
+
     private SwipeLift corner(int side,boolean portrait,boolean ready) {
         SwipeLift s=new SwipeLift();
         int w=portrait ? 1200:1920, h=3120-w;

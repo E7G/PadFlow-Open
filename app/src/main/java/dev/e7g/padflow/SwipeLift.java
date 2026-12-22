@@ -309,7 +309,10 @@ final class SwipeLift {
         float shift=(px-width*.5f)*direction;
         float horizontal=Math.min(outward/Math.min(136*density,width*.17f),
                 shift/Math.min(172*density,width*.19f));
-        float vertical=(height-py)/(height*.43f);
+        // Use the short edge for comparable thumb travel after a turn.
+        // On a tall display keep a margin above the ordinary guide lane.
+        float rise=Math.max(height*.32f,Math.min(width,height)*.43f);
+        float vertical=(height-py)/rise;
         float v=Math.min(horizontal,vertical);
         float t=Math.max(0,Math.min(1,(v-.72f)/.28f));
         return t*t*(3-2*t);
@@ -326,6 +329,16 @@ final class SwipeLift {
         return split() || side*side+y*y>radius*radius;
     }
     boolean fadePeers() { return reachable && corner==1 && following; }
+
+    // Only quiet the other cards. The running task and split picker
+    // retain their own transforms. No timer: retract on the same MOVE.
+    float peerAlpha(boolean confirmed) {
+        if (!reachable || !anchored || x<=width*.5f || mix<=0) return 1;
+        if (fadePeers() && (confirmed || released)) return .04f;
+        if (released) return 1;
+        float approach=reach(x,y)*mix;
+        return 1-.84f*approach;
+    }
 
     private long edgeFrame;
     private boolean portraitFlush,portraitRim,portraitRelease;
@@ -411,6 +424,11 @@ final class SwipeLift {
         float rise=(up-holdSlop*.5f)/holdSlop;
         float travel=(up+Math.abs(x-ox)-holdSlop)/distance;
         float intent=Math.min(rise,Math.min(travel,lateral/(radius*.7f)));
+        // A portrait stroke may have spent most of its lateral travel by
+        // the time Quickstep binds the live tile. The actual DOWN still
+        // proves the diagonal. Do not rebase the grip or bypass pause.
+        float lane=reach(x,y);
+        if (height>width) intent=Math.max(intent,Math.min(rise,lane));
         float t=Math.min(1,Math.max(0,following ? rise : intent));
         // Once picked up, crossing the center to the other corner must
         // not hand the tile back to the pager for a single frame.
@@ -419,7 +437,7 @@ final class SwipeLift {
         mix=t*t*(3-2*t);
         int old=corner;
         boolean tip=side*side+y*y<=radius*radius;
-        boolean diagonal=following && reach(x,y)>=.999f;
+        boolean diagonal=following && lane>=.999f;
         corner=up>=holdSlop*2 && (tip || diagonal) ? (x<width*.5f?0:1) : -1;
         if (old!=corner) quick=reachable && corner>=0 && time>=begun && time-begun<=320;
         trackGuide(time,lastMove);

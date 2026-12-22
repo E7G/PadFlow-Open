@@ -142,7 +142,10 @@ final class LiftCue {
         // Complete the travel ramp before the two-radius approach zone.
         // Even at full-speed the crop's actual pickup still caps the fade.
         float t=Math.min(1,(SwipeLift.GUIDE_LIMIT-y/height)/(SwipeLift.GUIDE_LIMIT-.56f));
-        float reveal=Math.min(mix,t*t*(3-2*t));
+        // The portrait shortcut can already be selected below the end
+        // of the old fade ramp. Show the hold instruction immediately,
+        // without changing the detector or promoting it to ready.
+        float reveal=phase>=HOLD ? mix : Math.min(mix,t*t*(3-2*t));
         if (reveal<=alpha) return false;
         alpha=reveal;
         return true;

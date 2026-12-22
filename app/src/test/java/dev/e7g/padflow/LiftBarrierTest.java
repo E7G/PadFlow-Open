@@ -32,6 +32,18 @@ public class LiftBarrierTest {
         assertFalse(LiftBarrier.Startup.current(4,4,null,controller));
     }
 
+    @Test public void finalProjectionNeedsTheSameLiveControllerAndGesture() {
+        Object owner=new Object();
+        assertTrue(LiftBarrier.liveTail(0,4,4,owner,owner));
+        assertTrue(LiftBarrier.liveTail(160,4,4,owner,owner));
+        assertFalse(LiftBarrier.liveTail(-1,4,4,owner,owner));
+        assertFalse(LiftBarrier.liveTail(161,4,4,owner,owner));
+        assertFalse(LiftBarrier.liveTail(12,4,5,owner,owner));
+        assertFalse(LiftBarrier.liveTail(12,4,4,null,null));
+        assertFalse(LiftBarrier.liveTail(12,4,4,owner,null));
+        assertFalse(LiftBarrier.liveTail(12,4,4,owner,new Object()));
+    }
+
     private static boolean unexpected() {
         throw new AssertionError("View check before its prerequisite");
     }

@@ -89,7 +89,7 @@ final class SwipeEntry {
     private long down,bindTime;
     private LiftBarrier preparation;
     private final LiftBarrier.Startup startup=new LiftBarrier.Startup();
-    private long releaseGeneration;
+    private long releaseGeneration,submittedAt=-1;
     private Object serialController;
     private final BooleanSupplier aligned=snapshot::aligned, interactive=()->chip.swipeReady(task);
     private int barrierReports;
@@ -191,9 +191,8 @@ final class SwipeEntry {
         if (signalled==ready) return;
         signalled=ready;
         hint.point(lastX,lastY,lift,ready);
-        if (!ready) restorePeers();
+        shadePeers(lift.peerAlpha(ready),ready);
         if (ready) {
-            if (lift.fadePeers()) dimPeers();
             releaseOverscroll();
             OverviewEntry.stage(67108864,"corner ready");
             if (!lift.renewed()) root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -356,7 +355,7 @@ final class SwipeEntry {
                         heldCard.before(p.thisObject,p.args[1]);
                         return;
                     }
-                    if (lift.handingOff() && (chip.snapshot!=snapshot || !valid())) {
+                    if (lift.handingOff() && (!valid() || (chip.snapshot!=snapshot && !liveTail()))) {
                         clear(); return;
                     }
                     boolean original=p.thisObject==simulator;
@@ -457,6 +456,18 @@ final class SwipeEntry {
 
     private Object endScope;
     private boolean reportedPage,reportedSettle,reportedReturn;
+
+    // The clip observer and the system's live tile have distinct
+    // lifetimes. If the former has already gone, keep projecting only
+    // the matching host's own final writes, never create a transaction.
+    private boolean liveTail() {
+        return submittedAt>=0 && chip.snapshot==null && lift.canBridge(task) &&
+                LiftBarrier.liveTail(SystemClock.uptimeMillis()-submittedAt,releaseGeneration,
+                        RemoteDock.generation(),serialController,
+                        getObjectField(overview,"mRecentsAnimationController")) &&
+                sameRelease() && callMethod(overview,"getTaskViewByTaskId",task)==card &&
+                !(boolean)callMethod(card,"isBeingDismissed");
+    }
 
     private boolean sameRelease() {
         return valid() && getObjectField(handler,"mGestureState")==gesture &&
@@ -833,7 +844,7 @@ final class SwipeEntry {
                 lift.paceEdge(rotation,root.getDisplay().getRefreshRate(),SystemClock.uptimeMillis());
             if (!lift.live()) { clear(); return; }
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
-                    " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
+                    " quick="+askedPause+" ready="+signalled+" peers="+peakPeers+" drop="+lift.corner+" cues="+hint.cues()+
                     " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs()+
                     " pickAlpha="+hint.peakPick()+" near="+close+" pin="+lift.pin()+" original="+original+
                     " renewed="+lift.renewed()+" guideSpan="+hint.guideSpan()+
@@ -844,8 +855,7 @@ final class SwipeEntry {
                     " fresh="+fresh+" bothSpan="+hint.bothSpan()+
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
                     " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down));
-            if (!lift.fadePeers()) restorePeers();
-            else dimPeers();
+            shadePeers(lift.peerAlpha(false),true);
             releaseGeneration=RemoteDock.generation();
             finishing=true;
             consumer=null;
@@ -859,7 +869,6 @@ final class SwipeEntry {
         boolean change=lift.move(lastX,lastY,time,preview.lastMove());
         if (!lift.live()) { clear(); return; }
         if (change) {
-            if (!lift.fadePeers()) restorePeers();
             releasedEdge=null;
             signalled=false;
             main.removeCallbacks(dwell);
@@ -867,6 +876,7 @@ final class SwipeEntry {
         }
         trackStill();
         trackGuide();
+        shadePeers(lift.peerAlpha(signalled),false);
         hint.point(lastX,lastY,lift,signalled);
         if (lift.mix>0 || wasFollowing) {
             wasFollowing=lift.mix>0;
@@ -1095,6 +1105,7 @@ final class SwipeEntry {
                 main.removeCallbacks(idle);
                 main.postDelayed(idle,560);
                 LiftBarrier accepted=preparation;
+                if (serial && QUICK_GUIDE && lift.fadePeers()) submittedAt=SystemClock.uptimeMillis();
                 boolean launched=target.launchSwipe(task,destination,snapshot,accepted!=null);
                 if (preparation!=accepted || target!=chip) return;
                 if (!launched) { reject("shortcut"); return; }
@@ -1107,7 +1118,7 @@ final class SwipeEntry {
                             " deferred="+accepted.waits()+" commitWake="+accepted.woken()+
                             " setupMs="+lastCoverMs+" frame="+frameStatus);
                 preparation=null; preparingController=null;
-                if (target.snapshot!=snapshot) clear();
+                if (target.snapshot!=snapshot && !liveTail()) clear();
             } else if (lift.live()) root.postOnAnimation(check);
             else clear();
         } catch (Throwable e) { fail(e); }
@@ -1136,27 +1147,48 @@ final class SwipeEntry {
     }
 
     private final java.util.ArrayList<View> peers=new java.util.ArrayList<>();
-    private static final float QUIET=.04f;
-    private void dimPeers() {
-        if (!(overview instanceof android.view.ViewGroup grid) || !peers.isEmpty()) return;
+    private float peerAlpha=1;
+    private int peakPeers;
+    private void shadePeers(float alpha,boolean refresh) {
+        if (alpha==1) { if (peerAlpha!=1) restorePeers(); return; }
+        if (!(overview instanceof android.view.ViewGroup grid)) return;
+        // Do not walk the pager on each MOVE. Recheck for late cards at
+        // confirmation and release. Yield if another animator took over.
+        boolean collect=peerAlpha==1 || refresh;
+        if (alpha!=peerAlpha) {
+            for (int i=peers.size()-1;i>=0;i--) {
+                View v=peers.get(i);
+                if (v.getTransitionAlpha()!=peerAlpha) peers.remove(i);
+                else if (v.getParent()!=grid || v.getAnimation()!=null) {
+                    v.setTransitionAlpha(1);
+                    peers.remove(i);
+                } else v.setTransitionAlpha(alpha);
+            }
+            peerAlpha=alpha;
+        }
+        if (!collect) return;
         for (int i=0;i<grid.getChildCount();i++) {
             View v=grid.getChildAt(i);
             if (v==card || v.getClass()!=card.getClass() || !v.isShown() ||
-                    v.getTransitionAlpha()!=1 || v.getAnimation()!=null) continue;
+                    v.getTransitionAlpha()!=1 || v.getAnimation()!=null || peers.contains(v)) continue;
             peers.add(v);
-            v.setTransitionAlpha(QUIET);
+            v.setTransitionAlpha(alpha);
         }
+        peakPeers=Math.max(peakPeers,peers.size());
     }
     private void restorePeers() {
         for (int i=0;i<peers.size();i++) {
             View v=peers.get(i);
-            if (v.getTransitionAlpha()==QUIET) v.setTransitionAlpha(1);
+            if (v.getTransitionAlpha()==peerAlpha) v.setTransitionAlpha(1);
         }
         peers.clear();
+        peerAlpha=1;
     }
 
     private void clear() {
         restorePeers();
+        peakPeers=0;
+        submittedAt=-1;
         cancelFrame();
         frameStatus="direct";
         restoreButtons();

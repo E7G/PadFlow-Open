@@ -6,6 +6,99 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SwipeLiftTest {
+    // Match the real band crossing. Starting at the middle of the band
+    // would hide the horizontal displacement already spent before attach.
+    private SwipeLift portraitStroke(int start,int x,int y,boolean early) {
+        SwipeLift.Approach a=new SwipeLift.Approach();
+        a.start(start,1915);
+        if (early) a.sample(start+(x-start)*240f/(1915-y),1675,1200,1920,1.75f,74);
+        assertTrue(a.sample(x,y,1200,1920,1.75f,176));
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(42,1200,1920,1.75f,a.x,a.y));
+        s.reachable(start,0);
+        s.project(42,0,0,1200,1920,176);
+        s.move(x,y,180);
+        return s;
+    }
+
+    @Test public void portraitDiagonalCreditsTravelBeforeTheBandInBothDirections() {
+        for (int dx:new int[]{-269,269}) for (int y:new int[]{980,1280})
+            for (boolean early:new boolean[]{true,false}) {
+                int x=600+dx;
+                SwipeLift s=portraitStroke(600,x,y,early);
+                assertEquals(dx<0?0:1,s.corner);
+                assertEquals(dx<0,s.split());
+                assertTrue(s.waitForLanding());
+                assertEquals(244,s.pauseDue());
+                assertTrue(s.canAskPause(244));
+                assertFalse(s.ready(270));
+                s.pause(true);
+                assertTrue(s.ready(270));
+                s.releaseAt(x,y,292,false,false);
+                assertEquals(118,s.landingMs());
+                assertEquals(dx<0?0:1,s.corner);
+            }
+    }
+
+    @Test public void portraitReachCannotReplacePauseOrCommitAfterRetreat() {
+        for (int dx:new int[]{-269,269}) {
+            SwipeLift s=portraitStroke(600,600+dx,1280,false);
+            assertTrue(s.corner>=0);
+            s.releaseAt(600+dx,1280,292,false,false);
+            assertEquals(-1,s.corner);
+            for (int y:new int[]{950,1280,1440}) {
+                s=portraitStroke(600,600+dx,1280,false);
+                s.pause(true);
+                int x=y==1440?600+dx:600;
+                s.move(x,y,291);
+                assertEquals(-1,s.corner);
+                assertFalse(s.fadePeers());
+                s.releaseAt(x,y,320,false,false);
+                assertEquals(-1,s.corner);
+            }
+        }
+    }
+
+    @Test public void portraitRequiresRiseAndAnOutwardStrokeNotJustSidePosition() {
+        for (int[] a:new int[][]{{600,600,980},{600,869,1440},{600,815,1220},
+                {600,385,1220},{810,869,980},{980,869,980},{350,330,1280}}) {
+            SwipeLift s=portraitStroke(a[0],a[1],a[2],false);
+            assertEquals(-1,s.corner);
+            assertEquals(-1,s.pauseDue());
+        }
+    }
+
+    @Test public void peersFadeBeforeConfirmationButNeverGrantTheDrop() {
+        SwipeLift s=portraitStroke(600,869,1370,false);
+        float near=s.peerAlpha(false);
+        assertTrue(near<1 && near>.16f);
+        s.move(869,1280,210);
+        assertEquals(.16f,s.peerAlpha(false),.001f);
+        assertFalse(s.ready(320));
+        s.releaseAt(869,1280,320,false,false);
+        assertEquals(-1,s.corner);
+        assertEquals(1f,s.peerAlpha(true),0);
+    }
+
+    @Test public void peersRecoverOnRetreatSplitAndSystemVeto() {
+        SwipeLift s=portraitStroke(600,869,1280,false);
+        s.pause(true);
+        assertTrue(s.ready(260));
+        assertEquals(.04f,s.peerAlpha(true),0);
+        s.move(600,1200,280);
+        assertEquals(1f,s.peerAlpha(false),0);
+        s.move(331,1200,310);
+        assertTrue(s.split());
+        assertEquals(1f,s.peerAlpha(true),0);
+        s.move(869,1200,380);
+        s.releaseAt(869,1200,500,false,false);
+        assertEquals(.04f,s.peerAlpha(false),0);
+        s.destination(false);
+        assertEquals(1f,s.peerAlpha(true),0);
+        s.clear();
+        assertEquals(1f,s.peerAlpha(true),0);
+    }
+
     @Test public void shortDiagonalArmsBothDirectionsAndCancelsAtCentre() {
         for (int dir:new int[]{-1,1}) {
             SwipeLift s=new SwipeLift();
