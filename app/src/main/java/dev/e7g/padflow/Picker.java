@@ -23,7 +23,6 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.text.Collator;
 import java.util.ArrayList;
-import java.util.Locale;
 
 /** No exported command channel: a launch is always an explicit user selection. */
 public class Picker extends Activity {
@@ -56,7 +55,7 @@ public class Picker extends Activity {
 
     public static final class Side extends Picker {}
     private final boolean side=this instanceof Side;
-    private record Entry(String name, String key, ComponentName component) {}
+    private record Entry(String name, String pinKey, ComponentName component) {}
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService loader=
             java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"PadFlow-picker"));
@@ -279,26 +278,30 @@ public class Picker extends Activity {
                 var a=r.activityInfo;
                 if (a.exported && !getPackageName().equals(a.packageName)) {
                     String label=r.loadLabel(pm).toString();
-                    apps.add(new Entry(label,label.toLowerCase(Locale.ROOT),new ComponentName(a.packageName,a.name)));
+                    ComponentName component=new ComponentName(a.packageName,a.name);
+                    apps.add(new Entry(label,side ? component.flattenToString() : "",component));
                 }
             }
             Collator collator=Collator.getInstance();
             apps.sort((a,b)->collator.compare(a.name,b.name));
             var prefs=getSharedPreferences("sidebar",MODE_PRIVATE);
             var pins=new java.util.HashSet<>(prefs.getStringSet("pinned",java.util.Set.of()));
-            if (side) apps.sort(java.util.Comparator.comparing(
-                    a->!pins.contains(a.component.flattenToString())));
+            PickerIndex index=new PickerIndex(apps.size(),i->apps.get(i).name);
+            if (side && !pins.isEmpty()) index.rank(pins,i->apps.get(i).pinKey);
             runOnUiThread(()->{
                 if (isFinishing() || isDestroyed()) return;
-                ArrayList<Entry> visible=new ArrayList<>();
                 BaseAdapter adapter=new BaseAdapter(){
-                    public int getCount(){ return visible.size(); }
-                    public Entry getItem(int i){ return visible.get(i); }
-                    public long getItemId(int i){ return i; }
+                    public int getCount(){ return index.size(); }
+                    public Entry getItem(int i){
+                        int id=index.id(i);
+                        return id<0 ? null : apps.get(id);
+                    }
+                    public long getItemId(int i){ return index.id(i); }
+                    public boolean hasStableIds(){ return true; }
                     public View getView(int i,View old,ViewGroup parent) {
                         TextView row=old==null ? (side ? new IconRow((SideList)parent) : new TextView(Picker.this)) : (TextView)old;
                         Entry item=getItem(i);
-                        row.setText(side && pins.contains(item.component.flattenToString()) ?
+                        row.setText(side && pins.contains(item.pinKey) ?
                                 "★  "+item.name : item.name);
                         row.setSingleLine();
                         row.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -307,40 +310,79 @@ public class Picker extends Activity {
                         row.setMinHeight(dp(58));
                         row.setPadding(dp(8),0,0,0);
                         if (row instanceof IconRow iconRow) icon(iconRow,item.component);
+                        else row.setTag(item.component);
                         return row;
                     }
                 };
                 list.setAdapter(adapter);
-                SearchView.OnQueryTextListener filter=new SearchView.OnQueryTextListener(){
+                var filter=new SearchView.OnQueryTextListener(){
+                    private boolean requested,loading;
+                    private void message() {
+                        empty.setText(loading && index.wantsSpelling() ? R.string.spelling : R.string.no_results);
+                    }
+                    private void requestSpelling() {
+                        if (requested || !index.wantsSpelling() || loader.isShutdown()) return;
+                        requested=loading=true;
+                        loader.execute(()->{
+                            PickerIndex.Spelling[] result;
+                            try {
+                                var converter=android.icu.text.Transliterator.getInstance("Han-Latin");
+                                result=index.build(converter::transliterate);
+                            } catch (RuntimeException unavailable) {
+                                // A ROM without this ICU transform still supports label search.
+                                result=null;
+                            }
+                            var ready=result;
+                            runOnUiThread(()->{
+                                if (isFinishing() || isDestroyed() || launchPending) return;
+                                loading=false;
+                                if (index.accept(ready)) adapter.notifyDataSetChanged();
+                                message();
+                            });
+                        });
+                    }
+                    private void replaced() {
+                        list.cancelPendingInputEvents();
+                        list.cancelLongPress();
+                        if (list instanceof SideList rail) {
+                            rail.stopReturn(false);
+                            rail.clearDrag();
+                            discardPress();
+                            if (preparing!=null && !preparing.gate.confirmed()) cancelTap();
+                        }
+                        adapter.notifyDataSetChanged();
+                        list.setSelection(0);
+                    }
                     public boolean onQueryTextSubmit(String value) {
                         search.clearFocus();
                         return true;
                     }
                     public boolean onQueryTextChange(String value) {
-                        String key=value.trim().toLowerCase(Locale.ROOT);
-                        visible.clear();
-                        for (Entry app:apps) if (app.key.contains(key)) visible.add(app);
-                        adapter.notifyDataSetChanged();
-                        list.setSelection(0);
+                        if (!index.filter(value)) return true;
+                        requestSpelling();
+                        message();
+                        replaced();
                         return true;
                     }
                 };
                 search.setOnQueryTextListener(filter);
                 filter.onQueryTextChange(search.getQuery().toString());
                 list.setOnItemClickListener((l,v,i,id)->{
-                    if (i>=0 && i<visible.size()) launch(visible.get(i).component,v,null);
+                    if (!index.bound(i,id)) return;
+                    Entry selected=apps.get(index.id(i));
+                    if (selected.component.equals(v.getTag())) launch(selected.component,v,null);
                 });
                 if (side) list.setOnItemLongClickListener((l,v,i,id)->{
-                    if (i<0 || i>=visible.size()) return false;
-                    ComponentName component=visible.get(i).component;
-                    String key=component.flattenToString();
+                    if (!index.bound(i,id)) return false;
+                    Entry selected=apps.get(index.id(i));
+                    ComponentName component=selected.component;
+                    if (!component.equals(v.getTag())) return false;
+                    String key=selected.pinKey;
                     Runnable toggle=()->{
                         if (!pins.remove(key)) pins.add(key);
                         prefs.edit().putStringSet("pinned",new java.util.HashSet<>(pins)).apply();
-                        apps.sort(java.util.Comparator.<Entry,Boolean>comparing(
-                                a->!pins.contains(a.component.flattenToString()))
-                                .thenComparing((a,b)->collator.compare(a.name,b.name)));
-                        filter.onQueryTextChange(search.getQuery().toString());
+                        index.rank(pins,i2->apps.get(i2).pinKey);
+                        filter.replaced();
                     };
                     if (split==null) { toggle.run(); return true; }
                     PopupMenu menu=new PopupMenu(this,v,Gravity.END);
@@ -1166,9 +1208,11 @@ public class Picker extends Activity {
                 clearDrag();
                 x=e.getRawX(); y=e.getRawY();
                 int pos=pointToPosition((int)e.getX(),(int)e.getY());
-                if (pos>=0 && getItemAtPosition(pos) instanceof Entry entry) {
+                View hit=pos<0 ? null : getChildAt(pos-getFirstVisiblePosition());
+                if (hit!=null && getItemAtPosition(pos) instanceof Entry entry &&
+                        entry.component.equals(hit.getTag())) {
                     item=entry;
-                    row=getChildAt(pos-getFirstVisiblePosition());
+                    row=hit;
                     if (onFilterTouchEventForSecurity(e)) {
                         long down=e.getPointerCount()==1 &&
                                 e.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN) ?

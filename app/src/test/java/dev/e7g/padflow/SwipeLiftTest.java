@@ -1,6 +1,7 @@
 package dev.e7g.padflow;
 
 import java.util.Random;
+import dev.e7g.padflow.SwipeLift.Preview.Step;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -301,7 +302,7 @@ public class SwipeLiftTest {
         assertTrue(pending.arm(state,8,owner,53,72));
         long now=96;
         while (true) {
-            assertTrue(pending.attempt(now,state,8,owner));
+            assertEquals(Step.ATTACH,pending.attempt(now,state,8,owner,true));
             if (path.sample(960+dx,906,1920,1200,1.75f,now)) break;
             now+=24;
         }
@@ -396,7 +397,7 @@ public class SwipeLiftTest {
             assertEquals(1052,preview.lastMove());
             assertEquals(1096,preview.due(1053));
             for (long at:new long[]{1096,1120,1144,1168}) {
-                assertTrue(preview.attempt(at,state,7,owner));
+                assertEquals(Step.ATTACH,preview.attempt(at,state,7,owner,true));
                 assertEquals(at>=1165,path.sample(x,y,width,height,1.75f,at-1000));
             }
             var lift=new SwipeLift();
@@ -429,7 +430,7 @@ public class SwipeLiftTest {
         assertTrue(preview.arm(state,7,null,41,72));
         preview.moved(93);
         assertEquals(117,preview.due(94));
-        assertFalse(preview.attempt(117,state,8,new Object()));
+        assertEquals(Step.STOP,preview.attempt(117,state,8,new Object(),true));
         preview.clear();
         assertEquals(-1,preview.due(120));
     }
@@ -566,9 +567,9 @@ public class SwipeLiftTest {
         path.start(960,1195);
         assertFalse(path.sample(962,744,1920,1200,1.75f,121));
         assertTrue(pending.arm(state,8,owner,121));
-        assertTrue(pending.attempt(145,state,8,owner));
+        assertEquals(Step.ATTACH,pending.attempt(145,state,8,owner,true));
         assertFalse(path.sample(962,744,1920,1200,1.75f,145));
-        assertTrue(pending.attempt(169,state,8,owner));
+        assertEquals(Step.ATTACH,pending.attempt(169,state,8,owner,true));
         assertTrue(path.sample(962,744,1920,1200,1.75f,169));
         var lift=new SwipeLift();
         assertTrue(lift.begin(8,1920,1200,1.75f,path.x,path.y));
@@ -589,9 +590,9 @@ public class SwipeLiftTest {
             path.start(w/2f,h-5);
             assertTrue(path.upward(x,86));
             assertTrue(pending.arm(state,7,null,355));
-            assertTrue(pending.attempt(379,state,7,owner));
+            assertEquals(Step.ATTACH,pending.attempt(379,state,7,owner,true));
             assertTrue(path.sample(x,86,w,h,1.75f,379));
-            assertTrue(pending.attempt(403,state,7,owner));
+            assertEquals(Step.ATTACH,pending.attempt(403,state,7,owner,true));
             assertTrue(path.sample(x,86,w,h,1.75f,403));
             var lift=new SwipeLift();
             assertTrue(lift.begin(7,w,h,1.75f,path.x,path.y));
@@ -635,14 +636,100 @@ public class SwipeLiftTest {
         for (long now=124;now<=420;now+=4) {
             preview.moved(now);
             assertEquals(now+24,preview.due(now));
-            assertFalse(preview.attempt(now,state,8,owner));
+            assertEquals(Step.STOP,preview.attempt(now,state,8,owner,true));
         }
         preview.moved(400);
         assertEquals(444,preview.due(440));
-        assertTrue(preview.attempt(460,state,8,owner));
+        assertEquals(Step.ATTACH,preview.attempt(460,state,8,owner,true));
         assertEquals(484,preview.due(460));
-        assertFalse(preview.attempt(461,state,8,owner));
+        assertEquals(Step.STOP,preview.attempt(461,state,8,owner,true));
         assertEquals(-1,preview.due(541));
+    }
+
+    @Test public void stillStraightStrokeSurvivesLateHandlerWithoutAnotherMove() {
+        Object state=new Object(),owner=new Object();
+        for (int h:new int[]{1200,1920}) {
+            var preview=new SwipeLift.Preview();
+            var path=new SwipeLift.Approach();
+            int w=3120-h;
+            float x=w*.5f,y=h*.69f;
+            path.start(x,h-5);
+            assertTrue(path.fastRise(x,y));
+            assertTrue(preview.arm(state,8,null,1052,1072));
+            assertEquals(Step.WAIT,preview.attempt(1096,state,8,null,false));
+            assertEquals(Step.WAIT,preview.attempt(1120,state,8,owner,false));
+            assertEquals(Step.ATTACH,preview.attempt(1144,state,8,owner,true));
+            assertFalse(path.sample(x,y,w,h,1.75f,144));
+            assertEquals(Step.ATTACH,preview.attempt(1168,state,8,owner,true));
+            assertTrue(path.sample(x,y,w,h,1.75f,168));
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(8,w,h,1.75f,path.x,path.y));
+            lift.move(x,y,1168,preview.lastMove());
+            assertTrue(lift.revealGuide(1168));
+            assertEquals(1,lift.paintedGuide(),0);
+            assertEquals(0,lift.mix,0);
+            assertEquals(-1,lift.corner);
+            assertFalse(lift.ready(1300));
+        }
+    }
+
+    @Test public void lateHandlerCanShowADiagonalButNeverConfirmItAlone() {
+        for (int h:new int[]{1200,1920}) for (boolean left:new boolean[]{true,false}) {
+            int w=3120-h;
+            float x=left?82:w-82;
+            Object state=new Object(),owner=new Object();
+            var preview=new SwipeLift.Preview();
+            var path=new SwipeLift.Approach();
+            path.start(w*.5f,h-5);
+            assertTrue(preview.arm(state,8,null,207));
+            assertEquals(Step.WAIT,preview.attempt(231,state,8,null,false));
+            assertEquals(Step.ATTACH,preview.attempt(255,state,8,owner,true));
+            assertTrue(path.sample(x,86,w,h,1.75f,255));
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(8,w,h,1.75f,path.x,path.y));
+            lift.move(x,86,255,preview.lastMove());
+            assertEquals(left?0:1,lift.corner);
+            assertEquals(1,lift.paintedGuide(),0);
+            assertFalse(lift.ready(255));
+            lift.release(255);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void aPendingHandlerCannotChangeOrDisappear() {
+        Object state=new Object(),owner=new Object();
+        for (Object other:new Object[]{null,new Object()}) {
+            var preview=new SwipeLift.Preview();
+            assertTrue(preview.arm(state,8,null,120));
+            assertEquals(Step.WAIT,preview.attempt(144,state,8,owner,false));
+            assertEquals(Step.STOP,preview.attempt(168,state,8,other,other!=null));
+        }
+    }
+
+    @Test public void noHandlerNeverExtendsTheFourChecksOrDeadline() {
+        Object state=new Object();
+        for (Object current:new Object[]{null,new Object()}) {
+            var preview=new SwipeLift.Preview();
+            assertTrue(preview.arm(state,8,null,120));
+            for (long time:new long[]{144,168,192})
+                assertEquals(Step.WAIT,preview.attempt(time,state,8,current,false));
+            assertEquals(Step.STOP,preview.attempt(216,state,8,current,false));
+            assertEquals(-1,preview.due(216));
+            preview.clear();
+            assertTrue(preview.arm(state,8,null,120));
+            assertEquals(Step.STOP,preview.attempt(217,state,8,current,false));
+        }
+    }
+
+    @Test public void missingHandlerCannotCarryPreviewAcrossPauseOrAnotherTask() {
+        Object state=new Object();
+        var preview=new SwipeLift.Preview();
+        assertTrue(preview.arm(state,8,null,120));
+        assertEquals(Step.WAIT,preview.attempt(144,state,8,null,false));
+        assertEquals(Step.STOP,preview.attempt(168,state,9,null,false));
+        assertEquals(Step.STOP,preview.attempt(168,new Object(),8,null,false));
+        preview.clear();
+        assertEquals(Step.STOP,preview.attempt(168,state,8,new Object(),true));
     }
 
     @Test public void previewChecksBoundedAndRevocableOnUpCancelOrNativePause() {
@@ -651,10 +738,10 @@ public class SwipeLiftTest {
         var owner=new Object();
         for (int end=0;end<=4;end++) {
             assertTrue(preview.arm(state,8,owner,120));
-            for (int n=1;n<=end;n++) assertTrue(preview.attempt(120+24*n,state,8,owner));
-            if (end==4) assertFalse(preview.attempt(240,state,8,owner));
+            for (int n=1;n<=end;n++) assertEquals(Step.ATTACH,preview.attempt(120+24*n,state,8,owner,true));
+            if (end==4) assertEquals(Step.STOP,preview.attempt(240,state,8,owner,true));
             preview.clear();
-            assertFalse(preview.attempt(240,state,8,owner));
+            assertEquals(Step.STOP,preview.attempt(240,state,8,owner,true));
             assertFalse(preview.pending());
         }
     }
@@ -667,10 +754,10 @@ public class SwipeLiftTest {
         assertFalse(preview.arm(state,-1,owner,120));
         assertTrue(preview.arm(state,8,owner,120));
         assertFalse(preview.arm(state,9,owner,120));
-        assertFalse(preview.attempt(144,state,9,owner));
-        assertFalse(preview.attempt(144,state,8,new Object()));
-        assertFalse(preview.attempt(144,new Object(),8,owner));
-        assertFalse(preview.attempt(144,state,8,null));
+        assertEquals(Step.STOP,preview.attempt(144,state,9,owner,true));
+        assertEquals(Step.STOP,preview.attempt(144,state,8,new Object(),true));
+        assertEquals(Step.STOP,preview.attempt(144,new Object(),8,owner,true));
+        assertEquals(Step.STOP,preview.attempt(144,state,8,null,false));
         var path=new SwipeLift.Approach();
         path.start(960,1195);
         assertFalse(path.upward(1700,1020));

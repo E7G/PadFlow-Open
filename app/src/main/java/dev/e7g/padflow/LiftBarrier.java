@@ -1,13 +1,26 @@
 package dev.e7g.padflow;
 
+import java.util.function.BooleanSupplier;
+
 /** Per-switch receipt. A late host frame can only mark its own receipt; it has
  * no reference to the launcher, task objects, or a runnable that opens a window. */
 final class LiftBarrier implements Runnable {
-    enum State { WAIT, ACCEPT, DROP }
+    enum State { WAIT, WATCH_ALIGNMENT, ACCEPT, DROP }
     private final int task,side;
     private final long generation,started;
     private volatile boolean drawn;
-    private boolean done;
+    private boolean done,watching,woken;
+    private int waits;
+
+    int waits() { return waits; }
+    boolean woken() { return woken; }
+
+    // A frame is only a wakeup for the existing check, never an acceptance.
+    boolean wake(LiftBarrier current) {
+        if (current!=this || done || !watching || woken) return false;
+        woken=true;
+        return true;
+    }
 
     LiftBarrier(int task,int side,long generation,long now) {
         this.task=task;
@@ -18,13 +31,23 @@ final class LiftBarrier implements Runnable {
 
     @Override public void run() { drawn=true; }
 
-    State poll(int id,int corner,long current,long now,boolean owner,boolean interactive) {
+    State poll(int id,int corner,long current,long now,boolean owner,
+               BooleanSupplier aligned,BooleanSupplier interactive) {
         if (done || !owner || task<0 || task!=id || side<0 || side>1 || side!=corner ||
                 generation!=current || now<started || now-started>550) {
             done=true;
             return State.DROP;
         }
-        if (!drawn || !interactive) return State.WAIT;
+        // Identity and timeout checks stay live on every frame. Delay reading
+        // view transforms and Quickstep's busy state until they can matter.
+        if (!drawn) { waits++; return State.WAIT; }
+        if (!aligned.getAsBoolean()) {
+            waits++;
+            if (watching) return State.WAIT;
+            watching=true;
+            return State.WATCH_ALIGNMENT;
+        }
+        if (!interactive.getAsBoolean()) return State.WAIT;
         done=true;
         return State.ACCEPT;
     }

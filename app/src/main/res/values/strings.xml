@@ -3,7 +3,8 @@
     <string name="intro">点选应用，请求系统以小窗打开。手势功能需另行启用 LSPosed 模块。</string>
     <string name="show_guide">查看手势与启用方法</string>
     <string name="help">手势指南</string>
-    <string name="search_apps">搜索应用名称</string>
+    <string name="search_apps">名称、拼音或首字母</string>
+    <string name="spelling">正在匹配拼音…</string>
     <string name="no_results">未找到匹配的应用</string>
     <item type="id" name="app_search"/>
     <string name="rail_pin">点按或%1$s · 长按置顶或取消</string>

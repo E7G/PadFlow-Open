@@ -10,6 +10,7 @@ import android.view.SurfaceControl;
 import android.view.View;
 import android.widget.EdgeEffect;
 import android.widget.FrameLayout;
+import java.util.function.BooleanSupplier;
 import de.robv.android.xposed.XC_MethodHook;
 import static de.robv.android.xposed.XposedHelpers.*;
 
@@ -46,6 +47,8 @@ final class SwipeEntry {
     private boolean finishing,dirty,posted,shown,wasFollowing,paused;
     private long down,bindTime;
     private LiftBarrier preparation;
+    private final BooleanSupplier aligned=snapshot::aligned, interactive=()->chip.swipeReady(task);
+    private int barrierReports;
     private Object preparingController;
     private boolean attempted;
     private float lastX,lastY;
@@ -592,11 +595,16 @@ final class SwipeEntry {
         try {
             Object current=getObjectField(consumer,"mInteractionHandler");
             Object state=getObjectField(consumer,"mGestureState");
-            if (state==null || !preview.attempt(now,state,(int)callMethod(state,"getTopRunningTaskId"),current) ||
-                    getObjectField(current,"mGestureState")!=state ||
-                    !getBooleanField(current,"mGestureStarted") ||
-                    callMethod(state,"getEndTarget")!=null ||
-                    (boolean)callMethod(state,"isHandlingAtomicEvent")) { stopPreview(); return; }
+            if (state==null || callMethod(state,"getEndTarget")!=null ||
+                    (boolean)callMethod(state,"isHandlingAtomicEvent") ||
+                    (current!=null && getObjectField(current,"mGestureState")!=state)) {
+                stopPreview(); return;
+            }
+            SwipeLift.Preview.Step step=preview.attempt(now,state,
+                    (int)callMethod(state,"getTopRunningTaskId"),current,
+                    current!=null && getBooleanField(current,"mGestureStarted"));
+            if (step==SwipeLift.Preview.Step.STOP) { stopPreview(); return; }
+            if (step==SwipeLift.Preview.Step.WAIT) { schedulePreview(now); return; }
             nextTry=now+SwipeLift.Preview.INTERVAL;
             if (!connect(current,now)) schedulePreview(now);
         } catch (Throwable failure) { fail(failure); }
@@ -739,12 +747,26 @@ final class SwipeEntry {
         // postFrameDrawn callback and gesture release, in either order.
         callMethod(overview,"switchToScreenshot",(Runnable)()->{
             receipt.run();
-            if (Looper.myLooper()!=main.getLooper() || preparation!=receipt) return;
-            root.removeCallbacks(check);
-            main.post(check);
+            scheduleCheck(receipt);
         });
         // A synchronous completion was already observed by this check.
         main.removeCallbacks(check);
+    }
+
+    // Neither callback can open a task directly. Queue a full revalidation
+    // outside the host's callbacks and coalesce with the animation poll.
+    private void scheduleCheck(LiftBarrier receipt) {
+        if (Looper.myLooper()!=main.getLooper() || preparation!=receipt) return;
+        root.removeCallbacks(check);
+        main.removeCallbacks(check);
+        main.post(check);
+    }
+
+    private void watchAlignment(LiftBarrier receipt) {
+        snapshot.afterAlignment(()->{
+            if (Looper.myLooper()==main.getLooper() && receipt.wake(preparation))
+                scheduleCheck(receipt);
+        });
     }
 
     // A visible drop target is not a launch receipt. On a cold launcher
@@ -764,13 +786,14 @@ final class SwipeEntry {
                     (int)callMethod(gesture,"getTopRunningTaskId")!=task) { reject("target"); return; }
             if (callMethod(overview,"getTaskViewByTaskId",task)!=card ||
                     !OverviewEntry.sameTask(card,task)) { reject("card"); return; }
-            boolean ready=chip.swipeReady(task);
+            boolean ready=preparation==null && chip.swipeReady(task);
             if (!ready && !attempted) prepare(now);
             if (preparation!=null) {
                 boolean owner=chip.snapshot==snapshot && callMethod(overview,"getRunningTaskView")==card &&
                         getObjectField(overview,"mRecentsAnimationController")==preparingController;
                 LiftBarrier.State state=preparation.poll(task,lift.corner,RemoteDock.generation(),now,
-                        owner,ready && snapshot.aligned());
+                        owner,aligned,interactive);
+                if (state==LiftBarrier.State.WATCH_ALIGNMENT) watchAlignment(preparation);
                 if (state==LiftBarrier.State.DROP) { reject("cover"); return; }
                 ready=state==LiftBarrier.State.ACCEPT;
             }
@@ -779,8 +802,13 @@ final class SwipeEntry {
                 OverviewEntry.Chip target=chip;
                 main.removeCallbacks(idle);
                 main.postDelayed(idle,560);
-                boolean prepared=preparation!=null;
-                if (!target.launchSwipe(task,destination,snapshot,prepared)) { reject("shortcut"); return; }
+                LiftBarrier accepted=preparation;
+                boolean launched=target.launchSwipe(task,destination,snapshot,accepted!=null);
+                if (preparation!=accepted || target!=chip) return;
+                if (!launched) { reject("shortcut"); return; }
+                if (accepted!=null && barrierReports++<8)
+                    android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+
+                            " deferred="+accepted.waits()+" commitWake="+accepted.woken());
                 preparation=null; preparingController=null;
                 if (target.snapshot!=snapshot) clear();
             } else if (lift.live()) root.postOnAnimation(check);

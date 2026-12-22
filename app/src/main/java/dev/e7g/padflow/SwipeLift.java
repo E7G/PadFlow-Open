@@ -65,6 +65,7 @@ final class SwipeLift {
     // handles. Only revisit an idle stroke. Never replay or retain input.
     static final class Preview {
         static final int FIRST=72, INTERVAL=24, MAX_WAIT=120;
+        private static final int MAX_TRIES=4;
         private int tries,task;
         private Object gesture,owner;
         private long last=-1,next=-1,gate=-1;
@@ -101,16 +102,22 @@ final class SwipeLift {
             }
         }
         long due(long now) {
-            return pending() && tries<4 && now>=last && now-gate<=MAX_WAIT ? next : -1;
+            return pending() && tries<MAX_TRIES && now>=last && now-gate<=MAX_WAIT ? next : -1;
         }
-        boolean attempt(long now,Object state,int id,Object current) {
+        enum Step { STOP, WAIT, ATTACH }
+
+        // The final MOVE may precede both creation and start of the host
+        // handler. Spend the same finite budget while waiting, and never
+        // rebind a handler that has already been seen.
+        Step attempt(long now,Object state,int id,Object current,boolean started) {
             long due=due(now);
-            if (due<0 || now<due || gesture!=state || task!=id || current==null ||
-                    (owner!=null && owner!=current)) return false;
+            if (due<0 || now<due || gesture!=state || task!=id ||
+                    (owner!=null && owner!=current)) return Step.STOP;
             owner=current;
             tries++;
             next=now+INTERVAL;
-            return true;
+            if (current!=null && started) return Step.ATTACH;
+            return tries<MAX_TRIES && next-gate<=MAX_WAIT ? Step.WAIT : Step.STOP;
         }
     }
 

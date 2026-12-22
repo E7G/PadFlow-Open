@@ -28,6 +28,14 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private FrameLayout card;
     private View thumb,root;
     private ViewTreeObserver observer;
+    private Runnable alignmentCommit;
+
+    // Only the prepared swipe path asks for this, after the host draw
+    // receipt. Keep the normal next-frame check as a fallback.
+    void afterAlignment(Runnable wake) {
+        if (card!=null && !owns && observer!=null && observer.isAlive() &&
+                root.isHardwareAccelerated()) alignmentCommit=wake;
+    }
     private int id,side,rotation,width,height;
     private boolean owns;
     private float sx,sy,tx,ty,outSx,outSy,outTx,outTy;
@@ -262,13 +270,25 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         owns=true;
         card.setScaleX(outSx); card.setScaleY(outSy);
         card.setTranslationX(outTx); card.setTranslationY(outTy);
+        if (alignmentCommit!=null && observer.isAlive()) {
+            try { observer.registerFrameCommitCallback(alignmentCommit); }
+            catch (RuntimeException unavailable) { alignmentCommit=null; }
+        }
     }
 
     void reset() { release(false); }
 
     private void release(boolean faded) {
         if (card==null) return;
-        if (observer!=null && observer.isAlive()) observer.removeOnPreDrawListener(this);
+        Runnable wake=alignmentCommit;
+        alignmentCommit=null;
+        if (observer!=null && observer.isAlive()) {
+            observer.removeOnPreDrawListener(this);
+            if (wake!=null && owns) {
+                try { observer.unregisterFrameCommitCallback(wake); }
+                catch (RuntimeException unavailable) { /* receipt rejects stale callbacks */ }
+            }
+        }
         if (root!=null) root.removeCallbacks(this);
         screenshotMode=null; checkedMode=false;
         removeGhost(faded);

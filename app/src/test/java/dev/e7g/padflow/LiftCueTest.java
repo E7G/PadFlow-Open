@@ -1,5 +1,6 @@
 package dev.e7g.padflow;
 
+import dev.e7g.padflow.SwipeLift.Preview.Step;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -275,7 +276,7 @@ public class LiftCueTest {
         assertTrue(pending.arm(state,8,owner,1052,1072));
         assertEquals(0,pending.fadeWait(1095));
         for (long time:new long[]{1096,1120,1144,1168})
-            assertTrue(pending.attempt(time,state,8,owner));
+            assertEquals(Step.ATTACH,pending.attempt(time,state,8,owner,true));
         // The fourth check is valid even though no more checks can run.
         assertEquals(116,pending.fadeWait(1168));
         cue.begin(1168,1,pending.fadeWait(1168));

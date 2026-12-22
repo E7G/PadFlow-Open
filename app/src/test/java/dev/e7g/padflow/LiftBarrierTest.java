@@ -3,62 +3,137 @@ package dev.e7g.padflow;
 import org.junit.Test;
 import static dev.e7g.padflow.LiftBarrier.State.*;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class LiftBarrierTest {
     private final LiftBarrier receipt=new LiftBarrier(31,1,5,100);
 
+    private static boolean unexpected() {
+        throw new AssertionError("View check before its prerequisite");
+    }
+
+    @Test public void skipViewReadsUntilTheHostDrawsAndTheCardAligns() {
+        for (int time=100;time<180;time+=16)
+            assertEquals(WAIT,receipt.poll(31,1,5,time,true,
+                    LiftBarrierTest::unexpected,LiftBarrierTest::unexpected));
+        receipt.run();
+        assertEquals(WATCH_ALIGNMENT,receipt.poll(31,1,5,180,true,()->false,LiftBarrierTest::unexpected));
+        assertEquals(WAIT,receipt.poll(31,1,5,196,true,()->false,LiftBarrierTest::unexpected));
+        assertEquals(7,receipt.waits());
+        int[] reads={0};
+        assertEquals(ACCEPT,receipt.poll(31,1,5,212,true,()->true,()->++reads[0]==1));
+        assertEquals(1,reads[0]);
+    }
+
+    @Test public void wakeRequiresAWatchAndOnlyRunsOnce() {
+        assertFalse(receipt.wake(receipt));
+        receipt.run();
+        assertFalse(receipt.wake(receipt));
+        assertEquals(WATCH_ALIGNMENT,receipt.poll(31,1,5,110,true,()->false,LiftBarrierTest::unexpected));
+        assertFalse(receipt.wake(null));
+        assertFalse(receipt.wake(new LiftBarrier(31,1,5,100)));
+        assertTrue(receipt.wake(receipt));
+        assertFalse(receipt.wake(receipt));
+        assertTrue(receipt.woken());
+    }
+
+    @Test public void wakeDoesNotReplaceAlignmentOrInteraction() {
+        receipt.run();
+        assertEquals(WATCH_ALIGNMENT,receipt.poll(31,1,5,110,true,()->false,LiftBarrierTest::unexpected));
+        assertTrue(receipt.wake(receipt));
+        assertEquals(WAIT,receipt.poll(31,1,5,120,true,()->false,LiftBarrierTest::unexpected));
+        assertEquals(WAIT,receipt.poll(31,1,5,130,true,()->true,()->false));
+        assertEquals(ACCEPT,receipt.poll(31,1,5,140,true,()->true,()->true));
+        assertEquals(DROP,receipt.poll(31,1,5,144,true,
+                LiftBarrierTest::unexpected,LiftBarrierTest::unexpected));
+    }
+
+    @Test public void noCommitCallbackStillAllowsNormalFrame() {
+        receipt.run();
+        assertEquals(WATCH_ALIGNMENT,receipt.poll(31,1,5,110,true,()->false,LiftBarrierTest::unexpected));
+        assertEquals(ACCEPT,receipt.poll(31,1,5,127,true,()->true,()->true));
+        assertFalse(receipt.wake(receipt));
+        assertFalse(receipt.woken());
+    }
+
+    @Test public void timeoutAfterWakeCannotReadViews() {
+        receipt.run();
+        assertEquals(WATCH_ALIGNMENT,receipt.poll(31,1,5,650,true,()->false,LiftBarrierTest::unexpected));
+        assertTrue(receipt.wake(receipt));
+        assertEquals(DROP,receipt.poll(31,1,5,651,true,
+                LiftBarrierTest::unexpected,LiftBarrierTest::unexpected));
+    }
+
+    @Test public void losingControllerStopsWatchEvenBeforeCommit() {
+        receipt.run();
+        assertEquals(WATCH_ALIGNMENT,receipt.poll(31,1,5,110,true,()->false,LiftBarrierTest::unexpected));
+        assertEquals(DROP,receipt.poll(31,1,5,112,false,
+                LiftBarrierTest::unexpected,LiftBarrierTest::unexpected));
+        assertFalse(receipt.wake(receipt));
+    }
+
+    @Test public void generationChangeAfterCommitCannotBorrowAnotherGesture() {
+        receipt.run();
+        assertEquals(WATCH_ALIGNMENT,receipt.poll(31,1,5,110,true,()->false,LiftBarrierTest::unexpected));
+        assertTrue(receipt.wake(receipt));
+        assertEquals(DROP,receipt.poll(31,1,6,120,true,
+                LiftBarrierTest::unexpected,LiftBarrierTest::unexpected));
+        assertEquals(DROP,receipt.poll(31,1,5,121,true,()->true,()->true));
+    }
+
     @Test public void drawBeforeGestureEndStillWaits() {
         receipt.run();
-        assertEquals(WAIT,receipt.poll(31,1,5,110,true,false));
-        assertEquals(ACCEPT,receipt.poll(31,1,5,125,true,true));
+        assertEquals(WAIT,receipt.poll(31,1,5,110,true,()->true,()->false));
+        assertEquals(ACCEPT,receipt.poll(31,1,5,125,true,()->true,()->true));
     }
 
     @Test public void gestureEndBeforeDrawStillWaits() {
-        assertEquals(WAIT,receipt.poll(31,1,5,115,true,true));
+        assertEquals(WAIT,receipt.poll(31,1,5,115,true,()->true,()->true));
         receipt.run();
-        assertEquals(ACCEPT,receipt.poll(31,1,5,120,true,true));
+        assertEquals(ACCEPT,receipt.poll(31,1,5,120,true,()->true,()->true));
     }
 
     @Test public void duplicatesNeverReopen() {
         receipt.run();
         receipt.run();
-        assertEquals(ACCEPT,receipt.poll(31,1,5,100,true,true));
+        assertEquals(ACCEPT,receipt.poll(31,1,5,100,true,()->true,()->true));
         receipt.run();
-        assertEquals(DROP,receipt.poll(31,1,5,120,true,true));
+        assertEquals(DROP,receipt.poll(31,1,5,120,true,()->true,()->true));
     }
 
     @Test public void losingOwnerCancelsEvenWhenRebound() {
-        assertEquals(DROP,receipt.poll(31,1,5,120,false,false));
+        assertEquals(DROP,receipt.poll(31,1,5,120,false,()->true,()->false));
         receipt.run();
-        assertEquals(DROP,receipt.poll(31,1,5,130,true,true));
+        assertEquals(DROP,receipt.poll(31,1,5,130,true,()->true,()->true));
     }
 
     @Test public void sameTaskNewGestureDoesNotReuseDraw() {
         LiftBarrier next=new LiftBarrier(31,1,6,114);
         receipt.run();
-        assertEquals(DROP,receipt.poll(31,1,6,120,true,true));
-        assertEquals(WAIT,next.poll(31,1,6,120,true,true));
+        assertEquals(DROP,receipt.poll(31,1,6,120,true,()->true,()->true));
+        assertEquals(WAIT,next.poll(31,1,6,120,true,()->true,()->true));
         next.run();
-        assertEquals(ACCEPT,next.poll(31,1,6,135,true,true));
+        assertEquals(ACCEPT,next.poll(31,1,6,135,true,()->true,()->true));
     }
 
     @Test public void timeoutAndClockReversalAreTerminal() {
         for (int time:new int[]{99,651}) {
             LiftBarrier late=new LiftBarrier(31,1,5,100);
             late.run();
-            assertEquals(DROP,late.poll(31,1,5,time,true,true));
-            assertEquals(DROP,late.poll(31,1,5,650,true,true));
+            assertEquals(DROP,late.poll(31,1,5,time,true,()->true,()->true));
+            assertEquals(DROP,late.poll(31,1,5,650,true,()->true,()->true));
         }
         receipt.run();
-        assertEquals(ACCEPT,receipt.poll(31,1,5,650,true,true));
+        assertEquals(ACCEPT,receipt.poll(31,1,5,650,true,()->true,()->true));
     }
 
     @Test public void staleOrInvalidTaskAndCornerDoNotLaunch() {
         for (int[] pair:new int[][]{{31,0},{32,1},{31,-1},{31,2},{-1,1}}) {
             LiftBarrier other=new LiftBarrier(pair[0],pair[1],5,100);
             other.run();
-            assertEquals(DROP,other.poll(31,1,5,150,true,true));
-            assertEquals(DROP,other.poll(pair[0],pair[1],5,160,true,true));
+            assertEquals(DROP,other.poll(31,1,5,150,true,()->true,()->true));
+            assertEquals(DROP,other.poll(pair[0],pair[1],5,160,true,()->true,()->true));
         }
     }
 }
