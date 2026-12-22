@@ -119,6 +119,8 @@ final class SwipeLift {
     // allowing only small sensor jitter about a fixed point.
     static final int DWELL_MS=90, STILL_MS=106;
     private long stillSince,lastPosition;
+    private boolean quietStep,renewed;
+    boolean renewed() { return renewed; }
     private long guideAt=-1;
     private float guideX,guideY,guidePeakY=Float.NaN;
     private boolean guiding;
@@ -216,6 +218,7 @@ final class SwipeLift {
         id=corner=-1;
         edgeSide=-1;
         lastPosition=stillSince=guideAt=-1;
+        quietStep=renewed=false;
         guidePeakY=Float.NaN;
         guiding=false;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
@@ -236,6 +239,8 @@ final class SwipeLift {
         if (!Float.isFinite(px) || !Float.isFinite(py) || px<0 || py<0 || px>=width || py>=height) {
             clear(); return false;
         }
+        quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
+                time-lastPosition>=STILL_MS && closeStep(px,py);
         x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.
@@ -261,7 +266,7 @@ final class SwipeLift {
         int old=corner;
         corner=up>=holdSlop*2 && side*side+y*y<=radius*radius ? (x<width*.5f?0:1) : -1;
         trackGuide(time,lastMove);
-        if (old!=corner) { entered=time; recoiling=false; }
+        if (old!=corner) { entered=time; recoiling=quietStep=renewed=false; }
         if (corner<0) stillSince=-1;
         else {
             float dx=px-stillX,dy=py-stillY,slop=6*density;
@@ -358,6 +363,25 @@ final class SwipeLift {
         return original+(radius-original)*coverage;
     }
 
+    private boolean closeStep(float px,float py) {
+        float dx=px-x,dy=py-y,limit=18*density;
+        return dx*dx+dy*dy<=limit*limit;
+    }
+
+    // MOVE is observed before the detector runs. If a late, near-identical
+    // sample revokes a visible hold, tracking was still suspended during MOVE.
+    // Start a fresh quiet interval once per corner, not a synthetic pause.
+    boolean pauseChanged(boolean current,boolean indicated,long now) {
+        boolean retry=!current && indicated && live() && !released && ready(now) &&
+                quietStep && !renewed && following && now>=lastPosition && now-lastPosition<=48;
+        pause(current);
+        quietStep=false;
+        if (!retry) return false;
+        renewed=true;
+        stillX=x; stillY=y; stillSince=lastPosition;
+        return true;
+    }
+
     // The host alone grants a pause, and can revoke it while paging.
     void pause(boolean current) {
         if (!live() || released) return;
@@ -428,9 +452,9 @@ final class SwipeLift {
     boolean releaseAt(float px,float py,long time,boolean close,boolean covered) {
         if (!live() || released) return false;
         int side=corner;
-        float fromX=x,fromY=y,dx=px-x,dy=py-y,limit=18*density;
+        float fromX=x,fromY=y;
         boolean held=close && covered && ready(time) && stationary(time) && lastPosition>=0 &&
-                time-lastPosition>=STILL_MS && dx*dx+dy*dy<=limit*limit;
+                time-lastPosition>=STILL_MS && closeStep(px,py);
         move(px,py,time);
         if (!live()) return false;
         held=held && corner==side && mix==1 && stillSince==time;

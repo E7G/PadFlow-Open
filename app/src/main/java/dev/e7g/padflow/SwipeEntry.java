@@ -141,7 +141,7 @@ final class SwipeEntry {
         if (ready) {
             releaseOverscroll();
             OverviewEntry.stage(67108864,"corner ready");
-            root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            if (!lift.renewed()) root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         }
     }
 
@@ -214,7 +214,9 @@ final class SwipeEntry {
                         Looper.myLooper()!=main.getLooper()) return;
                 try {
                     if (handler!=getObjectField(p.thisObject,"this$0")) return;
-                    lift.pause((boolean)p.args[0]);
+                    boolean retry=lift.pauseChanged((boolean)p.args[0],signalled && shown && consumer!=null,
+                            SystemClock.uptimeMillis());
+                    if (retry) trackStill();
                     if (lift.corner<0) hint.point(lastX,lastY,lift,false);
                     signal();
                 } catch (Throwable e) { fail(e); }
@@ -636,7 +638,8 @@ final class SwipeEntry {
             if (!lift.live()) { clear(); return; }
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
                     " quick="+askedPause+" ready="+signalled+" drop="+lift.corner+" cues="+hint.cues()+
-                    " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs());
+                    " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs()+
+                    " renewed="+lift.renewed());
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);

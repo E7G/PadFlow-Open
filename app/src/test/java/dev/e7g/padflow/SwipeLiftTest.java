@@ -687,6 +687,101 @@ public class SwipeLiftTest {
         return g;
     }
 
+    @Test public void revokedCornerRechecksOnlyAfterANewQuietInterval() {
+        for (int w:new int[]{1200,1920}) for (int side:new int[]{0,1}) {
+            var s=approaching(w,3120-w,side);
+            s.pause(true);
+            assertTrue(s.ready(461));
+            s.move(side==0 ? 82:w-82,86,510);
+            assertEquals(-1,s.pauseDue());
+            assertTrue(s.pauseChanged(false,true,515));
+            assertTrue(s.renewed());
+            assertFalse(s.ready(615));
+            assertEquals(616,s.pauseDue());
+            assertFalse(s.canAskPause(615));
+            assertTrue(s.canAskPause(616));
+            assertFalse(s.ready(616));
+            assertFalse(s.pauseChanged(true,false,620));
+            assertTrue(s.ready(620));
+            s.release(670);
+            assertEquals(side,s.corner);
+        }
+    }
+
+    @Test public void renewalCannotGrantAWindowWithoutTheHost() {
+        for (int delay:new int[]{55,160,350}) {
+            var s=approaching(1200,1920,0);
+            s.pause(true);
+            s.move(107,86,747);
+            assertTrue(s.pauseChanged(false,true,750));
+            assertEquals(853,s.pauseDue());
+            s.releaseAt(107,86,747+delay,true,true);
+            assertEquals(-1,s.corner);
+            assertFalse(s.settle(42,true,1200));
+            assertEquals(-1,s.pauseDue());
+        }
+    }
+
+    @Test public void renewalIsOncePerVisitNotOncePerCallback() {
+        var s=approaching(1200,1920,0);
+        s.pause(true);
+        s.move(82,86,510);
+        assertTrue(s.pauseChanged(false,true,510));
+        assertFalse(s.pauseChanged(false,true,520));
+        s.pause(true);
+        s.move(82,86,710);
+        assertFalse(s.pauseChanged(false,true,711));
+        assertFalse(s.canAskPause(711));
+        s.move(600,820,810);
+        assertFalse(s.renewed());
+        assertEquals(-1,s.pauseDue());
+        s.move(1118,86,950);
+        s.pause(true);
+        s.move(1118,86,1110);
+        assertTrue(s.pauseChanged(false,true,1112));
+        s.clear();
+        assertFalse(s.renewed());
+        assertEquals(-1,s.pauseDue());
+    }
+
+    @Test public void freshMotionAndOldOrMissingSignalsCannotRestartTheClock() {
+        for (int i=0;i<7;i++) {
+            var s=approaching(1200,1920,0);
+            if (i!=0) s.pause(true);
+            s.move(i==1 ? 136:i==2 ? 1118:82,86,i==3 ? 450:510);
+            assertFalse(s.pauseChanged(false,i!=4,i==5 ? 559:i==6 ? 509:510));
+            assertFalse(s.renewed());
+            assertFalse(s.ready(750));
+        }
+    }
+
+    @Test public void newMovementReplacesOrCancelsTheRenewedCheck() {
+        var s=approaching(1920,1200,0);
+        s.pause(true);
+        s.move(82,86,510);
+        assertTrue(s.pauseChanged(false,true,511));
+        s.move(105,86,550);
+        assertEquals(656,s.pauseDue());
+        assertFalse(s.canAskPause(616));
+        s.move(510,610,580);
+        assertFalse(s.canAskPause(656));
+        assertFalse(s.renewed());
+        assertFalse(s.pauseChanged(false,true,658));
+    }
+
+    @Test public void ordinaryQuietHoldOrReleasedTileNeverStartsRecovery() {
+        var s=approaching(1920,1200,0);
+        s.pause(true);
+        s.move(82,86,510);
+        assertFalse(s.pauseChanged(true,true,511));
+        assertTrue(s.ready(512));
+        s.release(560);
+        assertFalse(s.pauseChanged(false,true,561));
+        assertFalse(s.renewed());
+        assertEquals(0,s.corner);
+        assertEquals(-1,s.pauseDue());
+    }
+
     @Test public void bothRotationsAndSidesAllowAStillCornerBefore155ms() {
         for (int w:new int[]{1200,1920}) for (int side:new int[]{0,1}) {
             SwipeLift lift=approaching(w,3120-w,side);
