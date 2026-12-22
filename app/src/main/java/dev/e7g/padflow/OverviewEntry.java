@@ -160,6 +160,11 @@ final class OverviewEntry {
                 (tool==MotionEvent.TOOL_TYPE_UNKNOWN && e.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN));
     }
 
+    static LiftSnapshot cover(FrameLayout card) {
+        View v=card.findViewById(ID);
+        return v instanceof Chip chip && chip.card==card ? chip.snapshot : null;
+    }
+
     static Chip swipeChip(FrameLayout card,int id) {
         if (card==null || !card.isAttachedToWindow() || !sameTask(card,id)) return null;
         View v=card.findViewById(ID);

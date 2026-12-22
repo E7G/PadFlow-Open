@@ -160,7 +160,7 @@ final class RecentFreeform implements View.OnClickListener {
     // Only after Quickstep's own task-id launch returned success. Its
     // freeform shortcut restores the workspace without starting HOME
     // over the new task. A later interaction invalidates this receipt.
-    private void workspace() {
+    private void workspace(DockLaunch launch) {
         try {
             if (!(host instanceof android.app.Activity owner) || owner.isDestroyed() ||
                     owner.isFinishing() || !(overview instanceof View grid) ||
@@ -174,6 +174,10 @@ final class RecentFreeform implements View.OnClickListener {
                     callMethod(manager,"getState")==recents,callMethod(manager,"getCurrentStableState")==recents,
                     (boolean)callMethod(overview,"isSplitSelectionActive"),OverviewEntry.isModal(overview),
                     (boolean)callMethod(overview,"isGestureActive"))) return;
+            if (launch!=null && side>=0 && source==null) {
+                try { RemoteDock.pin(launch,OverviewEntry.cover(card)); }
+                catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            }
             callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
@@ -214,7 +218,7 @@ final class RecentFreeform implements View.OnClickListener {
             if (!(boolean)callMethod(manager,"startActivityFromRecents",task,options)) {
                 RemoteDock.clear();
                 Toast.makeText(card.getContext(),"系统未允许该任务以小窗打开",Toast.LENGTH_SHORT).show();
-            } else workspace();
+            } else workspace(null);
         } catch (Throwable error) { RemoteDock.clear(); ShellEntry.report(error); }
         finally {
             if (early!=null) early.abortStage();
@@ -229,7 +233,7 @@ final class RecentFreeform implements View.OnClickListener {
                 // Don't leave a landing hint for a cancelled or expired launch.
                 if (!launch.expanding) CornerRelay.send(context,launch.task,side,true);
                 if ((boolean)callMethod(manager,"startActivityFromRecents",launch.task,options)) {
-                    main.post(this::workspace);
+                    main.post(()->workspace(launch));
                     return;
                 }
             }

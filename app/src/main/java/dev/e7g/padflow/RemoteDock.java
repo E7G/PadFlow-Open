@@ -44,7 +44,20 @@ final class RemoteDock {
     // supersede the launch. New input, another request or an abort does.
     private static long selection;
     static long selection() { return selection; }
-    static void clear() { selection++; consume(); }
+    private static WeakReference<LiftSnapshot> landing=new WeakReference<>(null);
+
+    static void pin(DockLaunch launch,LiftSnapshot cover) {
+        if (cover!=null && current(launch) && cover.pin(launch)) landing=new WeakReference<>(cover);
+    }
+
+    private static void supersede() {
+        selection++;
+        LiftSnapshot last=landing.get();
+        landing.clear();
+        if (last!=null) last.unpin();
+    }
+
+    static void clear() { supersede(); consume(); }
 
     static boolean idle() {
         return installed && pending==null && preview.get()==null;
@@ -69,7 +82,7 @@ final class RemoteDock {
 
     static DockLaunch arm(int task,int side,int sw,int sh,float d,int x,int y,int w,int h,
                           int rotation,CardOrigin source) {
-        selection++;
+        supersede();
         stopPreview();
         submitted=0;
         pending=installed ? DockLaunch.plan(task,side,sw,sh,d,x,y,w,h,rotation,
@@ -206,7 +219,11 @@ final class RemoteDock {
         long original=bounds.getDuration();
         long fade=alpha.getDuration();
         long duration=pose.boundsDuration(original,fade);
-        if (duration!=original) bounds.setDuration(duration);
+        if (duration!=original) {
+            bounds.setDuration(duration);
+            LiftSnapshot cover=landing.get();
+            if (cover!=null) cover.follow(pose,alpha);
+        }
         if (pose.pairedPull) {
             long adjusted=pose.fadeDuration(original,fade,ValueAnimator.getDurationScale());
             if (adjusted!=fade) alpha.setDuration(adjusted);

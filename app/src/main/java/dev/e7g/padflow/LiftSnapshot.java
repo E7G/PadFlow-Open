@@ -1,8 +1,14 @@
 package dev.e7g.padflow;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import static de.robv.android.xposed.XposedHelpers.*;
@@ -25,6 +31,83 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private int id,side,rotation,width,height;
     private boolean owns;
     private float sx,sy,tx,ty,outSx,outSy,outTx,outTy;
+
+    private View ghost;
+    private DockLaunch pinned;
+    private final Rect tile=new Rect();
+    private final Matrix local=new Matrix();
+    private int tileLeft,tileTop,tileWidth,tileHeight,draws;
+    private long since;
+    private static int reports;
+
+    // Keep only the existing thumbnail's RenderNode at the corner. Its
+    // parent TaskView immediately returns to the grid on the way to HOME.
+    boolean pin(DockLaunch launch) {
+        if (card==null || pinned!=null || !aligned() || !thumb.isShown() ||
+                !(root instanceof ViewGroup host) || !host.isHardwareAccelerated() ||
+                !thumb.isAttachedToWindow() || thumb.getRootView()!=root ||
+                root.getWidth()!=width || root.getHeight()!=height ||
+                root.getDisplay().getRotation()!=rotation || !OverviewEntry.sameTask(card,id) ||
+                ValueAnimator.getDurationScale()!=1 || card.getTransitionAlpha()!=1 ||
+                thumb.getAlpha()!=1 || thumb.getTransitionAlpha()!=1) return false;
+        global.reset();
+        thumb.transformMatrixToGlobal(global);
+        root.transformMatrixToLocal(global);
+        if (!thumb.getClipBounds(tile)) tile.set(0,0,thumb.getWidth(),thumb.getHeight());
+        bounds.set(tile);
+        if (!global.isAffine() || !global.mapRect(bounds) ||
+                !launch.covers(id,rotation,SystemClock.elapsedRealtime(),
+                        bounds.left,bounds.top,bounds.right,bounds.bottom)) return false;
+        Class<?> type=findClass("android.view.GhostView",null);
+        if (callStaticMethod(type,"getGhost",thumb)!=null) return false;
+        local.set(thumb.getMatrix());
+        tileLeft=thumb.getLeft(); tileTop=thumb.getTop();
+        tileWidth=thumb.getWidth(); tileHeight=thumb.getHeight();
+        ghost=(View)callStaticMethod(type,"addGhost",thumb,host);
+        if (ghost==null) return false;
+        pinned=launch;
+        since=SystemClock.elapsedRealtimeNanos();
+        draws=0;
+        card.setTransitionAlpha(0);
+        return true;
+    }
+
+    void unpin() { if (pinned!=null) reset(); }
+
+    void follow(DockLaunch launch,ValueAnimator alpha) {
+        if (launch!=pinned) return;
+        alpha.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationCancel(Animator a) {
+                if (pinned==launch) reset();
+            }
+            @Override public void onAnimationEnd(Animator a) {
+                a.removeListener(this);
+                // Do not remove before Quickstep submits the final alpha.
+                if (pinned==launch) root.postOnAnimation(()->{
+                    if (pinned==launch) release(true);
+                });
+            }
+        });
+    }
+
+    private void removeGhost(boolean faded) {
+        if (pinned==null) return;
+        pinned=null;
+        try {
+            Class<?> type=ghost.getClass();
+            if (callStaticMethod(type,"getGhost",thumb)==ghost)
+                callStaticMethod(type,"removeGhost",thumb);
+        } catch (Throwable e) { ShellEntry.report(e); }
+        finally {
+            ghost=null;
+            if (card.getTransitionAlpha()==0) card.setTransitionAlpha(1);
+        }
+        if (reports<4) {
+            reports++;
+            android.util.Log.d("PadFlowLift","corner cover "+since+" "+SystemClock.elapsedRealtimeNanos()+
+                    " draws="+draws+" faded="+faded);
+        }
+    }
 
     void watch(OverviewEntry.Chip item,int task,int corner) {
         reset();
@@ -67,6 +150,16 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                     card.getRotationX()!=0 || card.getRotationY()!=0 ||
                     !OverviewEntry.sameTask(card,id) || (boolean)callMethod(card,"isBeingDismissed")) {
                 reset(); return true;
+            }
+            if (pinned!=null) {
+                if (!ghost.isAttachedToWindow() || !thumb.isAttachedToWindow() ||
+                        thumb.getRootView()!=root || !clip.intact() || card.getTransitionAlpha()!=0 ||
+                        ghost.getVisibility()!=View.VISIBLE || thumb.getAlpha()!=1 ||
+                        thumb.getLeft()!=tileLeft || thumb.getTop()!=tileTop ||
+                        thumb.getWidth()!=tileWidth || thumb.getHeight()!=tileHeight ||
+                        !local.equals(thumb.getMatrix())) reset();
+                else draws++;
+                return true;
             }
             if ((boolean)callMethod(card,"isRunningTask") && !getBooleanField(card,"shouldShowScreenshot")
                     && !modelShowsScreenshot()) {
@@ -157,11 +250,14 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         card.setTranslationX(outTx); card.setTranslationY(outTy);
     }
 
-    void reset() {
+    void reset() { release(false); }
+
+    private void release(boolean faded) {
         if (card==null) return;
         if (observer!=null && observer.isAlive()) observer.removeOnPreDrawListener(this);
         if (root!=null) root.removeCallbacks(this);
         screenshotMode=null; checkedMode=false;
+        removeGhost(faded);
         frame.reset(); clip.reset();
         if (owns) {
             owns=false;

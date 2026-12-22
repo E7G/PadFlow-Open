@@ -6,6 +6,33 @@ import static org.junit.Assert.*;
 public class DockLaunchTest {
     private final DockLaunch right=new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,1,1000);
 
+    @Test public void croppedCoverAcceptsOnlyItsOwnCornerAndOrientation() {
+        for (int[] wh:new int[][]{{1920,1200},{1200,1920}}) {
+            int w=DockCrop.taskWidth(wh[0],1.75f),h=DockCrop.taskHeight(wh[1],1.75f);
+            for (int side=0;side<2;side++) {
+                DockLaunch a=new DockLaunch(8,side,wh[0],wh[1],1.75f,0,0,w,h,1,10);
+                float x=a.toX,y=a.toY,r=x+w*a.toScale,b=y+h*a.toScale;
+                assertTrue(a.covers(8,1,250,x+1,y,r-1,b+2));
+                assertFalse(a.covers(8,1,10,wh[0]-r,y,wh[0]-x,b));
+                assertFalse(a.covers(8,3,10,x,y,r,b));
+                assertFalse(a.covers(7,1,10,x,y,r,b));
+                assertFalse(a.covers(8,1,9,x,y,r,b));
+                assertFalse(a.covers(8,1,251,x,y,r,b));
+                assertFalse(a.covers(8,1,10,x,y,r+3,b));
+                assertFalse(a.covers(8,1,10,x,y,r,Float.NaN));
+            }
+        }
+    }
+
+    @Test public void coverCannotAttachToOtherEntryPaths() {
+        CardOrigin drag=CardOrigin.capture(1920,1200,1,760,320,1110,830);
+        for (DockLaunch a:new DockLaunch[]{new DockLaunch(73,1,601,156,718,888,1000),
+                new DockLaunch(73,1,601,156,718,888,1000,null,true),
+                DockLaunch.plan(73,1,1920,1200,1.75f,601,156,718,888,1,1000,drag),
+                DockLaunch.plan(73,-1,1920,1200,1.75f,601,156,718,888,1,1000,drag)})
+            assertFalse(a.covers(73,1,1010,a.toX,a.toY,a.toX+718*a.toScale,a.toY+888*a.toScale));
+    }
+
     @Test public void onlyExactPairedPullCanFinishAlphaBeforeTheCoverExits() {
         DockLaunch pull=new DockLaunch(73,1,601,156,718,888,1000,null,true);
         assertEquals(88,pull.fadeDuration(300,100,1));

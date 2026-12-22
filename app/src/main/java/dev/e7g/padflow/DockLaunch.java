@@ -83,6 +83,15 @@ final class DockLaunch {
                 fromScale==preview.fromScale;
     }
 
+    // Only an already landed swipe, not a drag, sidebar or notification.
+    // Compare the cropped edges, allowing rounding in thumbnail coordinates.
+    boolean covers(int id,int turn,long now,float l,float t,float r,float b) {
+        return !expanding && !fromCard && toScale<1 && task==id && turn==rotation &&
+                now>=issued && now-issued<=240 && l<r && t<b &&
+                Math.abs(toX-l)<=2 && Math.abs(toY-t)<=2 &&
+                Math.abs(toX+width*toScale-r)<=2 && Math.abs(toY+height*toScale-b)<=2;
+    }
+
     boolean fresh(long now) { return now>=issued && now-issued<=80; }
 
     // Only for an exact notification OPEN with an overlapping peer.
