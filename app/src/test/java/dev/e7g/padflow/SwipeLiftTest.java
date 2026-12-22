@@ -27,6 +27,70 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void landscapeThumbCanReachTheOppositeCornerBeforePause() {
+        for(int start:new int[]{96,192,288,352,1568,1632,1728,1824}) {
+            int end=start<960?1838:82;
+            var path=new SwipeLift.Approach();
+            path.start(start,1195);
+            float x=start+(end-start)*.375f, y=1195+(86-1195)*.375f;
+            assertTrue(path.sample(x,y,1920,1200,1.75f,133));
+            float reach=path.x;
+            assertEquals(960,path.y,0);
+            assertTrue(path.sample(end,86,1920,1200,1.75f,355));
+            assertEquals(reach,path.x,0);
+            assertTrue(path.upward(end,86));
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(9,1920,1200,1.75f,path.x,path.y));
+            lift.move(x,y,133);
+            assertTrue(lift.project(9,0,0,1500,960,141));
+            assertTrue(lift.move(end,86,355));
+            assertFalse(lift.ready(462));
+            lift.pause(true);
+            assertFalse(lift.ready(444));
+            assertTrue(lift.ready(445));
+            lift.release(510);
+            lift.destination(true);
+            assertTrue(lift.settle(9,true,700));
+            assertEquals(start<960?1:0,lift.take(9,true,701));
+        }
+    }
+
+    @Test public void farCornerCanAppearAfterTheLastMoveButCannotForceAWindow() {
+        var path=new SwipeLift.Approach();
+        path.start(288,1195);
+        assertTrue(path.upward(1838,86));
+        assertTrue(path.sample(1838,86,1920,1200,1.75f,379));
+        assertFalse(path.sample(1838,86,1920,1120,1.75f,403));
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(7,1920,1200,1.75f,path.x,path.y));
+        lift.move(1838,86,379,355);
+        lift.project(7,0,0,1920,1200,395);
+        lift.pause(true);
+        lift.release(510);
+        lift.destination(false);
+        assertFalse(lift.settle(7,true,701));
+        path.start(600,1915);
+        assertFalse(path.sample(1150,1525,1200,1920,1.75f,250));
+        assertFalse(path.crossed);
+    }
+
+    @Test public void diagonalExceptionIsNotALooserAngleForPaging() {
+        for(int sign:new int[]{-1,1}) {
+            var path=new SwipeLift.Approach();
+            int start=960-672*sign;
+            path.start(start,1195);
+            // Not high enough, despite aiming at the far corner.
+            assertFalse(path.sample(start+420*sign,895,1920,1200,1.75f,225));
+            // Tall but heading for the side well below the destination.
+            assertFalse(path.sample(start+1280*sign,475,1920,1200,1.75f,400));
+            assertFalse(path.sample(start+1550*sign,280,1920,1200,1.75f,525));
+            assertFalse(path.crossed);
+            path.start(960,1195);
+            assertFalse(path.sample(960+810*sign,655,1920,1200,1.75f,285));
+            assertFalse(path.crossed);
+        }
+    }
+
     @Test public void lateBindingAtTheDestinationStillHasAnUpwardOrigin() {
         var path=new SwipeLift.Approach();
         path.start(960,1195);

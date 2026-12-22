@@ -16,7 +16,10 @@ final class SwipeLift {
         boolean upward(float px,float py) {
             if (py<0 || px<0 || !Float.isFinite(px+py+downX+downY)) return false;
             float rise=downY-py;
-            return rise>0 && Math.abs(px-downX)<=rise*1.32f;
+            // The consumer can precede the launcher view. Keep a possible
+            // high diagonal eligible for the bounded idle recheck; only
+            // sample(), with real display dimensions, can admit it.
+            return rise>0 && (Math.abs(px-downX)<=rise*1.32f || rise>=.30f*downY);
         }
 
         boolean sample(float px,float py,int w,int h,float d,long age) {
@@ -25,7 +28,16 @@ final class SwipeLift {
                     downY<h*.85f || downY>h || downX<0 || downX>=w) return false;
             if (crossed && (width!=w || height!=h)) return false;
             float rise=downY-py,side=Math.abs(px-downX);
-            if (rise<Math.min(128*d,.19f*h) || !upward(px,py)) return false;
+            if (rise<Math.min(128*d,.19f*h)) return false;
+            if (side>rise*1.32f) {
+                // A thumb starting on the opposite side can travel further
+                // sideways than the fixed slope allows. Require real lift
+                // out of the switching lane and a ray that reaches the far
+                // edge no lower than the actual corner. No extra hit area.
+                if (w<=h || rise<.30f*h) return false;
+                float reach=px>downX ? w-downX : downX;
+                if (reach<=w*.5f || rise*reach<side*(downY-cornerRadius(w,h,d))) return false;
+            }
             if (!crossed) {
                 // Even with a late remote target, start at the point where
                 // this stroke crossed the working band, not inside a corner.
@@ -115,6 +127,10 @@ final class SwipeLift {
     float mix,tx,ty,scale=1;
     final DockCrop crop=new DockCrop();
 
+    private static int cornerRadius(int w,int h,float density) {
+        return Math.max(1,Math.round(Math.min(108*density,.16f*Math.min(w,h))));
+    }
+
     boolean begin(int task,int w,int h,float density,float px,float py) {
         clear();
         if (task<0 || w<=0 || h<=0 || !Float.isFinite(density) || density<=0 ||
@@ -122,7 +138,7 @@ final class SwipeLift {
                 py<h*.32f || py>h*.92f) return false;
         id=task; width=w; height=h;
         this.density=density;
-        radius=Math.max(1,Math.round(Math.min(108*density,.16f*Math.min(w,h))));
+        radius=cornerRadius(w,h,density);
         holdSlop=Math.min(28*density,h*.045f);
         distance=Math.min(96*density,h*.14f);
         ox=x=px; oy=y=py;
