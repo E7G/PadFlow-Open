@@ -8,6 +8,24 @@ import android.os.SystemClock;
 
 /** A card is pooled by Quickstep. Never send a click to a task from a previous binding. */
 final class OverviewGate {
+    // Only the launcher's horizontal hand-off may change its own options.
+    // Missing task metadata, a different user, split and special modes fail closed.
+    static boolean fullscreenSwitch(boolean quick,int user,int currentUser,int display,int window,
+                                    int requested,boolean locked) {
+        return quick && !locked && user>=0 && user==currentUser && display==0 &&
+                (window==5 || window==1) && (requested==0 || requested==5);
+    }
+
+    static boolean retryCandidate(int id,long age,int[] started) {
+        return id>=0 && age>=0 && age<=500 && started!=null && started.length==1 && started[0]==id;
+    }
+
+    static boolean recentsFront(int mode,Object token,Object container,int user,int current,
+                                int display,int type) {
+        return mode==3 && token!=null && token.equals(container) && user>=0 && user==current &&
+                display==0 && (type==2 || type==3);
+    }
+
     static boolean forwarded(boolean enabled,boolean visible,boolean resumed,
                              boolean animation,boolean finishing) {
         // finishRecentsAnimation can release the controller before focus returns.

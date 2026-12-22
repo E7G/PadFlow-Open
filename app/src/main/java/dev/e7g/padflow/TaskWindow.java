@@ -240,6 +240,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
         // Hidden tasks can have empty bounds while switching desktops.
         if (!getBooleanField(info,"isVisible")) {
+            exiting=false;
             if (header!=null) {
                 boolean minimized=m.departing() && !pending.isEmpty();
                 liveRotation.reset();
@@ -265,6 +266,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         veil.bind(context,info,getIntField(info,"userId"),handler,task,this::veilReady);
         boolean night=(cfg.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         if (header!=null) header.updateDots(info.taskDescription,night,focused);
+        if (!raised && focused && (header==null || focusChanged) && !exiting) {
+            handler.removeCallbacks(raiseVisible);
+            handler.post(raiseVisible);
+        }
         if (focused && focusChanged && header!=null) slots.show(m,true);
         if (header!=null && bounds.equals(next) && offsetX==ox && offsetY==oy && r==rotation &&
                 stable.left==m.left && stable.top==m.top && stable.right==m.right && stable.bottom==m.bottom) {
@@ -803,6 +808,49 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if ((visual==Motion.Mode.TAB || !bubbleHit.empty()) &&
                 bubbleHit.update(m,source==null && pending.isEmpty() && !closed && !entry.active()))
             bubbleEdge.changed(bubbleHit);
+    }
+
+    // This is a WM root ordering property, not a system overlay. Never
+    // promote on focus loss, change the focused task or steal a Shell pin.
+    private boolean raised,exiting;
+    private final Runnable raiseVisible=this::keepVisible;
+
+    private void keepVisible() {
+        if (closed || raised || exiting || header==null || !task.isValid() ||
+                !"clover".equals(android.os.Build.DEVICE)) return;
+        try {
+            RunningTaskInfo live=liveVisibleTask();
+            if (live==null || locked() || !getBooleanField(live,"isFocused") ||
+                    getIntField(live,"userId")!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId")) return;
+            Object config=getObjectField(getObjectField(live,"configuration"),"windowConfiguration");
+            if ((boolean)callMethod(config,"isAlwaysOnTop")) return;
+            Object controller=getObjectField(decor,"mDesktopTasksController");
+            Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",getIntField(live,"userId"));
+            if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return;
+            setRaised(true);
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    private void setRaised(boolean value) {
+        Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+        callMethod(wct,"setAlwaysOnTop",token,value);
+        callMethod(organizer,"applyTransaction",wct);
+        raised=value;
+    }
+
+    private void lowerForExit() {
+        exiting=true;
+        handler.removeCallbacks(raiseVisible);
+        if (!raised) return;
+        try {
+            RunningTaskInfo live=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",currentInfo.taskId);
+            if (live!=null && token.equals(getObjectField(live,"token")) &&
+                    getIntField(live,"userId")==getIntField(currentInfo,"userId") &&
+                    getIntField(live,"displayId")==0) {
+                Object pins=getObjectField(decor,"mPinnedLayerController");
+                if (pins==null || !(boolean)callMethod(pins,"isPinned",live.taskId)) setRaised(false);
+            }
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
     private boolean locked() {
@@ -2232,6 +2280,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
+    boolean aboveRecents(int user) {
+        if (exiting || closed || !task.isValid() || header==null ||
+                getIntField(currentInfo,"userId")!=user || locked()) return false;
+        RunningTaskInfo live=liveVisibleTask();
+        if (live==null) return false;
+        // Reopening the same task can inherit the root ordering before this
+        // listener is bound. Observe it, but never claim ownership or unpin it.
+        Object controller=getObjectField(decor,"mDesktopTasksController");
+        Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",user);
+        if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return false;
+        return raised || (boolean)callMethod(getObjectField(
+                getObjectField(live,"configuration"),"windowConfiguration"),"isAlwaysOnTop");
+    }
+
     boolean focusedAbove(int user) {
         return !closed && lastFocused && header!=null && task.isValid() &&
                 getIntField(currentInfo,"userId")==user && liveTask(true)!=null;
@@ -2255,6 +2317,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         resetTask();
         pending.set(bounds);
         handler.postDelayed(timeout,1100);
+        lowerForExit();
         CaptionSplit.launch(decor,live,destination,first);
     }
 
@@ -3193,8 +3256,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (starter==null) { recover(); return; }
         Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
         if (route==WindowExit.SEND_BACK && action==Motion.Action.MINIMIZE) {
+            exiting=true;
+            if (raised) callMethod(wct,"setAlwaysOnTop",token,false);
             callMethod(wct,"reorder",token,false);
             callMethod(starter,"startMinimizedModeTransition",currentInfo.taskId,wct,false);
+            raised=false;
         } else if (route==WindowExit.CLOSE && action==Motion.Action.CLOSE) {
             callMethod(wct,"removeTask",token);
             callMethod(starter,"startRemoveTransition",wct);
@@ -3309,6 +3375,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // Use the same transition and lock-task checks as Shell's caption buttons.
             Class<?> type=findClass("com.android.wm.shell.shared.desktopmode.DesktopModeTransitionSource",
                     decor.getClass().getClassLoader());
+            lowerForExit();
             callMethod(getObjectField(decor,"mDesktopTasksController"),"moveToFullscreen",
                     currentInfo.taskId,getStaticObjectField(type,"TASK_DRAG"),null);
         }
@@ -3400,6 +3467,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void recover() {
         if (closed || header==null) return;
+        if (exiting) {
+            exiting=false;
+            handler.post(raiseVisible);
+        }
         exitAnimation.cancel(currentInfo.taskId);
         closeAnimation.cancel(currentInfo.taskId);
         try {
@@ -3485,6 +3556,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     void close(RunningTaskInfo next) {
         if (closed) return;
         closed=true;
+        lowerForExit();
         stopDriver();
         layers.schedule();
         handler.removeCallbacks(revealBarGrips);

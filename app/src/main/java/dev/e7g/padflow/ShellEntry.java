@@ -46,6 +46,10 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             return;
         }
         if (!UI.equals(p.packageName)) return;
+        if ("clover".equals(Build.DEVICE)) {
+            try { installRecentsFocus(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+        }
         try { NotificationWindow.install(p.classLoader,handoff); }
         catch (Throwable missing) { report(missing); }
         try {
@@ -201,6 +205,54 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                         if (windows.valueAt(i).rotateWithDisplay(displays,from,to,wct,windows)) break;
                     }
                 } catch (Throwable failure) { report(failure); }
+            }
+        });
+    }
+
+    // clover API 37: the enabled input-consumer branch only calls focusTopTask.
+    // With a raised freeform this would focus the wrong root and abort Quickstep.
+    // Never intercept global focus APIs or the sibling willFinishToHome branch.
+    private void installRecentsFocus(ClassLoader loader) {
+        Class<?> action=findClass("com.android.wm.shell.recents.RecentsTransitionHandler"+
+                "$RecentsController$$ExternalSyntheticLambda1",loader);
+        findField(action,"$r8$classId");
+        findField(action,"f$1");
+        findField(findField(action,"f$0").getType(),"mFinishCB");
+        findAndHookMethod(action,"run",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!handoff.available()) return;
+                try {
+                    Object work=p.thisObject;
+                    if (getIntField(work,"$r8$classId")!=0 || !getBooleanField(work,"f$1")) return;
+                    Object ctrl=getObjectField(work,"f$0");
+                    if (getObjectField(ctrl,"mFinishCB")==null) return;
+                    Object info=getObjectField(ctrl,"mInfo");
+                    if (info==null || (int)callMethod(info,"getRootCount")!=1 ||
+                            (int)callMethod(callMethod(info,"getRoot",0),"getDisplayId")!=0) return;
+                    int user=(int)callStaticMethod(android.os.UserHandle.class,"myUserId");
+                    boolean raised=false;
+                    for (int i=0;i<windows.size();i++) {
+                        if (windows.valueAt(i).aboveRecents(user)) { raised=true; break; }
+                    }
+                    if (!raised) return;
+                    // The HOME root can still be between focus callbacks.
+                    // Use the actual single TO_FRONT change rather than an
+                    // unrelated binder snapshot of the topmost floating task.
+                    boolean home=false;
+                    for (Object change:(java.util.List<?>)callMethod(info,"getChanges")) {
+                        RunningTaskInfo task=(RunningTaskInfo)callMethod(change,"getTaskInfo");
+                        if (task==null) continue;
+                        int mode=(int)callMethod(change,"getMode");
+                        if (mode==2 || mode==4) continue;
+                        if (home || !OverviewGate.recentsFront(mode,getObjectField(task,"token"),
+                                callMethod(change,"getContainer"),getIntField(task,"userId"),user,
+                                getIntField(task,"displayId"),getIntField(task,"topActivityType"))) return;
+                        home=true;
+                    }
+                    if (!home) return;
+                    android.util.Log.d("PadFlowLift","preserve recents front");
+                    p.setResult(null);
+                } catch (Throwable unsupported) { report(unsupported); }
             }
         });
     }

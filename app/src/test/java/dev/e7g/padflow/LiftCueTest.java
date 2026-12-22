@@ -374,7 +374,7 @@ public class LiftCueTest {
         assertEquals(100,cue.labelHalf(cue.splitWeight()),0);
         cue.update(1834,82,1920,189,1,1,false);
         assertEquals(1187,cue.labelCenter(960,cue.labelHalf(cue.splitWeight())),0);
-        assertEquals("右上角·稍作停留",cue.action());
+        assertEquals("小窗·稍作停留",cue.action());
         cue.end(100,false);
         assertFalse(cue.landing());
     }
@@ -901,16 +901,16 @@ public class LiftCueTest {
 
     @Test public void firstDrawInsideCornerNamesSideBeforeAndAfterPermission() {
         for (int side=0;side<2;side++) {
-            String label=side==0 ? "左上角":"右上角";
+            String label=side==0 ? "分屏":"小窗";
             float x=side==0 ? 82:1838;
             cue.begin(0,1);
-            assertEquals("拖至左上角或右上角",cue.action());
+            assertEquals("左滑分屏 · 右滑小窗",cue.action());
             cue.update(x,86,1920,189,1,side,false);
             assertEquals(label+"·稍作停留",cue.action());
             cue.update(x,86,1920,189,1,side,true);
-            assertEquals(label+"·松手停靠",cue.action());
+            assertEquals(side==0 ? "松手分屏" : "松手开小窗",cue.action());
             cue.end(200,true,118);
-            assertEquals("停靠"+label,cue.action());
+            assertEquals(side==0 ? "选择分屏应用" : "打开小窗",cue.action());
         }
     }
 
@@ -918,11 +918,11 @@ public class LiftCueTest {
         cue.begin(0,1);
         cue.update(82,86,1920,189,1,0,true);
         cue.update(1838,86,1920,189,1,1,false);
-        assertEquals("右上角·稍作停留",cue.action());
+        assertEquals("小窗·稍作停留",cue.action());
         cue.update(1700,86,1920,189,1,-1,false);
-        assertEquals("拖至右上角",cue.action());
+        assertEquals("向右小窗",cue.action());
         cue.update(960,650,1920,189,1,-1,false);
-        assertEquals("拖至左上角或右上角",cue.action());
+        assertEquals("左滑分屏 · 右滑小窗",cue.action());
     }
 
     @Test public void twoDirectionsBlendIntoOneAsFingerNearsEitherCorner() {

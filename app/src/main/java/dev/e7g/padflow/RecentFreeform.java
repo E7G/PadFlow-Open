@@ -193,7 +193,11 @@ final class RecentFreeform implements View.OnClickListener {
                 try { RemoteDock.pin(launch,OverviewEntry.cover(card)); }
                 catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             }
-            callMethod(host,"returnToHomescreenAfterFreeformShortcut");
+            if (side>=0 && source==null && "clover".equals(android.os.Build.DEVICE)) {
+                // Same destination as returnToHomescreenAfterFreeformShortcut,
+                // with no second full-grid animation after the tile has landed.
+                callMethod(manager,"goToState",getStaticObjectField(states,"NORMAL"),false);
+            } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 

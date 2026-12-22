@@ -39,6 +39,31 @@ public class SidePairTest {
         assertEquals(ABORT,lost.advance(125,1,false,null));
         assertEquals(ABORT,lost.advance(129,1,false,original));
     }
+    @Test public void currentRequiresOriginalForegroundAndOneUse() {
+        SidePair p=new SidePair(10,1,null,100);
+        assertFalse(p.chooseCurrent(11,120));
+        assertFalse(offer().chooseCurrent(10,120));
+        assertTrue(p.chooseCurrent(10,120));
+        assertFalse(p.chooseCurrent(10,121));
+        assertEquals(ABORT,p.advance(122,1,false,original));
+        assertEquals(WAIT,p.returnToCurrent(123,1,true,false));
+        assertEquals(LAUNCH,p.returnToCurrent(150,1,false,true));
+        assertEquals(ABORT,p.returnToCurrent(155,1,false,true));
+    }
+
+    @Test public void currentNeverFollowsReplacementRotationOrTimeout() {
+        for (int i=0;i<3;i++) {
+            SidePair p=new SidePair(10,1,null,100);
+            assertTrue(p.chooseCurrent(10,120));
+            assertEquals(ABORT,p.returnToCurrent(i==0 ? 1321 : 130,i==1 ? 0 : 1,false,i!=2));
+            assertEquals(ABORT,p.returnToCurrent(150,1,false,true));
+        }
+    }
+
+    @Test public void flagsAreIndependent() {
+        for (int i=-1;i<6;i++) assertEquals(i>=0 && i<=3,SideRail.validFlags(i));
+    }
+
     @Test public void clocksAreBounded() {
         assertFalse(offer().select(10,10,1,99));
         assertFalse(offer().select(10,10,1,90101));

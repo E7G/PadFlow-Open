@@ -9,7 +9,8 @@ final class SwipeLift {
     // Remember the first upward crossing, not the late pause position.
     // This is geometry only; it does not grant a corner or a launch.
     static final class Approach {
-        private float downX,downY;
+        float downX;
+        private float downY;
         private int width,height;
         float x,y;
         private static final int DIAGONAL_MS=85, STRAIGHT_MS=165;
@@ -272,7 +273,7 @@ final class SwipeLift {
 
     long pauseDue() {
         if (!live() || released || paused || corner<0 || !following || stillSince<0) return -1;
-        return Math.max(entered+DWELL_MS,stillSince+STILL_MS);
+        return Math.max(entered+dwellMs(),stillSince+stillMs());
     }
 
     boolean canAskPause(long now) {
@@ -290,6 +291,42 @@ final class SwipeLift {
     static final int LANDING_MS=160, SHORT_MS=118;
     private static final int EDGE_MS=96;
     private int landingMs=LANDING_MS;
+    private boolean reachable;
+    private float origin;
+    private long begun;
+    private boolean quick;
+    void reachable(float downX,long downTime) {
+        reachable=live() && downX>=0 && downX<width && downTime>=0;
+        origin=downX; begun=downTime;
+    }
+
+    // Keep straight home/overview and the horizontal switch lane intact.
+    // A short diagonal must progress both upward and to the intended side.
+    private float reach(float px,float py) {
+        if (!reachable) return 0;
+        float direction=px<width*.5f ? -1 : 1;
+        float outward=(px-origin)*direction;
+        float shift=(px-width*.5f)*direction;
+        float horizontal=Math.min(outward/Math.min(136*density,width*.17f),
+                shift/Math.min(172*density,width*.19f));
+        float vertical=(height-py)/(height*.43f);
+        float v=Math.min(horizontal,vertical);
+        float t=Math.max(0,Math.min(1,(v-.72f)/.28f));
+        return t*t*(3-2*t);
+    }
+
+    int dwellMs() { return quick ? 52 : DWELL_MS; }
+    private int stillMs() { return quick ? 64 : STILL_MS; }
+    boolean split() { return reachable && corner==0; }
+    // A short drag is still travelling when the early snapshot is taken.
+    // Keep the overview owner through settle, even on a warm launcher.
+    boolean waitForLanding() {
+        if (!reachable || corner<0) return false;
+        float side=corner==0 ? x : width-x;
+        return split() || side*side+y*y>radius*radius;
+    }
+    boolean fadePeers() { return reachable && corner==1 && following; }
+
     private long edgeFrame;
     private boolean portraitFlush,portraitRim,portraitRelease;
     private float portraitStart=Float.NaN;
@@ -324,6 +361,7 @@ final class SwipeLift {
     }
 
     void clear() {
+        reachable=quick=false;
         landingMs=LANDING_MS;
         portraitFlush=portraitRim=portraitRelease=false;
         portraitStart=Float.NaN;
@@ -380,7 +418,10 @@ final class SwipeLift {
         else if (t==0) following=false;
         mix=t*t*(3-2*t);
         int old=corner;
-        corner=up>=holdSlop*2 && side*side+y*y<=radius*radius ? (x<width*.5f?0:1) : -1;
+        boolean tip=side*side+y*y<=radius*radius;
+        boolean diagonal=following && reach(x,y)>=.999f;
+        corner=up>=holdSlop*2 && (tip || diagonal) ? (x<width*.5f?0:1) : -1;
+        if (old!=corner) quick=reachable && corner>=0 && time>=begun && time-begun<=320;
         trackGuide(time,lastMove);
         if (old!=corner) { entered=time; recoiling=quietStep=renewed=false; }
         if (corner<0) stillSince=-1;
@@ -467,8 +508,9 @@ final class SwipeLift {
         float compact=LiftDock.scale(width,height,density,w,h);
         float shrink=Math.max(0,Math.min(1,(oy-y-holdSlop)/Math.max(distance,oy-radius-holdSlop)));
         shrink=shrink*shrink*(3-2*shrink);
-        float held=1+(compact-1)*shrink*mix;
-        float approach=DockCrop.approach(Math.min(x,width-x),y,radius)*mix;
+        float reach=reach(x,y);
+        float held=1+(compact-1)*Math.max(shrink,reach)*mix;
+        float approach=Math.max(DockCrop.approach(Math.min(x,width-x),y,radius),reach)*mix;
         crop.set(width,height,density,w,h,held,approach);
         float leftGrip=followEdge(LiftDock.grip(x,anchorX,crop.width,width));
         // A stationary tile can receive a displaced UP with no intervening
@@ -558,7 +600,7 @@ final class SwipeLift {
         return amount;
     }
 
-    boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=DWELL_MS; }
+    boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=dwellMs(); }
 
     // Physical pager edges, not drop sides: a rightward pull stretches
     // the left edge. Never release a second edge or an unrelated overscroll.
@@ -739,6 +781,8 @@ final class SwipeLift {
         upAt=time;
         released=true;
         if (!ready(time) || !anchored) corner=-1;
+        else if (quick && following && mix==1 && reach(x,y)>=.999f && time-begun<=365)
+            landingMs=SHORT_MS;
         else if (shorten) landingMs=SHORT_MS;
     }
 

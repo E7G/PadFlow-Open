@@ -17,6 +17,10 @@ final class SideRail {
     void park() { top=-1; parked=true; }
     void clear() { top=-1; parked=false; }
 
+    static final String CURRENT="dev.e7g.padflow.rail.current";
+    static final int HIDE_HANDLE=1, HIDE_DOTS=2;
+    static boolean validFlags(int flags) { return (flags & ~(HIDE_HANDLE|HIDE_DOTS))==0; }
+
     static final String LEFT="dev.e7g.padflow.rail.left";
     static final String STORE="dev.e7g.padflow.rail.position";
     // Signed centre in ten-thousandths of the display; zero is stock.

@@ -6,6 +6,53 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SwipeLiftTest {
+    @Test public void shortDiagonalArmsBothDirectionsAndCancelsAtCentre() {
+        for (int dir:new int[]{-1,1}) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            s.project(23,0,0,1920,1200,0);
+            s.move(960+dir*370,600,205);
+            assertEquals(dir<0?0:1,s.corner);
+            assertEquals(dir<0,s.split());
+            assertTrue(s.waitForLanding());
+            assertEquals(dir>0,s.fadePeers());
+            assertEquals(269,s.pauseDue());
+            assertFalse(s.ready(290));
+            s.pause(true);
+            assertTrue(s.ready(290));
+            s.move(960,600,303);
+            assertFalse(s.fadePeers());
+            s.releaseAt(960,600,310,false,false);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void shortQuickDiagonalUsesFasterSettleOnlyWithPause() {
+        for (boolean pause:new boolean[]{false,true}) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            s.project(23,0,0,1920,1200,0);
+            s.move(1330,600,180);
+            s.pause(pause);
+            s.releaseAt(1330,600,290,false,false);
+            assertEquals(pause?1:-1,s.corner);
+            assertEquals(pause?118:160,s.landingMs());
+            assertEquals(pause,s.waitForLanding());
+        }
+    }
+
+    @Test public void shortDiagonalNeverSelectsOnStraightOrLowGesture() {
+        for (int[] a:new int[][]{{960,350},{1580,847},{1380,715},{1230,510}}) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            s.move(a[0],a[1],190);
+            assertEquals(-1,s.corner);
+        }
+    }
+
     private static float near(SwipeLift lift,boolean right) {
         float left=lift.tx+lift.crop.pad;
         return right ? 1920-left-lift.crop.width : left;

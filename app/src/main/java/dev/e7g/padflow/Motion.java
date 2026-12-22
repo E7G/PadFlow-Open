@@ -387,7 +387,16 @@ final class Motion {
 
     boolean pinsOnRelease(float x,float y,float vx,float vy) {
         flight.resolve(x,y,vx,vy,displayWidth,displayHeight,false);
-        return flight.pin;
+        return intentionalPin(x,vx,vy);
+    }
+
+    // High horizontal velocity alone can predict a crossing hundreds of
+    // pixels away. A title swipe must approach the actual edge to stash.
+    private boolean intentionalPin(float x,float vx,float vy) {
+        if (!flight.pin || mode!=Mode.NORMAL) return flight.pin;
+        float edge=Math.min(displayWidth*.12f,76*density);
+        return Math.abs(vx)>Math.abs(vy) &&
+                (vx<0 ? x<=edge : x>=displayWidth-edge);
     }
 
     int zone(float fx,float fy) {
@@ -794,7 +803,7 @@ final class Motion {
         } else {
             flight.resolve(fx,fy,vx,vy,displayWidth,displayHeight,mode==Mode.MINI);
             int zone=zone(fx,fy);
-            if (flight.pin) {
+            if (intentionalPin(fx,vx,vy)) {
                 float center=Math.round(flight.tabY)+h*tabScale()*.5f;
                 toTab(flight.right,(center-top)/(bottom-top));
             } else if (flight.exit) {

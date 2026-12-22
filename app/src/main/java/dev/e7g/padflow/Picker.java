@@ -26,7 +26,7 @@ import java.util.ArrayList;
 
 /** No exported command channel: a launch is always an explicit user selection. */
 public class Picker extends Activity {
-    /** Stores just one bounded integer for the shell. No system settings. */
+    /** Stores bounded rail placement and two visual preferences. No system settings. */
     public static final class RailStore extends android.content.BroadcastReceiver {
         @Override public void onReceive(android.content.Context ctx,Intent intent) {
             String key=SideRail.STORE;
@@ -45,6 +45,7 @@ public class Picker extends Activity {
                     if (reply==null) return;
                     Message state=Message.obtain();
                     state.arg1=prefs.getInt(key,0);
+                    state.arg2=prefs.getInt("hidden",0);
                     reply.send(state);
                 }
             } catch (PackageManager.NameNotFoundException | android.os.RemoteException | RuntimeException ignored) {
@@ -122,7 +123,70 @@ public class Picker extends Activity {
             if (action==MotionEvent.ACTION_UP) discardPress();
         }
     }
-    private Messenger split;
+    private Messenger split,convert;
+    private boolean compact;
+    private int railHeight;
+
+    private void preferences() {
+        var prefs=getSharedPreferences("sidebar",MODE_PRIVATE);
+        int flags=prefs.getInt("hidden",0);
+        boolean[] show={(flags&SideRail.HIDE_HANDLE)==0,(flags&SideRail.HIDE_DOTS)==0};
+        new android.app.AlertDialog.Builder(this).setTitle("小窗入口")
+                .setMultiChoiceItems(new String[]{"显示侧边栏","显示全屏应用顶部三点"},show,
+                        (dlg,index,on)->show[index]=on)
+                .setPositiveButton("完成",(dlg,which)->prefs.edit().putInt("hidden",
+                        (show[0] ? 0 : SideRail.HIDE_HANDLE)|(show[1] ? 0 : SideRail.HIDE_DOTS)).apply())
+                .setNegativeButton("取消",null).show();
+    }
+
+    private void currentWindow() {
+        if (convert==null || launchPending || isFinishing() || !hasWindowFocus()) return;
+        try {
+            convert.send(Message.obtain(null,SidePair.CURRENT,getTaskId(),0));
+            launchPending=true;
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,0,0);
+            finishAndRemoveTask();
+        } catch (android.os.RemoteException failure) { finish(); }
+    }
+
+    private android.graphics.drawable.GradientDrawable panel(int color,int radius) {
+        var bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+
+    private ImageButton railButton(boolean convertButton) {
+        boolean night=getResources().getConfiguration().isNightModeActive();
+        ImageButton button=new ImageButton(this) {
+            private final android.graphics.Paint pen=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                super.onDraw(canvas);
+                float u=getWidth()/48f;
+                pen.setColor(convertButton ? 0xffffffff : night ? 0xffeceef5 : 0xff262a33);
+                pen.setStyle(android.graphics.Paint.Style.FILL);
+                if (convertButton) {
+                    pen.setStyle(android.graphics.Paint.Style.STROKE);
+                    pen.setStrokeWidth(2*u);
+                    canvas.drawRoundRect(12*u,14*u,36*u,33*u,4*u,4*u,pen);
+                    pen.setStyle(android.graphics.Paint.Style.FILL);
+                    canvas.drawRoundRect(23*u,22*u,32*u,29*u,1.5f*u,1.5f*u,pen);
+                } else for (int i=0;i<4;i++) {
+                    float x=(i%2)*12*u+13*u,y=(i/2)*12*u+13*u;
+                    canvas.drawRoundRect(x,y,x+10*u,y+10*u,3*u,3*u,pen);
+                }
+            }
+        };
+        String name=convertButton ? "当前应用转为小窗" : "所有应用";
+        button.setContentDescription(name);
+        button.setTooltipText(name);
+        button.setFilterTouchesWhenObscured(true);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x337b91bf),
+                panel(convertButton ? 0xff3478f6 : night ? 0xff41434b : 0xffe9edf4,16),null));
+        return button;
+    }
+
     private Messenger arrivals;
     private long[] landingHint;
     private static int measured,returns,refreshes;
@@ -194,10 +258,16 @@ public class Picker extends Activity {
                 sender=getLaunchedFromUid();
                 returnable=getIntent().getBooleanExtra(SideArrival.RETURNABLE,false);
                 fromLeft=getIntent().getBooleanExtra(SideRail.LEFT,false);
+                convert=getIntent().getParcelableExtra(SideRail.CURRENT,Messenger.class);
                 split=getIntent().getParcelableExtra(SidePair.REPLY,Messenger.class);
                 horizontal=getIntent().getBooleanExtra(SidePair.AXIS,false);
             }
+            compact=true;
             setFinishOnTouchOutside(true);
+            getWindow().setBackgroundDrawable(panel(getResources().getConfiguration().isNightModeActive() ?
+                    0xfa222328 : 0xfafafafd,26));
+            getWindow().getAttributes().x=dp(10);
+            getWindow().setElevation(dp(12));
             getWindow().setGravity((fromLeft ? Gravity.LEFT : Gravity.RIGHT)|Gravity.CENTER_VERTICAL);
             // A system dim layer covers the whole display, even though
             // this panel does not. Keep the existing peer unobscured.
@@ -217,6 +287,14 @@ public class Picker extends Activity {
         title.setSingleLine();
         heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         page.addView(heading);
+        ImageButton currentButton=side && convert!=null ? railButton(true) : null;
+        if (currentButton!=null) {
+            currentButton.setOnClickListener(v->currentWindow());
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));
+            lp.gravity=Gravity.CENTER_HORIZONTAL;
+            lp.bottomMargin=dp(8);
+            page.addView(currentButton,lp);
+        }
         boolean supported=android.os.Build.VERSION.SDK_INT==37;
         TextView intro=new TextView(this);
         if (side) intro.setText(getString(split==null ? R.string.rail_pin : R.string.rail_split,
@@ -231,6 +309,10 @@ public class Picker extends Activity {
             close.setOnClickListener(v->finish());
             heading.addView(close);
         } else if (supported) {
+            Button settings=new Button(this);
+            settings.setText("入口设置");
+            settings.setOnClickListener(v->preferences());
+            heading.addView(settings);
             Button help=new Button(this);
             help.setText(R.string.help);
             help.setContentDescription(getString(R.string.show_guide));
@@ -256,11 +338,43 @@ public class Picker extends Activity {
         empty.setVisibility(View.GONE);
         page.addView(empty,new LinearLayout.LayoutParams(-1,0,1));
         list.setEmptyView(empty);
+        if (side) {
+            heading.setVisibility(View.GONE);
+            intro.setVisibility(View.GONE);
+            search.setVisibility(View.GONE);
+            list.setDivider(null);
+            list.setVerticalScrollBarEnabled(false);
+            list.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            ImageButton expand=railButton(false);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));
+            lp.gravity=Gravity.CENTER_HORIZONTAL;
+            lp.topMargin=dp(8);
+            page.addView(expand,lp);
+            expand.setOnClickListener(v->{
+                if (!compact || launchPending) return;
+                compact=false;
+                discardPress();
+                discardHost();
+                expand.setVisibility(View.GONE);
+                if (currentButton!=null) currentButton.setVisibility(View.GONE);
+                heading.setVisibility(View.VISIBLE);
+                intro.setVisibility(View.VISIBLE);
+                search.setVisibility(View.VISIBLE);
+                getWindow().setLayout(Math.min(dp(310),getWindowManager().getMaximumWindowMetrics()
+                        .getBounds().width()-dp(24)),railHeight);
+                if (list.getAdapter() instanceof BaseAdapter a) a.notifyDataSetChanged();
+                page.requestApplyInsets();
+            });
+        }
         page.setOnApplyWindowInsetsListener((v,i)->{
             Insets p=i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int ime=i.getInsets(WindowInsets.Type.ime()).bottom;
             if (ime>0 && side) discardHost();
             boolean tight=ime>0 || getResources().getConfiguration().screenHeightDp<400;
+            if (compact) {
+                v.setPadding(dp(8),dp(12),dp(8),dp(12));
+                return i;
+            }
             intro.setVisibility(tight ? View.GONE : View.VISIBLE);
             heading.setVisibility(ime>0 ? View.GONE : View.VISIBLE);
             v.setPadding(p.left+dp(16),p.top+dp(12),p.right+dp(16),
@@ -270,8 +384,8 @@ public class Picker extends Activity {
         setContentView(page);
         if (side) {
             Rect screen=getWindowManager().getCurrentWindowMetrics().getBounds();
-            getWindow().setLayout(Math.min(dp(310),screen.width()-dp(24)),
-                    Math.min(dp(590),Math.round(screen.height()*.86f)));
+            railHeight=Math.min(dp(510),Math.round(screen.height()*.86f));
+            getWindow().setLayout(dp(72),railHeight);
         }
         loader.execute(()->{
             PackageManager pm=getPackageManager();
@@ -304,14 +418,15 @@ public class Picker extends Activity {
                     public View getView(int i,View old,ViewGroup parent) {
                         TextView row=old==null ? (side ? new IconRow((SideList)parent) : new TextView(Picker.this)) : (TextView)old;
                         Entry item=getItem(i);
-                        row.setText(side && pins.contains(item.pinKey) ?
-                                "★  "+item.name : item.name);
+                        String label=side && pins.contains(item.pinKey) ? "★  "+item.name : item.name;
+                        row.setContentDescription(compact ? label : null);
+                        row.setText(compact ? "" : label);
                         row.setSingleLine();
                         row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                        row.setTextSize(18);
+                        row.setTextSize(side ? 16 : 18);
                         row.setGravity(Gravity.CENTER_VERTICAL);
-                        row.setMinHeight(dp(58));
-                        row.setPadding(dp(8),0,0,0);
+                        row.setMinHeight(dp(compact ? 60 : 58));
+                        row.setPadding(dp(compact ? 4 : 8),0,0,0);
                         if (row instanceof IconRow iconRow) icon(iconRow,item.component);
                         else row.setTag(item.component);
                         return row;
@@ -656,13 +771,13 @@ public class Picker extends Activity {
             row.setPressed(false);
         }
         row.setTag(app);
-        row.setCompoundDrawablePadding(dp(12));
+        row.setCompoundDrawablePadding(compact ? 0 : dp(12));
         var cached=icons.get(app);
         var load=row.load;
         boolean schedule=load.bind(cached==null ? app : null);
         if (cached==null) {
             var blank=new android.graphics.drawable.ColorDrawable(0);
-            blank.setBounds(0,0,dp(34),dp(34));
+            blank.setBounds(0,0,dp(48),dp(48));
             row.setCompoundDrawablesRelative(blank,null,null,null);
             if (!schedule) return;
             loader.execute(()->{
@@ -672,7 +787,7 @@ public class Picker extends Activity {
                     var icon=getPackageManager().getActivityIcon(request);
                     runOnUiThread(()->{
                         if (isDestroyed() || isFinishing() || !request.equals(row.getTag())) return;
-                        icon.setBounds(0,0,dp(34),dp(34));
+                        icon.setBounds(0,0,dp(48),dp(48));
                         icons.put(request,icon);
                         warmPlate();
                         row.setCompoundDrawablesRelative(icon,null,null,null);

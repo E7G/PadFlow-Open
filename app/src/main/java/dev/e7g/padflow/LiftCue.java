@@ -55,11 +55,11 @@ final class LiftCue {
     // The first drawable frame may already be inside a corner. Give
     // direction even then, without falsely advertising a successful drop.
     String action() {
-        if (landing()) return side==0 ? "停靠左上角" : "停靠右上角";
-        if (phase==READY) return side==0 ? "左上角·松手停靠" : "右上角·松手停靠";
-        if (phase==HOLD) return side==0 ? "左上角·稍作停留" : "右上角·稍作停留";
-        if (phase==NONE) return "拖至左上角或右上角";
-        return side==0 ? "拖至左上角" : "拖至右上角";
+        if (landing()) return side==0 ? "选择分屏应用" : "打开小窗";
+        if (phase==READY) return side==0 ? "松手分屏" : "松手开小窗";
+        if (phase==HOLD) return side==0 ? "分屏·稍作停留" : "小窗·稍作停留";
+        if (phase==NONE) return "左滑分屏 · 右滑小窗";
+        return side==0 ? "向左分屏" : "向右小窗";
     }
 
     float splitWeight() {
@@ -157,6 +157,8 @@ final class LiftCue {
             a=DockCrop.approach(x,y,radius)*Math.min(mix,1);
             b=DockCrop.approach(width-x,y,radius)*Math.min(mix,1);
         }
+        if (corner==0) a=1;
+        if (corner==1) b=1;
         int next=corner>=0 ? (ready?READY:HOLD) : Math.max(a,b)>0 ? NEAR : NONE;
         if (next==phase && a==left && b==right) return false;
         if (next<HOLD || corner!=side) rim=false;

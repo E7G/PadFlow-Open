@@ -149,10 +149,12 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             tint(Color.WHITE,.83f+.17f*amount);
             p.setStrokeWidth(r*.018f);
             c.drawRoundRect(x-r*.096f,y-r*.112f,x+r*.096f,y+r*.112f,r*.033f,r*.033f,p);
-            c.drawLine(x-r*.026f,y-r*.068f,x+r*.026f,y-r*.068f,p);
+            if (i==0) c.drawLine(x,y-r*.10f,x,y+r*.10f,p);
+            else c.drawLine(x-r*.026f,y-r*.068f,x+r*.026f,y-r*.068f,p);
             p.setStyle(Paint.Style.FILL);
             p.setTextSize(r*.128f);
-            c.drawText("迷你窗",x,y+r*.294f,p);
+            c.drawText(i==0 ? "分屏" : "小窗",x,y+r*.294f,p);
+            if (selected) cues|=cue.phase==LiftCue.READY ? 4 : 2;
         }
         // Keep the action readable when the task or finger covers the corner.
         float opacity=cue.phase==LiftCue.NONE ? cue.guide :
@@ -185,7 +187,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                 if (opposite>0) {
                     boolean left=cue.side==0;
                     direction(c,cx+(left ? LiftCue.LABEL_OFFSET : -LiftCue.LABEL_OFFSET),
-                            left ? "拖至右上角" : "拖至左上角",opacity*opposite);
+                            left ? "向右小窗" : "向左分屏",opacity*opposite);
                     recordBoth();
                     if (opposite>split && !queued) {
                         queued=true;
@@ -200,8 +202,8 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                 return;
             }
             if (split>0) {
-                direction(c,cx-LiftCue.LABEL_OFFSET,"拖至左上角",opacity*split);
-                direction(c,cx+LiftCue.LABEL_OFFSET,"拖至右上角",opacity*split);
+                direction(c,cx-LiftCue.LABEL_OFFSET,"向左分屏",opacity*split);
+                direction(c,cx+LiftCue.LABEL_OFFSET,"向右小窗",opacity*split);
                 if (split>=1) { recordGuide(); recordBoth(); return; }
                 opacity*=1-split;
             }

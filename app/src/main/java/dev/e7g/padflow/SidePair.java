@@ -4,7 +4,7 @@ package dev.e7g.padflow;
 final class SidePair {
     static final String REPLY="dev.e7g.padflow.split.reply";
     static final String AXIS="dev.e7g.padflow.split.horizontal";
-    static final int FIRST=1, LAST=2;
+    static final int FIRST=1, LAST=2, CURRENT=4;
     static final long LIFETIME=90_000, RETURN=1200;
     enum Step { WAIT, LAUNCH, ABORT }
 
@@ -22,6 +22,24 @@ final class SidePair {
         opened=now;
     }
 
+    // Separate capability: the picker cannot name a task to convert.
+    boolean chooseCurrent(int sender,long now) {
+        if (original!=null || done || chosen>=0 || uid<0 || sender!=uid ||
+                opened<0 || now<opened || now-opened>LIFETIME) return false;
+        chosen=now;
+        return true;
+    }
+
+    Step returnToCurrent(long now,int orientation,boolean waiting,boolean same) {
+        if (original!=null || chosen<0 || done) return Step.ABORT;
+        if (now>=chosen && now-chosen<=RETURN && rotation==orientation) {
+            if (waiting && !same) return Step.WAIT;
+            if (!waiting && same) { done=true; return Step.LAUNCH; }
+        }
+        done=true;
+        return Step.ABORT;
+    }
+
     boolean select(int sender,int creator,int choice,long now) {
         if (done || chosen>=0 || original==null || uid<0 || uid!=sender || uid!=creator ||
                 opened<0 || now<opened || now-opened>LIFETIME ||
@@ -32,7 +50,7 @@ final class SidePair {
     }
 
     Step advance(long now,int orientation,boolean waitingForPicker,SplitTarget foreground) {
-        if (done || chosen<0) return Step.ABORT;
+        if (original==null || done || chosen<0) return Step.ABORT;
         if (now>=chosen && now-chosen<=RETURN && rotation==orientation) {
             if (waitingForPicker && foreground==null) return Step.WAIT;
             if (!waitingForPicker && original.matches(foreground)) {

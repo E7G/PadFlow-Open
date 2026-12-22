@@ -40,7 +40,9 @@ final class FullCaption {
     // Unlike the dots, the handle may remain on a visible backing task
     // while one of our own freeform tasks holds focus.
     private Session backing;
-    private boolean railLoaded;
+    private boolean railLoaded,hideHandle;
+    private volatile boolean hideDots;
+    private SidePair currentRequest;
     private int railGeneration;
     FullCaption(BarLaunch launches,ShellBubbleEdge exclusions,EdgeSlots slots,SparseArray<TaskWindow> windows,
                 SideBridge arrivals) {
@@ -176,6 +178,11 @@ final class FullCaption {
                         return;
                     }
                     boolean focused=getBooleanField(info,"isFocused");
+                    if (focused && PICKER.equals(info.topActivity.getPackageName()) &&
+                            (PICKER+".Picker").equals(info.topActivity.getClassName())) {
+                        railLoaded=false;
+                        railGeneration++;
+                    }
                     if (!focused && current!=null && current.id==info.taskId) publish(null);
                     // A translucent picker gets a fullscreen task of its own.
                     // The still-visible app underneath may receive NO callback
@@ -432,7 +439,7 @@ final class FullCaption {
         }
         void refresh() {
             endPress();
-            setVisibility(current==null ? GONE : VISIBLE);
+            setVisibility(current==null || hideDots ? GONE : VISIBLE);
         }
         @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom) {
             super.onLayout(changed,left,top,right,bottom);
@@ -760,10 +767,15 @@ final class FullCaption {
                     // A user's drag wins over a delayed cold-start reply.
                     if (m.sendingUid==uid && revision==railGeneration && SideRail.valid(m.arg1)) {
                         railGeneration++;
+                        if (SideRail.validFlags(m.arg2)) {
+                            hideHandle=(m.arg2&SideRail.HIDE_HANDLE)!=0;
+                            hideDots=(m.arg2&SideRail.HIDE_DOTS)!=0;
+                            main.post(()->{ if (dots!=null) dots.refresh(); });
+                        }
                         if (slots.rail.position()!=m.arg1) {
                             slots.rail.restore(m.arg1);
-                            if (backing!=null) backing.scheduleEdge(0);
                         }
+                        if (backing!=null) backing.scheduleEdge(0);
                     }
                     return true;
                 }));
@@ -800,6 +812,7 @@ final class FullCaption {
                     else shell.removeCallbacks(expireEdge);
                 }
                 if (!railLoaded) restoreEdge();
+                if (hideHandle) { dropEdge(); return; }
                 int y=slots.railY(area.width(),area.height(),(int)callStaticMethod(UserHandle.class,"myUserId"),
                         ctx.getDisplay().getRotation(),d);
                 if (y<0) { dropEdge(); return; }
@@ -837,6 +850,18 @@ final class FullCaption {
                 });
                 SplitTarget target=current==this && getBooleanField(source,"isFocused") ?
                         CaptionSplit.fromBar(decor,source) : null;
+                currentRequest=null;
+                if (current==this && getBooleanField(source,"isFocused")) {
+                    int rotation=ctx.getDisplay().getRotation();
+                    SidePair ownerRequest=new SidePair(uid,rotation,null,SystemClock.elapsedRealtime());
+                    currentRequest=ownerRequest;
+                    picker.putExtra(SideRail.CURRENT,new Messenger(new Handler(shell.getLooper(),msg->{
+                        if (currentRequest==ownerRequest && msg.what==SidePair.CURRENT && msg.arg1>=0 &&
+                                msg.arg1!=id && ownerRequest.chooseCurrent(msg.sendingUid,SystemClock.elapsedRealtime()))
+                            resumeCurrent(ownerRequest,msg.arg1);
+                        return true;
+                    })));
+                }
                 if (target!=null) {
                     SidePair request=new SidePair(uid,ctx.getDisplay().getRotation(),target,
                             SystemClock.elapsedRealtime());
@@ -850,6 +875,27 @@ final class FullCaption {
                 }
                 ctx.startActivity(picker,ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
             } catch (Throwable failure) { ShellEntry.report(failure); }
+        }
+
+        private void resumeCurrent(SidePair request,int closing) {
+            if (currentRequest!=request) return;
+            try {
+                Session front=current;
+                boolean waiting=front==null || front.id==closing ||
+                        (front.id==id && callMethod(organizer,"getRunningTaskInfo",closing)!=null);
+                RunningTaskInfo info=waiting ? null : front.live();
+                boolean same=info!=null && matches(info) && leash==front.leash;
+                switch(request.returnToCurrent(SystemClock.elapsedRealtime(),
+                        ctx.getDisplay().getRotation(),waiting,same)) {
+                    case WAIT -> shell.postDelayed(()->resumeCurrent(request,closing),16);
+                    case ABORT -> currentRequest=null;
+                    case LAUNCH -> {
+                        currentRequest=null;
+                        sidebar=null;
+                        front.centeredWindow(info,false);
+                    }
+                }
+            } catch (Throwable failure) { currentRequest=null; ShellEntry.report(failure); }
         }
 
         private void accept(SidePair request,Message message) {
@@ -1024,6 +1070,12 @@ final class FullCaption {
             }
         }
 
+        private void centeredWindow(RunningTaskInfo info,boolean mini) {
+            int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
+            int x=(area.width()-w)/2,y=(area.height()-h)/2;
+            toWindow(info,new Rect(x,y,x+w,y+h),mini);
+        }
+
         private void toWindow(RunningTaskInfo info,Rect target,boolean mini) {
             Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
             callMethod(wct,"setBounds",token,target);
@@ -1076,9 +1128,7 @@ final class FullCaption {
                     return;
                 }
                 if (choice!=CaptionPlan.Choice.SMALL && choice!=CaptionPlan.Choice.MINI) return;
-                int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
-                int x=(area.width()-w)/2,y=(area.height()-h)/2;
-                toWindow(info,new Rect(x,y,x+w,y+h),choice==CaptionPlan.Choice.MINI);
+                centeredWindow(info,choice==CaptionPlan.Choice.MINI);
             } catch (Throwable failure) { ShellEntry.report(failure); }
         }
     }

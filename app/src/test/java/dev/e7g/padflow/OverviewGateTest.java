@@ -4,6 +4,37 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void preserveOnlyHomeOrRecentsComingToFront() {
+        Object a=new Object(),b=new Object();
+        for (int type=0;type<=5;type++)
+            assertEquals(type==2 || type==3,OverviewGate.recentsFront(3,a,a,0,0,0,type));
+        assertFalse(OverviewGate.recentsFront(4,a,a,0,0,0,2));
+        assertFalse(OverviewGate.recentsFront(3,a,b,0,0,0,2));
+        assertFalse(OverviewGate.recentsFront(3,a,a,1,0,0,2));
+        assertFalse(OverviewGate.recentsFront(3,a,a,0,0,1,2));
+        assertFalse(OverviewGate.recentsFront(3,null,null,0,0,0,2));
+    }
+
+    @Test public void switchReceiptIsShortLivedAndSingleTaskOnly() {
+        assertTrue(OverviewGate.retryCandidate(8,100,new int[]{8}));
+        assertFalse(OverviewGate.retryCandidate(8,501,new int[]{8}));
+        assertFalse(OverviewGate.retryCandidate(8,-1,new int[]{8}));
+        assertFalse(OverviewGate.retryCandidate(8,100,new int[]{7}));
+        assertFalse(OverviewGate.retryCandidate(8,100,new int[]{8,9}));
+        assertFalse(OverviewGate.retryCandidate(8,100,null));
+    }
+
+    @Test public void onlyOrdinaryQuickSwitchTargetsAreFullscreen() {
+        assertTrue(OverviewGate.fullscreenSwitch(true,0,0,0,5,0,false));
+        assertTrue(OverviewGate.fullscreenSwitch(true,0,0,0,1,5,false));
+        assertFalse(OverviewGate.fullscreenSwitch(false,0,0,0,5,0,false));
+        assertFalse(OverviewGate.fullscreenSwitch(true,1,0,0,5,0,false));
+        assertFalse(OverviewGate.fullscreenSwitch(true,0,0,1,5,0,false));
+        assertFalse(OverviewGate.fullscreenSwitch(true,0,0,0,6,0,false));
+        assertFalse(OverviewGate.fullscreenSwitch(true,0,0,0,5,2,false));
+        assertFalse(OverviewGate.fullscreenSwitch(true,0,0,0,5,0,true));
+    }
+
     @Test public void onlyCurrentUncontestedOverviewCanOwnAReceipt() {
         assertEquals(OverviewGate.Grid.LEAVE,OverviewGate.grid(4,4,220,true,true,false,false,false));
         assertEquals(OverviewGate.Grid.UNSETTLED,OverviewGate.grid(4,4,220,true,false,false,false,false));

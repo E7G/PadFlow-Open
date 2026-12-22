@@ -81,19 +81,35 @@ public class FlingPathTest {
         m.end(MOVE,1050,600,900,400,630,0,false,0); settle(m);
         assertEquals(MINI,m.mode); assertTrue(m.dockedRight());
     }
-    @Test public void flingToTabDoesNotRequireFingerOnEdge() {
+    @Test public void deliberateFlingNearEdgeStillStashes() {
         Motion m=pad();
-        assertEquals(NONE,m.end(MOVE,800,750,250,480,2016,1008,false,0));
+        assertEquals(NONE,m.end(MOVE,1130,750,580,480,2016,1008,false,0));
         settle(m); assertEquals(TAB,m.mode);
-        assertTrue(m.dockedRight()); assertEquals(950,m.y,.01);
+        assertTrue(m.dockedRight()); assertEquals(785,m.y,.01);
         m.begin(); m.drag(MOVE,-200,0);
         assertTrue(m.pullingTab(940));
         assertEquals(COMMIT,m.end(MOVE,940,980,-200,0,0,0,false,0));
         settle(m); at(m,600,474,1);
     }
+    @Test public void fastHorizontalSwipesAwayFromEdgeStayVisible() {
+        for (int direction:new int[]{-1,1}) {
+            Motion m=pad();
+            float x=600+direction*245;
+            m.drag(MOVE,direction*245,0);
+            assertFalse(m.pinsOnRelease(x,500,direction*6000,0));
+            assertEquals(COMMIT,m.end(MOVE,x,500,direction*245,0,direction*6000,0,false,0));
+            settle(m);
+            assertEquals(NORMAL,m.mode);
+            assertTrue(m.x>=m.left && m.x+m.w*m.scale<=m.right);
+            m.begin(); m.drag(BAR,direction*300,-60);
+            assertEquals(NONE,m.end(BAR,x,600,direction*300,-60,direction*6000,-2100,false,0));
+            settle(m);
+            assertEquals(NORMAL,m.mode);
+        }
+    }
     @Test public void pinRegrabDoesNotFlashOrResetTheBadge() {
         Motion m=pad();
-        m.end(MOVE,800,750,250,480,2016,1008,false,0);
+        m.end(MOVE,1130,750,580,480,2016,1008,false,0);
         m.step(92_000_000L);
         float alpha=m.tabOpacity();
         assertTrue(alpha>0 && alpha<1);

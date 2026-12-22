@@ -23,6 +23,62 @@ final class OverviewEntry {
     private static final String QUICK="com.android.quickstep.";
     private static final String DESKTOP=QUICK+"DesktopShortcut";
     private static final int ID=View.generateViewId();
+    private static final int MENU_ID=View.generateViewId();
+    private static boolean menuInstalled;
+
+    // Trebuchet creates and measures the app menu for each showing. Use
+    // its themed row and orientation policy, not an overlay on every card.
+    private static void installMenu(ClassLoader loader) {
+        Class<?> menu=findClass(QUICK+"views.TaskMenuView",loader);
+        findMethodExact(menu,"getTaskView");
+        findMethodExact(menu,"getOptionLayout");
+        int rowId=getStaticIntField(findClass("com.android.launcher3.R$layout",loader),"task_view_menu_option");
+        Class<?> ids=findClass("com.android.launcher3.R$id",loader);
+        int labelId=getStaticIntField(ids,"text"),iconId=getStaticIntField(ids,"icon");
+        int bg=getStaticIntField(findClass("com.android.launcher3.R$drawable",loader),"app_chip_menu_item_bg");
+        findAndHookMethod(menu,"addMenuOptions",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || !(p.thisObject instanceof android.widget.LinearLayout panel)) return;
+                try {
+                    Object target=callMethod(panel,"getTaskView");
+                    if (!(target instanceof FrameLayout card)) return;
+                    int id=single(card);
+                    Chip chip=card.findViewById(ID);
+                    if (id<0 || chip==null || !chip.gate.boundTo(id) || shortcut(card)==null) return;
+                    android.widget.LinearLayout options=(android.widget.LinearLayout)callMethod(panel,"getOptionLayout");
+                    if (options.findViewById(MENU_ID)!=null) return;
+                    Object owner=getObjectField(panel,"recentsViewContainer");
+                    android.view.LayoutInflater inflater=(android.view.LayoutInflater)callMethod(owner,"getLayoutInflater");
+                    android.widget.LinearLayout row=(android.widget.LinearLayout)inflater.inflate(rowId,panel,false);
+                    TextView label=row.findViewById(labelId);
+                    View icon=row.findViewById(iconId);
+                    if (label==null || icon==null) return;
+                    row.setId(MENU_ID);
+                    row.setBackgroundResource(bg);
+                    label.setText("小窗");
+                    GradientDrawable window=new GradientDrawable();
+                    window.setColor(Color.TRANSPARENT);
+                    window.setCornerRadius(chip.dp(4));
+                    window.setStroke(chip.dp(2),label.getCurrentTextColor());
+                    icon.setBackground(new android.graphics.drawable.InsetDrawable(window,chip.dp(3)));
+                    callMethod(callMethod(card,"getPagedOrientationHandler"),"setLayoutParamsForTaskMenuOptionItem",
+                            row.getLayoutParams(),row,callMethod(owner,"getDeviceProfile"));
+                    row.setOnClickListener(v->{
+                        try {
+                            if (!panel.isShown() || !row.isAttachedToWindow() || !card.isAttachedToWindow() ||
+                                    callMethod(panel,"getTaskView")!=card || single(card)!=id ||
+                                    chip.getParent()!=card || !chip.swipeReady(id)) return;
+                            callMethod(panel,"close",false);
+                            if (single(card)==id && chip.getParent()==card) chip.launch(-1);
+                        } catch (Throwable e) { ShellEntry.report(e); }
+                    });
+                    options.addView(row,Math.min(1,options.getChildCount()));
+                } catch (Throwable e) { ShellEntry.report(e); }
+            }
+        });
+        menuInstalled=true;
+    }
+
     private static java.lang.reflect.Method canEnter,onDisplay,shortcuts,modal;
 
     // RecentsView.isModal is private. A best-match lookup starting at
@@ -61,6 +117,67 @@ final class OverviewEntry {
         de.robv.android.xposed.XposedBridge.log("PadFlow: recents "+label);
     }
 
+    // clover constructs dedicated options for this worker. Do not mutate a
+    // cached TaskKey, hook global launches or change ordinary recents clicks.
+    private static void installSwitch(ClassLoader loader) {
+        Class<?> worker=findClass(QUICK+"views.TaskView$launchWithoutAnimation$2",loader);
+        findField(worker,"$isQuickSwitch");
+        findField(worker,"$firstTaskContainer");
+        findField(worker,"$opts");
+        findAndHookMethod(worker,"run",new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    if (!getBooleanField(p.thisObject,"$isQuickSwitch")) return;
+                    Object container=getObjectField(p.thisObject,"$firstTaskContainer");
+                    Object task=callMethod(container,"getTask"),key=getObjectField(task,"key");
+                    Object options=getObjectField(p.thisObject,"$opts");
+                    if (!(options instanceof android.app.ActivityOptions opts) ||
+                            getIntField(key,"id")<0 || opts.getLaunchDisplayId()!=0 ||
+                            !OverviewGate.fullscreenSwitch(true,getIntField(key,"userId"),
+                                    (int)callStaticMethod(android.os.UserHandle.class,"myUserId"),
+                                    getIntField(key,"displayId"),getIntField(key,"windowingMode"),
+                                    (int)callMethod(opts,"getLaunchWindowingMode"),getBooleanField(task,"isLocked")))
+                        return;
+                    callMethod(opts,"setLaunchWindowingMode",1);
+                    switchReceipt=new SwitchReceipt(getIntField(key,"id"),SystemClock.uptimeMillis());
+                    android.util.Log.d("PadFlowLift","quick switch fullscreen");
+                } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+            }
+        });
+    }
+
+    private record SwitchReceipt(int id,long time) {}
+    private static volatile SwitchReceipt switchReceipt;
+
+    // A mode CHANGE may finish successfully but fail the overview animation
+    // merge. The fallback would then launch the card now occupying that page.
+    // Only skip a retry after WM confirms the requested single task is front.
+    private static void installSwitchReceipt(ClassLoader loader) {
+        Object next=getStaticObjectField(findClass(QUICK+"GestureState$GestureEndTarget",loader),"NEW_TASK");
+        findAndHookMethod(QUICK+"AbsSwipeUpHandler",loader,"maybeHandleUnfinishedTaskLaunch",
+                String.class,new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    SwitchReceipt r=switchReceipt;
+                    if (r==null) return;
+                    Object state=getObjectField(p.thisObject,"mGestureState");
+                    if (callMethod(state,"getEndTarget")!=next ||
+                            !OverviewGate.retryCandidate(r.id(),SystemClock.uptimeMillis()-r.time(),
+                                    (int[])callMethod(state,"getLastStartedTaskIds"))) return;
+                    Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+                    Object root=callMethod(atm,"getFocusedRootTaskInfo");
+                    if (root==null || getIntField(root,"taskId")!=r.id() ||
+                            getIntField(root,"userId")!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId") ||
+                            getIntField(root,"displayId")!=0 || (int)callMethod(root,"getActivityType")!=1 ||
+                            (int)callMethod(root,"getWindowingMode")!=1 || !getBooleanField(root,"isVisible") ||
+                            r!=switchReceipt) return;
+                    android.util.Log.d("PadFlowLift","quick switch already complete");
+                    p.setResult(null);
+                } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+            }
+        });
+    }
+
     static void install(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> task=findClass(QUICK+"views.TaskView",loader);
         modal=findClass(QUICK+"views.RecentsView",loader).getDeclaredMethod("isModal");
@@ -73,6 +190,12 @@ final class OverviewEntry {
                 findClass(QUICK+"views.RecentsViewContainer",loader),findClass(QUICK+"views.TaskContainer",loader));
         canEnter.setAccessible(true);
         shortcuts.setAccessible(true);
+        if ("clover".equals(android.os.Build.DEVICE)) {
+            try { installSwitch(loader); installSwitchReceipt(loader); }
+            catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+        }
+        try { installMenu(loader); }
+        catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         SwipeEntry swipe=new SwipeEntry();
         findAndHookMethod(task,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -306,6 +429,10 @@ final class OverviewEntry {
         }
 
         void display() {
+            if (menuInstalled) {
+                if (!gate.ready()) drag.reset();
+                return; // Invisible state carrier for task drag and swipe only.
+            }
             if (swipe.hideButton(this)) return;
             float alpha=snapshot==null && bridge==null ? gate.alpha() : 0;
             if (!gate.ready()) drag.reset();
@@ -349,7 +476,7 @@ final class OverviewEntry {
         }
 
         boolean canDrag(LiveCard held,CardPreview pose) {
-            if (!isShown() || !gate.matches(single(card)) || !interactive(card,false)) {
+            if (!card.isShown() || !gate.matches(single(card)) || !interactive(card,false)) {
                 stage(2097152,"hold inactive");
                 return false;
             }
@@ -379,6 +506,18 @@ final class OverviewEntry {
                     shortcut(card) instanceof RecentFreeform;
         }
 
+        boolean selectSplit(int original) {
+            if (!isAttachedToWindow() || single(card)!=original || !swipeReady(original)) return false;
+            Object grid=callMethod(card,"getRecentsView");
+            List<?> tasks=(List<?>)callMethod(card,"getTaskContainers");
+            if (grid==null || tasks.size()!=1 || RecentFreeform.action(card,grid,tasks.get(0))==null ||
+                    !gate.acceptSwipe(original,0,busy(),SystemClock.uptimeMillis())) return false;
+            Object reason=getStaticObjectField(findClass("com.android.launcher3.logging.StatsLogManager$LauncherEvent",
+                    card.getClass().getClassLoader()),"LAUNCHER_OVERVIEW_ACTIONS_SPLIT");
+            callMethod(grid,"initiateSplitSelect",tasks.get(0),0,reason);
+            return true;
+        }
+
         boolean launchSwipe(int original,int corner,LiftSnapshot cover,boolean prepared) {
             if (!isAttachedToWindow() || single(card)!=original || !swipeReady(original)) return false;
             View.OnClickListener click=shortcut(card);
@@ -399,7 +538,7 @@ final class OverviewEntry {
 
         boolean launch(int corner) {
             try {
-                if (!isAttachedToWindow() || !isShown() || !interactive(card,false)) return false;
+                if (!isAttachedToWindow() || !card.isShown() || !interactive(card,false)) return false;
                 int id=single(card);
                 if (!gate.accept(id,id>=0,busy(),SystemClock.uptimeMillis())) return false;
                 View.OnClickListener click=shortcut(card);

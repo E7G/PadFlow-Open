@@ -42,10 +42,10 @@ final class SideHandle extends FrameLayout {
         bar=new View(ctx);
         GradientDrawable bg=new GradientDrawable();
         bg.setCornerRadius(4*d);
-        bg.setColor(0xbb728298);
-        bg.setStroke(Math.max(1,Math.round(.7f*d)),0xccffffff);
+        bg.setColor(0x99707886);
+        bg.setStroke(Math.max(1,Math.round(.5f*d)),0x88ffffff);
         bar.setBackground(bg);
-        LayoutParams lp=new LayoutParams(Math.round(5*d),Math.round(54*d),
+        LayoutParams lp=new LayoutParams(Math.round(4*d),Math.round(52*d),
                 Gravity.CENTER_VERTICAL|Gravity.RIGHT);
         lp.rightMargin=Math.round(3*d);
         addView(bar,lp);
@@ -96,7 +96,7 @@ final class SideHandle extends FrameLayout {
         }
         screen=width;
         onLeft=rail.left();
-        bar.setTranslationX(onLeft ? -w+Math.round(5*d)+2*Math.round(3*d) : 0);
+        bar.setTranslationX(onLeft ? -w+Math.round(4*d)+2*Math.round(3*d) : 0);
         int left=onLeft ? 0 : width-w;
         tx.setPosition(layer,left,top).setLayer(layer,1_000_001).setVisibility(layer,true);
         // Reserve only this task's live strip in logical coordinates.
