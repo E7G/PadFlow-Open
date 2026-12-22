@@ -64,6 +64,70 @@ public class MiniTapTest {
         assertEquals(300,a.deadline());
     }
 
+    @Test public void heldFingerMovesFromDownAcrossEitherLandingOrder() {
+        for (int side=0;side<2;side++) for (boolean early:new boolean[]{true,false}) {
+            Motion m=opening();
+            MiniTap.Arrival hold=new MiniTap.Arrival();
+            int x=side==0 ? 132:1787,dx=side==0 ? 180:-180;
+            assertTrue(hold.start(side,m,10,0,x,209));
+            if (!early) assertTrue(m.reserveCorner(side));
+            hold.track(10,20,0,x+dx,350,14,false);
+            if (early) {
+                assertNull(hold.resumeGrip(m,20));
+                assertTrue(m.reserveCorner(side));
+            }
+            Motion.Grip grip=hold.resumeGrip(m,30);
+            assertEquals(Motion.Grip.MOVE,grip);
+            float left=m.x,top=m.y;
+            m.beginMove();
+            m.drag(grip,hold.currentX-hold.x,hold.currentY-hold.y);
+            assertEquals(left+dx,m.x,.1f);
+            assertEquals(top+141,m.y,.1f);
+            hold.clear();
+            assertNull(hold.resumeGrip(m,35));
+        }
+    }
+
+    @Test public void heldCornerKeepsOriginalGripNotCurrentFingerPosition() {
+        for (int side=0;side<2;side++) {
+            Motion m=opening();
+            MiniTap.Arrival hold=new MiniTap.Arrival();
+            assertTrue(hold.start(side,m,10,1,side==0 ? 24:1890,337));
+            hold.track(10,20,1,960,600,14,false);
+            assertTrue(m.reserveCorner(side));
+            assertEquals(side==0 ? Motion.Grip.LEFT:Motion.Grip.RIGHT,hold.resumeGrip(m,21));
+        }
+    }
+
+    @Test public void staleAndRelocatedContactsNeverTakeOver() {
+        for (int i=0;i<7;i++) {
+            Motion m=opening();
+            MiniTap.Arrival hold=new MiniTap.Arrival();
+            assertTrue(hold.start(0,m,10,1,132,209));
+            hold.track(10,50,1,160,222,14,false);
+            if (i==0) hold.clear();
+            if (i==1) hold.track(10,60,2,165,228,14,false);
+            if (i==2) hold.track(10,49,1,165,228,14,false);
+            if (i==3) hold.track(10,60,1,165,Float.NaN,14,false);
+            assertTrue(m.reserveCorner(i==4 ? 1:0));
+            assertNull(hold.resumeGrip(m,i==5 ? 411:i==6 ? 49:90));
+        }
+    }
+
+    @Test public void returningBeforeFinishDoesNotTurnDragIntoClick() {
+        MiniTap.Arrival hold=new MiniTap.Arrival();
+        Motion m=opening();
+        assertTrue(hold.start(0,m,10,0,132,209));
+        hold.track(10,20,0,146,209,14,false);
+        assertFalse(hold.dragging());
+        hold.track(10,25,0,147,209,14,false);
+        hold.track(10,30,0,132,209,14,false);
+        assertTrue(hold.dragging());
+        hold.track(10,35,0,132,209,14,true);
+        assertFalse(hold.active());
+        assertFalse(hold.transfer(a,40));
+    }
+
     @Test public void onlySwipeTicketCanAdvertiseAnEarlyCorner() {
         RecentLanding l=new RecentLanding();
         l.offer(0,1);

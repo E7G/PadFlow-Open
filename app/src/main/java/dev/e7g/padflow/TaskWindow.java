@@ -1097,6 +1097,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (arrivingSide!=side || !lastFocused || locked()) arrival.clear();
         arrivingSide=-1;
         if (arrival.complete()) queueArrival();
+        else if (arrival.dragging()) resumeArrival(true);
     }
 
     private boolean arrivalReady() {
@@ -1114,6 +1115,37 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             arrivalQueued=handler.postAtTime(restoreMini,miniTap.deadline());
     }
 
+    private static int arrivalDrags;
+
+    private void resumeArrival(boolean inFinish) {
+        Motion.Grip start=arrival.resumeGrip(m,SystemClock.uptimeMillis());
+        if (start==null || drawn!=Motion.Mode.MINI || !arrivalReady()) {
+            arrival.clear();
+            return;
+        }
+        // Shell owns the finish transaction. Reuse the current grip and
+        // pointer stream, never synthesize DOWN or dispatch a second OPEN.
+        cancelTap();
+        miniTap.interrupt();
+        downX=arrival.x; downY=arrival.y;
+        if (start==Motion.Grip.MOVE) veil.interruptDraw();
+        beginGrip(header,start);
+        dragged=true;
+        directTouch=false;
+        tracking=grip==Motion.Grip.MOVE;
+        if (tracking) {
+            velocity.sample(arrival.down,downX,downY);
+            velocity.sample(arrival.last,arrival.currentX,arrival.currentY);
+        }
+        m.drag(grip,arrival.currentX-downX,arrival.currentY-downY);
+        arrival.clear();
+        request();
+        if (arrivalDrags<8) {
+            arrivalDrags++;
+            android.util.Log.d("PadFlowLift",inFinish ? "arrival drag finish" : "arrival drag move");
+        }
+    }
+
     private void arrivalContact(GripLayer view,MotionEvent e) {
         int action=e.getActionMasked();
         if (view!=header || !arrivalReady() || e.getPointerCount()!=1 ||
@@ -1126,6 +1158,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             arrival.track(e.getDownTime(),e.getEventTime(),e.getPointerId(0),
                     e.getRawX(),e.getRawY(),slop,action==MotionEvent.ACTION_UP);
             if (arrivingSide<0 && arrival.complete()) queueArrival();
+            else if (arrivingSide<0 && arrival.dragging()) resumeArrival(false);
         } else arrival.clear();
     }
 
