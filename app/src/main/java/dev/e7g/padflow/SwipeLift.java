@@ -13,13 +13,19 @@ final class SwipeLift {
             downX=px; downY=py;
             crossed=false;
         }
+        boolean upward(float px,float py) {
+            if (py<0 || px<0 || !Float.isFinite(px+py+downX+downY)) return false;
+            float rise=downY-py;
+            return rise>0 && Math.abs(px-downX)<=rise*1.32f;
+        }
+
         boolean sample(float px,float py,int w,int h,float d,long age) {
             if (w<=0 || h<=0 || !(d>0) || age<0 ||
                     !Float.isFinite(px+py+downX+downY+d) || px<0 || px>=w || py<0 || py>=h ||
                     downY<h*.85f || downY>h || downX<0 || downX>=w) return false;
             if (crossed && (width!=w || height!=h)) return false;
             float rise=downY-py,side=Math.abs(px-downX);
-            if (rise<Math.min(128*d,.19f*h) || side>rise*1.32f) return false;
+            if (rise<Math.min(128*d,.19f*h) || !upward(px,py)) return false;
             if (!crossed) {
                 // Even with a late remote target, start at the point where
                 // this stroke crossed the working band, not inside a corner.
@@ -31,6 +37,71 @@ final class SwipeLift {
             }
             return age>=85 && (side>=Math.min(42*d,w*.065f) || age>=165);
         }
+    }
+
+    // The last MOVE can precede the host's task, layout or animation
+    // handles. Only revisit an idle stroke. Never replay or retain input.
+    static final class Preview {
+        static final int INTERVAL=24, MAX_WAIT=120;
+        private int tries,task;
+        private Object gesture,owner;
+        private long last=-1,next=-1;
+        void clear() {
+            tries=0;
+            gesture=owner=null;
+            last=next=-1;
+        }
+        boolean pending() { return gesture!=null; }
+        long lastMove() { return last; }
+        boolean arm(Object state,int id,Object current,long time) {
+            if (pending() || state==null || id<0 || time<0) return false;
+            gesture=state; task=id; owner=current;
+            last=time;
+            next=time+INTERVAL;
+            return true;
+        }
+        void moved(long time) {
+            if (pending() && time>last) {
+                last=time;
+                next=time+INTERVAL;
+            }
+        }
+        long due(long now) {
+            return pending() && tries<4 && now>=last && now-last<=MAX_WAIT ? next : -1;
+        }
+        boolean attempt(long now,Object state,int id,Object current) {
+            long due=due(now);
+            if (due<0 || now<due || gesture!=state || task!=id || current==null ||
+                    (owner!=null && owner!=current)) return false;
+            owner=current;
+            tries++;
+            next=now+INTERVAL;
+            return true;
+        }
+    }
+
+    // A corner dwell is not a motion pause: a finger can traverse
+    // the entire target during it. Keep a separate quiet interval,
+    // allowing only small sensor jitter about a fixed point.
+    static final int DWELL_MS=90, STILL_MS=106;
+    private long stillSince;
+    private float stillX,stillY;
+
+    long pauseDue() {
+        if (!live() || released || paused || corner<0 || !following || stillSince<0) return -1;
+        return Math.max(entered+DWELL_MS,stillSince+STILL_MS);
+    }
+
+    boolean canAskPause(long now) {
+        long due=pauseDue();
+        return anchored && due>=0 && now>=due && now-due<=48;
+    }
+
+    // Only the ordinary pending 300 ms detector timer. The longer
+    // trackpad, deliberate-pause and test-harness policies stay intact.
+    static boolean ordinaryAlarm(long now,long trigger,long original,boolean pending) {
+        return pending && now>=0 && original==300 && trigger>now &&
+                trigger-now>16 && trigger-now<=original;
     }
 
     static final int LANDING_MS=160;
@@ -60,6 +131,7 @@ final class SwipeLift {
 
     void clear() {
         id=corner=-1;
+        stillSince=-1;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
         scale=1;
         coverage=mix=tx=ty=0;
@@ -68,6 +140,12 @@ final class SwipeLift {
     boolean live() { return id>=0; }
 
     boolean move(float px,float py,long time) {
+        return move(px,py,time,time);
+    }
+
+    // A late binding can count actual motionless time, never time in
+    // the visible corner. Keep the full corner dwell from attachment.
+    boolean move(float px,float py,long time,long lastMove) {
         if (!live() || released) return false;
         if (!Float.isFinite(px) || !Float.isFinite(py) || px<0 || py<0 || px>=width || py>=height) {
             clear(); return false;
@@ -97,6 +175,15 @@ final class SwipeLift {
         int old=corner;
         corner=up>=holdSlop*2 && side*side+y*y<=radius*radius ? (x<width*.5f?0:1) : -1;
         if (old!=corner) { entered=time; recoiling=false; }
+        if (corner<0) stillSince=-1;
+        else {
+            float dx=px-stillX,dy=py-stillY,slop=6*density;
+            if (old!=corner || stillSince<0 || time<stillSince || dx*dx+dy*dy>slop*slop) {
+                stillSince=old<0 && lastMove>=0 && lastMove<=time && time-lastMove<=Preview.MAX_WAIT
+                        ? lastMove : time;
+                stillX=px; stillY=py;
+            }
+        }
         return old!=corner;
     }
 
@@ -152,11 +239,10 @@ final class SwipeLift {
         return original+(radius-original)*coverage;
     }
 
-    // The first pause grants a preview, not permission to drop. Quickstep can
-    // resume paging while the finger is travelling towards the corner.
+    // The host alone grants a pause, and can revoke it while paging.
     void pause(boolean current) { if (live() && !released) paused=current; }
 
-    boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=90; }
+    boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=DWELL_MS; }
 
     // Physical pager edges, not drop sides: a rightward pull stretches
     // the left edge. Never release a second edge or an unrelated overscroll.

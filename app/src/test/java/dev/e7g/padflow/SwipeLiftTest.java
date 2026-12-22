@@ -49,6 +49,215 @@ public class SwipeLiftTest {
         assertFalse(path.sample(975,150,1920,1200,1.75f,242));
     }
 
+    @Test public void straightLiftCanRevealAfterLastMoveWithoutAGrantedPause() {
+        var path=new SwipeLift.Approach();
+        var pending=new SwipeLift.Preview();
+        var state=new Object();
+        var owner=new Object();
+        path.start(960,1195);
+        assertFalse(path.sample(962,744,1920,1200,1.75f,121));
+        assertTrue(pending.arm(state,8,owner,121));
+        assertTrue(pending.attempt(145,state,8,owner));
+        assertFalse(path.sample(962,744,1920,1200,1.75f,145));
+        assertTrue(pending.attempt(169,state,8,owner));
+        assertTrue(path.sample(962,744,1920,1200,1.75f,169));
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(8,1920,1200,1.75f,path.x,path.y));
+        lift.move(962,744,169);
+        assertEquals(-1,lift.pauseDue());
+        assertFalse(lift.ready(300));
+        assertEquals(0,lift.mix,0);
+    }
+
+    @Test public void taskHandlesArrivingAfterFinalDiagonalMoveCanStillAttach() {
+        for (int w:new int[]{1200,1920}) for (boolean right:new boolean[]{false,true}) {
+            int h=3120-w;
+            float x=right?w-82:82;
+            var path=new SwipeLift.Approach();
+            var pending=new SwipeLift.Preview();
+            var state=new Object();
+            var owner=new Object();
+            path.start(w/2f,h-5);
+            assertTrue(path.upward(x,86));
+            assertTrue(pending.arm(state,7,null,355));
+            assertTrue(pending.attempt(379,state,7,owner));
+            assertTrue(path.sample(x,86,w,h,1.75f,379));
+            assertTrue(pending.attempt(403,state,7,owner));
+            assertTrue(path.sample(x,86,w,h,1.75f,403));
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(7,w,h,1.75f,path.x,path.y));
+            assertTrue(lift.move(x,86,403,pending.lastMove()));
+            pending.clear();
+            assertTrue(lift.project(7,0,0,w,h,420));
+            assertEquals(right?1:0,lift.corner);
+            assertEquals(493,lift.pauseDue());
+            assertFalse(lift.canAskPause(492));
+            assertTrue(lift.canAskPause(493));
+            assertFalse(lift.ready(509));
+            assertEquals(-1,pending.due(510));
+            lift.release(510);
+            assertEquals(-1,lift.corner);
+        }
+    }
+
+    @Test public void attachmentDelayNeverShortensVisibleDwellOrEnablesEarlyRelease() {
+        for (int delay:new int[]{0,8,24,48,72,96,120,121,500}) {
+            var lift=new SwipeLift();
+            assertTrue(lift.begin(7,1920,1200,1.75f,960,900));
+            long attach=355+delay;
+            assertTrue(lift.move(82,86,attach,355));
+            assertTrue(lift.project(7,0,0,1920,1200,attach+8));
+            long expected=delay>120 ? attach+106 : Math.max(461,attach+90);
+            assertEquals(expected,lift.pauseDue());
+            assertTrue(lift.canAskPause(expected));
+            lift.pause(true);
+            assertFalse(lift.ready(attach+89));
+            assertTrue(lift.ready(expected));
+            lift.release(expected+8);
+            assertEquals(0,lift.corner);
+        }
+    }
+
+    @Test public void previewRetriesAreIdleOnlyAndCannotCatchUpInABurst() {
+        var preview=new SwipeLift.Preview();
+        var state=new Object();
+        var owner=new Object();
+        assertTrue(preview.arm(state,8,owner,120));
+        for (long now=124;now<=420;now+=4) {
+            preview.moved(now);
+            assertEquals(now+24,preview.due(now));
+            assertFalse(preview.attempt(now,state,8,owner));
+        }
+        preview.moved(400);
+        assertEquals(444,preview.due(440));
+        assertTrue(preview.attempt(460,state,8,owner));
+        assertEquals(484,preview.due(460));
+        assertFalse(preview.attempt(461,state,8,owner));
+        assertEquals(-1,preview.due(541));
+    }
+
+    @Test public void previewChecksBoundedAndRevocableOnUpCancelOrNativePause() {
+        var preview=new SwipeLift.Preview();
+        var state=new Object();
+        var owner=new Object();
+        for (int end=0;end<=4;end++) {
+            assertTrue(preview.arm(state,8,owner,120));
+            for (int n=1;n<=end;n++) assertTrue(preview.attempt(120+24*n,state,8,owner));
+            if (end==4) assertFalse(preview.attempt(240,state,8,owner));
+            preview.clear();
+            assertFalse(preview.attempt(240,state,8,owner));
+            assertFalse(preview.pending());
+        }
+    }
+
+    @Test public void noDeferredPreviewOnDifferentTaskHandlerGestureOrHorizontalTravel() {
+        var preview=new SwipeLift.Preview();
+        var state=new Object();
+        var owner=new Object();
+        assertFalse(preview.arm(null,8,owner,120));
+        assertFalse(preview.arm(state,-1,owner,120));
+        assertTrue(preview.arm(state,8,owner,120));
+        assertFalse(preview.arm(state,9,owner,120));
+        assertFalse(preview.attempt(144,state,9,owner));
+        assertFalse(preview.attempt(144,state,8,new Object()));
+        assertFalse(preview.attempt(144,new Object(),8,owner));
+        assertFalse(preview.attempt(144,state,8,null));
+        var path=new SwipeLift.Approach();
+        path.start(960,1195);
+        assertFalse(path.upward(1700,1020));
+        assertFalse(path.upward(960,1196));
+        assertFalse(path.upward(Float.NaN,720));
+        assertFalse(path.upward(960,-1));
+    }
+
+    private static SwipeLift approaching(int w,int h,int side) {
+        var g=new SwipeLift();
+        assertTrue(g.begin(42,w,h,1.75f,w/2f,h*.78f));
+        g.move(side==0 ? 82 : w-82,86,355);
+        assertTrue(g.project(42,100,100,w*.8f,h*.8f,366));
+        return g;
+    }
+
+    @Test public void bothRotationsAndSidesAllowAStillCornerBefore155ms() {
+        for (int w:new int[]{1200,1920}) for (int side:new int[]{0,1}) {
+            SwipeLift lift=approaching(w,3120-w,side);
+            assertEquals(side,lift.corner);
+            assertFalse(lift.canAskPause(460));
+            assertTrue(lift.canAskPause(461));
+            assertFalse(lift.ready(461)); // only the real host callback confirms
+            lift.pause(true);
+            assertFalse(lift.canAskPause(462));
+            assertTrue(lift.ready(462));
+            lift.release(510);
+            lift.destination(true);
+            assertTrue(lift.settle(42,true,680));
+            assertEquals(side,lift.take(42,true,686));
+            assertEquals(-1,lift.take(42,true,687));
+        }
+    }
+
+    @Test public void noPauseWithoutHostOrIfTargetIsNotRecents() {
+        var lift=approaching(1920,1200,1);
+        assertTrue(lift.canAskPause(461));
+        lift.release(510);
+        assertEquals(-1,lift.corner);
+        assertFalse(lift.settle(42,true,600));
+        lift=approaching(1920,1200,1);
+        lift.pause(true);
+        lift.release(510);
+        lift.destination(false);
+        assertFalse(lift.settle(42,false,680));
+    }
+
+    @Test public void jitterUsesFixedAnchorNotAnAccumulatingAllowance() {
+        var lift=approaching(1920,1200,0);
+        lift.move(86,87,400);
+        lift.move(91,87,423);
+        assertEquals(461,lift.pauseDue());
+        lift.move(95,87,452);
+        assertEquals(558,lift.pauseDue());
+        assertFalse(lift.canAskPause(461));
+        assertTrue(lift.canAskPause(558));
+        assertFalse(lift.canAskPause(607));
+    }
+
+    @Test public void cornerExitOrChangingSidesRevokesTheOldDeadline() {
+        var lift=approaching(1920,1200,0);
+        lift.move(960,510,430);
+        assertEquals(-1,lift.pauseDue());
+        lift.move(1838,86,450);
+        assertFalse(lift.canAskPause(461));
+        assertTrue(lift.canAskPause(556));
+        lift.move(82,86,558);
+        assertFalse(lift.canAskPause(560));
+        lift.clear();
+        assertEquals(-1,lift.pauseDue());
+    }
+
+    @Test public void movingMissingLiveTileOrEarlyUpCannotQualify() {
+        var lift=new SwipeLift();
+        assertTrue(lift.begin(11,1920,1200,1.75f,960,820));
+        lift.move(82,86,100);
+        assertFalse(lift.canAskPause(206));
+        lift.project(11,60,60,1000,650,212);
+        for (int i=0;i<18;i++) {
+            long at=222+i*15;
+            lift.move(i%2==0 ? 106 : 82,86,at);
+            assertFalse(lift.canAskPause(at));
+        }
+        lift.release(480);
+        assertFalse(lift.canAskPause(583));
+    }
+
+    @Test public void onlyShortenTheActiveStandardTimer() {
+        assertTrue(SwipeLift.ordinaryAlarm(106,300,300,true));
+        for (long duration:new long[]{0,100,299,301,400,2000})
+            assertFalse(SwipeLift.ordinaryAlarm(106,300,duration,true));
+        assertFalse(SwipeLift.ordinaryAlarm(106,300,300,false));
+        for (long alarm:new long[]{0,106,122,407,Long.MAX_VALUE})
+            assertFalse(SwipeLift.ordinaryAlarm(106,alarm,300,true));
+    }
+
     private final SwipeLift g=new SwipeLift();
 
     @Test public void secondSimulatorOnlyAfterRecentsDecisionForOriginalTask() {

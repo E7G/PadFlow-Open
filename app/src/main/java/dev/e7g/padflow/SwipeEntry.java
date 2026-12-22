@@ -20,6 +20,8 @@ final class SwipeEntry {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final SwipeLift lift=new SwipeLift();
     private final SwipeLift.Approach approach=new SwipeLift.Approach();
+    private final SwipeLift.Preview preview=new SwipeLift.Preview();
+    private final Runnable checkPreview=this::checkPreview;
     private long nextTry;
     private int retries,samples;
     private final Runnable retry=this::retryAttach;
@@ -48,6 +50,60 @@ final class SwipeEntry {
     private boolean attempted;
     private float lastX,lastY;
     private boolean signalled;
+    private boolean waitingForStill,askedPause;
+    private long checkedDue=-1;
+    private final Runnable checkStill=this::checkStill;
+
+    private void trackStill() {
+        long due=lift.pauseDue();
+        if (due<0) {
+            if (waitingForStill) main.removeCallbacks(checkStill);
+            waitingForStill=false;
+        } else if (!waitingForStill && checkedDue!=due) {
+            waitingForStill=main.postAtTime(checkStill,due);
+        }
+    }
+
+    // Run once after the last substantial move, not once per input
+    // sample. Ask the existing detector to evaluate its own idle alarm.
+    // Never write the paused flags, call a listener or set an end target.
+    private void checkStill() {
+        waitingForStill=false;
+        long now=SystemClock.uptimeMillis();
+        if (handler==null || consumer==null || finishing || !shown) return;
+        if (lift.pauseDue()>now) { trackStill(); return; }
+        checkedDue=lift.pauseDue();
+        if (!lift.canAskPause(now) || !hint.drewTargets() ||
+                android.os.Build.VERSION.SDK_INT!=37 || !"clover".equals(android.os.Build.DEVICE)) return;
+        try {
+            if (!valid() || getObjectField(consumer,"mInteractionHandler")!=handler ||
+                    getObjectField(handler,"mGestureState")!=gesture ||
+                    callMethod(gesture,"getEndTarget")!=null ||
+                    (boolean)callMethod(gesture,"isHandlingAtomicEvent") ||
+                    (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
+                    getBooleanField(handler,"mIsMotionPaused") ||
+                    getBooleanField(handler,"mIsSwipeForSplit") ||
+                    (boolean)callMethod(overview,"isSplitSelectionActive") ||
+                    OverviewEntry.isModal(overview) || callMethod(overview,"getRunningTaskView")!=card ||
+                    !OverviewEntry.sameTask(card,task)) return;
+            Object detector=getObjectField(consumer,"mMotionPauseDetector");
+            if (detector==null || getBooleanField(detector,"mDisallowPause") ||
+                    getBooleanField(detector,"mMakePauseHarderToTrigger") ||
+                    getBooleanField(detector,"mIsTrackpadGesture") ||
+                    getBooleanField(detector,"mIsPaused")) return;
+            Object listener=getObjectField(detector,"mOnMotionPauseListener");
+            if (listener==null || !listener.getClass().getName().equals(Q+"AbsSwipeUpHandler$2") ||
+                    getObjectField(listener,"this$0")!=handler) return;
+            Object alarm=getObjectField(detector,"mForcePauseTimeout");
+            if (alarm!=null && alarm.getClass().getName().equals("com.android.launcher3.Alarm") &&
+                    SwipeLift.ordinaryAlarm(SystemClock.uptimeMillis(),getLongField(alarm,"mAlarmTriggerTime"),
+                            (long)callMethod(alarm,"getLastSetTimeout"),(boolean)callMethod(alarm,"alarmPending"))) {
+                callMethod(alarm,"setAlarm",0L);
+                askedPause=true;
+            }
+        } catch (Throwable unsupported) { /* keep native dwell on an unknown host */ }
+    }
+
     private final Runnable dwell=this::signal;
     private void signal() {
         if (!shown || finishing) return;
@@ -111,6 +167,7 @@ final class SwipeEntry {
                     Object owner=getObjectField(p.thisObject,"this$0");
                     if (owner==getObjectField(consumer,"mInteractionHandler") &&
                             getBooleanField(owner,"mHasMotionEverBeenPaused")) {
+                        stopPreview();
                         paused=true;
                         if (!connect(owner,SystemClock.uptimeMillis()) && retries==0)
                             main.postDelayed(retry,24);
@@ -138,7 +195,11 @@ final class SwipeEntry {
         });
         findAndHookMethod(swipe,"onGestureCancelled",new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (handler==p.thisObject) clear();
+                if (Looper.myLooper()!=main.getLooper()) return;
+                try {
+                    if (handler==p.thisObject || (handler==null && consumer!=null &&
+                            getObjectField(consumer,"mInteractionHandler")==p.thisObject)) clear();
+                } catch (Throwable e) { fail(e); }
             }
         });
         findAndHookMethod(swipe,"onSettledOnEndTarget",new XC_MethodHook(){
@@ -316,7 +377,7 @@ final class SwipeEntry {
                 lastX=e.getRawX(); lastY=e.getRawY();
                 approach.start(lastX,lastY);
                 nextTry=down+72;
-                retries=0;
+                retries=0; askedPause=false; checkedDue=-1;
                 main.postDelayed(idle,8000);
             }
             return;
@@ -326,15 +387,62 @@ final class SwipeEntry {
                 (a!=MotionEvent.ACTION_MOVE && a!=MotionEvent.ACTION_UP)) { clear(); return; }
         lastX=e.getRawX(); lastY=e.getRawY();
         if (handler==null && a==MotionEvent.ACTION_UP) { clear(); return; }
-        if (handler==null && e.getEventTime()<nextTry) return;
-        Object current=getObjectField(owner,"mInteractionHandler");
+        long time=e.getEventTime();
         if (handler==null) {
-            nextTry=e.getEventTime()+24;
-            if (current!=null) connect(current,e.getEventTime());
+            if (time<down+72) return;
+            preview.moved(time);
+            boolean tryNow=time>=nextTry;
+            if (!tryNow && (paused || preview.pending() || !approach.upward(lastX,lastY))) return;
+            Object current=getObjectField(owner,"mInteractionHandler");
+            if (tryNow) {
+                nextTry=time+SwipeLift.Preview.INTERVAL;
+                if (current!=null && connect(current,time)) return;
+            }
+            if (!paused && !preview.pending() && approach.upward(lastX,lastY))
+                armPreview(current,time);
             return;
         }
-        if (current!=handler || !valid()) { clear(); return; }
-        update(e.getEventTime(),a==MotionEvent.ACTION_UP);
+        if (getObjectField(owner,"mInteractionHandler")!=handler || !valid()) { clear(); return; }
+        update(time,a==MotionEvent.ACTION_UP);
+    }
+
+    // No MOVE is guaranteed after the handler has seen the final point.
+    // Follow the existing input consumer only, never request a new task.
+    private void armPreview(Object current,long time) {
+        try {
+            Object state=getObjectField(consumer,"mGestureState");
+            if (state!=null && preview.arm(state,(int)callMethod(state,"getTopRunningTaskId"),current,time))
+                schedulePreview(time);
+        } catch (Throwable unsupported) { stopPreview(); }
+    }
+
+    private void stopPreview() {
+        if (preview.pending()) main.removeCallbacks(checkPreview);
+        preview.clear();
+    }
+
+    private void schedulePreview(long now) {
+        long due=preview.due(now);
+        if (due<0 || !main.postAtTime(checkPreview,due)) stopPreview();
+    }
+
+    private void checkPreview() {
+        long now=SystemClock.uptimeMillis();
+        long due=preview.due(now);
+        if (due<0 || consumer==null || handler!=null || finishing || paused ||
+                !approach.upward(lastX,lastY)) { stopPreview(); return; }
+        if (now<due) { schedulePreview(now); return; }
+        try {
+            Object current=getObjectField(consumer,"mInteractionHandler");
+            Object state=getObjectField(consumer,"mGestureState");
+            if (state==null || !preview.attempt(now,state,(int)callMethod(state,"getTopRunningTaskId"),current) ||
+                    getObjectField(current,"mGestureState")!=state ||
+                    !getBooleanField(current,"mGestureStarted") ||
+                    callMethod(state,"getEndTarget")!=null ||
+                    (boolean)callMethod(state,"isHandlingAtomicEvent")) { stopPreview(); return; }
+            nextTry=now+SwipeLift.Preview.INTERVAL;
+            if (!connect(current,now)) schedulePreview(now);
+        } catch (Throwable failure) { fail(failure); }
     }
 
     // A pause can precede the running card or the remote handle, and a
@@ -359,17 +467,18 @@ final class SwipeEntry {
         if (!attach(current)) return false;
         main.removeCallbacks(retry);
         update(time,false);
+        stopPreview();
         return true;
     }
 
     private void update(long time,boolean up) {
-        boolean change=lift.move(lastX,lastY,time);
+        boolean change=lift.move(lastX,lastY,time,preview.lastMove());
         if (!lift.live()) { clear(); return; }
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             lift.release(time);
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
-                    " ready="+signalled+" drop="+lift.corner);
+                    " quick="+askedPause+" ready="+signalled+" drop="+lift.corner);
             finishing=true;
             consumer=null;
             hint.point(lastX,lastY,lift,lift.corner>=0);
@@ -382,8 +491,9 @@ final class SwipeEntry {
         if (change) {
             signalled=false;
             main.removeCallbacks(dwell);
-            if (lift.corner>=0) main.postAtTime(dwell,time+90);
+            if (lift.corner>=0) main.postAtTime(dwell,time+SwipeLift.DWELL_MS);
         }
+        trackStill();
         hint.point(lastX,lastY,lift,signalled);
         if (lift.mix>0 || wasFollowing) {
             wasFollowing=lift.mix>0;
@@ -517,6 +627,8 @@ final class SwipeEntry {
     }
 
     private void stopTracking() {
+        if (waitingForStill) main.removeCallbacks(checkStill);
+        waitingForStill=false;
         main.removeCallbacks(dwell);
         shown=false;
         if (posted) { posted=false; root.removeCallbacks(redraw); }
@@ -527,6 +639,7 @@ final class SwipeEntry {
         preparation=null; preparingController=null; attempted=false;
         main.removeCallbacks(idle);
         main.removeCallbacks(check);
+        stopPreview();
         main.removeCallbacks(retry);
         if (root!=null) root.removeCallbacks(check);
         stopTracking();
