@@ -255,6 +255,14 @@ final class SideLanding {
         return peerLeft<=screenWidth-peerRight ? last : left;
     }
 
+    // A search IME belongs to the picker. Only use a completely
+    // empty horizontal strip, never a plan that would move its peer.
+    static int searchColumn(int x,int width,int screen,int peer,int span) {
+        if (width<=0 || span<=0 || screen<=0 || x<0 || peer<0 ||
+                x>screen-width || peer>screen-span) return -1;
+        return x+width<=peer || peer+span<=x ? x : -1;
+    }
+
     // Early exit is limited to the live, off-centre target from Shell.
     static boolean finishWithLaunch(long[] hint,long now,int rotation,int width,int height,
                                 int w,int h,int target,boolean keyboard) {

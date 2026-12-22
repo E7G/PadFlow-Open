@@ -221,17 +221,33 @@ final class SideBridge {
         if (!installed) return;
         if (pending!=null) pending.clear();
         opening=new Object();
-        picker.putExtra(SideArrival.BRIDGE,channel(opening,shell,ctx,uid,user,plan,pickerAbove));
+        Object previous=null;
+        try {
+            previous=TaskWindow.railOrigin(windows,user,ctx.getDisplay().getRotation());
+        } catch (RuntimeException | LinkageError unavailable) { /* ordinary launch */ }
+        if (previous!=null) picker.putExtra(SideArrival.RETURNABLE,true);
+        picker.putExtra(SideArrival.BRIDGE,channel(opening,shell,ctx,uid,user,plan,pickerAbove,previous));
     }
 
     private Messenger channel(Object serial,Handler shell,Context ctx,int uid,int user,
-                              SideLanding.Plan plan,IntPredicate pickerAbove) {
+                              SideLanding.Plan plan,IntPredicate pickerAbove,Object previous) {
         Display display=ctx.getDisplay();
         SideArrival gate=new SideArrival(uid,display.getRotation(),user,SystemClock.elapsedRealtime());
         SideLanding.Plan[] current={plan};
         return new Messenger(new Handler(shell.getLooper(),m->{
             try {
                 if (opening!=serial || m.sendingUid!=uid || m.replyTo==null) return true;
+                if (m.what==SideArrival.CURRENT) {
+                    if (previous==null || !(m.obj instanceof android.content.ComponentName app)) return true;
+                    int rotation=display.getRotation();
+                    long sent=m.getData().getLong("sent",-1);
+                    if (!gate.checkCurrent(m.sendingUid,rotation,sent,SystemClock.elapsedRealtime())) return true;
+                    int choice=pending==null && pickerAbove.test(m.arg1) ?
+                            TaskWindow.railChoice(windows,user,rotation,previous,app,m.arg2==1) :
+                            SideArrival.DEFAULT;
+                    m.replyTo.send(Message.obtain(null,SideArrival.CURRENT,choice,0));
+                    return true;
+                }
                 if (m.what==SideArrival.REFRESH) {
                     int orientation=display.getRotation();
                     long now=SystemClock.elapsedRealtime();
@@ -251,7 +267,7 @@ final class SideBridge {
                         response.getData().putLongArray(SideLanding.HINT,live.hint());
                         if (replace) {
                             next=new Object();
-                            response.replyTo=channel(next,shell,ctx,uid,user,live,pickerAbove);
+                            response.replyTo=channel(next,shell,ctx,uid,user,live,pickerAbove,null);
                         }
                     }
                     try {

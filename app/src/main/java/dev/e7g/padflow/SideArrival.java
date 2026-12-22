@@ -5,6 +5,25 @@ final class SideArrival {
     static final String BRIDGE="dev.e7g.padflow.side.arrival";
     static final String COOKIE="android.activity.launchCookie";
     static final int WATCH=1, COMMITTED=2, LINKED=3, RELEASE=4, REFRESH=5, READY=6, RETIRE=7;
+    // A real sidebar click may ask once whether it selected the very
+    // window that owned focus before the picker. No task handle in IPC.
+    static final String RETURNABLE="dev.e7g.padflow.side.returnable";
+    static final int CURRENT=8, CHECK_MS=40;
+    static final int KEEP=-2, DEFAULT=-1;
+    private boolean checked;
+    boolean checkCurrent(int sender,int orientation,long sent,long now) {
+        if (checked || !available(sender,orientation,now) ||
+                sent<opened || sent>now || now-sent>CHECK_MS) return false;
+        checked=true;
+        return true;
+    }
+
+    static boolean sameWindow(Object previous,Object live,Object app,Object top,Object base,
+                              int user,int owner) {
+        return previous!=null && previous==live &&
+                SideLanding.Reuse.matches(app,top,base,user,owner);
+    }
+
     static final long WAIT_MS=240;
     // A paired click can cause the system to change a background task's
     // mode before starting OPEN. Retain only the exact landing, never

@@ -11,6 +11,17 @@ public class SideLandingTest {
     private final SideLanding.Plan plan=new SideLanding.Plan(200,1,1920,1200,718,888,1159,
             key,0,601,156,718,888);
 
+    @Test public void searchOnlyUsesAnEmptyStripAndDoesNotPushAPeer() {
+        assertEquals(98,SideLanding.searchColumn(98,718,1920,851,718));
+        assertEquals(1103,SideLanding.searchColumn(1103,718,1920,350,718));
+        assertEquals(-1,SideLanding.searchColumn(1159,718,1920,601,718));
+        assertEquals(-1,SideLanding.searchColumn(134,718,1920,851,718));
+        assertEquals(-1,SideLanding.searchColumn(-1,718,1920,851,718));
+        assertEquals(-1,SideLanding.searchColumn(1203,718,1920,126,718));
+        assertEquals(-1,SideLanding.searchColumn(0,718,1920,Integer.MAX_VALUE,718));
+        assertEquals(-1,SideLanding.searchColumn(0,718,1920,858,0));
+    }
+
     @Test public void firstNotificationRequiresObserverAndEmptyWorkspace() {
         Object shell=new Object(),ui=new Object();
         assertTrue(SideLanding.firstPullQueue(shell,shell,ui,true,true,false));

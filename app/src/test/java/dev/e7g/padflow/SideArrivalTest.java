@@ -4,6 +4,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void currentCheckIsSingleUseAndDoesNotConsumeNormalLaunch() {
+        SideArrival a=new SideArrival(32,1,0,100);
+        assertFalse(a.checkCurrent(11,1,100,101));
+        assertFalse(a.checkCurrent(32,0,100,101));
+        assertFalse(a.checkCurrent(32,1,99,101));
+        assertFalse(a.checkCurrent(32,1,105,104));
+        assertFalse(a.checkCurrent(32,1,101,142));
+        assertTrue(a.checkCurrent(32,1,102,142));
+        assertFalse(a.checkCurrent(32,1,142,142));
+        assertTrue(a.arm(32,1,143));
+        SideArrival b=new SideArrival(32,1,0,100);
+        assertFalse(b.checkCurrent(32,1,90200,90200));
+        assertTrue(b.arm(32,1,144));
+        assertFalse(b.checkCurrent(32,1,145,145));
+    }
+
+    @Test public void dismissalRequiresTheOriginalWindowAndSameRootAndTop() {
+        Object key=new String("window");
+        assertTrue(SideArrival.sameWindow(key,key,"a","a","a",0,0));
+        assertFalse(SideArrival.sameWindow(key,new String("window"),"a","a","a",0,0));
+        assertFalse(SideArrival.sameWindow(null,null,"a","a","a",0,0));
+        assertFalse(SideArrival.sameWindow(key,key,"a","a","b",0,0));
+        assertFalse(SideArrival.sameWindow(key,key,"a","b","a",0,0));
+        assertFalse(SideArrival.sameWindow(key,key,"a","a","a",0,1));
+    }
+
     @Test public void convertedPullMustOwnBothIdentitiesAndBeAnExactOpen() {
         Object id=new Object(),root=new Object();
         var target=new SideArrival.Target(1,0,1159,156,718,888,plan,true);

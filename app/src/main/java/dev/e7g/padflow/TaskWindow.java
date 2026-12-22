@@ -1883,6 +1883,52 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 r.left,r.top,r.width(),r.height());
     }
 
+    // Keep only an opaque identity in Shell. A hidden instance, a second
+    // visible task or a changing geometry cannot stand in for this window.
+    private static TaskWindow soleNormal(SparseArray<TaskWindow> all,int user,int rotation) {
+        TaskWindow found=null;
+        for (int i=0;i<all.size();i++) {
+            TaskWindow w=all.valueAt(i);
+            if (w.header==null || w.currentInfo==null || !getBooleanField(w.currentInfo,"isVisible"))
+                continue;
+            if (found!=null) return null;
+            found=w;
+        }
+        if (found==null || found.rotation!=rotation || found.m.slotUser!=user ||
+                found.m.mode!=Motion.Mode.NORMAL || found.drawn!=Motion.Mode.NORMAL ||
+                found.barTransition!=null || found.m.fit.active() || found.menu!=null ||
+                !found.idle() || found.locked() || found.landing.pending()) return null;
+        return found;
+    }
+
+    static Object railOrigin(SparseArray<TaskWindow> all,int user,int rotation) {
+        TaskWindow w=soleNormal(all,user,rotation);
+        return w!=null && w.lastFocused && w.liveBounds(true) ? w.placementKey : null;
+    }
+
+    static int railChoice(SparseArray<TaskWindow> all,int user,int rotation,Object original,
+                          android.content.ComponentName app,boolean search) {
+        TaskWindow w=soleNormal(all,user,rotation);
+        if (w==null || original!=w.placementKey) return SideArrival.DEFAULT;
+        RunningTaskInfo live=w.liveTask(false);
+        if (!w.sameBounds(live)) return SideArrival.DEFAULT;
+        int owner=getIntField(live,"userId");
+        if (SideArrival.sameWindow(original,w.placementKey,app,live.topActivity,live.baseActivity,user,owner))
+            return SideArrival.KEEP;
+        Motion m=w.m;
+        if (!search || live.topActivity==null || live.baseActivity==null ||
+                !SideLanding.differentApp(app.getPackageName(),live.topActivity.getPackageName(),
+                        live.baseActivity.getPackageName(),user,owner) ||
+                !w.placementCandidate() || w.imeCrop!=0 ||
+                m.displayWidth!=1920 || m.displayHeight!=1200 || m.density!=1.75f ||
+                rotation!=1 || !"clover".equals(android.os.Build.DEVICE)) return SideArrival.DEFAULT;
+        int width=DockCrop.taskWidth(1920,m.density);
+        int x=SideLanding.predictRail(w.slots.rail.left(),Math.round(18*m.density)+Math.round(6*m.density),
+                Math.round(m.left),Math.round(m.right),width,w.bounds.left,w.bounds.right,
+                (int)(20*m.density),1920);
+        return SideLanding.searchColumn(x,width,1920,w.bounds.left,w.bounds.width());
+    }
+
     static SideLanding.Plan sideLanding(SparseArray<TaskWindow> all,int user,int rotation,int width,int height,float d) {
         SparseArray<TaskWindow> visible=visibleForOpen(all);
         if (visible.size()!=1 || width<=height) return null;

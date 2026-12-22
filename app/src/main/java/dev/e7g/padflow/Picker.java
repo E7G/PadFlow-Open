@@ -88,6 +88,8 @@ public class Picker extends Activity {
 
     @Override protected void onPause() {
         refreshing=null;
+        if (checking!=null) mainHandler.removeCallbacks(checking);
+        checking=null;
         discardPlate();
         cancelTap();
         super.onPause();
@@ -112,7 +114,7 @@ public class Picker extends Activity {
         if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_CANCEL ||
                 event.getPointerCount()!=1) discardPress();
         try {
-            return launchPending || (preparing!=null && preparing.gate.confirmed()) ||
+            return launchPending || checking!=null || (preparing!=null && preparing.gate.confirmed()) ||
                     super.dispatchTouchEvent(event);
         } finally {
             // The View click can be posted later. The pressed artwork must
@@ -190,6 +192,7 @@ public class Picker extends Activity {
                 arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
                 landingHint=getIntent().getLongArrayExtra(SideLanding.HINT);
                 sender=getLaunchedFromUid();
+                returnable=getIntent().getBooleanExtra(SideArrival.RETURNABLE,false);
                 fromLeft=getIntent().getBooleanExtra(SideRail.LEFT,false);
                 split=getIntent().getParcelableExtra(SidePair.REPLY,Messenger.class);
                 horizontal=getIntent().getBooleanExtra(SidePair.AXIS,false);
@@ -401,10 +404,17 @@ public class Picker extends Activity {
         });
     }
 
+    // Neither the transient, excluded sidebar nor the main picker owns
+    // the selected app's back stack. Let Android find its existing task
+    // or create the correct root; never force a second instance or clear it.
+    private static Intent launcherIntent(ComponentName app) {
+        return Intent.makeMainActivity(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
     private void pair(ComponentName app,int choice) {
         if (launchPending || split==null || isFinishing()) return;
         try {
-            Intent intent=Intent.makeMainActivity(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Intent intent=launcherIntent(app);
             PendingIntent action=PendingIntent.getActivity(this,getTaskId(),intent,
                     PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT|PendingIntent.FLAG_CANCEL_CURRENT);
             split.send(Message.obtain(null,choice,getTaskId(),0,action));
@@ -1298,12 +1308,78 @@ public class Picker extends Activity {
     }
 
     private void launch(ComponentName app,View row,DropPreview landing) {
-        if (launchPending || (preparing!=null && preparing.gate.confirmed())) {
+        if (launchPending || checking!=null || (preparing!=null && preparing.gate.confirmed())) {
             if (landing!=null) landing.close();
             return;
         }
         if (preparing!=null && (landing!=null || preparing.pressed!=row ||
                 !app.equals(preparing.component))) cancelTap();
+        if (side && landing==null && returnable && arrivals!=null && sender>=0 &&
+                hasWindowFocus() && getDisplay()!=null && app.equals(row.getTag())) {
+            returnable=false;
+            checking=new CurrentClick(app,row);
+            checking.ask();
+            return;
+        }
+        launchChecked(app,row,landing);
+    }
+
+    private boolean returnable;
+    private CurrentClick checking;
+    private int searchColumn=SideArrival.DEFAULT;
+
+    // Only a confirmed row click gets a check. A drag is an explicit
+    // placement request. Silence, a miss or a late answer never swallows
+    // the click or triggers a second launch.
+    private final class CurrentClick implements Runnable {
+        final ComponentName app;
+        final View row;
+        final int rotation=getDisplay().getRotation();
+        final long sent=android.os.SystemClock.elapsedRealtime();
+        CurrentClick(ComponentName app,View row) { this.app=app; this.row=row; }
+
+        void ask() {
+            WindowInsets insets=row.getRootWindowInsets();
+            boolean keyboard=insets!=null && insets.isVisible(WindowInsets.Type.ime());
+            Message m=Message.obtain(null,SideArrival.CURRENT,getTaskId(),keyboard ? 1 : 0,app);
+            m.getData().putLong("sent",sent);
+            m.replyTo=new Messenger(Handler.createAsync(Looper.getMainLooper(),reply->{
+                if (reply.sendingUid==sender && reply.what==SideArrival.CURRENT)
+                    complete(reply.arg1);
+                return true;
+            }));
+            if (!mainHandler.postDelayed(this,SideArrival.CHECK_MS)) { run(); return; }
+            try { arrivals.send(m); }
+            catch (android.os.RemoteException | RuntimeException unavailable) { run(); }
+        }
+
+        @Override public void run() { complete(SideArrival.DEFAULT); }
+
+        void complete(int choice) {
+            if (checking!=this) return;
+            checking=null;
+            mainHandler.removeCallbacks(this);
+            if (launchPending || isFinishing() || isDestroyed() || !hasWindowFocus() ||
+                    !row.isShown() || !app.equals(row.getTag()) || getDisplay()==null ||
+                    rotation!=getDisplay().getRotation()) { cancelTap(); return; }
+            long elapsed=android.os.SystemClock.elapsedRealtime()-sent;
+            if (elapsed<0 || elapsed>SideArrival.CHECK_MS) choice=SideArrival.DEFAULT;
+            if (choice==SideArrival.KEEP) {
+                launchPending=true;
+                cancelTap();
+                finish();
+                return;
+            }
+            // A cached preview may have been built for the centre. Rebuild
+            // only for this selection; never replace the paired landing hint.
+            if (choice>=0) cancelTap();
+            searchColumn=choice;
+            try { launchChecked(app,row,null); }
+            finally { searchColumn=SideArrival.DEFAULT; }
+        }
+    }
+
+    private void launchChecked(ComponentName app,View row,DropPreview landing) {
         if (side && landing==null && row instanceof TextView text) {
             if (!app.equals(row.getTag())) { cancelTap(); return; }
             if (preparing!=null || stage(app,text,false)) {
@@ -1318,6 +1394,9 @@ public class Picker extends Activity {
     // Recheck the original hint at use time; never prolong its lifetime.
     private int tapLeft(View row,Rect area,int w,int h,int rotation) {
         WindowInsets insets=row.getRootWindowInsets();
+        if (searchColumn>=0 && rotation==1 && area.width()==1920 && area.height()==1200 &&
+                w==718 && h==888 && searchColumn<=area.width()-w &&
+                insets!=null && insets.isVisible(WindowInsets.Type.ime())) return searchColumn;
         return SideLanding.select(landingHint,android.os.SystemClock.elapsedRealtime(),
                 rotation,area.width(),area.height(),w,h,area.centerX()-w/2,
                 insets==null || insets.isVisible(WindowInsets.Type.ime()));
@@ -1350,7 +1429,7 @@ public class Picker extends Activity {
         try {
             launchPending = true;
             if (landing!=null) landing.watch(options);
-            startActivity(Intent.makeMainActivity(app),options);
+            startActivity(launcherIntent(app),options);
             if (side) {
                 if (landing==null) finish();
                 else landing.handOff();
