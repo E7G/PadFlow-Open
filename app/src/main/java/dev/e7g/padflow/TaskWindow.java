@@ -847,10 +847,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void setRaised(boolean value) { setRaised(value,null); }
 
-    private void setRaised(boolean value,OverviewGate.SwitchHome home) {
+    // Return only the origin that actually needs restoring on cancellation.
+    private OverviewGate.SwitchHome setRaised(boolean value,OverviewGate.SwitchHome home) {
         Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
-        if (home!=null) callMethod(wct,"setBounds",token,
-                new Rect(0,home.inset(),home.width(),home.inset()+home.height()));
         callMethod(wct,"setAlwaysOnTop",token,value);
         // On clover WM pauses the main window's surface position until
         // its next draw when this transaction is present. Do not mutate
@@ -861,10 +860,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     if (android.os.Trace.isEnabled())
                         draw.addTransactionCommittedListener(handler::post,()->CornerRelay.phase(9));
                     callMethod(wct,"setBoundsChangeTransaction",token,draw);
+                    // A settled mini already has its own projected origin.
+                    // Synchronize the main window but avoid dispatching an
+                    // intermediate freeform configuration to the application.
+                    if (drawn==Motion.Mode.MINI && m.miniTranslationOnly()) home=null;
                 } catch (RuntimeException | LinkageError unsupported) { ShellEntry.report(unsupported); }
             }
+            if (home!=null) callMethod(wct,"setBounds",token,
+                    new Rect(0,home.inset(),home.width(),home.inset()+home.height()));
             callMethod(organizer,"applyTransaction",wct);
             raised=value;
+            return home;
         }
     }
 
@@ -884,8 +890,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     if (home!=null && (!plainSwitchRoot(live) || !bounds.equals(nativeBounds(live)) ||
                             !getBooleanField(live,"isResizeable") || !getBooleanField(live,"supportsMultiWindow")))
                         home=null;
-                    setRaised(false,home);
-                    switchHome=home;
+                    switchHome=setRaised(false,home);
+                    if (home!=null && switchHome==null)
+                        android.util.Log.d("PadFlowLift","quick mini draw only");
                 }
             }
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }

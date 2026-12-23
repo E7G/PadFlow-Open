@@ -308,6 +308,7 @@ final class SwipeEntry {
                     try {
                         if (valid()) {
                             landingRoot=root;
+                            shadePeers(lift.peerAlpha(true),true);
                             chip.display();
                         }
                     } catch (RuntimeException failure) {
@@ -1325,43 +1326,132 @@ final class SwipeEntry {
         if (posted) { posted=false; root.removeCallbacks(redraw); }
     }
 
-    private final java.util.ArrayList<View> peers=new java.util.ArrayList<>();
-    private float peerAlpha=1;
-    private int peakPeers;
-    private void shadePeers(float alpha,boolean refresh) {
-        if (alpha==1) { if (peerAlpha!=1) restorePeers(); return; }
-        if (!(overview instanceof android.view.ViewGroup grid)) return;
-        // Do not walk the pager on each MOVE. Recheck for late cards at
-        // confirmation and release. Yield if another animator took over.
-        boolean collect=peerAlpha==1 || refresh;
-        if (alpha!=peerAlpha) {
-            for (int i=peers.size()-1;i>=0;i--) {
-                View v=peers.get(i);
-                if (v.getTransitionAlpha()!=peerAlpha) peers.remove(i);
-                else if (v.getParent()!=grid || v.getAnimation()!=null) {
-                    v.setTransitionAlpha(1);
-                    peers.remove(i);
-                } else v.setTransitionAlpha(alpha);
+    // Keep the host's scale, page transforms and card layout intact.
+    // Drop our matrix and alpha independently if another animator takes over.
+    private final class Peer implements View.OnAttachStateChangeListener {
+        final View view;
+        final Matrix depth=new Matrix();
+        float alpha=1;
+        int width,height;
+        boolean scaled;
+        Peer(View v) {
+            view=v;
+            v.addOnAttachStateChangeListener(this);
+        }
+        boolean apply(float next) {
+            if (view.getTransitionAlpha()!=alpha || view.getParent()!=overview ||
+                    view.getAnimation()!=null || view==card) return false;
+            int w=view.getWidth(),h=view.getHeight();
+            if (alpha==next && width==w && height==h) return true;
+            Matrix current=view.getAnimationMatrix();
+            if (scaled ? !depth.equals(current) : current!=null) return false;
+            width=w;
+            height=h;
+            float scale=SwipeLift.peerScale(next);
+            if (next>0 && scale<1 && w>0 && h>0) {
+                depth.setScale(scale,scale,w*.5f,h*.5f);
+                view.setAnimationMatrix(depth);
+                scaled=true;
+            } else if (scaled) {
+                view.setAnimationMatrix(null);
+                scaled=false;
             }
-            peerAlpha=alpha;
+            view.setTransitionAlpha(next);
+            alpha=next;
+            return true;
         }
-        if (!collect) return;
-        for (int i=0;i<grid.getChildCount();i++) {
-            View v=grid.getChildAt(i);
-            if (v==card || v.getClass()!=card.getClass() || !v.isShown() ||
-                    v.getTransitionAlpha()!=1 || v.getAnimation()!=null || peers.contains(v)) continue;
-            peers.add(v);
-            v.setTransitionAlpha(alpha);
+        void release() {
+            view.removeOnAttachStateChangeListener(this);
+            if (scaled && depth.equals(view.getAnimationMatrix())) view.setAnimationMatrix(null);
+            if (alpha!=1 && view.getTransitionAlpha()==alpha) view.setTransitionAlpha(1);
         }
-        peakPeers=Math.max(peakPeers,peers.size());
+        @Override public void onViewAttachedToWindow(View v) {}
+        @Override public void onViewDetachedFromWindow(View v) {
+            if (peers.remove(this)) release();
+            collectPeers=true;
+        }
     }
-    private void restorePeers() {
-        for (int i=0;i<peers.size();i++) {
-            View v=peers.get(i);
-            if (v.getTransitionAlpha()==peerAlpha) v.setTransitionAlpha(1);
+
+    private final java.util.ArrayList<Peer> peers=new java.util.ArrayList<>();
+    private final java.util.ArrayList<View> relinquished=new java.util.ArrayList<>();
+    private final android.view.ViewTreeObserver.OnPreDrawListener peerDraw=this::drawPeers;
+    private android.view.ViewTreeObserver peerOwner;
+    private float peerAlpha=1;
+    private boolean collectPeers;
+    private int childCount,peakPeers,peerReports;
+    private boolean recessed,hidden;
+
+    // Many MOVE events can arrive before one traversal. Only draw the
+    // latest depth; cancellation restores the original views immediately.
+    private void shadePeers(float alpha,boolean refresh) {
+        if (alpha==1) { restorePeers(); return; }
+        if (!(overview instanceof android.view.ViewGroup)) return;
+        if (peerOwner==null) {
+            android.view.ViewTreeObserver tree=overview.getViewTreeObserver();
+            if (!tree.isAlive()) return;
+            peerOwner=tree;
+            tree.addOnPreDrawListener(peerDraw);
+            collectPeers=true;
         }
+        collectPeers|=refresh;
+        if (alpha!=peerAlpha || refresh) overview.invalidate();
+        peerAlpha=alpha;
+    }
+
+    private boolean drawPeers() {
+        if (peerOwner==null) return true;
+        try {
+            if (!valid() || !(overview instanceof android.view.ViewGroup grid) ||
+                    card.getParent()!=grid) {
+                restorePeers();
+                return true;
+            }
+            for (int i=peers.size()-1;i>=0;i--) {
+                Peer peer=peers.get(i);
+                if (!peer.apply(peerAlpha)) {
+                    relinquished.add(peer.view);
+                    peers.remove(i);
+                    peer.release();
+                }
+            }
+            if (collectPeers || childCount!=grid.getChildCount()) {
+                collectPeers=false;
+                childCount=grid.getChildCount();
+                for (int i=0;i<childCount;i++) {
+                    View v=grid.getChildAt(i);
+                    if (v==card || v.getClass()!=card.getClass() || !v.isShown() ||
+                            v.getTransitionAlpha()!=1 || v.getAnimation()!=null ||
+                            v.getAnimationMatrix()!=null || relinquished.contains(v)) continue;
+                    Peer peer=new Peer(v);
+                    if (peer.apply(peerAlpha)) peers.add(peer);
+                    else peer.release();
+                }
+                peakPeers=Math.max(peakPeers,peers.size());
+            }
+            if (!peers.isEmpty()) {
+                Peer first=peers.get(0);
+                if (!recessed && first.scaled && first.depth.equals(first.view.getAnimationMatrix()))
+                    recessed=true;
+                if (!hidden && peerAlpha==0 && first.view.getTransitionAlpha()==0) hidden=true;
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            restorePeers();
+            ShellEntry.report(failure);
+        }
+        return true;
+    }
+
+    private void restorePeers() {
+        if (peerOwner==null) return;
+        if (peerOwner.isAlive()) peerOwner.removeOnPreDrawListener(peerDraw);
+        peerOwner=null;
+        for (int i=0;i<peers.size();i++) peers.get(i).release();
         peers.clear();
+        relinquished.clear();
         peerAlpha=1;
+        if ((recessed || hidden) && peerReports++<12)
+            android.util.Log.d("PadFlowLift","peer reset depth="+recessed+" hidden="+hidden);
+        recessed=hidden=false;
     }
 
     private void clear() {

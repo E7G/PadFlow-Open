@@ -80,6 +80,50 @@ public class SwipeLiftTest {
         assertEquals(1f,s.peerAlpha(true),0);
     }
 
+    @Test public void peerDepthOnlyTracksApproachNotConfirmation() {
+        float previous=1;
+        for (int i=0;i<=100;i++) {
+            float alpha=1-i/100f;
+            float scale=SwipeLift.peerScale(alpha);
+            assertTrue(scale<=previous && scale>=.90f);
+            previous=scale;
+        }
+        assertEquals(.90f,SwipeLift.peerScale(.16f),.00001f);
+        assertEquals(.90f,SwipeLift.peerScale(.04f),.00001f);
+        for (float a:new float[]{1,1.1f,-.1f,Float.NaN,Float.NEGATIVE_INFINITY})
+            assertEquals(1,SwipeLift.peerScale(a),0);
+    }
+
+    @Test public void onlyConfirmedRightLandingCanHideTheGridPeers() {
+        for (boolean paused:new boolean[]{false,true})
+            for (int x:new int[]{590,960,1330}) {
+                SwipeLift s=new SwipeLift();
+                assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+                s.reachable(960,0);
+                s.project(23,0,0,1920,1200,0);
+                s.move(x,600,180);
+                s.pause(paused);
+                assertTrue(s.peerAlpha(true)>0);
+                s.releaseAt(x,600,290,false,false);
+                assertTrue(s.peerAlpha(true)>0);
+                s.destination(true);
+                assertEquals(paused && x==1330 ? 0 : 1,s.peerAlpha(true),0);
+                s.destination(false);
+                assertEquals(1,s.peerAlpha(true),0);
+            }
+    }
+
+    @Test public void retreatReturnsToFullSizeBeforeRelease() {
+        SwipeLift s=portraitStroke(600,869,1280,false);
+        s.pause(true);
+        assertEquals(.90f,SwipeLift.peerScale(s.peerAlpha(true)),.00001f);
+        s.move(869,1370,275);
+        float near=SwipeLift.peerScale(s.peerAlpha(false));
+        assertTrue(near>.9f && near<1);
+        s.move(600,1280,310);
+        assertEquals(1,SwipeLift.peerScale(s.peerAlpha(false)),0);
+    }
+
     @Test public void peersRecoverOnRetreatSplitAndSystemVeto() {
         SwipeLift s=portraitStroke(600,869,1280,false);
         s.pause(true);

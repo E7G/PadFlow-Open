@@ -386,10 +386,17 @@ final class SwipeLift {
     // retain their own transforms. No timer: retract on the same MOVE.
     float peerAlpha(boolean confirmed) {
         if (!reachable || !anchored || x<=width*.5f || mix<=0) return 1;
-        if (fadePeers() && (confirmed || released)) return .04f;
+        if (fadePeers() && (confirmed || released)) return released && recents ? 0 : .04f;
         if (released) return 1;
         float approach=reach(x,y)*mix;
         return 1-.84f*approach;
+    }
+
+    // Recede about each card's own center as the finger enters the
+    // right lane. Finish the depth change before the confirmation tick.
+    static float peerScale(float alpha) {
+        if (!Float.isFinite(alpha) || alpha<0 || alpha>=1) return 1;
+        return 1-.10f*Math.min(1,(1-alpha)/.84f);
     }
 
     private long edgeFrame;
