@@ -7,6 +7,39 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class LiftBarrierTest {
+    @Test public void onlySecondHostDrawMayUseTheCommitOnce() {
+        Object frame=new Object();
+        for (boolean early:new boolean[]{true,false}) {
+            LiftBarrier.Draw proof=new LiftBarrier.Draw(100);
+            if (early) proof.run();
+            assertFalse(proof.credit(frame,2,130));
+            if (!early) proof.run();
+            assertTrue(proof.credit(frame,1,150));
+            assertFalse(proof.credit(frame,1,155));
+        }
+    }
+
+    @Test public void rejectLostLateOrReplacedDraw() {
+        Object frame=new Object();
+        for (int i=0;i<8;i++) {
+            LiftBarrier.Draw proof=new LiftBarrier.Draw(100);
+            assertFalse(proof.credit(frame,i==0?1:2,i==1?99:120));
+            if (i!=2) proof.run();
+            assertFalse(proof.credit(i==3?new Object():frame,i==4?0:i==5?2:1,
+                    i==6?251:i==7?99:150));
+            proof.run();
+            assertFalse(proof.credit(frame,1,170));
+        }
+    }
+
+    @Test public void staleCommitCannotConfirmNewCover() {
+        LiftBarrier.Draw first=new LiftBarrier.Draw(50),next=new LiftBarrier.Draw(100);
+        Object frame=new Object();
+        assertFalse(next.credit(frame,2,115));
+        first.run();
+        assertFalse(next.credit(frame,1,129));
+    }
+
     private final LiftBarrier receipt=new LiftBarrier(31,1,5,100);
 
     @Test public void onlyFirstCloverHandoffAndNextAfterLossAreSerial() {

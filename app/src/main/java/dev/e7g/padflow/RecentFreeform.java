@@ -115,10 +115,14 @@ final class RecentFreeform implements View.OnClickListener {
             }
             OverviewEntry.stage(2048,"begin switch");
             if (side>=0 && source==null) ShellEntry.liftPhase(2);
-            callMethod(overview,"switchToScreenshot",(Runnable)()->{
+            Runnable drawn=()->{
                 if (side>=0 && source==null) ShellEntry.liftPhase(3);
                 finish();
-            });
+            };
+            if (side==1 && source==null && v instanceof OverviewEntry.Chip item &&
+                    item.card==card && item.snapshot!=null && SwipeEntry.proofAvailable())
+                item.snapshot.observeDraw(drawn);
+            callMethod(overview,"switchToScreenshot",drawn);
             if (!finishing && source!=null && originChip!=null && side<0 &&
                     !originChip.drag.moving() && RemoteDock.idle()) stageTap();
         }

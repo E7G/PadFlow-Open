@@ -226,11 +226,53 @@ final class SwipeEntry {
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
+    private static boolean drawHook;
+    static boolean proofAvailable() { return drawHook; }
+    private int credits;
+
+    // clover normally defers two additional RT frames after the thumbnail
+    // wait. Credit the last one only on the second real onFrame, after the
+    // aligned card committed. Keep the original cancellation test, finish
+    // runnable and surface cleanup. Never call the host finish ourselves.
+    private void installDrawProof(ClassLoader loader) {
+        Class<?> frame=findClass(Q+"ViewUtils$FrameHandler",loader);
+        findField(frame,"mViewRoot");
+        findField(frame,"mFinishCallback");
+        findField(frame,"mFinished");
+        findField(frame,"mSurfaceCallbackRegistered");
+        findField(frame,"mDeferFrameCount");
+        // Hook the posted runnable, not the private (potentially inlined)
+        // onFrame. Do not install any hooks on RenderThread or Handler.
+        Class<?> dispatch=findClass(frame.getName()+"$$ExternalSyntheticLambda0",loader);
+        if (findField(dispatch,"f$0").getType()!=frame) return;
+        findAndHookMethod(dispatch,"run",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || !snapshot.observing()) return;
+                if (!finishing || !lift.reachClock() || !lift.waitForLanding() ||
+                        serialController==null || chip==null || chip.snapshot!=snapshot) return;
+                try {
+                    Object owner=getObjectField(p.thisObject,"f$0");
+                    if (!snapshot.committed(owner,card) || !sameRelease() ||
+                            !LiftBarrier.Startup.current(releaseGeneration,RemoteDock.generation(),
+                                    serialController,getObjectField(overview,"mRecentsAnimationController")) ||
+                            (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
+                            !chip.swipeReady(task) || android.animation.ValueAnimator.getDurationScale()!=1)
+                        return;
+                    setIntField(owner,"mDeferFrameCount",0);
+                    if (credits++<12) android.util.Log.d("PadFlowLift","committed tile: last defer credited");
+                } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+            }
+        });
+        drawHook=true;
+    }
+
     void install(ClassLoader loader) {
         Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
         if (QUICK_GUIDE) {
             newTask=getStaticObjectField(recentsTarget.getClass(),"NEW_TASK");
+            try { installDrawProof(loader); }
+            catch (Throwable missing) { /* keep both host deferrals */ }
             try { observeReady(swipe); }
             catch (RuntimeException | LinkageError missing) { /* input callbacks still work */ }
         }
@@ -477,6 +519,10 @@ final class SwipeEntry {
                             preview.wakeQuiet(down,now,state,id,current,started)) {
                         sample=now;
                         quietWake=true;
+                    } else if (approach.shortLane(lastX,lastY,host.getWidth(),host.getHeight(),
+                            host.getResources().getDisplayMetrics().density) &&
+                            preview.wakeDiagonal(down,now,state,id,current,started)) {
+                        sample=now;
                     } else {
                         if (!preview.wake(down,now,state,id,current,started,lastY,host.getHeight())) return;
                         sample=preview.lastMove();
@@ -1127,11 +1173,13 @@ final class SwipeEntry {
         // Start only the launcher's static switch. Wait for both its actual
         // postFrameDrawn callback and gesture release, in either order.
         ShellEntry.liftPhase(2);
-        callMethod(overview,"switchToScreenshot",(Runnable)()->{
+        Runnable drawn=()->{
             ShellEntry.liftPhase(3);
             receipt.run();
             scheduleCheck(receipt);
-        });
+        };
+        if (drawHook && lift.reachClock()) snapshot.observeDraw(drawn);
+        callMethod(overview,"switchToScreenshot",drawn);
         receipt.submitted(SystemClock.uptimeMillis());
         // Only the ordinary path is already inside check(). An early
         // switch must never remove a reentrant settle notification.

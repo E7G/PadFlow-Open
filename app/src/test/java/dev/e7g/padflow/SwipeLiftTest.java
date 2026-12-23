@@ -99,6 +99,65 @@ public class SwipeLiftTest {
         assertEquals(1f,s.peerAlpha(true),0);
     }
 
+    @Test public void remoteReadyCanBindQuietDiagonalBeforeNextPoll() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift.Approach a=new SwipeLift.Approach();
+            a.start(960,1190);
+            int x=960+370*sign;
+            assertTrue(a.shortLane(x,600,1920,1200,1.75f));
+            assertTrue(a.sample(x,600,1920,1200,1.75f,220));
+            Object host=new Object(),state=new Object();
+            SwipeLift.Preview preview=new SwipeLift.Preview();
+            assertTrue(preview.arm(state,23,host,1190));
+            assertEquals(Step.ATTACH,preview.attempt(1214,state,23,host,true));
+            assertEquals(1238,preview.due(1220));
+            assertTrue(preview.wakeDiagonal(1000,1220,state,23,host,true));
+            assertFalse(preview.wakeDiagonal(1000,1221,state,23,host,true));
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,a.x,a.y));
+            s.reachable(960,1000);
+            assertTrue(s.move(x,600,1220,preview.lastMove()));
+            assertTrue(s.project(23,0,0,1920,1200,1230));
+            assertEquals(1272,s.pauseDue());
+            assertFalse(s.canAskPause(1271));
+            assertTrue(s.canAskPause(1272));
+            assertFalse(s.ready(1301));
+            s.pause(true);
+            assertFalse(s.ready(1271));
+            assertTrue(s.ready(1301));
+            s.move(960,600,1302);
+            s.releaseAt(960,600,1310,false,false);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void diagonalWakeRejectsStraightPagingEdgesAndShortTravel() {
+        SwipeLift.Approach a=new SwipeLift.Approach();
+        a.start(960,1190);
+        for (int[] xy:new int[][]{{960,600},{1330,1180},{1330,700},{1150,600},{1830,125},{-1,600}})
+            assertFalse(a.shortLane(xy[0],xy[1],1920,1200,1.75f));
+        assertFalse(a.shortLane(1330,600,1920,1200,Float.NaN));
+        assertFalse(a.shortLane(869,980,1200,1920,1.75f));
+        a.start(960,840);
+        assertFalse(a.shortLane(1330,600,1920,1200,1.75f));
+    }
+
+    @Test public void diagonalWakeNeverClaimsReboundOrExpiredGestures() {
+        Object host=new Object(),state=new Object();
+        SwipeLift.Preview p=new SwipeLift.Preview();
+        assertTrue(p.arm(state,23,host,1140));
+        assertFalse(p.wakeDiagonal(1000,1163,state,23,host,true));
+        assertFalse(p.wakeDiagonal(1000,1170,state,23,host,false));
+        assertFalse(p.wakeDiagonal(1000,1170,state,22,host,true));
+        assertFalse(p.wakeDiagonal(1000,1170,new Object(),23,host,true));
+        assertFalse(p.wakeDiagonal(1000,1170,state,23,new Object(),true));
+        assertFalse(p.wakeDiagonal(1000,1237,state,23,host,true));
+        p.moved(1200);
+        assertFalse(p.wakeDiagonal(1000,1241,state,23,host,true));
+        p.clear();
+        assertFalse(p.wakeDiagonal(1000,1230,state,23,host,true));
+    }
+
     @Test public void shortDiagonalArmsBothDirectionsAndCancelsAtCentre() {
         for (int dir:new int[]{-1,1}) {
             SwipeLift s=new SwipeLift();

@@ -35,6 +35,15 @@ final class SwipeLift {
             return upward(px,py) && downY>0 && py<=downY*GUIDE_LIMIT;
         }
 
+        // Late remote handles may arrive inside the polling interval.
+        // Limit this extra opportunity to an already complete short diagonal.
+        boolean shortLane(float px,float py,int w,int h,float d) {
+            return w>h && h>0 && d>0 && Float.isFinite(d) && downX>=0 && downX<w &&
+                    downY>=h*.85f && downY<=h && px>=0 && px<w && py>=h*.32f &&
+                    fastRise(px,py) && (!crossed || (width==w && height==h)) &&
+                    reach(px,py,downX,w,h,d)>=.999f;
+        }
+
         // An idle host callback may supply the clock, never new travel.
         // Keep the working band clear of both the edge and corner pickup.
         boolean quietLane(float px,float py,int w,int h,float d) {
@@ -161,6 +170,17 @@ final class SwipeLift {
             awakened=true;
             freshAfter=-1;
             idleWake=now;
+            return true;
+        }
+
+        // Reuse only a real, quiet MOVE of this exact pending gesture.
+        // Unlike a fresh sample this must start its visible dwell NOW.
+        boolean wakeDiagonal(long down,long now,Object state,int id,Object current,boolean started) {
+            if (awakened || !started || current==null || current!=owner || gesture!=state ||
+                    task!=id || down<0 || last-down<Approach.DIAGONAL_MS || now-down>240 ||
+                    now-last<INTERVAL || now-last>4*INTERVAL || due(now)<0) return false;
+            awakened=true;
+            freshAfter=-1;
             return true;
         }
 
@@ -303,7 +323,10 @@ final class SwipeLift {
     // Keep straight home/overview and the horizontal switch lane intact.
     // A short diagonal must progress both upward and to the intended side.
     private float reach(float px,float py) {
-        if (!reachable) return 0;
+        return reachable ? reach(px,py,origin,width,height,density) : 0;
+    }
+
+    private static float reach(float px,float py,float origin,int width,int height,float density) {
         float direction=px<width*.5f ? -1 : 1;
         float outward=(px-origin)*direction;
         float shift=(px-width*.5f)*direction;

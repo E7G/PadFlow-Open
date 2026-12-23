@@ -24,6 +24,29 @@ final class LiftBarrier implements Runnable {
                 Startup.current(release,generation,controller,current);
     }
 
+    // Per static switch. A frame commit alone cannot end the wait:
+    // require the same host handler to have observed its first draw.
+    static final class Draw implements Runnable {
+        private final long start;
+        private volatile boolean committed;
+        private Object first;
+        private boolean done;
+
+        Draw(long start) { this.start=start; }
+        @Override public void run() { committed=true; }
+
+        boolean credit(Object handler,int remaining,long now) {
+            if (done) return false;
+            if (handler!=null && first==null && remaining==2 && now>=start && now-start<=150) {
+                first=handler;
+                return false;
+            }
+            done=true;
+            return committed && first!=null && first==handler && remaining==1 &&
+                    now>=start && now-start<=150;
+        }
+    }
+
     enum State { WAIT, WATCH_ALIGNMENT, ACCEPT, DROP }
     private final int task,side;
     private final long generation,started;

@@ -29,6 +29,39 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private View thumb,root;
     private ViewTreeObserver observer;
     private Runnable alignmentCommit;
+    private Runnable finish;
+    private LiftBarrier.Draw draw;
+
+    void observeDraw(Runnable callback) {
+        if (side!=1 || card==null || owns || draw!=null || pinned!=null ||
+                !root.isHardwareAccelerated()) return;
+        finish=callback;
+        draw=new LiftBarrier.Draw(SystemClock.uptimeMillis());
+        traceDraw(1);
+    }
+
+    private static void traceDraw(int stage) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.draw",stage);
+    }
+
+    boolean observing() { return draw!=null; }
+
+    boolean committed(Object owner,FrameLayout expected) {
+        if (draw==null || card!=expected || getObjectField(owner,"mFinishCallback")!=finish)
+            return false;
+        int remaining=getIntField(owner,"mDeferFrameCount");
+        traceDraw(remaining==2 ? 2 : remaining==1 ? 3 : 4);
+        boolean credit=draw.credit(owner,remaining,SystemClock.uptimeMillis());
+        if (credit) traceDraw(5);
+        if (!credit || !aligned() || pinned!=null || staleCard() || !modelShowsScreenshot() ||
+                !thumb.isShown() || !thumb.isAttachedToWindow() || thumb.getRootView()!=root ||
+                thumb.getAlpha()!=1 || thumb.getTransitionAlpha()!=1 || card.getTransitionAlpha()!=1 ||
+                getBooleanField(owner,"mFinished") || !getBooleanField(owner,"mSurfaceCallbackRegistered"))
+            return false;
+        traceDraw(6);
+        Object impl=getObjectField(owner,"mViewRoot");
+        return impl!=null && callMethod(impl,"getView")==root;
+    }
 
     // Only the prepared swipe path asks for this, after the host draw
     // receipt. Keep the normal next-frame check as a fallback.
@@ -270,6 +303,10 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         owns=true;
         card.setScaleX(outSx); card.setScaleY(outSy);
         card.setTranslationX(outTx); card.setTranslationY(outTy);
+        if (draw!=null && observer.isAlive()) {
+            try { observer.registerFrameCommitCallback(draw); traceDraw(7); }
+            catch (RuntimeException unsupported) { draw=null; finish=null; }
+        }
         if (alignmentCommit!=null && observer.isAlive()) {
             try { observer.registerFrameCommitCallback(alignmentCommit); }
             catch (RuntimeException unavailable) { alignmentCommit=null; }
@@ -280,10 +317,16 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     private void release(boolean faded) {
         if (card==null) return;
+        LiftBarrier.Draw pending=draw;
+        draw=null; finish=null;
         Runnable wake=alignmentCommit;
         alignmentCommit=null;
         if (observer!=null && observer.isAlive()) {
             observer.removeOnPreDrawListener(this);
+            if (pending!=null && owns) {
+                try { observer.unregisterFrameCommitCallback(pending); }
+                catch (RuntimeException unavailable) { /* no remaining owner */ }
+            }
             if (wake!=null && owns) {
                 try { observer.unregisterFrameCommitCallback(wake); }
                 catch (RuntimeException unavailable) { /* receipt rejects stale callbacks */ }
