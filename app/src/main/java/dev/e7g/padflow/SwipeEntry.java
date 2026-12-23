@@ -410,6 +410,7 @@ final class SwipeEntry {
                 heldCard.after(p.thisObject);
                 if (modified!=null && writing==p.thisObject) {
                     restore();
+                    if (p.hasThrowable()) lift.rejectWrite();
                     if (QUICK_GUIDE && finishing && !overlapQueued && !attempted &&
                             !startup.serial(true) && !lift.waitForLanding() &&
                             p.thisObject==simulator && !p.hasThrowable() &&
@@ -1099,7 +1100,19 @@ final class SwipeEntry {
                     serialController,getObjectField(overview,"mRecentsAnimationController")) ||
                     !sameRelease())) { reject("serial owner"); return; }
             boolean ready=preparation==null && chip.swipeReady(task);
-            if (!serial && !ready && !attempted) prepare(now,false);
+            if (!ready && !attempted) {
+                // Short right diagonals still need the serial owner and
+                // real settle. On a warm launcher the static draw can now
+                // overlap the host releasing its gesture. Nothing here
+                // can finish overview or open a task without both receipts.
+                if (!serial) prepare(now,false);
+                else if (QUICK_GUIDE && !startup.serial(true) && lift.canStageReach(task,now) &&
+                        serialController!=null && android.animation.ValueAnimator.getDurationScale()==1 &&
+                        getObjectField(handler,"mRecentsAnimationController")==serialController) {
+                    prepare(now,false);
+                    if (preparation!=null) frameStatus="landed";
+                }
+            }
             if (preparation!=null) {
                 boolean owner=chip.snapshot==snapshot && callMethod(overview,"getRunningTaskView")==card &&
                         getObjectField(overview,"mRecentsAnimationController")==preparingController;
@@ -1132,7 +1145,7 @@ final class SwipeEntry {
                 if (preparation!=accepted || target!=chip) return;
                 if (!launched) { reject("shortcut"); return; }
                 startup.submitted();
-                if (serial && samples<=14)
+                if (serial && accepted==null && samples<=14)
                     android.util.Log.d("PadFlowLift","serial switch waitMs="+(now-bindTime)+" endWake="+endWake);
                 if (accepted!=null) lastCoverMs=accepted.costMs();
                 if (accepted!=null && barrierReports++<8)

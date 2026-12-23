@@ -148,6 +148,120 @@ public class SwipeLiftTest {
         return s;
     }
 
+    private SwipeLift projectedReach() {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(1334,586,180);
+        s.pause(true);
+        assertTrue(s.project(23,40,50,1600,1000,244));
+        return s;
+    }
+
+    @Test public void smallUpCorrectionMustNotReverseTheLastCompactFrame() {
+        SwipeLift s=projectedReach();
+        float x=40+s.tx+s.crop.pad,y=50+s.ty;
+        s.releaseAt(1330,600,290,false,false);
+        assertTrue(s.project(23,200,150,1152,720,305));
+        assertEquals(x,200+s.tx+s.crop.pad,.01);
+        assertEquals(y,150+s.ty,.01);
+        s.destination(true);
+        for (int tick:new int[]{306,322,344,375,408}) {
+            assertTrue(s.project(23,200,150,1152,720,tick));
+            assertTrue(200+s.tx+s.crop.pad>=x && 150+s.ty<=y);
+            x=200+s.tx+s.crop.pad;
+            y=150+s.ty;
+        }
+        assertEquals(70,y,.01);
+    }
+
+    @Test public void outwardSampleUsesItsOwnGripAndLargeRetreatIsReal() {
+        for (int y:new int[]{570,630}) {
+            SwipeLift s=projectedReach();
+            float previous=50+s.ty;
+            s.releaseAt(1330,y,290,false,false);
+            assertTrue(s.project(23,200,150,1152,720,305));
+            assertEquals(previous+y-586,150+s.ty,.01);
+        }
+        SwipeLift s=projectedReach();
+        s.releaseAt(960,600,290,false,false);
+        assertEquals(-1,s.corner);
+        assertFalse(s.canBridge(23));
+    }
+
+    @Test public void projectedGripCorrectionDoesNotAffectSplitOrVeto() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1266,true);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,244));
+            float previous=s.ty;
+            s.releaseAt(x,1280,292,false,false);
+            if (x==331) s.destination(true);
+            assertTrue(s.project(42,0,0,1200,1920,x==331?292:306));
+            assertEquals(previous+(x==331 ? 14 : 0),s.ty,.01);
+            if (x==331) assertTrue(s.split());
+            s.destination(false);
+            assertFalse(s.canBridge(42));
+            assertFalse(s.project(42,0,0,1200,1920,460));
+        }
+    }
+
+    private SwipeLift stagedReach(boolean page,boolean animation) {
+        SwipeLift s=releasedReach();
+        s.destination(true);
+        if (page) assertEquals(118,s.alignPage(23,350,310,1,false));
+        if (animation) assertEquals(118,s.alignSettle(23,350,315,1));
+        return s;
+    }
+
+    @Test public void postSettlePreparationNeedsTheActualFinalWriteAndBothClocks() {
+        for (boolean page:new boolean[]{true,false}) for (boolean animation:new boolean[]{true,false}) {
+            SwipeLift s=stagedReach(page,animation);
+            assertTrue(s.project(23,200,150,1152,720,407));
+            assertTrue(s.settle(23,true,423));
+            assertFalse(s.canStageReach(23,424));
+            assertTrue(s.project(23,200,150,1152,720,429));
+            assertEquals(page && animation,s.canStageReach(23,430));
+            s.rejectWrite();
+            assertFalse(s.canStageReach(23,431));
+        }
+    }
+
+    @Test public void staleOrReplacedWriteAndAlreadyConsumedDropCannotPrepare() {
+        SwipeLift s=stagedReach(true,true);
+        assertTrue(s.project(23,200,150,1152,720,410));
+        assertFalse(s.canStageReach(23,417));
+        assertTrue(s.settle(23,true,420));
+        assertFalse(s.canStageReach(22,421));
+        assertFalse(s.canStageReach(23,409));
+        assertTrue(s.canStageReach(23,426));
+        assertFalse(s.canStageReach(23,451));
+        assertTrue(s.project(23,200,150,1152,720,452));
+        assertTrue(s.canStageReach(23,453));
+        assertEquals(-1,s.take(23,false,454));
+        assertEquals(1,s.take(23,true,455));
+        assertFalse(s.canStageReach(23,455));
+        s.clear();
+        assertFalse(s.canStageReach(23,456));
+    }
+
+    @Test public void portraitStagingNeverAppliesToSplitOrACancelledDestination() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            s.releaseAt(x,1280,292,false,false);
+            s.destination(true);
+            s.alignPage(42,350,306,1,false);
+            s.alignSettle(42,350,310,1);
+            assertTrue(s.project(42,0,0,1200,1920,422));
+            assertTrue(s.settle(42,true,430));
+            assertEquals(x==869,s.canStageReach(42,436));
+            s.destination(false);
+            assertFalse(s.canStageReach(42,437));
+        }
+    }
+
     @Test public void lastPagerWriteBeforeDestinationCannotPullTheTileBack() {
         SwipeLift s=releasedReach();
         float x=40+s.tx+1600*s.scale*s.crop.inset,y=50+s.ty;

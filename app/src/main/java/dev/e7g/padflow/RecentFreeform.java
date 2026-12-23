@@ -200,7 +200,10 @@ final class RecentFreeform implements View.OnClickListener {
             if (side>=0 && source==null && "clover".equals(android.os.Build.DEVICE)) {
                 // Same destination as returnToHomescreenAfterFreeformShortcut,
                 // with no second full-grid animation after the tile has landed.
-                callMethod(manager,"goToState",getStaticObjectField(states,"NORMAL"),false);
+                Object normal=getStaticObjectField(states,"NORMAL");
+                callMethod(manager,"goToState",normal,false);
+                if (android.os.Trace.isEnabled() && callMethod(manager,"getState")==normal &&
+                        callMethod(manager,"getCurrentStableState")==normal) ShellEntry.liftPhase(19);
             } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }

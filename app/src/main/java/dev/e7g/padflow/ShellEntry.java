@@ -293,6 +293,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
     // 1-3 Quickstep settle / static switch / drawn; 4-6 finish / open / queue;
     // 7-9 worker / request / accepted; 10 task appears; 11-14 input setup.
     // 15-18 hidden swipe hint / prepare / inert host / matching adoption.
+    // 19 launcher reports both current and stable workspace after exit.
     static void liftPhase(int phase) {
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.lift",phase);
     }

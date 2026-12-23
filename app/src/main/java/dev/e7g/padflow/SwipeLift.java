@@ -328,6 +328,19 @@ final class SwipeLift {
         float side=corner==0 ? x : width-x;
         return split() || side*side+y*y>radius*radius;
     }
+    // The host can acknowledge settle before its last live transform.
+    // Conversely a final transform alone is not a settle receipt. Permit
+    // preparing the static tile only after both, never from the write.
+    private long dockPose=-1;
+    private float reachLeft,reachTop;
+    private boolean projectedReach;
+    void rejectWrite() { dockPose=-1; projectedReach=false; }
+    boolean canStageReach(int task,long now) {
+        return settled && !taken && timed && paged && landingMs==SHORT_MS &&
+                canBridge(task) && fadePeers() && waitForLanding() &&
+                dockPose>=0 && now>=dockPose && now-dockPose<=40;
+    }
+
     boolean fadePeers() { return reachable && corner==1 && following; }
 
     // Only quiet the other cards. The running task and split picker
@@ -374,6 +387,8 @@ final class SwipeLift {
     }
 
     void clear() {
+        dockPose=-1;
+        projectedReach=false;
         reachable=quick=false;
         landingMs=LANDING_MS;
         portraitFlush=portraitRim=portraitRelease=false;
@@ -439,6 +454,7 @@ final class SwipeLift {
         boolean tip=side*side+y*y<=radius*radius;
         boolean diagonal=following && lane>=.999f;
         corner=up>=holdSlop*2 && (tip || diagonal) ? (x<width*.5f?0:1) : -1;
+        if (old!=corner) projectedReach=false;
         if (old!=corner) quick=reachable && corner>=0 && time>=begun && time-begun<=320;
         trackGuide(time,lastMove);
         if (old!=corner) { entered=time; recoiling=quietStep=renewed=false; }
@@ -512,7 +528,8 @@ final class SwipeLift {
     // Use the first real, already cropped task rectangle to locate the grip.
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
-        if (!released) portraitFlush=portraitRim=false;
+        dockPose=-1;
+        if (!released) projectedReach=portraitFlush=portraitRim=false;
         if (task!=id || !live() || !(w>0 && h>0) ||
                 !Float.isFinite(left+top+w+h)) return false;
         if (!anchored) {
@@ -541,6 +558,22 @@ final class SwipeLift {
         if (released && recents && corner>=0 && Float.isFinite(portraitStart))
             leftGrip=portraitStart;
         float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
+        // A compact MOVE can project slightly past the eventual UP.
+        // Keep the last grip on retreating axes only, never a different
+        // destination. The real UP still controls eligibility and timing.
+        if (corner==1 && strength==1 && approach==1 && waitForLanding()) {
+            if (!released) {
+                projectedReach=true;
+                reachLeft=leftGrip;
+                reachTop=topGrip;
+            } else if (projectedReach && landingMs==SHORT_MS) {
+                float dx=leftGrip-reachLeft,dy=topGrip-reachTop,limit=18*density;
+                if (dx*dx+dy*dy<=limit*limit) {
+                    leftGrip=Math.max(leftGrip,reachLeft);
+                    topGrip=Math.min(topGrip,reachTop);
+                }
+            }
+        }
         // A tall task is cropped vertically. Never apply the wide tile's
         // horizontal retreat cap. Remember the projection, not the finger.
         if (!released && width<height && corner>=0 && approach==1 && strength==1 && topGrip==0) {
@@ -561,7 +594,9 @@ final class SwipeLift {
             crop.inset*=remaining;
             crop.trim*=remaining;
         }
-        return scale>0 && Float.isFinite(scale+tx+ty);
+        if (!(scale>0 && Float.isFinite(scale+tx+ty))) return false;
+        if (landing==1) dockPose=now;
+        return true;
     }
 
     float radiusInBuffer(float original,float mappedWidth,int cropWidth) {
