@@ -324,6 +324,12 @@ public class SwipeLiftTest {
     }
 
     private static SwipeLift pacedPocket() {
+        SwipeLift s=pocket(false);
+        assertEquals(118,s.landingMs());
+        return s;
+    }
+
+    private static SwipeLift pocket(boolean green) {
         SwipeLift s=new SwipeLift();
         assertTrue(s.begin(23,1920,1200,1.75f,960,960));
         s.reachable(960,0);
@@ -333,9 +339,8 @@ public class SwipeLiftTest {
         s.project(23,0,0,1920,1200,265);
         s.releaseAt(1248,748,290,false,false);
         s.paceReach(1,60,1);
-        s.tuneReach(294,true);
+        s.tuneReach(294,green);
         s.destination(true);
-        assertEquals(118,s.landingMs());
         assertTrue(s.reachClock());
         return s;
     }
@@ -343,6 +348,86 @@ public class SwipeLiftTest {
     private static float fraction(SwipeLift s,int age,float origin) {
         assertTrue(s.project(23,0,0,1920,1200,290+age));
         return (origin-s.ty)/(origin-70);
+    }
+
+    @Test public void releaseSavingFadesAcrossTheOldCutoffAndBackToTheHostClock() {
+        for (int i=0;i<=100;i++) {
+            float speed=i/100f;
+            int last=SwipeLift.releaseDuration(619,speed,189);
+            for (int px=620;px<=815;px++) {
+                int ms=SwipeLift.releaseDuration(px,speed,189);
+                assertTrue(ms>=last && ms<=last+1);
+                assertTrue(ms>=102 && ms<=118);
+                if (i>0) assertTrue(ms<=SwipeLift.releaseDuration(px,(i-1)/100f,189));
+                if (px>=809 || i==0) assertEquals(118,ms);
+                last=ms;
+            }
+        }
+        assertEquals(102,SwipeLift.releaseDuration(621,1,189));
+        assertEquals(118,SwipeLift.releaseDuration(621,1,0));
+        assertEquals(118,SwipeLift.releaseDuration(Float.NaN,1,189));
+        assertEquals(118,SwipeLift.releaseDuration(690,Float.NaN,189));
+    }
+
+    @Test public void quickPocketKeepsTheOldPeakAndWaitsForAnActualEndPose() {
+        SwipeLift s=pocket(true);
+        int ms=s.landingMs();
+        assertTrue(ms>102 && ms<118);
+        int page=ms-Math.max(0,108-ms);
+        assertEquals(page,s.alignPage(23,350,306,1,false));
+        assertEquals(page,s.alignSettle(23,350,307,1));
+        float origin=s.ty,prev=0;
+        for (int age=0;age<ms;age++) {
+            float v=fraction(s,age,origin);
+            assertTrue(v>=prev && v-prev<=1f/96+.00001f);
+            assertFalse(s.canCommitReach(23,290+age));
+            prev=v;
+        }
+        assertEquals(1,fraction(s,ms,origin),0);
+        assertTrue(s.canCommitReach(23,290+ms));
+        assertFalse(s.canStageReach(23,290+ms));
+        assertTrue(s.settle(23,true,290+ms));
+        assertTrue(s.canStageReach(23,290+ms));
+    }
+
+    @Test public void longerTripsLeaveTheLastProjectionTimeToReachTheCompositor() {
+        int last=0;
+        for (int y=570;y<=748;y++) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            assertFalse(s.project(23,0,0,1920,1200,0)); // anchor only, no travel yet
+            s.move(1248,y,180);
+            s.pause(true);
+            assertTrue(s.project(23,0,0,1920,1200,265));
+            s.releaseAt(1248,y,290,false,false);
+            s.paceReach(1,60,1);
+            s.tuneReach(294,true);
+            s.destination(true);
+            int ms=s.landingMs();
+            int page=s.alignPage(23,350,306,1,false);
+            assertTrue(page>=last && (last==0 || page-last<=2));
+            assertTrue(page>=ms-6 && page<=ms);
+            if (ms>=108) assertEquals(ms,page);
+            assertEquals(page,s.alignSettle(23,350,308,1));
+            last=page;
+        }
+        assertTrue(last>=108 && last<118);
+    }
+
+    @Test public void acceleratedPocketStillSpreadsLateStepsAndHonorsCancellation() {
+        SwipeLift s=pocket(true);
+        s.alignPage(23,350,294,1,false);
+        s.alignSettle(23,350,295,1);
+        float origin=s.ty;
+        float a=fraction(s,17,origin),b=fraction(s,43,origin);
+        assertEquals(.20f,b-a,.00001f);
+        assertEquals(b,fraction(s,43,origin),0);
+        assertTrue(s.reachCorrection()>0);
+        s.destination(false);
+        assertFalse(s.canCommitReach(23,408));
+        assertFalse(s.reachClock());
+        assertEquals(160,s.pageDuration());
     }
 
     @Test public void spreadALateSecondTickAcrossTheRestOfTheTrip() {
@@ -435,7 +520,7 @@ public class SwipeLiftTest {
     }
 
     @Test public void fastReachAlignsBothClocksWithoutRaisingPeakSpeed() {
-        int previous=92;
+        int previous=92,previousHost=86;
         for (int up=290;up<=360;up++) {
             SwipeLift s=releasedReach(up);
             s.paceReach(1,60,1);
@@ -446,7 +531,9 @@ public class SwipeLiftTest {
             if (up<=305) assertEquals(92,ms);
             if (up>=350) assertEquals(118,ms);
             previous=ms;
-            int host=ms==SwipeLift.SHORT_MS ? ms : ms-Math.min(14,Math.max(6,ms-96));
+            int host=ms-Math.min(6,Math.max(0,108-ms));
+            assertTrue(host>=previousHost && host-previousHost<=2);
+            previousHost=host;
             assertEquals(host,s.alignPage(23,350,up+14,1,false));
             assertEquals(host,s.alignSettle(23,350,up+20,1));
             assertEquals(ms,s.landingMs());

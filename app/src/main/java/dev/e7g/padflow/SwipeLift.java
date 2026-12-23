@@ -408,6 +408,7 @@ final class SwipeLift {
 
     int reachCorrection() { return Math.round(1000*catchUp); }
     private int pageCredit;
+    private boolean extendedReach;
 
     // The live projection starts at UP, not at snapToPage. For a confirmed
     // short green release, give both host clocks the same remaining time.
@@ -443,7 +444,6 @@ final class SwipeLift {
                 !quick || !fadePeers() || !ready(upAt) || mix!=1 || coverage!=1 ||
                 !LiftCue.compactLane(width,height,radius) || !(reach(x,y)>=.999f) ||
                 now<upAt || now-upAt>16 || duration<190 || duration>=350) return;
-        if (!shortProjection()) return;
         float t=Math.min(1,(350-duration)/45f);
         // The original 102 ms clock covers a 620 px trip. A shorter
         // projection can spend less time cruising at the same px/ms cap.
@@ -451,9 +451,23 @@ final class SwipeLift {
         // retreat without a MOVE, and a wide crop can constrain the edge.
         float endX=LiftDock.left(1,width,density,crop.width);
         float endY=LiftDock.top(height,density);
+        if (!(endX>=reachLeft && endY<=reachTop)) return;
         float left=Math.min(reachLeft,LiftDock.grip(x,anchorX,crop.width,width));
         float top=Math.max(reachTop,LiftDock.grip(y,anchorY,crop.height,height));
-        landingMs=tripDuration((float)Math.hypot(endX-left,top-endY),t);
+        float travel=(float)Math.hypot(endX-left,top-endY);
+        extendedReach=travel>620;
+        landingMs=releaseDuration(travel,t,radius);
+    }
+
+    // Shorter finger strokes leave more distance for the tile. Don't
+    // switch from 102 to 118 ms in one pixel at the old 620 px cutoff.
+    // Fade out the saving over one target radius. Beyond 620 only trim
+    // ramp time: the uncorrected peak remains travel / 96 px per ms.
+    static int releaseDuration(float distance,float speed,int radius) {
+        if (distance<=620) return tripDuration(distance,speed);
+        if (!(distance<620f+radius && speed>=0 && speed<=1)) return SHORT_MS;
+        float k=(distance-620)/radius;
+        return SHORT_MS-Math.round(16*speed*speed*(3-2*speed)*(1-k*k*(3-2*k)));
     }
 
     static int tripDuration(float distance,float speed) {
@@ -552,6 +566,7 @@ final class SwipeLift {
         reachPaced=false;
         reachProgress=catchUp=0;
         pageCredit=0;
+        extendedReach=false;
         reachable=quick=false;
         landingMs=LANDING_MS;
         portraitFlush=portraitRim=portraitRelease=false;
@@ -678,7 +693,7 @@ final class SwipeLift {
             if (now<=reachFrame) return reachProgress;
             reachFrame=now;
             float target=ramped(now-upAt,landingMs,Math.min(32,landingMs-cruiseMs()));
-            reachProgress=landingMs==SHORT_MS && quick && LiftCue.compactLane(width,height,radius)
+            reachProgress=(landingMs==SHORT_MS || extendedReach) && quick && LiftCue.compactLane(width,height,radius)
                     ? reachStep(target) : target;
             return reachProgress;
         }
@@ -1061,8 +1076,14 @@ final class SwipeLift {
     int alignPage(int task,int duration,long now,float animatorScale,boolean immediate) {
         if (immediate || paged || !alignable(task,duration,now,animatorScale)) return duration;
         paged=true;
-        if (rapidReach(task) && now-upAt<=16)
-            pageCredit=(int)Math.min(now-upAt,landingMs-cruiseMs());
+        if (rapidReach(task) && now-upAt<=16) {
+            // A 96 ms cruise needs room to submit its tail. Discount
+            // only the minimum ramp (6 ms), then taper to zero as the
+            // two ramps grow. A wider trip must not ALSO finish the
+            // launcher earlier just because the tile has a longer ramp.
+            int budget=Math.max(0,12-(landingMs-cruiseMs()));
+            pageCredit=(int)Math.min(now-upAt,budget);
+        }
         return pageDuration();
     }
 
