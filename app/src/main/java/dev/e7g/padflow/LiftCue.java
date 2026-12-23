@@ -14,6 +14,13 @@ final class LiftCue {
     private boolean leaving,normalSpeed;
     float alpha,left,right;
     int phase,side;
+    // Cumulative cue statistics can include a previous corner. Never
+    // inherit its green frame for a new selection or renewed pause.
+    private boolean paintedReady;
+    void painted() { paintedReady=phase==READY && !leaving && alpha>0; }
+    boolean readyFor(int corner) {
+        return paintedReady && !leaving && phase==READY && side==corner;
+    }
 
     float guide;
     int l,t,r,b;
@@ -128,7 +135,7 @@ final class LiftCue {
         start=now-credit;
         creditMs=0;
         confirmed=-1;
-        leaving=false;
+        leaving=paintedReady=false;
         normalSpeed=speed==1;
         directions=-1;
         firstHold=-1;
@@ -178,6 +185,7 @@ final class LiftCue {
             if (firstHold>=0) { firstHold=-1; directions=-2; }
         }
         if (next!=NONE) confirmed=-1;
+        if (next!=READY || corner!=side) paintedReady=false;
         phase=next;
         left=a; right=b;
         side=phase==NONE?-1:corner>=0?corner:a>b?0:1;

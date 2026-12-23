@@ -32,6 +32,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private final RectF tile=new RectF();
     boolean drewTargets() { return drawn; }
     int cues() { return cues; }
+    boolean readyFor(int corner) { return root!=null && cue.readyFor(corner); }
 
     void project(Matrix transform,Rect clip) {
         if (root==null || cue.phase<LiftCue.HOLD || cue.landing()) return;
@@ -179,6 +180,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             p.setStyle(Paint.Style.FILL);
             cues|=ready?4:2;
         }
+        cue.painted();
         if (cue.phase==LiftCue.NONE) cues|=1;
         float cx=width*.5f,cy=r*.62f;
         if (compactLane) {

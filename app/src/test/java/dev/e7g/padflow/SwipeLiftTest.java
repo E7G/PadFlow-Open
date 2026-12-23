@@ -393,6 +393,83 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void slowDriftStartsFromTheLastGripAcrossBothSimulators() {
+        SwipeLift s=projectedReach();
+        float x=40+s.tx+s.crop.pad,y=50+s.ty;
+        s.releaseAt(1316,600,451,false,false);
+        s.paceHeldReach(1,59.94f,1,459,true);
+        assertEquals(135,s.landingMs());
+        assertFalse(s.reachClock());
+        assertTrue(s.project(23,200,150,1152,720,468));
+        assertEquals(x,200+s.tx+s.crop.pad,.01);
+        assertEquals(y,150+s.ty,.01);
+        s.destination(true);
+        assertTrue(s.reachClock());
+        assertEquals(135,s.alignPage(23,350,465,1,false));
+        assertEquals(135,s.alignSettle(23,350,470,1));
+        for (int tick:new int[]{473,489,485,510,543,542,570,586}) {
+            assertTrue(s.project(23,0,0,1920,1200,tick));
+            assertTrue(s.tx+s.crop.pad>=x-.01f && s.ty<=y+.01f);
+            x=s.tx+s.crop.pad;
+            y=s.ty;
+        }
+        assertEquals(70,y,.01);
+        assertFalse(s.canStageReach(23,587));
+        assertTrue(s.settle(23,true,595));
+        assertTrue(s.canStageReach(23,596));
+        s.rejectWrite();
+        assertFalse(s.canStageReach(23,597));
+    }
+
+    @Test public void heldTravelDoesNotJumpFrom118To160AtTheQuickBoundary() {
+        int previous=118;
+        for (int up=365;up<=590;up++) {
+            SwipeLift s=releasedReach(up);
+            if (up==365) s.paceReach(1,60,1);
+            else s.paceHeldReach(1,60,1,up,true);
+            s.destination(true);
+            int ms=s.landingMs();
+            assertTrue(ms>=previous && ms<=previous+1 && ms<=160);
+            if (up>=565) assertEquals(160,ms);
+            previous=ms;
+            assertTrue(s.project(23,0,0,1920,1200,up));
+            float y=s.ty,span=y-70;
+            for (int dt=1;dt<=ms;dt++) {
+                assertTrue(s.project(23,0,0,1920,1200,up+dt));
+                assertTrue(s.ty<=y && y-s.ty<=span/96+.01f);
+                y=s.ty;
+            }
+            assertEquals(70,y,.01f);
+        }
+    }
+
+    @Test public void slowerClockRequiresAPaintedAndStillProjectionOnTheMeasuredDisplay() {
+        for (int i=0;i<10;i++) {
+            SwipeLift s=projectedReach();
+            if (i==0) s.rejectWrite();
+            if (i==1) s.move(1334,586,401);
+            s.releaseAt(i==2?1270:1330,600,450,false,false);
+            s.paceHeldReach(i==3?3:1,i==4?90:60,i==5?2:i==6?0:1,
+                    i==7?449:i==8?467:450,i!=9);
+            s.destination(true);
+            assertFalse(s.reachClock());
+            assertEquals(160,s.landingMs());
+        }
+    }
+
+    @Test public void aRealRetreatOrHostVetoCancelsTheHeldTrip() {
+        for (boolean retreat:new boolean[]{false,true}) {
+            SwipeLift s=projectedReach();
+            s.releaseAt(retreat?960:1316,600,450,false,false);
+            s.paceHeldReach(1,60,1,452,true);
+            s.destination(retreat);
+            assertFalse(s.reachClock());
+            assertFalse(s.canBridge(23));
+            assertEquals(-1,s.corner);
+            assertEquals(160,s.landingMs());
+        }
+    }
+
     @Test public void smallUpCorrectionMustNotReverseTheLastCompactFrame() {
         SwipeLift s=projectedReach();
         float x=40+s.tx+s.crop.pad,y=50+s.ty;

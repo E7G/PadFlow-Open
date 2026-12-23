@@ -317,6 +317,29 @@ public class LiftCueTest {
         }
     }
 
+    @Test public void aGreenFrameIsValidForOnlyOneContinuousSelection() {
+        cue.begin(0,1);
+        cue.frame(200);
+        cue.update(1330,600,1920,189,1,1,true);
+        assertFalse(cue.readyFor(1));
+        cue.painted();
+        assertTrue(cue.readyFor(1));
+        assertFalse(cue.readyFor(0));
+        cue.update(590,600,1920,189,1,0,true);
+        assertFalse(cue.readyFor(0));
+        cue.painted();
+        assertTrue(cue.readyFor(0));
+        cue.update(590,600,1920,189,1,0,false);
+        cue.update(590,600,1920,189,1,0,true);
+        assertFalse(cue.readyFor(0));
+        cue.painted();
+        cue.end(310,true);
+        assertFalse(cue.readyFor(0));
+        cue.begin(340,1);
+        cue.update(590,600,1920,189,1,0,true);
+        assertFalse(cue.readyFor(0));
+    }
+
     @Test public void firstReadableHoldNamesDirectionAndDoesNotDelayGreen() {
         for (int side=0;side<2;side++) {
             cue.begin(0,1);

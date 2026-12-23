@@ -357,7 +357,7 @@ final class SwipeLift {
     // preparing the static tile only after both, never from the write.
     private long dockPose=-1;
     private float reachLeft,reachTop;
-    private boolean projectedReach;
+    private boolean projectedReach,quietReach;
     void rejectWrite() { dockPose=-1; projectedReach=false; }
     boolean canStageReach(int task,long now) {
         return settled && !taken && timed && paged && (landingMs==SHORT_MS || reachClock()) &&
@@ -386,11 +386,32 @@ final class SwipeLift {
                 !quick || !fadePeers() || !ready(upAt) || mix!=1 || coverage!=1 ||
                 !LiftCue.compactLane(width,height,radius) || !(reach(x,y)>=.999f) ||
                 now<upAt || now-upAt>16 || duration<190 || duration>=350) return;
-        float dx=LiftDock.left(1,width,density,crop.width)-reachLeft;
-        float dy=LiftDock.top(height,density)-reachTop;
-        if (!(dx*dx+dy*dy<=620*620)) return;
+        if (!shortProjection()) return;
         float t=Math.min(1,(350-duration)/45f);
         landingMs=SHORT_MS-Math.round(16*t*t*(3-2*t));
+    }
+
+    private boolean shortProjection() {
+        float dx=LiftDock.left(1,width,density,crop.width)-reachLeft;
+        float dy=LiftDock.top(height,density)-reachTop;
+        return dx>=0 && dy<=0 && dx*dx+dy*dy<=620*620;
+    }
+
+    // Continue the short-trip clock through a longer, stationary hold.
+    // Only this confirmed interior lane gets the same projection guard
+    // and shared animation frame as a quick release.
+    void paceHeldReach(int rotation,float hz,float scale,long now,boolean greenDrawn) {
+        long duration=upAt-begun;
+        if (!released || recents || settled || taken || reachPaced || !quietReach ||
+                !projectedReach || landingMs!=LANDING_MS || duration<=365 || !greenDrawn ||
+                !fadePeers() || !waitForLanding() || !ready(upAt) || coverage!=1 || mix!=1 ||
+                !(reach(x,y)>=.999f) || !shortProjection() || rotation!=1 ||
+                !LiftCue.compactLane(width,height,radius) || !(hz>=59 && hz<=61) || scale!=1 ||
+                now<upAt || now-upAt>16) return;
+        float t=Math.min(1,(duration-365)/200f);
+        landingMs=SHORT_MS+Math.round((LANDING_MS-SHORT_MS)*t*t*(3-2*t));
+        reachFrame=upAt;
+        reachPaced=true;
     }
 
     boolean reachClock() { return reachPaced && recents; }
@@ -449,7 +470,7 @@ final class SwipeLift {
 
     void clear() {
         dockPose=-1;
-        projectedReach=false;
+        projectedReach=quietReach=false;
         reachPaced=false;
         reachable=quick=false;
         landingMs=LANDING_MS;
@@ -570,7 +591,7 @@ final class SwipeLift {
     private float progress(long now) {
         if (reachClock()) {
             reachFrame=Math.max(reachFrame,now);
-            return ramped(reachFrame-upAt,landingMs,landingMs-96);
+            return ramped(reachFrame-upAt,landingMs,Math.min(32,landingMs-96));
         }
         if (!paced()) {
             // Quickstep can write the moving pager again between UP and
@@ -847,6 +868,10 @@ final class SwipeLift {
         if (!live() || released) return false;
         int side=corner;
         float fromX=x,fromY=y;
+        // Remember the quiet interval before move() consumes the UP.
+        // A real MOVE back towards the centre must never qualify as jitter.
+        quietReach=projectedReach && corner==1 && lastPosition>=0 &&
+                time-lastPosition>=STILL_MS && stationary(time) && closeStep(px,py);
         boolean held=close && covered && ready(time) && stationary(time) && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS;
         float start=Float.NaN;

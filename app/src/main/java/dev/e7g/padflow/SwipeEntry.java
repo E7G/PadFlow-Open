@@ -997,13 +997,18 @@ final class SwipeEntry {
             boolean original=lift.hasOriginal();
             boolean covered=close && hint.covers(lift,lastX,lastY);
             boolean held=lift.releaseAt(lastX,lastY,time,close,covered);
-            if (lift.landingMs()==SwipeLift.SHORT_MS && root!=null &&
-                    root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
+            boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
+            boolean green=signalled && hint.readyFor(lift.corner);
+            if ((shortTrip || (QUICK_GUIDE && green && lift.fadePeers())) &&
+                    root!=null && root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
                 float hz=root.getDisplay().getRefreshRate();
-                if (covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
+                if (shortTrip && covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
                 if (QUICK_GUIDE) {
-                    lift.paceReach(rotation,hz,android.animation.ValueAnimator.getDurationScale());
-                    lift.tuneReach(SystemClock.uptimeMillis(),signalled && (hint.cues()&4)!=0);
+                    float speed=android.animation.ValueAnimator.getDurationScale();
+                    if (shortTrip) {
+                        lift.paceReach(rotation,hz,speed);
+                        lift.tuneReach(SystemClock.uptimeMillis(),green);
+                    } else lift.paceHeldReach(rotation,hz,speed,SystemClock.uptimeMillis(),green);
                 }
             }
             if (!lift.live()) { clear(); return; }
