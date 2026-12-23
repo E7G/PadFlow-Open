@@ -260,9 +260,9 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                     Object transition=getObjectField(ctrl,"mFinishCB");
                     relay.offerSwitch(id->{
                         if (!handoff.available() || getObjectField(ctrl,"mFinishCB")!=transition ||
-                                getObjectField(ctrl,"mInfo")!=info) return;
+                                getObjectField(ctrl,"mInfo")!=info) return false;
                         TaskWindow w=windows.get(id);
-                        if (w!=null) w.beforeFullscreen(user);
+                        return w!=null && w.beforeFullscreen(user);
                     });
                     android.util.Log.d("PadFlowLift","preserve recents front");
                     p.setResult(null);

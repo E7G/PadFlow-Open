@@ -134,6 +134,48 @@ public final class OverviewGateTest {
         assertFalse(home.original(605,156,718,888,1));
     }
 
+    @Test public void switchDrawRequiresTheSameEmptyHostSubmissionOnce() {
+        Object id=new Object(),owner=new Object();
+        var root=new OverviewGate.SwitchRoot(3,0,new Object(),1920,1200);
+        for (boolean empty:new boolean[]{false,true}) {
+            var draw=new OverviewGate.SwitchDraw(root,100);
+            assertFalse(draw.take(id,owner,true,101));
+            assertTrue(draw.request(id,owner,3,0,1,601,156,718,888,102));
+            assertFalse(draw.request(id,owner,3,0,1,601,156,718,888,103));
+            assertFalse(draw.take(new Object(),owner,true,105));
+            assertFalse(draw.take(id,new Object(),true,105));
+            assertEquals(empty,draw.take(id,owner,empty,260));
+            assertFalse(draw.take(id,owner,true,260));
+        }
+    }
+
+    @Test public void switchDrawRejectsSpecialOrChangedRequestsAndTimeout() {
+        Object id=new Object(),owner=new Object();
+        var root=new OverviewGate.SwitchRoot(3,0,new Object(),1920,1200);
+        var draw=new OverviewGate.SwitchDraw(root,100);
+        for (int i=0;i<11;i++)
+            assertFalse(draw.request(i==0?null:id,i==1?null:owner,i==2?1:3,i==3?1:0,
+                    i==4?3:1,i==5?0:601,i==6?0:156,i==7?719:718,i==8?887:888,
+                    i==9?99:i==10?261:154));
+        assertTrue(draw.request(id,owner,3,0,1,601,156,718,888,259));
+        assertFalse(draw.take(id,owner,true,261));
+    }
+
+    @Test public void directSwitchOnlyForSubmittedCenteredResize() {
+        Object id=new Object(),owner=new Object();
+        var root=new OverviewGate.SwitchRoot(3,0,new Object(),1920,1200);
+        for (boolean empty:new boolean[]{false,true}) {
+            var d=new OverviewGate.SwitchDraw(root,100);
+            assertTrue(d.request(id,owner,3,0,1,601,156,718,888,120));
+            assertFalse(d.direct(6,1,1,601,156,718,888,1920,1200,121));
+            assertEquals(empty,d.take(id,owner,empty,122));
+            assertEquals(empty,d.direct(6,1,1,601,156,718,888,1920,1200,420));
+            for (int i=0;i<11;i++)
+                assertFalse(d.direct(i==0?3:6,i==1?0:1,i==2?3:1,i==3?0:601,i==4?0:156,
+                        i==5?720:718,i==6?889:888,i==7?1919:1920,i==8?1199:1200,i==9?99:421));
+        }
+    }
+
     @Test public void fullscreenRestoreNeverFollowsTaskReuseOrAChild() {
         Object key=new Object();
         var root=new OverviewGate.SwitchRoot(9,0,key,1920,1200);

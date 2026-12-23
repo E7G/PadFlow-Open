@@ -16,10 +16,10 @@ final class CornerRelay extends BroadcastReceiver {
     final CornerTicket ticket=new CornerTicket();
     private boolean installed;
     private volatile Switch pending;
-    private record Switch(long started,android.os.Handler shell,java.util.function.IntConsumer finish) {}
+    private record Switch(long started,android.os.Handler shell,java.util.function.IntPredicate finish) {}
 
     // An offer lives only for the active recents controller and its Shell loop.
-    void offerSwitch(java.util.function.IntConsumer finish) {
+    void offerSwitch(java.util.function.IntPredicate finish) {
         android.os.Handler shell=new android.os.Handler(android.os.Looper.myLooper());
         Switch offer=new Switch(SystemClock.elapsedRealtime(),shell,finish);
         pending=offer;
@@ -30,14 +30,15 @@ final class CornerRelay extends BroadcastReceiver {
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.switch",value);
     }
 
-    static void beforeFullscreen(int id) {
-        if (android.os.Looper.myLooper()==android.os.Looper.getMainLooper()) return;
+    static boolean beforeFullscreen(int id) {
+        if (android.os.Looper.myLooper()==android.os.Looper.getMainLooper()) return false;
         try {
             Context app=android.app.AndroidAppHelper.currentApplication();
-            if (app==null) return;
+            if (app==null) return false;
             java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+            boolean[] collected={false};
             android.os.ResultReceiver response=new android.os.ResultReceiver(null) {
-                @Override protected void onReceiveResult(int code,android.os.Bundle data) { done.countDown(); }
+                @Override protected void onReceiveResult(int code,android.os.Bundle data) { collected[0]=code==1; done.countDown(); }
             };
             phase(1);
             long start=SystemClock.elapsedRealtime();
@@ -46,11 +47,13 @@ final class CornerRelay extends BroadcastReceiver {
                     .putExtra("task",id).putExtra("release",response).putExtra("time",start);
             app.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
             long wait=60-(SystemClock.elapsedRealtime()-start);
-            if (wait>0) done.await(wait,java.util.concurrent.TimeUnit.MILLISECONDS);
+            boolean answered=wait>0 && done.await(wait,java.util.concurrent.TimeUnit.MILLISECONDS);
             phase(6);
             android.util.Log.d("PadFlowLift","quick release ms="+(SystemClock.elapsedRealtime()-start));
+            return answered && collected[0];
         } catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+        return false;
     }
 
     private void finishSwitch(int id,long time,android.os.ResultReceiver reply) {
@@ -69,14 +72,15 @@ final class CornerRelay extends BroadcastReceiver {
     }
 
     private void release(Switch s,int id,long time,android.os.ResultReceiver reply) {
+        boolean collect=false;
         try {
             if (pending!=s || !OverviewGate.releaseBeforeSwitch(id,s.started,time,
                     SystemClock.elapsedRealtime())) return;
             pending=null;
             phase(3);
-            s.finish.accept(id);
+            collect=s.finish.test(id);
         } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
-        finally { reply.send(0,null); }
+        finally { reply.send(collect ? 1 : 0,null); }
     }
 
     static void send(Context context,int id,int corner) {

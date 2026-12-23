@@ -139,8 +139,11 @@ final class OverviewEntry {
                                     (int)callMethod(opts,"getLaunchWindowingMode"),getBooleanField(task,"isLocked")))
                         return;
                     callMethod(opts,"setLaunchWindowingMode",1);
-                    if (getIntField(key,"windowingMode")==5)
-                        CornerRelay.beforeFullscreen(getIntField(key,"id"));
+                    // Keep the live mode only when Shell accepted ownership
+                    // of this exact switch. Timeout retains the full launch.
+                    if (getIntField(key,"windowingMode")==5 &&
+                            CornerRelay.beforeFullscreen(getIntField(key,"id")))
+                        callMethod(opts,"setLaunchWindowingMode",5);
                     switchReceipt=new SwitchReceipt(getIntField(key,"id"),SystemClock.uptimeMillis());
                     android.util.Log.d("PadFlowLift","quick switch fullscreen");
                 } catch (Throwable unsupported) { ShellEntry.report(unsupported); }

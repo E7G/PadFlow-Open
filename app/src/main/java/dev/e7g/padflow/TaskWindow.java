@@ -849,14 +849,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // A draw callback can arrive before the fullscreen transition. Synchronizing
     // the redraw alone does not keep the child's native offset inside a mini.
-    // Stage the same origin for BOTH settled poses in the unpin transaction.
+    // On hosts without collection support, retain the interim origin.
     private void setRaised(boolean value,OverviewGate.SwitchHome home) {
         Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
         callMethod(wct,"setAlwaysOnTop",token,value);
-        // On clover WM pauses the main window's surface position until
-        // its next draw when this transaction is present. Do not mutate
-        // the child's surface or wait on the Shell thread for that draw.
-        try (SurfaceControl.Transaction draw=home==null ? null : new SurfaceControl.Transaction()) {
+        // Don't request an independent draw before the fullscreen sync
+        // group exists. Retain the old path if request hooks are unavailable.
+        boolean collect=home!=null && exitAnimation.supportsSwitchDraw(handler);
+        try (SurfaceControl.Transaction draw=home==null || collect ? null : new SurfaceControl.Transaction()) {
             if (draw!=null) {
                 try {
                     if (android.os.Trace.isEnabled())
@@ -864,10 +864,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     callMethod(wct,"setBoundsChangeTransaction",token,draw);
                 } catch (RuntimeException | LinkageError unsupported) { ShellEntry.report(unsupported); }
             }
-            if (home!=null) callMethod(wct,"setBounds",token,
+            if (home!=null && !collect) callMethod(wct,"setBounds",token,
                     new Rect(0,home.inset(),home.width(),home.inset()+home.height()));
             callMethod(organizer,"applyTransaction",wct);
             raised=value;
+            if (collect) switchCollect=exitAnimation.armSwitchDraw(handler,currentInfo.taskId,
+                    m.slotUser,token,task,Math.round(m.displayWidth),Math.round(m.displayHeight));
         }
     }
 
@@ -889,7 +891,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         home=null;
                     setRaised(false,home);
                     // A successful submission owns rollback, not the draw callback.
-                    switchHome=home;
+                    switchHome=switchCollect ? null : home;
                     if (home!=null) CornerRelay.phase(10);
                 }
             }
@@ -2368,9 +2370,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Once mode=1, clover reports false and ignores setAlwaysOnTop(false)
     // even if the stored flag would become effective on the next mode=5.
-    void beforeFullscreen(int user) {
+    private boolean switchCollect;
+
+    boolean beforeFullscreen(int user) {
         if (!raised || !idle() || !aboveRecents(user) || lastFocused || barTransition!=null ||
-                (int)callStaticMethod(android.os.UserHandle.class,"myUserId")!=user) return;
+                (int)callStaticMethod(android.os.UserHandle.class,"myUserId")!=user) return false;
+        switchCollect=false;
         // Reuse the single unpin transaction. The freeform window is already
         // positioned by Shell; no extra frame or global animation change.
         OverviewGate.SwitchHome home=canStageSwitch() ? OverviewGate.SwitchHome.centered(
@@ -2382,14 +2387,39 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!raised) {
             CornerRelay.phase(5);
             switchAt=SystemClock.elapsedRealtime();
-            android.util.Log.d("PadFlowLift",switchHome==null ?
+            android.util.Log.d("PadFlowLift",switchCollect ? "quick release collected" : switchHome==null ?
                     "quick release applied" : "quick release aligned");
         }
         handler.postDelayed(restoreAfterSwitch,650);
+        if (switchCollect) handler.postDelayed(verifySwitch,180);
+        return switchCollect;
+    }
+
+    // A host-owned request may have no empty transaction. Repair only
+    // this still-visible, now focused target, never a canceled page turn.
+    private final Runnable verifySwitch=this::checkSwitch;
+    private void checkSwitch() {
+        if (!switchCollect || closed || !exiting || raised || !lastFocused ||
+                !idle() || switchAt<0 || SystemClock.elapsedRealtime()-switchAt>300) return;
+        try {
+            RunningTaskInfo live=liveVisibleTask();
+            if (!sameBounds(live) || !getBooleanField(live,"isFocused") || locked() ||
+                    !canStageSwitch() || rotation!=1 || !getBooleanField(live,"isResizeable") ||
+                    !getBooleanField(live,"supportsMultiWindow")) return;
+            Object controller=getObjectField(decor,"mDesktopTasksController");
+            Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",m.slotUser);
+            if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return;
+            Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            callMethod(wct,"setWindowingMode",token,1);
+            callMethod(wct,"setBounds",token,new Rect());
+            callMethod(organizer,"applyTransaction",wct);
+            android.util.Log.d("PadFlowLift","quick focused fallback");
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
     private final Runnable restoreAfterSwitch=()->{
         switchAt=-1;
+        switchCollect=false;
         undoSwitchOrigin();
         if (!closed && exiting && header!=null && !raised) {
             exiting=false;
@@ -3684,6 +3714,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed) return;
         closed=true;
         handler.removeCallbacks(restoreAfterSwitch);
+        handler.removeCallbacks(verifySwitch);
         lowerForExit();
         stopDriver();
         layers.schedule();

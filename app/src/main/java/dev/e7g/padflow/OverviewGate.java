@@ -69,10 +69,50 @@ final class OverviewGate {
         }
     }
 
+    // A quick switch can release before its transition is collected.
+    // Associate exactly one empty organizer submission with its request.
+    static final class SwitchDraw {
+        final SwitchRoot root;
+        final long issued;
+        private Object transition,organizer;
+        private boolean consumed,submitted;
+
+        SwitchDraw(SwitchRoot root,long issued) {
+            this.root=root;
+            this.issued=issued;
+        }
+
+        boolean request(Object id,Object owner,int type,int flags,int rotation,int x,int y,
+                        int width,int height,long now) {
+            if (transition!=null || consumed || id==null || owner==null || type!=3 || flags!=0 ||
+                    rotation!=1 || x!=601 || y!=156 || width!=718 || height!=888 ||
+                    root.width!=1920 || root.height!=1200 || issued<0 || now<issued || now-issued>160) return false;
+            transition=id;
+            organizer=owner;
+            return true;
+        }
+
+        boolean take(Object id,Object owner,boolean empty,long now) {
+            if (consumed || transition==null || transition!=id || organizer!=owner) return false;
+            consumed=true;
+            submitted=empty && now>=issued && now-issued<=160;
+            return submitted;
+        }
+
+        boolean direct(int mode,int from,int to,int x,int y,int w,int h,int width,int height,long now) {
+            return submitted && mode==6 && from==1 && to==1 && x==601 && y==156 &&
+                    w==718 && h==888 && width==root.width && height==root.height &&
+                    now>=issued && now-issued<=320;
+        }
+    }
+
     record SwitchRoot(int id,int user,Object token,int width,int height) {
         boolean matches(int task,int owner,Object current,int mode,int display,boolean parent) {
+            return mode==1 && sameRoot(task,owner,current,display,parent);
+        }
+        boolean sameRoot(int task,int owner,Object current,int display,boolean parent) {
             return id>=0 && user>=0 && token!=null && width>0 && height>0 &&
-                    task==id && owner==user && token.equals(current) && mode==1 &&
+                    task==id && owner==user && token.equals(current) &&
                     display==0 && !parent;
         }
         boolean ready(int change,long age,int from,int to,int w,int h) {
