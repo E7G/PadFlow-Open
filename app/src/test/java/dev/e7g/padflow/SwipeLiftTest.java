@@ -688,6 +688,61 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void greenReachCommitIsFreshOnlyBetweenFinalProjectionAndSettle() {
+        SwipeLift s=releasedReach();
+        s.paceReach(1,60,1);
+        s.destination(true);
+        assertEquals(118,s.alignPage(23,350,310,1,false));
+        assertEquals(118,s.alignSettle(23,350,315,1));
+        assertFalse(s.canCommitReach(23,418));
+        assertTrue(s.project(23,200,150,1152,720,407));
+        assertFalse(s.canCommitReach(23,418));
+        assertTrue(s.project(23,200,150,1152,720,408));
+        assertFalse(s.canCommitReach(23,407));
+        assertTrue(s.canCommitReach(23,408));
+        assertFalse(s.canCommitReach(24,420));
+        assertTrue(s.canCommitReach(23,432));
+        assertFalse(s.canCommitReach(23,433));
+        assertEquals(-1,s.take(23,true,433));
+        assertTrue(s.project(23,200,150,1152,720,437));
+        assertTrue(s.canCommitReach(23,448));
+        assertFalse(s.canCommitReach(23,449));
+        assertTrue(s.settle(23,true,450));
+        assertFalse(s.canCommitReach(23,450));
+        assertTrue(s.canStageReach(23,450));
+        s.rejectWrite();
+        assertFalse(s.canStageReach(23,451));
+    }
+
+    @Test public void interveningWriteFailureCancelsTheCommitEvenAfterANewProjection() {
+        SwipeLift s=releasedReach();
+        s.paceReach(1,60,1);
+        s.destination(true);
+        s.alignPage(23,350,310,1,false);
+        s.alignSettle(23,350,315,1);
+        assertTrue(s.project(23,200,150,1152,720,409));
+        assertTrue(s.canCommitReach(23,410));
+        s.rejectWrite();
+        assertFalse(s.canCommitReach(23,411));
+        assertTrue(s.project(23,200,150,1152,720,426));
+        assertFalse(s.canCommitReach(23,427));
+        assertTrue(s.settle(23,true,428));
+        assertTrue(s.canStageReach(23,429));
+    }
+
+    @Test public void missingPacingOrClockOrRevokedDropCannotOverlap() {
+        for (int i=0;i<4;i++) {
+            SwipeLift s=releasedReach();
+            if (i!=0) s.paceReach(1,60,1);
+            s.destination(true);
+            if (i!=1) s.alignPage(23,350,310,1,false);
+            if (i!=2) s.alignSettle(23,350,315,1);
+            assertTrue(s.project(23,200,150,1152,720,410));
+            if (i==3) s.destination(false);
+            assertFalse(s.canCommitReach(23,411));
+        }
+    }
+
     @Test public void postSettlePreparationNeedsTheActualFinalWriteAndBothClocks() {
         for (boolean page:new boolean[]{true,false}) for (boolean animation:new boolean[]{true,false}) {
             SwipeLift s=stagedReach(page,animation);

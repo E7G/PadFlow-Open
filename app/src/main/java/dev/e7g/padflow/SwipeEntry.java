@@ -98,7 +98,7 @@ final class SwipeEntry {
     private long lastCoverMs=-1;
     private Object preparingController;
     private boolean attempted;
-    private boolean overlapQueued,awaitingSettle;
+    private boolean overlapQueued,awaitingSettle,greenReach;
     private long coverGeneration;
     private final Runnable overlap=this::overlap;
     private float lastX,lastY;
@@ -471,12 +471,17 @@ final class SwipeEntry {
                     restore();
                     if (p.hasThrowable()) lift.rejectWrite();
                     if (QUICK_GUIDE && finishing && !overlapQueued && !attempted &&
-                            !startup.serial(true) && !lift.waitForLanding() &&
-                            p.thisObject==simulator && !p.hasThrowable() &&
-                            lift.canStartCover(task,SystemClock.uptimeMillis(),lastCoverMs)) {
-                        coverGeneration=RemoteDock.generation();
-                        if (lift.waitForFrame(lastCoverMs)) waitForFrame();
-                        else overlapQueued=main.post(overlap);
+                            !startup.serial(true) && !p.hasThrowable()) {
+                        long now=SystemClock.uptimeMillis();
+                        if (greenReach && lift.canCommitReach(task,now)) {
+                            coverGeneration=releaseGeneration;
+                            waitForFrame(true);
+                        } else if (!lift.waitForLanding() && p.thisObject==simulator &&
+                                lift.canStartCover(task,now,lastCoverMs)) {
+                            coverGeneration=RemoteDock.generation();
+                            if (lift.waitForFrame(lastCoverMs)) waitForFrame(false);
+                            else overlapQueued=main.post(overlap);
+                        }
                     }
                 }
             }
@@ -1103,6 +1108,7 @@ final class SwipeEntry {
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
                     " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage);
             shadePeers(lift.peerAlpha(false),true);
+            greenReach=green && shortTrip && rotation==1;
             releaseGeneration=RemoteDock.generation();
             finishing=true;
             consumer=null;
@@ -1214,7 +1220,8 @@ final class SwipeEntry {
 
     // One opportunity per release, not a second completion barrier. A
     // missing or late commit leaves Quickstep's normal settle untouched.
-    private void waitForFrame() {
+    private void waitForFrame(boolean reach) {
+        if (reach && android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.landCover",1);
         overlapQueued=true;
         frameStatus="unavailable";
         if (root==null || !root.isAttachedToWindow() || !root.isHardwareAccelerated()) return;
@@ -1227,7 +1234,15 @@ final class SwipeEntry {
                 frameOwner=null;
                 frameReady=null;
                 frameStatus="late";
-                if (!attempted && lift.canStartCover(task,SystemClock.uptimeMillis(),lastCoverMs) &&
+                if (attempted) return;
+                long now=SystemClock.uptimeMillis();
+                if (reach) {
+                    if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.landCover",2);
+                    if (!lift.canCommitReach(task,now) || root==null || !root.isAttachedToWindow()) return;
+                    // A frame commit is not a display fence. Leave the next
+                    // launcher traversal free to submit its final tile write.
+                    root.postOnAnimation(afterCommit);
+                } else if (lift.canStartCover(task,now,lastCoverMs) &&
                         main.post(overlap)) frameStatus="posted";
             }
         };
@@ -1240,7 +1255,17 @@ final class SwipeEntry {
         }
     }
 
+    private final Runnable afterCommit=this::afterCommit;
+
+    private void afterCommit() {
+        if (attempted || !greenReach || !lift.canCommitReach(task,SystemClock.uptimeMillis())) return;
+        android.os.Message wake=android.os.Message.obtain(main,overlap);
+        wake.setAsynchronous(true);
+        if (main.sendMessage(wake)) frameStatus="committed";
+    }
+
     private void cancelFrame() {
+        if (greenReach && overlapQueued && root!=null) root.removeCallbacks(afterCommit);
         if (frameReady==null) return;
         Runnable callback=frameReady;
         android.view.ViewTreeObserver observer=frameOwner;
@@ -1256,9 +1281,11 @@ final class SwipeEntry {
     // A missed opportunity leaves the ordinary post-settle path intact.
     private void overlap() {
         long now=SystemClock.uptimeMillis();
-        if (!finishing || handler==null || attempted || !lift.canOverlap(task,now) ||
+        if (!finishing || handler==null || attempted ||
                 coverGeneration!=RemoteDock.generation()) return;
-        if (!lift.canStartCover(task,now,lastCoverMs)) {
+        boolean reach=greenReach && lift.canCommitReach(task,now);
+        if (!reach && !lift.canOverlap(task,now)) return;
+        if (!reach && !lift.canStartCover(task,now,lastCoverMs)) {
             // The queue consumed the remaining budget. A later projected
             // frame can retry, but never loop by reposting this callback.
             overlapQueued=false;
@@ -1270,6 +1297,8 @@ final class SwipeEntry {
                     android.animation.ValueAnimator.getDurationScale()!=1 ||
                     getObjectField(handler,"mRecentsAnimationController")!=
                             getObjectField(overview,"mRecentsAnimationController")) return;
+            if (reach && (startup.serial(true) ||
+                    getObjectField(handler,"mRecentsAnimationController")==null)) return;
             prepare(now,true);
         } catch (Throwable error) {
             if (preparation!=null) fail(error);
@@ -1571,7 +1600,7 @@ final class SwipeEntry {
         restoreButtons();
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
-        overlapQueued=awaitingSettle=false;
+        greenReach=overlapQueued=awaitingSettle=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; serialController=null; attempted=false;

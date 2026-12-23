@@ -365,14 +365,22 @@ final class SwipeLift {
         float side=corner==0 ? x : width-x;
         return split() || side*side+y*y>radius*radius;
     }
-    // The host can acknowledge settle before its last live transform.
-    // Conversely a final transform alone is not a settle receipt. Permit
-    // preparing the static tile only after both, never from the write.
+    // A final transform alone is not a settle receipt. Only the static
+    // preparation can overlap settle, never the actual task request.
     private long dockPose=-1;
     private float reachLeft,reachTop;
     private boolean projectedReach,quietReach,guardHeld;
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
     void rejectWrite() { dockPose=-1; projectedReach=false; }
+    // An already docked clover tile may request ONE render-commit callback
+    // before settle. Never qualify a moving tile by its wall clock alone.
+    boolean canCommitReach(int task,long now) {
+        return quick && reachClock() && !settled && !taken && timed && paged &&
+                canBridge(task) && fadePeers() && waitForLanding() && projectedReach &&
+                LiftCue.compactLane(width,height,radius) && dockPose>=upAt+landingMs &&
+                now>=dockPose && now-dockPose<=24 && now-upAt<=landingMs+40;
+    }
+
     boolean canStageReach(int task,long now) {
         return settled && !taken && timed && paged && (landingMs==SHORT_MS || reachClock()) &&
                 canBridge(task) && fadePeers() && waitForLanding() &&
