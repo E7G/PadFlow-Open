@@ -357,7 +357,8 @@ final class SwipeLift {
     // preparing the static tile only after both, never from the write.
     private long dockPose=-1;
     private float reachLeft,reachTop;
-    private boolean projectedReach,quietReach;
+    private boolean projectedReach,quietReach,guardHeld;
+    boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
     void rejectWrite() { dockPose=-1; projectedReach=false; }
     boolean canStageReach(int task,long now) {
         return settled && !taken && timed && paged && (landingMs==SHORT_MS || reachClock()) &&
@@ -470,7 +471,7 @@ final class SwipeLift {
 
     void clear() {
         dockPose=-1;
-        projectedReach=quietReach=false;
+        projectedReach=quietReach=guardHeld=false;
         reachPaced=false;
         reachable=quick=false;
         landingMs=LANDING_MS;
@@ -656,9 +657,9 @@ final class SwipeLift {
                 projectedReach=true;
                 reachLeft=leftGrip;
                 reachTop=topGrip;
-            } else if (projectedReach && (landingMs==SHORT_MS || reachPaced)) {
-                float dx=leftGrip-reachLeft,dy=topGrip-reachTop,limit=18*density;
-                if (dx*dx+dy*dy<=limit*limit) {
+            } else if (projectedReach && (landingMs==SHORT_MS || reachPaced || guardHeld)) {
+                float dx=leftGrip-reachLeft,dy=topGrip-reachTop;
+                if (closeProjection(dx,dy,guardHeld)) {
                     leftGrip=Math.max(leftGrip,reachLeft);
                     topGrip=Math.min(topGrip,reachTop);
                 }
@@ -695,6 +696,12 @@ final class SwipeLift {
                 factor<=.001f || !Float.isFinite(original)) return original;
         float radius=Math.min(cropWidth*.25f,Math.round(12*density)/factor);
         return original+(radius-original)*coverage;
+    }
+
+    private boolean closeProjection(float dx,float dy,boolean diagonal) {
+        float limit=18*density;
+        return dx*dx+dy*dy<=limit*limit ||
+                (diagonal && dx<=0 && dy>=0 && dx>=-limit && dy<=limit);
     }
 
     private boolean closeStep(float px,float py) {
@@ -870,8 +877,14 @@ final class SwipeLift {
         float fromX=x,fromY=y;
         // Remember the quiet interval before move() consumes the UP.
         // A real MOVE back towards the centre must never qualify as jitter.
-        quietReach=projectedReach && corner==1 && lastPosition>=0 &&
-                time-lastPosition>=STILL_MS && stationary(time) && closeStep(px,py);
+        boolean quiet=projectedReach && corner==1 && lastPosition>=0 &&
+                time-lastPosition>=STILL_MS && stationary(time);
+        // A diagonal UP may exceed the radial cutoff even when both
+        // individual corrections are small. Allow extra room only for
+        // two retreating axes after a long silence, never for speed.
+        guardHeld=quiet && time-begun>365 && LiftCue.compactLane(width,height,radius) &&
+                shortProjection() && closeProjection(px-x,py-y,true);
+        quietReach=quiet && closeStep(px,py);
         boolean held=close && covered && ready(time) && stationary(time) && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS;
         float start=Float.NaN;

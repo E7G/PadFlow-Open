@@ -3,6 +3,38 @@ package dev.e7g.padflow;
 /** Wait for the new task's first visible geometry and focus without polling.
  * Times are elapsedRealtime milliseconds; no lifecycle event extends the deadline. */
 final class RecentLanding {
+    // One chance per Shell process. Only the Shell thread arms this;
+    // the background worker observes cancellation between class loads.
+    static final class FirstWindow {
+        static final int DELAY=480;
+        private long offered=-1;
+        private volatile boolean appeared;
+        private long started=-1;
+
+        boolean offer(long now,boolean focused,boolean empty,boolean shell) {
+            if (appeared || offered>=0 || now<0 || !focused || !empty || !shell) return false;
+            offered=now;
+            return true;
+        }
+
+        void appeared() { appeared=true; }
+
+        boolean due(long now) {
+            return !appeared && offered>=0 && now>=offered &&
+                    now-offered>=DELAY && now-offered<=DELAY+320;
+        }
+
+        boolean begin(long now) {
+            if (!due(now) || started>=0) return false;
+            started=now;
+            return true;
+        }
+
+        boolean more(long now) {
+            return !appeared && started>=0 && now>=started && now-started<80;
+        }
+    }
+
     private int side=-1;
     private long deadline,readyAt;
     private boolean visible;

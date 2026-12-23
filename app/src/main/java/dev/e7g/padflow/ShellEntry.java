@@ -108,9 +108,11 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             if (caption!=null) caption.observePicker(info,ctx);
                             exitAnimation.cancel(id);
                             closeAnimation.cancel(id);
+                            FIRST.appeared();
                             liftPhase(10);
                             TaskWindow w=new TaskWindow(ctx,organizer,decor,displays,leash,slots,miniTaps,
                                     bubbleEdge,caption,exitAnimation,closeAnimation,layers,windows,()->drop(id));
+                            liftPhase(20);
                             windows.put(id,w);
                             w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
                                     android.os.SystemClock.elapsedRealtime()));
@@ -293,11 +295,58 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         return (Handler)getObjectField(close,"animHandler");
     }
 
+    private static final RecentLanding.FirstWindow FIRST=new RecentLanding.FirstWindow();
+
+    static void offerFirstWindow(Handler queue,boolean focused,boolean empty) {
+        if (!focused || !empty || Build.VERSION.SDK_INT!=37 || !"clover".equals(Build.DEVICE)) return;
+        Looper owner=queue.getLooper();
+        if (!FIRST.offer(android.os.SystemClock.elapsedRealtime(),focused,empty,
+                owner==Looper.myLooper() && "wmshell.main".equals(owner.getThread().getName()))) return;
+        queue.postDelayed(ShellEntry::startLinking,RecentLanding.FirstWindow.DELAY);
+    }
+
+    private static void startLinking() {
+        if (!FIRST.due(android.os.SystemClock.elapsedRealtime())) return;
+        try {
+            new Thread(ShellEntry::linkFirstWindow,"PadFlow-link").start();
+        } catch (RuntimeException | LinkageError unavailable) { /* optional */ }
+    }
+
+    // Only our own types with no static UI, binder or resource setup.
+    // Never construct a TaskWindow, allocate a layer or attach an input
+    // surface off the organizer thread. No Shell dispatch waits for this.
+    private static void linkFirstWindow() {
+        long start=android.os.SystemClock.elapsedRealtime();
+        if (!FIRST.begin(start)) return;
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            ClassLoader loader=ShellEntry.class.getClassLoader();
+            String own=ShellEntry.class.getName();
+            String prefix=own.substring(0,own.lastIndexOf('.')+1);
+            String[] names={"TaskWindow","Motion","Motion$Mode","Motion$Grip","RecentLanding",
+                    "GripProjection","ImeViewport","MiniTap","MiniTap$Arrival","LiveRotation",
+                    "EnterPose","ResizeGrid","BottomPull","MoveLift","BarCatch","RotationFit",
+                    "FlingPath","PinBubble","OpenFocus$Start","ReleaseVelocity","TitleDrop",
+                    "PullTarget","MoveLatch","MoveSample","BubbleHit","BarFeedback","DockCrop"};
+            int linked=0;
+            for (String name:names) {
+                if (!FIRST.more(android.os.SystemClock.elapsedRealtime())) break;
+                Class.forName(prefix+name,true,loader);
+                linked++;
+            }
+            android.util.Log.d("PadFlowLift","first window types="+linked+
+                    " ms="+(android.os.SystemClock.elapsedRealtime()-start));
+        } catch (ClassNotFoundException | RuntimeException | LinkageError ignored) {
+            // No fallback work on the gesture thread.
+        }
+    }
+
     // Fixed phase codes only. No task, coordinates, title or user data.
     // 1-3 Quickstep settle / static switch / drawn; 4-6 finish / open / queue;
     // 7-9 worker / request / accepted; 10 task appears; 11-14 input setup.
     // 15-18 hidden swipe hint / prepare / inert host / matching adoption.
     // 19 launcher reports both current and stable workspace after exit.
+    // 20 Shell wrapper constructed, before first task configuration.
     static void liftPhase(int phase) {
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.lift",phase);
     }

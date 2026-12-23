@@ -457,6 +457,37 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void fallbackClockStillStartsFromTheHeldProjection() {
+        for (int i=0;i<3;i++) {
+            SwipeLift s=projectedReach();
+            float x=40+s.tx+s.crop.pad,y=50+s.ty;
+            // Delayed UP, missing green proof, and two small retreating
+            // components whose combined length exceeds the speed cutoff.
+            s.releaseAt(i==2?1310:1316,i==2?612:600,450,false,false);
+            s.paceHeldReach(1,60,1,i==0?470:453,i!=1);
+            assertTrue(s.heldProjection());
+            assertEquals(160,s.landingMs());
+            assertTrue(s.project(23,200,150,1152,720,473));
+            assertEquals(x,200+s.tx+s.crop.pad,.01);
+            assertEquals(y,150+s.ty,.01);
+            s.destination(true);
+            assertFalse(s.reachClock());
+            assertTrue(s.project(23,0,0,1920,1200,489));
+            assertTrue(s.tx+s.crop.pad>=x && s.ty<=y);
+            s.rejectWrite();
+            assertFalse(s.heldProjection());
+        }
+    }
+
+    @Test public void heldProjectionNeverMasksAnActiveMoveOrWideRetreat() {
+        for (int i=0;i<4;i++) {
+            SwipeLift s=projectedReach();
+            if (i==0) s.move(1334,586,400);
+            s.releaseAt(i==1?1300:i==2?1360:1310,i==3?620:610,450,false,false);
+            assertFalse(s.heldProjection());
+        }
+    }
+
     @Test public void aRealRetreatOrHostVetoCancelsTheHeldTrip() {
         for (boolean retreat:new boolean[]{false,true}) {
             SwipeLift s=projectedReach();

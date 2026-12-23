@@ -820,6 +820,9 @@ final class FullCaption {
                     else dropEdge();
                     return;
                 }
+                // railSource verified the current unlocked fullscreen task.
+                // No session, task info or view is passed to the worker.
+                ShellEntry.offerFirstWindow(shell,current==this,windows.size()==0);
                 if (slots.rail.parked()) {
                     if (edge==null || !edge.reusable()) dropEdge();
                     else shell.removeCallbacks(expireEdge);

@@ -8,6 +8,45 @@ import static dev.e7g.padflow.Motion.Grip.MOVE;
 public class CornerTicketTest {
     private final CornerTicket hints=new CornerTicket();
 
+    @Test public void firstWindowOffersOnceForAnEmptyFocusedShell() {
+        RecentLanding.FirstWindow first=new RecentLanding.FirstWindow();
+        assertFalse(first.due(500));
+        assertFalse(first.offer(-1,true,true,true));
+        assertFalse(first.offer(0,false,true,true));
+        assertFalse(first.offer(0,true,false,true));
+        assertFalse(first.offer(0,true,true,false));
+        assertTrue(first.offer(100,true,true,true));
+        assertFalse(first.offer(200,true,true,true));
+        assertFalse(first.begin(579));
+        assertTrue(first.begin(580));
+        assertFalse(first.begin(581));
+        assertFalse(first.more(579));
+        assertTrue(first.more(659));
+        assertFalse(first.more(660));
+    }
+
+    @Test public void aRealWindowCancelsPendingAndRunningWork() {
+        for (int phase=0;phase<3;phase++) {
+            RecentLanding.FirstWindow first=new RecentLanding.FirstWindow();
+            if (phase>0) assertTrue(first.offer(10,true,true,true));
+            if (phase>1) assertTrue(first.begin(500));
+            first.appeared();
+            assertFalse(first.offer(503,true,true,true));
+            assertFalse(first.due(503));
+            assertFalse(first.begin(503));
+            assertFalse(first.more(503));
+        }
+    }
+
+    @Test public void lateWorkerNeverRestartsTheColdBudget() {
+        RecentLanding.FirstWindow first=new RecentLanding.FirstWindow();
+        assertTrue(first.offer(10,true,true,true));
+        assertTrue(first.due(810));
+        assertFalse(first.begin(811));
+        assertFalse(first.more(812));
+        assertFalse(first.offer(820,true,true,true));
+    }
+
     @Test public void stageOnlyBeforeFirstVisibleAuthorizedSwipe() {
         RecentLanding l=new RecentLanding();
         assertNull(l.stage(0,1,1920,1200,1.75f,100));
