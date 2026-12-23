@@ -390,6 +390,23 @@ final class SwipeLift {
     // Keep the edge-only pre-settle shortcuts independent of this clock.
     private boolean reachPaced;
     private long reachFrame;
+    private float reachProgress,catchUp;
+
+    // A normal 60 Hz tick uses at most 18/96 of this trip. If a late
+    // early tick would jump by over a fifth, spread just the excess over
+    // the remaining curve. Bound the additional slope; a major stall must
+    // still land on time, not turn into a second animation or a final snap.
+    private float reachStep(float target) {
+        float remaining=1-target;
+        if (remaining>=.5f && target-reachProgress>.20f && timed && paged &&
+                projectedReach && !settled && !taken) {
+            float extra=(target-reachProgress-.20f)/remaining;
+            catchUp=Math.min(.14f,Math.max(catchUp,extra));
+        }
+        return target-remaining*catchUp;
+    }
+
+    int reachCorrection() { return Math.round(1000*catchUp); }
     private int pageCredit;
 
     // The live projection starts at UP, not at snapToPage. For a confirmed
@@ -533,6 +550,7 @@ final class SwipeLift {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
         reachPaced=false;
+        reachProgress=catchUp=0;
         pageCredit=0;
         reachable=quick=false;
         landingMs=LANDING_MS;
@@ -655,8 +673,14 @@ final class SwipeLift {
     // 96 ms edge path still peaks at 1/80 of its travel per ms.
     private float progress(long now) {
         if (reachClock()) {
-            reachFrame=Math.max(reachFrame,now);
-            return ramped(reachFrame-upAt,landingMs,Math.min(32,landingMs-cruiseMs()));
+            // Quickstep and its live-tile simulator may submit the same
+            // timestamp. Never spend the same step twice.
+            if (now<=reachFrame) return reachProgress;
+            reachFrame=now;
+            float target=ramped(now-upAt,landingMs,Math.min(32,landingMs-cruiseMs()));
+            reachProgress=landingMs==SHORT_MS && quick && LiftCue.compactLane(width,height,radius)
+                    ? reachStep(target) : target;
+            return reachProgress;
         }
         if (!paced()) {
             // Quickstep can write the moving pager again between UP and

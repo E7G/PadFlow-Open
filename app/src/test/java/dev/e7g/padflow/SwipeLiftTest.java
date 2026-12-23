@@ -323,6 +323,86 @@ public class SwipeLiftTest {
         }
     }
 
+    private static SwipeLift pacedPocket() {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(1248,748,180);
+        s.pause(true);
+        s.project(23,0,0,1920,1200,265);
+        s.releaseAt(1248,748,290,false,false);
+        s.paceReach(1,60,1);
+        s.tuneReach(294,true);
+        s.destination(true);
+        assertEquals(118,s.landingMs());
+        assertTrue(s.reachClock());
+        return s;
+    }
+
+    private static float fraction(SwipeLift s,int age,float origin) {
+        assertTrue(s.project(23,0,0,1920,1200,290+age));
+        return (origin-s.ty)/(origin-70);
+    }
+
+    @Test public void spreadALateSecondTickAcrossTheRestOfTheTrip() {
+        SwipeLift s=pacedPocket(),reference=pacedPocket();
+        s.alignPage(23,350,294,1,false);
+        s.alignSettle(23,350,295,1);
+        float origin=s.ty;
+        float a=fraction(s,17,origin),b=fraction(s,43,origin);
+        assertEquals(a,fraction(reference,17,origin),.00001f);
+        assertTrue(fraction(reference,43,origin)-a>.26f);
+        assertEquals(.20f,b-a,.00001f);
+        assertEquals(b,fraction(s,42,origin),0);
+        assertEquals(b,fraction(s,43,origin),0);
+        float last=b;
+        for (int age:new int[]{60,77,94,111,118}) {
+            float v=fraction(s,age,origin);
+            assertTrue(v>last && v-last<=.2001f);
+            assertTrue(v<=fraction(reference,age,origin)+.00001f);
+            last=v;
+        }
+        assertEquals(1,last,0);
+        assertTrue(s.reachCorrection()>0);
+        assertTrue(s.canCommitReach(23,408));
+        s.clear();
+        assertEquals(0,s.reachCorrection());
+    }
+
+    @Test public void normalCadenceAndLateTailRetainTheirCurve() {
+        for (int step=15;step<=18;step++) {
+            SwipeLift s=pacedPocket(),ref=pacedPocket();
+            s.alignPage(23,350,294,1,false);
+            s.alignSettle(23,350,295,1);
+            float origin=s.ty;
+            for (int age=0;age<=60;age+=step)
+                assertEquals(fraction(ref,age,origin),fraction(s,age,origin),0);
+            assertEquals(fraction(ref,96,origin),fraction(s,96,origin),0);
+            assertEquals(1,fraction(s,118,origin),0);
+            assertEquals(0,s.reachCorrection());
+        }
+    }
+
+    @Test public void missingTickNeverBorrowsFromAnotherGestureOrExtendsLanding() {
+        for (int start=0;start<=56;start+=4) for (int gap=19;gap<=56;gap++) {
+            SwipeLift s=pacedPocket(),ref=pacedPocket();
+            s.alignPage(23,350,294,1,false);
+            s.alignSettle(23,350,295,1);
+            float origin=s.ty,prev=fraction(s,start,origin);
+            for (int age=start+gap;age<118;age+=17) {
+                float v=fraction(s,age,origin);
+                assertTrue(v>=prev && v<=fraction(ref,age,origin)+.00001f);
+                assertTrue(s.reachCorrection()<=140);
+                assertFalse(s.canCommitReach(23,290+age));
+                prev=v;
+            }
+            assertEquals(1,fraction(s,118,origin),0);
+            s.destination(false);
+            assertFalse(s.canCommitReach(23,408));
+        }
+    }
+
     @Test public void olderFrameOrSecondSimulatorCannotReverseTheReach() {
         SwipeLift s=releasedReach();
         s.paceReach(1,59.94f,1);

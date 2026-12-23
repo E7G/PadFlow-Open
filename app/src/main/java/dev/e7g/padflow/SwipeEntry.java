@@ -452,6 +452,8 @@ final class SwipeEntry {
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
+                    if (lift.reachClock() && lift.reachCorrection()>0 && android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());
                     // The host copies this matrix into its own SurfaceTransaction.
                     // Restore it immediately after that call, even on exceptions.
                     save.set(transform);
