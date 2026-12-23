@@ -119,6 +119,8 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private android.view.SurfaceControlViewHost input;
     private android.view.SurfaceControl surface;
     private final Runnable retire=this::stopListening;
+    private DockLaunch.Contact press;
+    private final Runnable releasePress=()->release(true);
 
     private RecentFreeform preparedFor;
     private View inputFace;
@@ -204,6 +206,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             });
             callMethod(input,"setView",face,params(w,h,detached));
             inputFace=face;
+            press=contact;
         } catch (RuntimeException | LinkageError unavailable) { stopListening(); }
     }
 
@@ -239,6 +242,8 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     private void stopListening() {
         listening=false;
+        if (press!=null) press.cancel();
+        press=null;
         preparedFor=null;
         inputFace=null;
         if (input==null && surface==null) return;
@@ -267,10 +272,27 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 a.removeListener(this);
                 // Do not remove before Quickstep submits the final alpha.
                 if (pinned==launch) root.postOnAnimation(()->{
-                    if (pinned==launch) release(true);
+                    if (pinned==launch) finishFade(launch);
                 });
             }
         });
+    }
+
+    private void finishFade(DockLaunch launch) {
+        // Keep the existing child only for a DOWN it already owns. Any
+        // cancellation, replacement or normal expiry still tears it down.
+        try {
+            if (listening && press!=null && press.active() && inputSlot() &&
+                    launch.freshForCover(SystemClock.elapsedRealtime()) &&
+                    !staleCard() && !staleTile()) {
+                long wait=press.drain(SystemClock.uptimeMillis());
+                if (wait>0 && root.postDelayed(releasePress,wait)) {
+                    CornerRelay.tile(11);
+                    return;
+                }
+            }
+        } catch (RuntimeException | LinkageError unavailable) { /* release now */ }
+        release(true);
     }
 
     private void removeGhost(boolean faded) {
@@ -475,7 +497,10 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 catch (RuntimeException unavailable) { /* receipt rejects stale callbacks */ }
             }
         }
-        if (root!=null) root.removeCallbacks(this);
+        if (root!=null) {
+            root.removeCallbacks(this);
+            root.removeCallbacks(releasePress);
+        }
         screenshotMode=null; checkedMode=false;
         removeGhost(faded);
         frame.reset(); clip.reset();

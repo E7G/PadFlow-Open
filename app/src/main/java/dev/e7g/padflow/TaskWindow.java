@@ -1188,6 +1188,41 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private long coverDown;
     private final Runnable restoreCover=this::restoreCover;
 
+    // The launcher reports only a completed tap. If its UP crosses the
+    // handoff, recheck it on this task's loop, not inside the receiver.
+    private final class CoverWait implements Runnable {
+        final CornerTicket ticket;
+        final int id;
+        CoverWait(CornerTicket ticket,int id) { this.ticket=ticket; this.id=id; }
+
+        @Override public void run() { handler.post(this::accept); }
+
+        private void accept() {
+            if (this!=coverWait) return;
+            coverWait=null;
+            long down=ticket.claimPress(id,landing,SystemClock.elapsedRealtime(),
+                    SystemClock.uptimeMillis(),this);
+            if (down<0 || closed || currentInfo==null || currentInfo.taskId!=id ||
+                    m.mode!=Motion.Mode.MINI || arrivingSide>=0 || menu!=null) return;
+            CornerRelay.tile(10);
+            adoptCover(down);
+        }
+    }
+    private CoverWait coverWait;
+
+    private long finishCover(CornerTicket ticket,int id) {
+        long now=SystemClock.elapsedRealtime(),uptime=SystemClock.uptimeMillis();
+        if (!nativeContact && !arrival.active() && coverWait==null) {
+            CoverWait pendingTap=new CoverWait(ticket,id);
+            if (ticket.awaitPress(id,landing,now,uptime,pendingTap)) {
+                coverWait=pendingTap;
+                CornerRelay.tile(9);
+                return -1;
+            }
+        }
+        return ticket.claimPress(id,landing,now,uptime);
+    }
+
     private void restoreCover() {
         if (!coverQueued) return;
         coverQueued=false;
@@ -1547,8 +1582,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // edge in Shell's own finish transaction instead of replaying
             // a second animation from the ordinary centered bounds.
             if (!m.reserveCorner(side)) { discardArrival(); return; }
-            long down=side==1 && arrivingSide==1 ? ticket.claimPress(info.taskId,landing,
-                    SystemClock.elapsedRealtime(),SystemClock.uptimeMillis()) : -1;
+            long down=side==1 && arrivingSide==1 ? finishCover(ticket,info.taskId) : -1;
             arrivalLanded(side);
             request();
             if (down>=0) adoptCover(down);
@@ -3600,6 +3634,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void cancelCover() {
+        if (coverWait!=null) {
+            coverWait.ticket.cancelWait(coverWait);
+            coverWait=null;
+        }
         if (coverQueued) handler.removeCallbacks(restoreCover);
         coverQueued=false;
     }

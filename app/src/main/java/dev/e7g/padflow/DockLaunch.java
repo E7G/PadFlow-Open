@@ -112,7 +112,17 @@ final class DockLaunch {
         private int pointer;
         private float x,y;
         private boolean done;
+        private long draining=-1;
         boolean active() { return down>=0 && !done; }
+
+        // Fade finished during a press. The real task is above this tile.
+        // Only finish the original stream, never extend the input timeout.
+        long drain(long now) {
+            if (!active() || draining>=0 || now<last || now-down>=180) return 0;
+            long wait=Math.min(32,180-(now-down));
+            draining=now+wait;
+            return wait;
+        }
         void cancel() { done=true; }
 
         // Android DOWN / UP / MOVE. One pointer, one complete in-bounds
@@ -120,7 +130,7 @@ final class DockLaunch {
         boolean receive(int action,long start,long time,int id,float u,float v,int w,int h,int slop) {
             if (done) return false;
             if (!(u>=0 && u<w && v>=0 && v<h) || start<0 || id<0 ||
-                    time<start || time-start>180 || time<last) {
+                    time<start || time-start>180 || time<last || (draining>=0 && time>draining)) {
                 cancel();
                 return false;
             }

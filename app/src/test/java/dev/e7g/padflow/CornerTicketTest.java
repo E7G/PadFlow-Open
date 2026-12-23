@@ -71,6 +71,97 @@ public class CornerTicketTest {
         assertEquals(-1,hints.claimPress(8,window,851,851));
     }
 
+    @Test public void fadeOnlyDrainsAnExistingPressOnce() {
+        DockLaunch.Contact c=new DockLaunch.Contact();
+        assertEquals(0,c.drain(100));
+        c.receive(0,120,120,0,60,50,224,277,12);
+        assertEquals(0,c.drain(119));
+        assertEquals(32,c.drain(190));
+        assertEquals(0,c.drain(195));
+        assertTrue(c.receive(1,120,222,0,60,50,224,277,12));
+        assertEquals(0,c.drain(224));
+    }
+
+    @Test public void fadeCannotExtendTheTapOrAcquireAnotherStream() {
+        for (int action:new int[]{0,1,2,3,5}) {
+            DockLaunch.Contact c=new DockLaunch.Contact();
+            c.receive(0,120,120,0,60,50,224,277,12);
+            assertEquals(32,c.drain(190));
+            assertFalse(c.receive(action,120,action==1 ? 223 : 202,0,
+                    action==2 ? 98 : 60,50,224,277,12));
+            assertFalse(c.active());
+            assertFalse(c.receive(1,120,220,0,60,50,224,277,12));
+        }
+        DockLaunch.Contact old=new DockLaunch.Contact();
+        old.receive(0,120,120,0,60,50,224,277,12);
+        assertEquals(11,old.drain(289));
+        assertFalse(old.receive(1,120,301,0,60,50,224,277,12));
+    }
+
+    private RecentLanding crossed() {
+        RecentLanding owner=new RecentLanding();
+        hints.offer(7,1,1000,1005,true);
+        assertTrue(hints.deliver(7,1070,1075,owner));
+        return owner;
+    }
+
+    @Test public void completeTapCanCrossFinishOnceOnTheSameWindow() {
+        RecentLanding owner=crossed();
+        int[] calls={0};
+        Runnable post=()->calls[0]++;
+        assertTrue(hints.awaitPress(7,owner,1180,780,post));
+        assertFalse(hints.awaitPress(7,owner,1181,781,post));
+        assertFalse(hints.pressed(7,1000,781,1190,790)); // a new DOWN
+        assertFalse(hints.pressed(7,1000,735,1179,790));
+        assertFalse(hints.pressed(7,1000,735,1190,779));
+        assertEquals(0,calls[0]);
+        assertTrue(hints.pressed(7,1000,735,1190,790));
+        assertFalse(hints.pressed(7,1000,735,1192,792));
+        assertEquals(1,calls[0]);
+        assertEquals(-1,hints.claimPress(7,owner,1195,795));
+        assertEquals(-1,hints.claimPress(7,owner,1195,795,()->{}));
+        assertEquals(-1,hints.claimPress(7,new RecentLanding(),1195,795,post));
+        assertEquals(735,hints.claimPress(7,owner,1244,844,post));
+        assertEquals(-1,hints.claimPress(7,owner,1244,844,post));
+    }
+
+    @Test public void slowDispatchCannotExtendEitherClockOrTheOriginalTicket() {
+        RecentLanding owner=crossed();
+        Runnable post=()->{};
+        assertTrue(hints.awaitPress(7,owner,1180,780,post));
+        assertFalse(hints.pressed(7,1000,730,1245,840));
+        assertFalse(hints.pressed(7,1000,730,1240,845));
+        assertTrue(hints.pressed(7,1000,730,1240,840));
+        assertEquals(-1,hints.claimPress(7,owner,1245,845,post));
+        hints.offer(8,1,1500,1505,true);
+        assertTrue(hints.deliver(8,1520,1530,owner));
+        assertTrue(hints.awaitPress(8,owner,1790,1390,post));
+        assertFalse(hints.pressed(8,1500,1362,1821,1421));
+    }
+
+    @Test public void aNewTaskOrNativePressWinsEvenAfterPosting() {
+        RecentLanding owner=crossed();
+        Runnable post=()->{};
+        assertFalse(hints.awaitPress(8,owner,1180,780,post));
+        assertFalse(hints.awaitPress(7,new RecentLanding(),1180,780,post));
+        assertTrue(hints.awaitPress(7,owner,1180,780,post));
+        hints.cancelWait(()->{});
+        assertTrue(hints.pressed(7,1000,730,1190,790));
+        hints.cancelWait(post);
+        assertEquals(-1,hints.claimPress(7,owner,1191,791,post));
+        assertFalse(hints.pressed(7,1000,730,1192,792));
+        hints.offer(7,1,1300,1305,true);
+        assertTrue(hints.deliver(7,1310,1320,owner));
+        assertTrue(hints.awaitPress(7,owner,1390,990,post));
+        hints.offer(7,1,1400,1402,true);
+        assertTrue(hints.deliver(7,1410,1420,owner));
+        assertFalse(hints.pressed(7,1300,975,1421,1021));
+        assertTrue(hints.pressed(7,1400,1018,1422,1022));
+        assertFalse(hints.awaitPress(7,owner,1423,1023,post));
+        assertEquals(-1,hints.claimPress(7,owner,1423,1023,post));
+        assertEquals(1018,hints.claimPress(7,owner,1424,1024));
+    }
+
     @Test public void firstWindowOffersOnceForAnEmptyFocusedShell() {
         RecentLanding.FirstWindow first=new RecentLanding.FirstWindow();
         assertFalse(first.due(500));
