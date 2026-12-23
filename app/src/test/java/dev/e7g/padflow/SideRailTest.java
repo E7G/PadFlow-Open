@@ -13,6 +13,68 @@ public class SideRailTest {
     }
     private int rail() { return slots.railY(1920,1200,0,1,1.75f); }
 
+    @Test public void savedOptOutPrecedesFirstFrameAndChangesAreIndependent() {
+        SideRail.Entries e=new SideRail.Entries();
+        assertTrue(e.needsRead());
+        Object request=e.begin(71);
+        assertFalse(e.needsRead());
+        assertTrue(e.hidden(SideRail.HIDE_HANDLE));
+        assertTrue(e.hidden(SideRail.HIDE_DOTS));
+        assertTrue(e.receive(request,71,0,-3600,3,slots.rail));
+        assertFalse(e.expire(request));
+        for (int f:new int[]{1,2,0,3}) {
+            assertTrue(e.receive(request,71,SideRail.CHANGED,0,f,slots.rail));
+            assertEquals((f&1)!=0,e.hidden(SideRail.HIDE_HANDLE));
+            assertEquals((f&2)!=0,e.hidden(SideRail.HIDE_DOTS));
+            assertEquals(-3600,slots.rail.position());
+        }
+    }
+
+    @Test public void oldMailboxAndLateReadsDoNotOverrideNewChoices() {
+        SideRail.Entries e=new SideRail.Entries();
+        Object old=e.begin(71),live=e.begin(72);
+        assertFalse(e.expire(old));
+        assertFalse(e.receive(old,71,0,3600,0,slots.rail));
+        assertFalse(e.receive(live,71,0,3600,0,slots.rail));
+        assertFalse(e.receive(live,72,SideRail.CHANGED,0,0,slots.rail));
+        assertFalse(e.receive(live,72,0,10000,0,slots.rail));
+        assertFalse(e.receive(live,72,0,3600,4,slots.rail));
+        assertTrue(e.receive(live,72,0,-4200,1,slots.rail));
+        assertFalse(e.receive(live,72,0,0,0,slots.rail));
+        assertFalse(e.receive(live,72,SideRail.CHANGED,3600,0,slots.rail));
+        assertFalse(e.receive(live,72,2,0,0,slots.rail));
+        assertFalse(e.receive(live,71,SideRail.CHANGED,0,0,slots.rail));
+        assertTrue(e.hidden(SideRail.HIDE_HANDLE));
+        assertEquals(-4200,slots.rail.position());
+    }
+
+    @Test public void timeoutAllowsRetryWithoutFlashingHiddenEntries() {
+        SideRail.Entries e=new SideRail.Entries();
+        Object old=e.begin(71);
+        assertTrue(e.expire(old));
+        assertTrue(e.needsRead());
+        assertFalse(e.receive(old,71,0,0,0,slots.rail));
+        assertTrue(e.hidden(3));
+        Object retry=e.begin(71);
+        assertTrue(e.receive(retry,71,0,-2800,2,slots.rail));
+        assertTrue(e.expire(e.begin(71)));
+        assertTrue(e.hidden(SideRail.HIDE_DOTS));
+        assertFalse(e.hidden(SideRail.HIDE_HANDLE));
+    }
+
+    @Test public void draggingWhileRefreshingWinsOnlyForPosition() {
+        SideRail.Entries e=new SideRail.Entries();
+        Object request=e.begin(71);
+        slots.rail.restore(-5500);
+        e.moved();
+        assertTrue(e.receive(request,71,0,2300,1,slots.rail));
+        assertEquals(-5500,slots.rail.position());
+        assertTrue(e.hidden(SideRail.HIDE_HANDLE));
+        assertTrue(e.receive(request,71,SideRail.CHANGED,0,0,slots.rail));
+        assertFalse(e.hidden(SideRail.HIDE_HANDLE));
+        assertEquals(-5500,slots.rail.position());
+    }
+
     @Test public void parkedStripCannotReserveMoveOrReturnOnKeyboardTicks() {
         rail();
         assertTrue(slots.placeRail(1920,1200,1,true,700));

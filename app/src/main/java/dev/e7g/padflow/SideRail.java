@@ -21,6 +21,47 @@ final class SideRail {
     static final int HIDE_HANDLE=1, HIDE_DOTS=2;
     static boolean validFlags(int flags) { return (flags & ~(HIDE_HANDLE|HIDE_DOTS))==0; }
 
+    static final int CHANGED=1;
+
+    // One authenticated mailbox. Do not show the defaults while the
+    // device is still loading a saved opt-out. A drag supersedes only
+    // the saved location, not subsequent changes to the two switches.
+    static final class Entries {
+        private Object ticket;
+        private int owner=-1,flags=HIDE_HANDLE|HIDE_DOTS;
+        private boolean pending,loaded,position;
+        boolean hidden(int mask) { return (flags&mask)!=0; }
+        boolean needsRead() { return !pending && !loaded; }
+
+        Object begin(int uid) {
+            if (uid<0) throw new IllegalArgumentException();
+            owner=uid;
+            pending=position=true;
+            return ticket=new Object();
+        }
+
+        boolean expire(Object request) {
+            if (!pending || ticket!=request) return false;
+            pending=loaded=false;
+            ticket=null;
+            return true;
+        }
+
+        void moved() { position=false; }
+
+        boolean receive(Object request,int uid,int what,int place,int hidden,SideRail rail) {
+            if (ticket==null || ticket!=request || uid!=owner || !validFlags(hidden)) return false;
+            if (what==0) {
+                if (!pending || !valid(place)) return false;
+                if (position) rail.restore(place);
+            } else if (what!=CHANGED || pending || place!=0) return false;
+            pending=false;
+            flags=hidden;
+            loaded=true;
+            return true;
+        }
+    }
+
     static final String LEFT="dev.e7g.padflow.rail.left";
     static final String STORE="dev.e7g.padflow.rail.position";
     // Signed centre in ten-thousandths of the display; zero is stock.

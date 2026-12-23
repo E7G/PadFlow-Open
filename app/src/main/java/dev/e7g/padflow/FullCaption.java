@@ -40,10 +40,9 @@ final class FullCaption {
     // Unlike the dots, the handle may remain on a visible backing task
     // while one of our own freeform tasks holds focus.
     private Session backing;
-    private boolean railLoaded,hideHandle;
-    private volatile boolean hideDots;
+    private final SideRail.Entries entries=new SideRail.Entries();
+    private volatile boolean hideDots=true;
     private SidePair currentRequest;
-    private int railGeneration;
     FullCaption(BarLaunch launches,ShellBubbleEdge exclusions,EdgeSlots slots,SparseArray<TaskWindow> windows,
                 SideBridge arrivals) {
         this.launches=launches; this.exclusions=exclusions;
@@ -178,11 +177,6 @@ final class FullCaption {
                         return;
                     }
                     boolean focused=getBooleanField(info,"isFocused");
-                    if (focused && PICKER.equals(info.topActivity.getPackageName()) &&
-                            (PICKER+".Picker").equals(info.topActivity.getClassName())) {
-                        railLoaded=false;
-                        railGeneration++;
-                    }
                     if (!focused && current!=null && current.id==info.taskId) publish(null);
                     // A translucent picker gets a fullscreen task of its own.
                     // The still-visible app underneath may receive NO callback
@@ -261,6 +255,53 @@ final class FullCaption {
                 getBooleanField(info,"supportsMultiWindow") && getBooleanField(info,"isResizeable");
     }
 
+    private static boolean picker(ComponentName top) {
+        return top!=null && PICKER.equals(top.getPackageName()) && (PICKER+".Picker").equals(top.getClassName());
+    }
+
+    void observePicker(RunningTaskInfo info,Context ctx) {
+        if (picker(info.topActivity) && getIntField(info,"userId")==(int)callStaticMethod(UserHandle.class,"myUserId"))
+            readEntries(ctx,new Handler(Looper.myLooper()),true);
+    }
+
+    private static void store(Context ctx,Intent request) {
+        request.setClassName(PICKER,PICKER+".Picker$RailStore");
+        ctx.sendBroadcast(request,null,android.app.BroadcastOptions.makeBasic()
+                .setShareIdentityEnabled(true).toBundle());
+    }
+
+    // The callback belongs to the shell, not to the activity that first
+    // requested it. Retaining the Session here would also retain its leash.
+    private void readEntries(Context ctx,Handler shell,boolean retry) {
+        try {
+            int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
+            Object request=entries.begin(uid);
+            Messenger callback=new Messenger(new Handler(shell.getLooper(),m->{
+                try {
+                    boolean oldHandle=entries.hidden(SideRail.HIDE_HANDLE);
+                    int oldPosition=slots.rail.position();
+                    if (!entries.receive(request,m.sendingUid,m.what,m.arg1,m.arg2,slots.rail)) return true;
+                    boolean hidden=entries.hidden(SideRail.HIDE_DOTS);
+                    if (hideDots!=hidden) {
+                        hideDots=hidden;
+                        main.post(()->{ if (dots!=null) dots.refresh(); });
+                        if (hidden && current!=null) current.hide();
+                    }
+                    if (backing!=null) {
+                        if (entries.hidden(SideRail.HIDE_HANDLE)) backing.dropEdge();
+                        else if (oldHandle || oldPosition!=slots.rail.position()) backing.scheduleEdge(0);
+                    }
+                } catch (Throwable failure) { ShellEntry.report(failure); }
+                return true;
+            }));
+            shell.postDelayed(()->{
+                if (entries.expire(request) && retry && backing!=null)
+                    readEntries(backing.ctx,backing.shell,false);
+            },1500);
+            store(ctx,new Intent(SideRail.STORE).putExtra("reply",callback));
+        } catch (Exception failure) { ShellEntry.report(failure); }
+    }
+
     private void anchor(Session next) {
         Session old=backing;
         backing=next;
@@ -268,7 +309,10 @@ final class FullCaption {
             old.shell.removeCallbacks(old.showEdge);
             old.dropEdge();
         }
-        if (next!=null) next.scheduleEdge(240);
+        if (next!=null) {
+            next.scheduleEdge(240);
+            if (entries.needsRead() || picker(next.top)) readEntries(next.ctx,next.shell,true);
+        }
     }
 
     private void publish(Session next) {
@@ -752,43 +796,12 @@ final class FullCaption {
                 if (windows.valueAt(i).focusedAbove(user)) return info;
             return null;
         }
-        private void store(Intent request) {
-            request.setClassName(PICKER,PICKER+".Picker$RailStore");
-            ctx.sendBroadcast(request,null,android.app.BroadcastOptions.makeBasic()
-                    .setShareIdentityEnabled(true).toBundle());
-        }
-
-        private void restoreEdge() {
-            railLoaded=true;
-            try {
-                int uid=ctx.getPackageManager().getPackageUid(PICKER,0);
-                int revision=railGeneration;
-                Messenger callback=new Messenger(new Handler(shell.getLooper(),m->{
-                    // A user's drag wins over a delayed cold-start reply.
-                    if (m.sendingUid==uid && revision==railGeneration && SideRail.valid(m.arg1)) {
-                        railGeneration++;
-                        if (SideRail.validFlags(m.arg2)) {
-                            hideHandle=(m.arg2&SideRail.HIDE_HANDLE)!=0;
-                            hideDots=(m.arg2&SideRail.HIDE_DOTS)!=0;
-                            main.post(()->{ if (dots!=null) dots.refresh(); });
-                        }
-                        if (slots.rail.position()!=m.arg1) {
-                            slots.rail.restore(m.arg1);
-                        }
-                        if (backing!=null) backing.scheduleEdge(0);
-                    }
-                    return true;
-                }));
-                store(new Intent(SideRail.STORE).putExtra("reply",callback));
-            } catch (Exception failure) { ShellEntry.report(failure); }
-        }
-
         private void placeEdge(boolean left,int center) {
             if (edge==null || railSource()==null || !slots.placeRail(area.width(),area.height(),
                     ctx.getDisplay().getRotation(),left,center)) return;
-            railGeneration++;
+            entries.moved();
             edge.move(area.width(),slots.rail.top);
-            store(new Intent(SideRail.STORE).putExtra(SideRail.STORE,slots.rail.position()));
+            store(ctx,new Intent(SideRail.STORE).putExtra(SideRail.STORE,slots.rail.position()));
         }
 
         final Runnable showEdge=this::attachEdge;
@@ -811,8 +824,7 @@ final class FullCaption {
                     if (edge==null || !edge.reusable()) dropEdge();
                     else shell.removeCallbacks(expireEdge);
                 }
-                if (!railLoaded) restoreEdge();
-                if (hideHandle) { dropEdge(); return; }
+                if (entries.hidden(SideRail.HIDE_HANDLE)) { dropEdge(); return; }
                 int y=slots.railY(area.width(),area.height(),(int)callStaticMethod(UserHandle.class,"myUserId"),
                         ctx.getDisplay().getRotation(),d);
                 if (y<0) { dropEdge(); return; }
@@ -828,7 +840,8 @@ final class FullCaption {
         }
         void openEdge() {
             try {
-                if (edge==null || slots.rail.top<0 || !edge.isShown()) return;
+                if (entries.hidden(SideRail.HIDE_HANDLE) || edge==null ||
+                        slots.rail.top<0 || !edge.isShown()) return;
                 RunningTaskInfo source=railSource();
                 if (source==null) return;
                 hide();
@@ -1089,7 +1102,7 @@ final class FullCaption {
         void toggle(int width,int bar,long tapped) {
             try {
                 if (menu!=null) { hide(); return; }
-                if (tapped>=0 && tapped==dismissed) return;
+                if (hideDots || (tapped>=0 && tapped==dismissed)) return;
                 RunningTaskInfo info=live();
                 if (info==null || area.left!=0 || area.top!=0 || width!=area.width()) return;
                 CaptionPlan p=CaptionPlan.fromBar(width,area.height(),d,bar,CaptionSplit.fromBar(decor,info));

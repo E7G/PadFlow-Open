@@ -105,6 +105,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             Context ctx=(Context)callMethod(displays,"getDisplayContext",0);
                             Object organizer=getObjectField(p.thisObject,"mShellTaskOrganizer");
                             if (ctx==null || organizer==null) return;
+                            if (caption!=null) caption.observePicker(info,ctx);
                             exitAnimation.cancel(id);
                             closeAnimation.cancel(id);
                             liftPhase(10);

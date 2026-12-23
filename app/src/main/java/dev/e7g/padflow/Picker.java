@@ -28,6 +28,15 @@ import java.util.ArrayList;
 public class Picker extends Activity {
     /** Stores bounded rail placement and two visual preferences. No system settings. */
     public static final class RailStore extends android.content.BroadcastReceiver {
+        // Main looper only. No Activity or task references. An app restart
+        // gets a fresh mailbox on the next settings visit.
+        private static Messenger changes;
+        private static void update(int hidden) {
+            if (changes==null || !SideRail.validFlags(hidden)) return;
+            try { changes.send(Message.obtain(null,SideRail.CHANGED,0,hidden)); }
+            catch (android.os.RemoteException | RuntimeException gone) { changes=null; }
+        }
+
         @Override public void onReceive(android.content.Context ctx,Intent intent) {
             String key=SideRail.STORE;
             String system="com.android.systemui";
@@ -47,6 +56,7 @@ public class Picker extends Activity {
                     state.arg1=prefs.getInt(key,0);
                     state.arg2=prefs.getInt("hidden",0);
                     reply.send(state);
+                    changes=reply;
                 }
             } catch (PackageManager.NameNotFoundException | android.os.RemoteException | RuntimeException ignored) {
                 // The handle remains usable without persistence.
@@ -134,8 +144,11 @@ public class Picker extends Activity {
         new android.app.AlertDialog.Builder(this).setTitle("小窗入口")
                 .setMultiChoiceItems(new String[]{"显示侧边栏","显示全屏应用顶部三点"},show,
                         (dlg,index,on)->show[index]=on)
-                .setPositiveButton("完成",(dlg,which)->prefs.edit().putInt("hidden",
-                        (show[0] ? 0 : SideRail.HIDE_HANDLE)|(show[1] ? 0 : SideRail.HIDE_DOTS)).apply())
+                .setPositiveButton("完成",(dlg,which)->{
+                    int hidden=(show[0] ? 0 : SideRail.HIDE_HANDLE)|(show[1] ? 0 : SideRail.HIDE_DOTS);
+                    prefs.edit().putInt("hidden",hidden).apply();
+                    RailStore.update(hidden);
+                })
                 .setNegativeButton("取消",null).show();
     }
 
