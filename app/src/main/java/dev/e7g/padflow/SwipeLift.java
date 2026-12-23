@@ -322,8 +322,32 @@ final class SwipeLift {
 
     // Keep straight home/overview and the horizontal switch lane intact.
     // A short diagonal must progress both upward and to the intended side.
-    private float reach(float px,float py) {
-        return reachable ? reach(px,py,origin,width,height,density) : 0;
+    private boolean rolling;
+    private float slopeX,slopeY;
+
+    private float currentReach() {
+        if (rolling) return 1;
+        return reachable ? reach(x,y,origin,width,height,density) : 0;
+    }
+
+    // The thumb lane's required rise grows 1.5 px per outward pixel.
+    // A finger still moving up can therefore leave a corner it already
+    // earned. Keep only a small continuation from the last real hit.
+    // Never expand initial acquisition or accumulate slop across MOVEs.
+    private float trackReach(float px,float py) {
+        rolling=false;
+        if (!reachable) return 0;
+        float lane=reach(px,py,origin,width,height,density);
+        if (lane>=.999f) {
+            slopeX=px;
+            slopeY=py;
+        } else if (quick && corner>=0 && following && py<=y &&
+                (corner==1 ? px>=x : px<=x) && centralStroke(origin,width,height,density) &&
+                height-py+8*density>=1.5f*Math.abs(px-origin)) {
+            float dx=px-slopeX,dy=py-slopeY,limit=18*density;
+            rolling=dx*dx+dy*dy<=limit*limit;
+        }
+        return rolling ? 1 : lane;
     }
 
     private static boolean centralStroke(float origin,int width,int height,float density) {
@@ -442,7 +466,7 @@ final class SwipeLift {
         long duration=upAt-begun;
         if (!reachPaced || recents || settled || taken || !greenDrawn || !projectedReach ||
                 !quick || !fadePeers() || !ready(upAt) || mix!=1 || coverage!=1 ||
-                !LiftCue.compactLane(width,height,radius) || !(reach(x,y)>=.999f) ||
+                !LiftCue.compactLane(width,height,radius) || !(currentReach()>=.999f) ||
                 now<upAt || now-upAt>16 || duration<190 || duration>=350) return;
         float t=Math.min(1,(350-duration)/45f);
         // The original 102 ms clock covers a 620 px trip. A shorter
@@ -497,7 +521,7 @@ final class SwipeLift {
         if (!released || recents || settled || taken || reachPaced || !quietReach ||
                 !projectedReach || landingMs!=LANDING_MS || duration<=365 || !greenDrawn ||
                 !fadePeers() || !waitForLanding() || !ready(upAt) || coverage!=1 || mix!=1 ||
-                !(reach(x,y)>=.999f) || !shortProjection() || rotation!=1 ||
+                !(currentReach()>=.999f) || !shortProjection() || rotation!=1 ||
                 !LiftCue.compactLane(width,height,radius) || !(hz>=59 && hz<=61) || scale!=1 ||
                 now<upAt || now-upAt>16) return;
         float t=Math.min(1,(duration-365)/200f);
@@ -516,7 +540,7 @@ final class SwipeLift {
         if (!reachable || !anchored || x<=width*.5f || mix<=0) return 1;
         if (fadePeers() && (confirmed || released)) return released && recents ? 0 : .04f;
         if (released) return 1;
-        float approach=reach(x,y)*mix;
+        float approach=currentReach()*mix;
         return 1-.84f*approach;
     }
 
@@ -567,7 +591,7 @@ final class SwipeLift {
         reachProgress=catchUp=0;
         pageCredit=0;
         extendedReach=false;
-        reachable=quick=false;
+        reachable=quick=rolling=false;
         landingMs=LANDING_MS;
         portraitFlush=portraitRim=portraitRelease=false;
         portraitStart=Float.NaN;
@@ -601,6 +625,7 @@ final class SwipeLift {
         quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS && closeStep(px,py);
         original=false;
+        float lane=trackReach(px,py);
         x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.
@@ -620,7 +645,6 @@ final class SwipeLift {
         // A portrait stroke may have spent most of its lateral travel by
         // the time Quickstep binds the live tile. The actual DOWN still
         // proves the diagonal. Do not rebase the grip or bypass pause.
-        float lane=reach(x,y);
         // Blend in the same travel for a late central landscape pickup.
         // A complete lane and an actual rise are still required to select.
         if (height>width || (reachable && centralStroke(origin,width,height,density)))
@@ -742,7 +766,7 @@ final class SwipeLift {
         float compact=LiftDock.scale(width,height,density,w,h);
         float shrink=Math.max(0,Math.min(1,(oy-y-holdSlop)/Math.max(distance,oy-radius-holdSlop)));
         shrink=shrink*shrink*(3-2*shrink);
-        float reach=reach(x,y);
+        float reach=currentReach();
         float held=1+(compact-1)*Math.max(shrink,reach)*mix;
         float approach=Math.max(DockCrop.approach(Math.min(x,width-x),y,radius),reach)*mix;
         crop.set(width,height,density,w,h,held,approach);
@@ -763,8 +787,10 @@ final class SwipeLift {
             } else if (projectedReach && (landingMs==SHORT_MS || reachPaced || guardHeld)) {
                 float dx=leftGrip-reachLeft,dy=topGrip-reachTop;
                 if (closeProjection(dx,dy,guardHeld)) {
-                    leftGrip=Math.max(leftGrip,reachLeft);
-                    topGrip=Math.min(topGrip,reachTop);
+                    // A continued thumb stroke has no frame at its UP-only
+                    // offset. Start the landing at the submitted MOVE instead.
+                    leftGrip=rolling ? reachLeft : Math.max(leftGrip,reachLeft);
+                    topGrip=rolling ? reachTop : Math.min(topGrip,reachTop);
                 }
             }
         }
@@ -1049,7 +1075,7 @@ final class SwipeLift {
         upAt=time;
         released=true;
         if (!ready(time) || !anchored) corner=-1;
-        else if (quick && following && mix==1 && reach(x,y)>=.999f && time-begun<=365)
+        else if (quick && following && mix==1 && currentReach()>=.999f && time-begun<=365)
             landingMs=SHORT_MS;
         else if (shorten) landingMs=SHORT_MS;
     }

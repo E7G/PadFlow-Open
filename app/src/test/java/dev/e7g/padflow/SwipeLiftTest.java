@@ -200,6 +200,73 @@ public class SwipeLiftTest {
         }
     }
 
+    private static SwipeLift rolling(int sign) {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        assertTrue(s.move(960+sign*288,748,178));
+        assertTrue(s.project(23,0,0,1920,1200,200));
+        s.pause(true);
+        assertTrue(s.ready(247));
+        assertFalse(s.move(960+sign*304,736,265));
+        assertTrue(s.project(23,0,0,1920,1200,275));
+        return s;
+    }
+
+    @Test public void risingPastTheThumbSlopeKeepsTheEarnedSideNotANewHit() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=rolling(sign);
+            int end=960+sign*318;
+            assertFalse(s.releaseAt(end,726,295,false,false));
+            assertEquals(sign>0?1:0,s.corner);
+            s.destination(true);
+            assertEquals(sign<0,s.split());
+            s.destination(false);
+            assertEquals(-1,s.corner);
+
+            s.clear();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            s.move(end,726,178);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void continuedDiagonalKeepsItsLastProjectedGripAcrossRelease() {
+        SwipeLift s=rolling(1);
+        float x=s.tx+s.crop.pad,y=s.ty;
+        s.releaseAt(1278,726,295,false,false);
+        s.paceReach(1,60,1);
+        s.tuneReach(300,true);
+        s.destination(true);
+        assertTrue(s.reachClock());
+        assertTrue(s.landingMs()<118);
+        assertTrue(s.project(23,100,50,1600,1000,295));
+        assertEquals(x,100+s.tx+s.crop.pad,.01);
+        assertEquals(y,50+s.ty,.01);
+        assertTrue(s.project(23,100,50,1600,1000,325));
+        assertTrue(100+s.tx+s.crop.pad>x);
+        assertTrue(50+s.ty<y);
+    }
+
+    @Test public void slopeMarginCannotWalkDownTheScreenOrReplacePause() {
+        SwipeLift s=rolling(1);
+        assertFalse(s.move(1278,726,288));
+        assertFalse(s.move(1283,721,300));
+        assertTrue(s.move(1290,714,312)); // outside the original radius
+        assertEquals(-1,s.corner);
+        s=rolling(1);
+        assertTrue(s.move(1278,738,288));
+        s=rolling(1);
+        s.pause(false);
+        s.releaseAt(1278,726,295,false,false);
+        assertEquals(-1,s.corner);
+        s=rolling(1);
+        s.move(1278,726,288);
+        s.releaseAt(960,600,312,false,false);
+        assertEquals(-1,s.corner);
+    }
+
     @Test public void centralShortcutDoesNotConvertPagingStraightOrSideStarts() {
         SwipeLift.Approach a=new SwipeLift.Approach();
         for (int sign:new int[]{-1,1}) {
