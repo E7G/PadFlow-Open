@@ -98,6 +98,15 @@ final class DockLaunch {
         return !expanding && !fromCard && toScale<1 && now>=issued && now-issued<=280;
     }
 
+    // Only the verified clover landscape slot has a temporary tap target.
+    static final int COVER_WIDTH=224,COVER_HEIGHT=277;
+    boolean coverSlot(int id,int turn,int sw,int sh,int side,long now) {
+        return id==task && task>=0 && side==1 && turn==1 && rotation==turn &&
+                sw==1920 && sh==1200 && freshForCover(now) &&
+                Math.round(toX)==1675 && Math.round(toY)==70 &&
+                Math.round(width*toScale)==COVER_WIDTH && Math.round(height*toScale)==COVER_HEIGHT;
+    }
+
     static final class Contact {
         private long down=-1,last;
         private int pointer;

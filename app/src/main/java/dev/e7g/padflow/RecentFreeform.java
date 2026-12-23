@@ -158,6 +158,14 @@ final class RecentFreeform implements View.OnClickListener {
                 OverviewEntry.stage(4096,"finish overview");
                 if (side>=0 && source==null) ShellEntry.liftPhase(4);
                 callMethod(overview,"finishRecentsAnimation",true,false,(Runnable)this::open);
+                // Do not compete with the task launch for the window manager.
+                // A synchronous finish has already passed this opportunity.
+                if (host==null && side==1 && source==null && "clover".equals(android.os.Build.DEVICE)) {
+                    try {
+                        LiftSnapshot tile=OverviewEntry.cover(card);
+                        if (tile!=null) tile.prepareInput(this,task);
+                    } catch (RuntimeException | LinkageError unavailable) { /* prepare after HOME */ }
+                }
                 return;
             }
         } catch (Throwable error) { ShellEntry.report(error); }
@@ -211,7 +219,7 @@ final class RecentFreeform implements View.OnClickListener {
                     ShellEntry.liftPhase(19);
                     if (side==1 && launch!=null && selection==RemoteDock.selection()) {
                         LiftSnapshot tile=OverviewEntry.cover(card);
-                        if (tile!=null) tile.listen(launch);
+                        if (tile!=null) tile.listen(this,launch);
                     }
                 }
             } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");

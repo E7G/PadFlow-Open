@@ -6,6 +6,27 @@ import static org.junit.Assert.*;
 public class DockLaunchTest {
     private final DockLaunch right=new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,1,1000);
 
+    @Test public void temporaryTargetIsBoundToOneLiveLandscapeSlot() {
+        assertTrue(right.coverSlot(73,1,1920,1200,1,1000));
+        assertTrue(right.coverSlot(73,1,1920,1200,1,1280));
+        assertFalse(right.coverSlot(73,1,1920,1200,1,999));
+        assertFalse(right.coverSlot(73,1,1920,1200,1,1281));
+        assertFalse(right.coverSlot(74,1,1920,1200,1,1050));
+        assertFalse(right.coverSlot(73,3,1920,1200,1,1050));
+        assertFalse(right.coverSlot(73,1,1200,1920,1,1050));
+        assertFalse(right.coverSlot(73,1,1920,1200,0,1050));
+    }
+
+    @Test public void neverReuseCoverForAnotherPathOrGeometry() {
+        for (DockLaunch launch:new DockLaunch[]{
+                new DockLaunch(73,0,1920,1200,1.75f,601,156,718,888,1,1000),
+                new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,3,1000),
+                new DockLaunch(73,1,1920,1200,2f,601,156,718,888,1,1000),
+                new DockLaunch(73,1,601,156,718,888,1000),
+                new DockLaunch(73,-1,1920,1200,1.75f,601,156,718,888,1,1000)})
+            assertFalse(launch.coverSlot(73,1,1920,1200,1,1050));
+    }
+
     @Test public void croppedCoverAcceptsOnlyItsOwnCornerAndOrientation() {
         for (int[] wh:new int[][]{{1920,1200},{1200,1920}}) {
             int w=DockCrop.taskWidth(wh[0],1.75f),h=DockCrop.taskHeight(wh[1],1.75f);
