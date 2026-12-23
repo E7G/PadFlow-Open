@@ -6,6 +6,32 @@ final class SidePair {
     static final String AXIS="dev.e7g.padflow.split.horizontal";
     static final int FIRST=1, LAST=2, CURRENT=4;
     static final long LIFETIME=90_000, RETURN=1200;
+    static final String SINCE="dev.e7g.padflow.rail.since";
+    static final int CHECK=5, CONFIRM=6, CHECK_MS=240;
+    private long verified=-1;
+    private int picker=-1;
+
+    static boolean needsCheck(long since,long now) {
+        return since<0 || now<since || now-since>=LIFETIME-1000;
+    }
+
+    // An expired offer remains expired. Only an actual click while the
+    // original picker is still on top may get a separate one-shot receipt.
+    boolean verify(int sender,int closing,int orientation,long sent,long now,boolean above) {
+        if (done || chosen>=0 || original!=null || uid<0 || sender!=uid || closing<0 ||
+                orientation!=rotation || !above || opened<0 || sent<opened ||
+                !needsCheck(opened,sent) || sent<=verified || now<sent || now-sent>CHECK_MS) return false;
+        verified=sent;
+        picker=closing;
+        return true;
+    }
+
+    boolean confirm(int sender,int closing,long sent,long now) {
+        if (done || chosen>=0 || verified<0 || verified!=sent || sender!=uid ||
+                closing!=picker || now<sent || now-sent>CHECK_MS) return false;
+        chosen=now;
+        return true;
+    }
     enum Step { WAIT, LAUNCH, ABORT }
 
     private final int uid,rotation;

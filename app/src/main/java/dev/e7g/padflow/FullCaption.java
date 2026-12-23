@@ -866,12 +866,29 @@ final class FullCaption {
                 currentRequest=null;
                 if (current==this && getBooleanField(source,"isFocused")) {
                     int rotation=ctx.getDisplay().getRotation();
-                    SidePair ownerRequest=new SidePair(uid,rotation,null,SystemClock.elapsedRealtime());
+                    long since=SystemClock.elapsedRealtime();
+                    SidePair ownerRequest=new SidePair(uid,rotation,null,since);
                     currentRequest=ownerRequest;
+                    picker.putExtra(SidePair.SINCE,since);
                     picker.putExtra(SideRail.CURRENT,new Messenger(new Handler(shell.getLooper(),msg->{
-                        if (currentRequest==ownerRequest && msg.what==SidePair.CURRENT && msg.arg1>=0 &&
-                                msg.arg1!=id && ownerRequest.chooseCurrent(msg.sendingUid,SystemClock.elapsedRealtime()))
-                            resumeCurrent(ownerRequest,msg.arg1);
+                        if (currentRequest!=ownerRequest || msg.sendingUid!=uid || msg.arg1<0 || msg.arg1==id)
+                            return true;
+                        try {
+                            if (msg.what==SidePair.CHECK && msg.replyTo!=null) {
+                                long sent=msg.getData().getLong("sent",-1);
+                                boolean above=pickerAbove(msg.arg1);
+                                boolean ok=ownerRequest.verify(msg.sendingUid,msg.arg1,ctx.getDisplay().getRotation(),
+                                        sent,SystemClock.elapsedRealtime(),above);
+                                msg.replyTo.send(Message.obtain(null,SidePair.CHECK,ok ? 1 : 0,0));
+                            } else if (msg.what==SidePair.CURRENT ?
+                                    ownerRequest.chooseCurrent(msg.sendingUid,SystemClock.elapsedRealtime()) :
+                                    msg.what==SidePair.CONFIRM && ownerRequest.confirm(msg.sendingUid,msg.arg1,
+                                            msg.getData().getLong("sent",-1),SystemClock.elapsedRealtime())) {
+                                resumeCurrent(ownerRequest,msg.arg1);
+                            }
+                        } catch (android.os.RemoteException | RuntimeException unavailable) {
+                            ShellEntry.report(unavailable);
+                        }
                         return true;
                     })));
                 }

@@ -13,6 +13,48 @@ public class SideRailTest {
     }
     private int rail() { return slots.railY(1920,1200,0,1,1.75f); }
 
+    @Test public void restoreOnlyTheOriginalStableRowAndCrop() {
+        var anchor=new SideRail.Anchor(3,17,-61);
+        assertTrue(anchor.matches(12,17));
+        assertFalse(anchor.matches(3,17));
+        assertFalse(anchor.matches(12,3));
+        assertFalse(new SideRail.Anchor(0,-1,0).matches(1,-1));
+        assertNotEquals(anchor,new SideRail.Anchor(3,17,-53));
+    }
+
+    @Test public void filteredReturnRepairsOnlyTheSamePartiallyVisibleRow() {
+        var saved=new SideRail.Anchor(3,17,-59);
+        var shifted=new SideRail.Anchor(3,17,-53);
+        assertEquals(6,saved.correction(shifted,105));
+        assertEquals(-6,shifted.correction(saved,105));
+        assertEquals(0,saved.correction(new SideRail.Anchor(0,17,-53),105));
+        assertEquals(0,saved.correction(new SideRail.Anchor(3,2,-53),105));
+        assertEquals(0,saved.correction(shifted,59));
+        assertEquals(0,saved.correction(saved,105));
+    }
+
+    @Test public void panelFitsWholeRowsAboveTheDivider() {
+        assertEquals(new SideRail.Panel(893,21,21),SideRail.Panel.fit(893,21,84,7,105,4,11));
+        assertEquals(new SideRail.Panel(893,14,14),SideRail.Panel.fit(893,21,84,0,105,4,11));
+    }
+
+    @Test public void constrainedPanelsNeverRoundUpOrLoseABottomHitTarget() {
+        for (int gap:new int[]{0,7}) {
+            int fixed=42+84+(gap==0 ? 0 : 84+gap)+4;
+            for (int limit=fixed+1;limit<=893;limit++) {
+                var plan=SideRail.Panel.fit(limit,21,84,gap,105,4,11);
+                assertTrue(plan.height()<=limit);
+                assertTrue(plan.before()>=0 && plan.after()-plan.before()<=1);
+                int room=plan.height()-fixed-plan.before()-plan.after();
+                if (limit<fixed+105) assertEquals(limit-fixed,room);
+                else {
+                    assertEquals(0,room%105);
+                    assertEquals(Math.max(1,(limit-fixed-22)/105),room/105);
+                }
+            }
+        }
+    }
+
     @Test public void savedOptOutPrecedesFirstFrameAndChangesAreIndependent() {
         SideRail.Entries e=new SideRail.Entries();
         assertTrue(e.needsRead());

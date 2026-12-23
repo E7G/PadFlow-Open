@@ -64,6 +64,40 @@ public class SidePairTest {
         for (int i=-1;i<6;i++) assertEquals(i>=0 && i<=3,SideRail.validFlags(i));
     }
 
+    @Test public void stalePanelNeedsANewBoundClickWithoutExtendingTheOriginalOffer() {
+        SidePair p=new SidePair(10,1,null,100);
+        assertFalse(SidePair.needsCheck(100,89099));
+        assertTrue(SidePair.needsCheck(100,89100));
+        assertFalse(p.chooseCurrent(10,90101));
+        assertFalse(p.confirm(10,9,90101,90102));
+        assertTrue(p.verify(10,9,1,90101,90102,true));
+        assertFalse(p.chooseCurrent(10,90103));
+        assertFalse(p.confirm(10,8,90101,90104));
+        assertFalse(p.confirm(11,9,90101,90104));
+        assertFalse(p.confirm(10,9,90102,90104));
+        assertTrue(p.confirm(10,9,90101,90105));
+        assertFalse(p.confirm(10,9,90101,90106));
+        assertEquals(WAIT,p.returnToCurrent(90107,1,true,false));
+        assertEquals(LAUNCH,p.returnToCurrent(90108,1,false,true));
+        assertFalse(p.verify(10,9,1,90109,90110,true));
+    }
+
+    @Test public void noRefreshOfSplitOrInvalidConversion() {
+        assertFalse(offer().verify(10,9,1,90101,90102,true));
+        SidePair p=new SidePair(10,1,null,100);
+        assertFalse(p.verify(10,9,1,90101,90102,false));
+        assertFalse(p.verify(11,9,1,90101,90102,true));
+        assertFalse(p.verify(10,9,0,90101,90102,true));
+        assertFalse(p.verify(10,9,1,90101,90100,true));
+        assertFalse(p.verify(10,9,1,90101,90342,true));
+        assertTrue(p.verify(10,9,1,90101,90103,true));
+        assertFalse(p.confirm(10,9,90101,90342));
+        assertFalse(p.verify(10,9,1,90101,90343,true));
+        assertTrue(p.verify(10,9,1,90344,90345,true));
+        assertTrue(p.confirm(10,9,90344,90346));
+        assertEquals(ABORT,p.returnToCurrent(90348,1,false,false));
+    }
+
     @Test public void clocksAreBounded() {
         assertFalse(offer().select(10,10,1,99));
         assertFalse(offer().select(10,10,1,90101));

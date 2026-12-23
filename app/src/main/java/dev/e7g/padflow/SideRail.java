@@ -17,6 +17,36 @@ final class SideRail {
     void park() { top=-1; parked=true; }
     void clear() { top=-1; parked=false; }
 
+    // Stable adapter ID, not the position of a filtered search result.
+    record Anchor(int position,long id,int offset) {
+        boolean matches(int count,long current) {
+            return position>=0 && position<count && id>=0 && current==id;
+        }
+
+        int correction(Anchor placed,int height) {
+            if (id!=placed.id || position!=placed.position || height<=0 ||
+                    offset>0 || placed.offset>0 || offset<=-height || placed.offset<=-height) return 0;
+            return placed.offset-offset;
+        }
+    }
+
+    // Work in pixels. At 280 dpi the 510 dp panel is an odd number
+    // of pixels; spare rounding belongs to the separator, not a seventh
+    // sliver of an app. The expanded browser keeps the full height.
+    record Panel(int height,int before,int after) {
+        static Panel fit(int limit,int pad,int button,int gap,int row,int line,int minimum) {
+            int fixed=2*pad+button+(gap>0 ? button+gap : 0)+line;
+            int room=limit-fixed;
+            if (room<row+2*minimum) {
+                int space=Math.max(0,Math.min(2*minimum,room-row));
+                return new Panel(limit,space/2,space-space/2);
+            }
+            int rows=(room-2*minimum)/row;
+            int space=Math.min(2*pad+1,room-rows*row);
+            return new Panel(fixed+row*rows+space,space/2,space-space/2);
+        }
+    }
+
     static final String CURRENT="dev.e7g.padflow.rail.current";
     static final int HIDE_HANDLE=1, HIDE_DOTS=2;
     static boolean validFlags(int flags) { return (flags & ~(HIDE_HANDLE|HIDE_DOTS))==0; }
