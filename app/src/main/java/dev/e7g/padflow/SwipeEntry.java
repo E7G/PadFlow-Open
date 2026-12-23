@@ -109,20 +109,24 @@ final class SwipeEntry {
     private int pauseStage;
     private final Runnable checkStill=this::checkStill;
 
-    private boolean guidePosted;
+    private long guidePosted=-1;
     private final Runnable showGuide=this::showGuide;
 
     private void trackGuide() {
-        long due=lift.guideDue();
-        if (due>=0 && !guidePosted) guidePosted=main.postAtTime(showGuide,due);
+        long due=lift.guideDue(hint.guideRotation());
+        if (due<0 || (guidePosted>=0 && due>=guidePosted)) return;
+        if (guidePosted>=0) main.removeCallbacks(showGuide);
+        guidePosted=main.postAtTime(showGuide,due) ? due : -1;
     }
 
     private void showGuide() {
-        guidePosted=false;
+        guidePosted=-1;
         if (handler==null || consumer==null || finishing || !shown) return;
-        long now=SystemClock.uptimeMillis(),due=lift.guideDue();
+        int lane=hint.guideRotation();
+        long now=SystemClock.uptimeMillis(),due=lift.guideDue(lane);
         if (due<0) return;
         if (now<due) { trackGuide(); return; }
+        float travel=lift.straightGuide(lane);
         try {
             if (valid() && getObjectField(consumer,"mInteractionHandler")==handler &&
                     getObjectField(handler,"mGestureState")==gesture &&
@@ -131,17 +135,20 @@ final class SwipeEntry {
                     (int)callMethod(gesture,"getTopRunningTaskId")==task &&
                     !(boolean)callMethod(overview,"isSplitSelectionActive") &&
                     !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
-                    OverviewEntry.sameTask(card,task) && lift.revealGuide(now))
-                hint.revealGuide(lastX,lastY,lift,now,due);
+                    OverviewEntry.sameTask(card,task) && lift.revealGuide(now,lane))
+                hint.revealGuide(lastX,lastY,lift,now,due,travel);
         } catch (Throwable unsupported) { /* optional cue only */ }
     }
 
     private void trackStill() {
-        long due=lift.pauseDue();
+        trackStill(QUICK_GUIDE ? lift.promptDue(rotation) : lift.pauseDue());
+    }
+
+    private void trackStill(long due) {
         if (due<0) {
             if (waitingForStill) main.removeCallbacks(checkStill);
             waitingForStill=false;
-        } else if (!waitingForStill && checkedDue!=due) {
+        } else if (!waitingForStill && checkedDue!=lift.pauseDue()) {
             // The gesture deadline may fall behind a traversal barrier.
             // Use the same Looper, order and cancellation token. Only the
             // check is asynchronous; Quickstep still owns the actual alarm.
@@ -152,18 +159,29 @@ final class SwipeEntry {
         }
     }
 
-    // Run once after the last substantial move, not once per input
-    // sample. Ask the existing detector to evaluate its own idle alarm.
+    // Keep one pending check per quiet interval. If a prompt was not
+    // eligible, retain the original deadline instead of polling on MOVE.
+    // Ask the existing detector to evaluate its own idle alarm.
     // Never write the paused flags, call a listener or set an end target.
     private void checkStill() {
         waitingForStill=false;
         long now=SystemClock.uptimeMillis();
         if (handler==null || consumer==null || finishing || !shown) return;
-        if (lift.pauseDue()>now) { trackStill(); return; }
-        checkedDue=lift.pauseDue();
+        long ordinary=lift.pauseDue();
+        if (ordinary<0 || !QUICK_GUIDE) return;
+        boolean prompt=ordinary>now;
+        if (prompt) {
+            long due=lift.promptDue(rotation);
+            if (due>now) { trackStill(due); return; }
+            if (!lift.canPrompt(rotation,now,hint.heldFor(lift.corner)) ||
+                    android.animation.ValueAnimator.getDurationScale()!=1) {
+                trackStill(ordinary);
+                return;
+            }
+        }
+        if (!prompt) checkedDue=ordinary;
         pauseStage=1;
-        if (!lift.canAskPause(now) || !hint.drewTargets() ||
-                android.os.Build.VERSION.SDK_INT!=37 || !"clover".equals(android.os.Build.DEVICE)) return;
+        if ((!prompt && !lift.canAskPause(now)) || !hint.drewTargets()) return;
         pauseStage=2;
         try {
             if (!valid() || getObjectField(consumer,"mInteractionHandler")!=handler ||
@@ -191,10 +209,15 @@ final class SwipeEntry {
                     SwipeLift.ordinaryAlarm(SystemClock.uptimeMillis(),getLongField(alarm,"mAlarmTriggerTime"),
                             (long)callMethod(alarm,"getLastSetTimeout"),(boolean)callMethod(alarm,"alarmPending"))) {
                 callMethod(alarm,"setAlarm",0L);
+                checkedDue=ordinary;
+                if (prompt) lift.promptRequested(now);
                 askedPause=true;
-                pauseStage=5;
+                pauseStage=prompt ? 6 : 5;
             }
         } catch (Throwable unsupported) { /* keep native dwell on an unknown host */ }
+        finally {
+            if (prompt && checkedDue!=ordinary && lift.pauseDue()==ordinary) trackStill(ordinary);
+        }
     }
 
     private final Runnable dwell=this::signal;
@@ -1510,8 +1533,8 @@ final class SwipeEntry {
     }
 
     private void stopTracking() {
-        if (guidePosted) main.removeCallbacks(showGuide);
-        guidePosted=false;
+        if (guidePosted>=0) main.removeCallbacks(showGuide);
+        guidePosted=-1;
         if (waitingForStill) main.removeCallbacks(checkStill);
         waitingForStill=false;
         main.removeCallbacks(dwell);

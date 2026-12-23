@@ -248,8 +248,26 @@ final class SwipeLift {
         return !live() || released || paused || guiding ? -1 : guideAt;
     }
 
-    boolean revealGuide(long now) {
-        long due=guideDue();
+    // Deep, straight thumb lift. Let travel bring the directions in early
+    // after a real stop. Never borrow the fast diagonal's pause check.
+    float straightGuide(int rotation) {
+        if (rotation!=1 || guideDue()<0 || !reachable || mix!=0 || !guideLane() ||
+                !centralStroke(origin,width,height,density) ||
+                Math.abs(guideX-origin)>6*density || Math.abs(x-origin)>6*density ||
+                lastPosition-begun<165 || lastPosition-begun>280 ||
+                y<height*.5f || guideY<height*.5f) return 0;
+        float travel=Math.max(0,Math.min(1,(height*.70f-Math.max(y,guideY))/(height*.08f)));
+        return travel*travel*(3-2*travel);
+    }
+
+    long guideDue(int rotation) {
+        return guideDue()-Math.round(40*straightGuide(rotation));
+    }
+
+    boolean revealGuide(long now) { return revealGuide(now,-1); }
+
+    boolean revealGuide(long now,int rotation) {
+        long due=guideDue(rotation);
         if (due<0 || now<due) return false;
         guiding=true;
         return true;
@@ -295,6 +313,33 @@ final class SwipeLift {
         if (!live() || released || paused || corner<0 || !following || stillSince<0) return -1;
         return Math.max(entered+dwellMs(),stillSince+stillMs());
     }
+
+    // A short thumb stroke can end after the direction was drawn but
+    // before the usual 64 ms quiet check. Schedule by real MOVE time;
+    // only the check, not a pause or a chosen destination, is earned.
+    private boolean compactHold;
+    private long promptedAt=-1;
+
+    long promptDue(int rotation) {
+        long due=pauseDue();
+        if (due<0 || rotation!=1 || !quick || renewed || rolling || mix!=1 ||
+                !centralStroke(origin,width,height,density) || y<height*.5f ||
+                entered-begun<140 || stillSince<entered || stillSince-begun>=280 ||
+                reach(x,y,origin,width,height,density)<1) return due;
+        float u=Math.max(0,(stillSince-begun-200)/80f);
+        int quiet=40+Math.round(24*u*u*(3-2*u));
+        return stillSince+quiet;
+    }
+
+    boolean canPrompt(int rotation,long now,boolean held) {
+        long due=promptDue(rotation);
+        return due>=0 && now>=due && now>=lastPosition && now<pauseDue() &&
+                held && anchored && compactHold;
+    }
+
+    // Only after Quickstep accepted an ordinary alarm reschedule. Its
+    // live pause is still mandatory, even on the UP immediately following.
+    void promptRequested(long now) { promptedAt=now; }
 
     boolean canAskPause(long now) {
         long due=pauseDue();
@@ -420,7 +465,7 @@ final class SwipeLift {
     private float reachLeft,reachTop;
     private boolean projectedReach,quietReach,guardHeld;
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
-    void rejectWrite() { dockPose=-1; projectedReach=false; }
+    void rejectWrite() { dockPose=-1; projectedReach=compactHold=false; }
     // An already docked clover tile may request ONE render-commit callback
     // before settle. Never qualify a moving tile by its wall clock alone.
     boolean canCommitReach(int task,long now) {
@@ -642,7 +687,8 @@ final class SwipeLift {
         original=false;
         id=corner=-1;
         edgeSide=-1;
-        lastPosition=stillSince=guideAt=-1;
+        lastPosition=stillSince=guideAt=promptedAt=-1;
+        compactHold=false;
         quietStep=renewed=false;
         guidePeakY=Float.NaN;
         guiding=false;
@@ -710,10 +756,12 @@ final class SwipeLift {
         if (old!=corner) quick=reachable && corner>=0 && time>=begun && time-begun<=320;
         trackGuide(time,lastMove);
         if (old!=corner) { entered=time; recoiling=quietStep=renewed=false; }
-        if (corner<0) stillSince=-1;
+        if (corner<0) { stillSince=promptedAt=-1; compactHold=false; }
         else {
             float dx=px-stillX,dy=py-stillY,slop=6*density;
             if (old!=corner || stillSince<0 || time<stillSince || dx*dx+dy*dy>slop*slop) {
+                compactHold=false;
+                promptedAt=-1;
                 stillSince=old<0 && lastMove>=0 && lastMove<=time && time-lastMove<=Preview.MAX_WAIT
                         ? lastMove : time;
                 stillX=px; stillY=py;
@@ -798,7 +846,7 @@ final class SwipeLift {
     boolean project(int task,float left,float top,float w,float h,long now) {
         dockPose=-1;
         boolean hadGrip=projectedReach;
-        if (!released) projectedReach=portraitFlush=portraitRim=false;
+        if (!released) projectedReach=portraitFlush=portraitRim=compactHold=false;
         if (task!=id || !live() || !(w>0 && h>0) ||
                 !Float.isFinite(left+top+w+h)) return false;
         if (!anchored) {
@@ -879,6 +927,8 @@ final class SwipeLift {
             crop.trim*=remaining;
         }
         if (!(scale>0 && Float.isFinite(scale+tx+ty))) return false;
+        if (!released && corner>=0 && strength==1 && approach==1 && now>=stillSince)
+            compactHold=true;
         if (landing==1) dockPose=now;
         return true;
     }
@@ -920,6 +970,7 @@ final class SwipeLift {
     void pause(boolean current) {
         if (!live() || released) return;
         paused=current;
+        if (!current) promptedAt=-1;
         if (current) { guideAt=-1; guiding=false; }
     }
 
@@ -948,7 +999,10 @@ final class SwipeLift {
         return amount;
     }
 
-    boolean ready(long now) { return paused && anchored && corner>=0 && now-entered>=dwellMs(); }
+    boolean ready(long now) {
+        return paused && anchored && corner>=0 && (now-entered>=dwellMs() ||
+                (promptedAt>=0 && now>=promptedAt));
+    }
 
     // Physical pager edges, not drop sides: a rightward pull stretches
     // the left edge. Never release a second edge or an unrelated overscroll.

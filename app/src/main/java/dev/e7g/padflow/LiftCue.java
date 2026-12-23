@@ -16,8 +16,14 @@ final class LiftCue {
     int phase,side;
     // Cumulative cue statistics can include a previous corner. Never
     // inherit its green frame for a new selection or renewed pause.
-    private boolean paintedReady;
-    void painted() { paintedReady=phase==READY && !leaving && alpha>0; }
+    private boolean paintedReady,paintedHold;
+    void painted() {
+        paintedReady=phase==READY && !leaving && alpha>0;
+        paintedHold=phase==HOLD && !leaving && normalSpeed && alpha==1;
+    }
+    boolean heldFor(int corner) {
+        return paintedHold && !leaving && phase==HOLD && side==corner;
+    }
     boolean readyFor(int corner) {
         return paintedReady && !leaving && phase==READY && side==corner;
     }
@@ -150,7 +156,7 @@ final class LiftCue {
         start=now-credit;
         creditMs=0;
         confirmed=-1;
-        leaving=paintedReady=false;
+        leaving=paintedReady=paintedHold=false;
         normalSpeed=speed==1;
         directions=-1;
         firstHold=-1;
@@ -201,6 +207,7 @@ final class LiftCue {
         }
         if (next!=NONE) confirmed=-1;
         if (next!=READY || corner!=side) paintedReady=false;
+        if (next!=HOLD || corner!=side) paintedHold=false;
         phase=next;
         left=a; right=b;
         side=phase==NONE?-1:corner>=0?corner:a>b?0:1;
@@ -229,6 +236,15 @@ final class LiftCue {
     // Only the verified quiet callback can shorten the remaining fade.
     // Capture the last drawn opacity, not the age of an earlier MOVE.
     void confirmGuide(long now) { confirmGuide(now,now,true); }
+
+    boolean standard() { return normalSpeed; }
+
+    // After the launcher's quiet check, use the completed portion of
+    // the straight stroke as a floor, just as follow() uses crop travel.
+    void straightContrast(float travel) {
+        if (normalSpeed && !leaving && phase==NONE && guide==1 &&
+                travel>alpha && travel<=1) alpha=travel;
+    }
 
     void confirmGuide(long now,long due,boolean drawn) {
         if (!normalSpeed || leaving || phase!=NONE || guide!=1 || alpha>=1 ||

@@ -33,6 +33,8 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private final RectF tile=new RectF();
     boolean drewTargets() { return drawn; }
     int cues() { return cues; }
+    boolean heldFor(int corner) { return root!=null && cue.heldFor(corner); }
+
     boolean readyFor(int corner) { return root!=null && cue.readyFor(corner); }
 
     void project(Matrix transform,Rect clip) {
@@ -82,10 +84,15 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     int guideCredit() { return cue.credit(); }
 
-    void revealGuide(float x,float y,SwipeLift lift,long now,long due) {
+    int guideRotation() { return travelFade && compactLane && cue.standard() ? rotation : -1; }
+
+    void revealGuide(float x,float y,SwipeLift lift,long now,long due,float travel) {
         if (root==null) return;
         point(x,y,lift,false);
-        if (travelFade) cue.confirmGuide(now,due,drawn);
+        if (travelFade) {
+            cue.straightContrast(travel);
+            cue.confirmGuide(now,due,drawn);
+        }
     }
 
     boolean covers(SwipeLift lift,float x,float y) {

@@ -401,6 +401,123 @@ public class SwipeLiftTest {
         assertFalse(p.wakeDiagonal(1000,1230,state,23,host,true));
     }
 
+    private static SwipeLift straight(int x,int y,int time) {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        s.move(x,y,time);
+        return s;
+    }
+
+    @Test public void deepShortLiftCanOnlyRevealDirections() {
+        SwipeLift s=straight(960,748,189);
+        assertEquals(261,s.guideDue());
+        assertEquals(221,s.guideDue(1));
+        assertEquals(261,s.guideDue(3));
+        assertFalse(s.revealGuide(220,1));
+        assertTrue(s.revealGuide(221,1));
+        assertEquals(1,s.paintedGuide(),0);
+        assertEquals(-1,s.guideDue(1));
+        assertEquals(-1,s.promptDue(1));
+        assertEquals(0,s.mix,0);
+        assertFalse(s.ready(245));
+        s.releaseAt(960,748,245,false,false);
+        assertEquals(-1,s.corner);
+    }
+
+    @Test public void straightHintTracksTheLastStopAndRespectsTheExistingLane() {
+        long old=261;
+        for (int y=840;y>=744;y--) {
+            SwipeLift s=straight(960,y,189);
+            long due=s.guideDue(1);
+            assertTrue(due<=old && old-due<=1 && due>=221);
+            old=due;
+        }
+        for (SwipeLift s:new SwipeLift[]{straight(960,748,164),straight(960,748,281),
+                straight(960,599,189),straight(972,748,189),straight(960,867,189)})
+            assertEquals(s.guideDue(),s.guideDue(1));
+        SwipeLift s=straight(960,748,189);
+        s.move(960,792,214);
+        assertEquals(266,s.guideDue(1));
+        assertFalse(s.revealGuide(221,1));
+        s.move(1248,748,230);
+        assertEquals(-1,s.guideDue(1));
+        assertFalse(s.revealGuide(300,1));
+        assertFalse(s.ready(300));
+    }
+
+    private static SwipeLift tick(int sign,long time) {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        assertTrue(s.move(960+sign*288,748,time));
+        return s;
+    }
+
+    @Test public void shortStopNeedsTheDrawnDirectionCurrentPoseAndDetector() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=tick(sign,181);
+            assertEquals(245,s.pauseDue());
+            assertEquals(221,s.promptDue(1));
+            assertEquals(245,s.promptDue(3));
+            assertFalse(s.canPrompt(1,221,true));
+            assertTrue(s.project(23,0,0,1920,1200,190));
+            assertFalse(s.canPrompt(1,220,true));
+            assertFalse(s.canPrompt(1,221,false));
+            assertFalse(s.canPrompt(3,221,true));
+            assertTrue(s.canPrompt(1,221,true));
+            assertFalse(s.canPrompt(1,245,true));
+            s.promptRequested(221);
+            assertFalse(s.ready(231));
+            s.pause(true);
+            assertFalse(s.ready(220));
+            assertTrue(s.ready(221));
+            s.releaseAt(960+sign*288,748,228,false,false);
+            assertEquals(sign>0?1:0,s.corner);
+            s.destination(false);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void quickStopCreditGoesAwayOnPauseLossMotionOrRejectedWrite() {
+        for (int mode=0;mode<4;mode++) {
+            SwipeLift s=tick(1,181);
+            assertTrue(s.project(23,0,0,1920,1200,190));
+            if (mode==0) {
+                s.rejectWrite();
+                assertFalse(s.canPrompt(1,221,true));
+                continue;
+            }
+            s.promptRequested(221);
+            s.pause(true);
+            if (mode==1) {
+                s.pause(false);
+                s.pause(true);
+            } else if (mode==2) s.move(1250,726,223);
+            else s.move(672,748,223);
+            assertFalse(s.ready(228));
+        }
+    }
+
+    @Test public void promptDoesNotShortenLongOrUnsettledStrokes() {
+        long prev=0;
+        for (long at=150;at<=310;at++) {
+            SwipeLift s=tick(-1,at);
+            long quiet=s.promptDue(1)-at;
+            assertTrue(quiet>=40 && quiet<=64 && quiet>=prev);
+            if (at>=280) assertEquals(64,quiet);
+            prev=quiet;
+        }
+        SwipeLift s=tick(1,186);
+        s.move(1286,698,202);
+        assertTrue(s.promptDue(1)>=242);
+        s.move(960,680,207);
+        assertEquals(-1,s.promptDue(1));
+        s=portraitStroke(600,869,1280,false);
+        assertEquals(s.pauseDue(),s.promptDue(0));
+        assertEquals(s.pauseDue(),s.promptDue(1));
+    }
+
     @Test public void shortDiagonalArmsBothDirectionsAndCancelsAtCentre() {
         for (int dir:new int[]{-1,1}) {
             SwipeLift s=new SwipeLift();

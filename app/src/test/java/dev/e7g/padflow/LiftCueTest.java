@@ -7,6 +7,54 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    @Test public void straightTravelDoesNotArmOrOverrideAnotherPhase() {
+        cue.begin(100,1);
+        cue.straightContrast(1);
+        assertEquals(0,cue.alpha,0);
+        cue.guide(1);
+        cue.straightContrast(Float.NaN);
+        cue.straightContrast(1.1f);
+        assertEquals(0,cue.alpha,0);
+        cue.straightContrast(.9f);
+        cue.frame(130);
+        assertEquals(.9f,cue.alpha,0);
+        assertFalse(cue.readyFor(1));
+        cue.update(1248,748,1920,189,1,1,false);
+        cue.straightContrast(1);
+        assertEquals(.9f,cue.alpha,0);
+        cue.begin(170,2);
+        cue.guide(1);
+        cue.straightContrast(1);
+        assertEquals(0,cue.alpha,0);
+    }
+
+    @Test public void promptRequiresAnOpaqueHoldFromThisSideAndGesture() {
+        cue.begin(100,1);
+        cue.update(1248,748,1920,189,1,1,false);
+        cue.frame(120);
+        cue.painted();
+        assertFalse(cue.heldFor(1));
+        cue.frame(300);
+        assertFalse(cue.heldFor(1));
+        cue.painted();
+        assertTrue(cue.heldFor(1));
+        assertFalse(cue.heldFor(0));
+        cue.update(672,748,1920,189,1,0,false);
+        assertFalse(cue.heldFor(0));
+        cue.painted();
+        assertTrue(cue.heldFor(0));
+        cue.update(672,748,1920,189,1,0,true);
+        cue.update(672,748,1920,189,1,0,false);
+        assertFalse(cue.heldFor(0));
+        cue.painted();
+        cue.end(320,false);
+        assertFalse(cue.heldFor(0));
+        cue.begin(350,0);
+        cue.update(672,748,1920,189,1,0,false);
+        cue.painted();
+        assertFalse(cue.heldFor(0));
+    }
+
     @Test public void shortPortraitPickupShowsHoldBeforeReady() {
         for (int side=0;side<2;side++) {
             LiftCue cue=new LiftCue();
