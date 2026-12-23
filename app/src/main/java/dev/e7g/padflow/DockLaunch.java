@@ -98,13 +98,24 @@ final class DockLaunch {
         return !expanding && !fromCard && toScale<1 && now>=issued && now-issued<=280;
     }
 
-    // Only the verified clover landscape slot has a temporary tap target.
-    static final int COVER_WIDTH=224,COVER_HEIGHT=277;
+    // Only measured right-corner slots on the primary display. Never
+    // infer orientation from aspect ratio (reverse rotations differ).
+    static final int COVER_HEIGHT=277;
+    static int coverWidth(int turn,float sw,float sh) {
+        if (turn==1 && sw==1920 && sh==1200) return 224;
+        if (turn==0 && sw==1200 && sh==1920) return 192;
+        return 0;
+    }
+
+    static boolean coverBounds(int turn,float sw,float sh,float x,float y,float w,float h) {
+        int expected=coverWidth(turn,sw,sh);
+        return expected!=0 && Math.round(x)==sw-21-expected && Math.round(y)==70 &&
+                Math.round(w)==expected && Math.round(h)==COVER_HEIGHT;
+    }
+
     boolean coverSlot(int id,int turn,int sw,int sh,int side,long now) {
-        return id==task && task>=0 && side==1 && turn==1 && rotation==turn &&
-                sw==1920 && sh==1200 && freshForCover(now) &&
-                Math.round(toX)==1675 && Math.round(toY)==70 &&
-                Math.round(width*toScale)==COVER_WIDTH && Math.round(height*toScale)==COVER_HEIGHT;
+        return id==task && task>=0 && side==1 && rotation==turn && freshForCover(now) &&
+                coverBounds(turn,sw,sh,toX,toY,width*toScale,height*toScale);
     }
 
     static final class Contact {

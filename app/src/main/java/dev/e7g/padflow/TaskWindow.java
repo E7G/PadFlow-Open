@@ -1186,6 +1186,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Only consume it after the actual task wins its requested corner.
     private boolean nativeContact,coverQueued;
     private long coverDown;
+    private int coverRotation;
     private final Runnable restoreCover=this::restoreCover;
 
     // The launcher reports only a completed tap. If its UP crosses the
@@ -1227,7 +1228,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!coverQueued) return;
         coverQueued=false;
         try {
-            if (!nativeContact && SystemClock.uptimeMillis()-coverDown<=400 &&
+            if (!nativeContact && rotation==coverRotation && atCoverSlot() &&
+                    SystemClock.uptimeMillis()-coverDown<=400 &&
                     arrivingSide<0 && !arrival.active() && !miniTap.pending() &&
                     m.mode==Motion.Mode.MINI && drawn==Motion.Mode.MINI && arrivalReady() &&
                     menu==null && slots.keyboardTop()==Integer.MAX_VALUE && liveBounds(true) &&
@@ -1236,12 +1238,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
     }
 
+    private boolean atCoverSlot() {
+        return DockLaunch.coverBounds(rotation,m.displayWidth,m.displayHeight,
+                m.x,m.y,m.w*m.scale,m.h*m.scale);
+    }
+
     private void adoptCover(long down) {
         if (down<0 || nativeContact || arrival.active() || arrivalQueued || miniTap.pending() ||
-                !arrivalReady() || rotation!=1 || m.slotUser!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId") ||
-                slots.keyboardTop()!=Integer.MAX_VALUE || m.displayWidth!=1920 || m.displayHeight!=1200 ||
-                Math.abs(m.x-LiftDock.left(1,m.displayWidth,m.density,m.w*m.scale))>1 ||
-                Math.abs(m.y-LiftDock.top(m.displayHeight,m.density))>1) return;
+                !arrivalReady() || !atCoverSlot() || m.slotUser!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId") ||
+                slots.keyboardTop()!=Integer.MAX_VALUE) return;
+        coverRotation=rotation;
         coverDown=down;
         coverQueued=handler.postAtTime(restoreCover,down+MiniTap.WINDOW_MS);
         if (coverQueued) CornerRelay.tile(4);

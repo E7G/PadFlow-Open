@@ -17,6 +17,28 @@ public class DockLaunchTest {
         assertFalse(right.coverSlot(73,1,1920,1200,0,1050));
     }
 
+    @Test public void portraitContactRequiresTheCurrentTaskAndUprightRightSlot() {
+        DockLaunch a=new DockLaunch(73,1,1200,1920,1.75f,241,443,718,1033,0,1000);
+        assertTrue(a.coverSlot(73,0,1200,1920,1,1280));
+        assertFalse(a.coverSlot(73,0,1200,1920,1,1281));
+        assertFalse(a.coverSlot(74,0,1200,1920,1,1100));
+        assertFalse(a.coverSlot(73,0,1200,1920,0,1100));
+        assertFalse(a.coverSlot(73,2,1200,1920,1,1100));
+        assertFalse(a.coverSlot(73,1,1920,1200,1,1100));
+        assertFalse(new DockLaunch(73,1,1200,1920,2,241,443,718,1033,0,1000)
+                .coverSlot(73,0,1200,1920,1,1100));
+    }
+
+    @Test public void bothOwnersMustStillMatchTheSameVisibleCrop() {
+        assertTrue(DockLaunch.coverBounds(0,1200,1920,987,70,192,277));
+        assertFalse(DockLaunch.coverBounds(0,1200,1920,987,70,224,277));
+        assertFalse(DockLaunch.coverBounds(0,1200,1920,987,70,192,276));
+        assertFalse(DockLaunch.coverBounds(0,1200,1920,21,70,192,277));
+        assertFalse(DockLaunch.coverBounds(2,1200,1920,987,70,192,277));
+        assertFalse(DockLaunch.coverBounds(0,1200,1921,987,70,192,277));
+        assertFalse(DockLaunch.coverBounds(3,1920,1200,1675,70,224,277));
+    }
+
     @Test public void neverReuseCoverForAnotherPathOrGeometry() {
         for (DockLaunch launch:new DockLaunch[]{
                 new DockLaunch(73,0,1920,1200,1.75f,601,156,718,888,1,1000),

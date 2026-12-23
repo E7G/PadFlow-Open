@@ -130,7 +130,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (root==null || !root.isAttachedToWindow() || root.getDisplay()==null ||
                 root.getDisplay().getDisplayId()!=0 || root.getDisplay().getRotation()!=rotation ||
                 root.getWidth()!=width || root.getHeight()!=height ||
-                width!=1920 || height!=1200 || rotation!=1 || side!=1) return false;
+                side!=1 || DockLaunch.coverWidth(rotation,width,height)==0) return false;
         root.getLocationOnScreen(origin);
         return origin[0]==0 && origin[1]==0;
     }
@@ -162,7 +162,8 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     }
 
     private void createInput(boolean detached) {
-        int w=DockLaunch.COVER_WIDTH,h=DockLaunch.COVER_HEIGHT;
+        int w=DockLaunch.coverWidth(rotation,width,height),h=DockLaunch.COVER_HEIGHT;
+        if (w==0) return;
         try {
             android.content.Context ctx=root.getContext();
             android.view.SurfaceControl.Builder builder=new android.view.SurfaceControl.Builder()
@@ -182,7 +183,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 try {
                     int action=event.getActionMasked();
                     DockLaunch launch=pinned;
-                    if (!listening || inputFace!=v || launch==null || input==null ||
+                    if (!listening || inputFace!=v || launch==null || input==null || !inputSlot() ||
                             staleCard() || staleTile() ||
                             !launch.freshForCover(SystemClock.elapsedRealtime()) ||
                             !event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN) ||
@@ -222,7 +223,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             else {
                 root.removeCallbacks(retire);
                 preparedFor=null;
-                int w=DockLaunch.COVER_WIDTH,h=DockLaunch.COVER_HEIGHT;
+                int w=DockLaunch.coverWidth(rotation,width,height),h=DockLaunch.COVER_HEIGHT;
                 callMethod(input,"relayout",params(w,h,false));
                 CornerRelay.tile(8);
             }
