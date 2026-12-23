@@ -4,6 +4,59 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideRailTest {
+    @Test public void edgeStaysFixedBothWaysDuringReveal() {
+        for (boolean left:new boolean[]{false,true}) for (boolean fold:new boolean[]{false,true}) {
+            int from=fold?543:126,to=fold?126:543,prev=from;
+            for (int i=0;i<=137;i++) {
+                int span=SideRail.Reveal.span(from,to,i/136f);
+                int x=SideRail.Reveal.left(left,579,18,span);
+                assertEquals(18,left ? x : 579-x-span);
+                assertTrue(span>=126 && span<=543);
+                assertTrue(fold ? span<=prev : span>=prev);
+                prev=span;
+            }
+            assertEquals(to,prev);
+            assertEquals(to,SideRail.Reveal.span(from,to,Float.NaN));
+            assertEquals(from,SideRail.Reveal.span(from,to,-.1f));
+        }
+    }
+
+    @Test public void panelRespectsSpeedAndAnimationPreference() {
+        assertTrue(SideRail.Reveal.duration(false,999,true,1)>SideRail.Reveal.duration(true,999,true,1));
+        assertTrue(SideRail.Reveal.duration(true,100,true,1)<SideRail.Reveal.duration(true,999,true,1));
+        assertEquals(0,SideRail.Reveal.duration(true,0,false,1));
+        for (float scale:new float[]{0,.5f,1.5f,Float.NaN})
+            assertEquals(0,SideRail.Reveal.duration(false,400,true,scale));
+    }
+
+    @Test public void headerSwipeFollowsHandleAndRejectsWrongDirection() {
+        for (boolean left:new boolean[]{false,true}) {
+            int sign=left ? -1 : 1;
+            SideRail.Sweep swipe=new SideRail.Sweep();
+            swipe.begin(1,100,20,500);
+            assertFalse(swipe.sample(1,100+sign*20,25,555,false,left,14,1.75f));
+            assertTrue(swipe.sample(1,100+sign*40,26,610,true,left,14,1.75f));
+            assertFalse(swipe.sample(1,100+sign*80,25,640,true,left,14,1.75f));
+            swipe.begin(1,100,20,500);
+            assertFalse(swipe.sample(1,100+sign*40,26,800,true,left,14,1.75f));
+            swipe.begin(1,100,20,500);
+            assertTrue(swipe.sample(1,100+sign*80,26,800,true,left,14,1.75f));
+            swipe.begin(1,100,20,500);
+            assertFalse(swipe.sample(1,100-sign*80,26,610,true,left,14,1.75f));
+        }
+    }
+
+    @Test public void headerDoesNotReviveAbortedOrVerticalTouches() {
+        for (int i=0;i<8;i++) {
+            SideRail.Sweep swipe=new SideRail.Sweep();
+            swipe.begin(1,100,20,500);
+            if (i==0) swipe.reset();
+            else assertFalse(swipe.sample(i==1?0:1,i==2?Float.NaN:i==3?70:110,
+                    i==4?65:20,i==5?499:i==6?1300:530,false,false,i==7?0:14,1.75f));
+            assertFalse(swipe.sample(1,200,20,650,true,false,14,1.75f));
+        }
+    }
+
     @Test public void loadingMarkUsesOneWholeCodePoint() {
         assertEquals("文",SideRail.initial("　文档"));
         assertEquals("P",SideRail.initial(" \u200epfCount"));

@@ -35,6 +35,52 @@ final class SideRail {
         }
     }
 
+    // The inner edge moves; the physical screen edge stays put even in RTL.
+    // One layout at the final width. Do not interpolate list row bounds.
+    static final class Reveal {
+        static int span(int from,int to,float fraction) {
+            if (!Float.isFinite(fraction) || fraction>=1) return to;
+            if (fraction<=0) return from;
+            float rest=1-fraction;
+            return to+Math.round((from-to)*rest*rest*rest);
+        }
+
+        static int left(boolean fromLeft,int screen,int margin,int width) {
+            return fromLeft ? margin : screen-margin-width;
+        }
+
+        static int duration(boolean fold,long since,boolean enabled,float scale) {
+            if (!enabled || scale!=1 || since<0) return 0;
+            if (since<250) return 72;
+            return fold ? 104 : 136;
+        }
+    }
+
+    // Header only. No interception on app rows, search or action buttons.
+    static final class Sweep {
+        private float x,y;
+        private int pointer=-1;
+        private long start;
+
+        void begin(int id,float u,float v,long time) {
+            x=u; y=v; start=time;
+            pointer=Float.isFinite(u+v) && time>=0 ? id : -1;
+        }
+
+        void reset() { pointer=-1; }
+
+        boolean sample(int id,float u,float v,long time,boolean up,boolean left,int slop,float d) {
+            if (pointer<0 || pointer!=id || time<start || time-start>700 ||
+                    !Float.isFinite(u+v) || slop<=0 || !(d>0)) { reset(); return false; }
+            float dx=(left ? x-u : u-x),dy=Math.abs(y-v);
+            if (dx < -slop || (dy>slop && dy>Math.max(slop,dx))) { reset(); return false; }
+            if (!up) return false;
+            reset();
+            float needed=Math.max(2*slop,(time-start<=180 ? 20 : 36)*d);
+            return dx>=needed && dx>1.5f*dy;
+        }
+    }
+
     // A single safe mark while the local icon is decoding. Don't display
     // standalone controls, half an emoji sequence or a package identifier.
     static String initial(String label) {

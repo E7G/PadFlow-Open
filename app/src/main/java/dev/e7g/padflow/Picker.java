@@ -99,6 +99,7 @@ public class Picker extends Activity {
     }
 
     @Override protected void onPause() {
+        if (railPanel!=null) railPanel.settle();
         refreshing=null;
         if (conversion!=null) mainHandler.removeCallbacks(conversion);
         conversion=null;
@@ -140,6 +141,7 @@ public class Picker extends Activity {
     private boolean compact;
     private int railHeight,expandedWidth;
     private SideRail.Host panelHost;
+    private RailPanel railPanel;
     private SideRail.Panel folded;
     private SideRail.Anchor bookmark;
     private android.window.OnBackInvokedCallback foldBack;
@@ -220,6 +222,142 @@ public class Picker extends Activity {
         bg.setColor(color);
         bg.setCornerRadius(dp(radius));
         return bg;
+    }
+
+    // Keep the input host and the edge fixed. Change only the rounded
+    // outline and its fill during the short reveal, not WM size or rows.
+    @android.annotation.SuppressLint("ViewConstructor")
+    private final class RailPanel extends FrameLayout {
+        private final View page;
+        private final android.graphics.drawable.GradientDrawable fill;
+        private final Rect box=new Rect();
+        private final int radius=dp(24);
+        private android.animation.ValueAnimator clock;
+        private long last=-1;
+        private int duration;
+
+        RailPanel(View content,android.graphics.drawable.GradientDrawable background) {
+            super(Picker.this);
+            page=content;
+            fill=background;
+            setWillNotDraw(false);
+            setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View view,android.graphics.Outline outline) {
+                    if (box.isEmpty()) outline.setEmpty();
+                    else outline.setRoundRect(box,radius);
+                }
+            });
+            setClipToOutline(true);
+            setElevation(dp(6));
+        }
+
+        void changing() {
+            settle();
+            long now=android.os.SystemClock.uptimeMillis();
+            duration=SideRail.Reveal.duration(compact,last<0 ? Long.MAX_VALUE : now-last,
+                    isShown() && isHardwareAccelerated() && hasWindowFocus() &&
+                    android.animation.ValueAnimator.areAnimatorsEnabled() &&
+                    !getContext().getSystemService(android.view.accessibility.AccessibilityManager.class)
+                            .isTouchExplorationEnabled(),android.animation.ValueAnimator.getDurationScale());
+            last=now;
+        }
+
+        private void bounds(int w,int h) {
+            int x=SideRail.Reveal.left(fromLeft,getWidth(),panelHost.inset(),w);
+            int y=page.getTop()+(page.getHeight()-h)/2;
+            if (box.left==x && box.top==y && box.width()==w && box.height()==h) return;
+            box.set(x,y,x+w,y+h);
+            fill.setBounds(box);
+            invalidateOutline();
+            invalidate();
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.panelWidth",w);
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            fill.draw(canvas);
+        }
+
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
+            super.onLayout(changed,l,t,r,b);
+            int ms=duration;
+            duration=0;
+            int w=page.getWidth(),h=page.getHeight();
+            if (clock!=null && !changed && clock.isRunning()) return;
+            if (clock!=null) settle();
+            if (changed || ms==0 || box.isEmpty() || w==box.width() ||
+                    getWidth()!=panelHost.width() || getHeight()!=panelHost.height()) {
+                bounds(w,h);
+                return;
+            }
+            int startWidth=box.width(),startHeight=box.height();
+            clock=android.animation.ValueAnimator.ofFloat(0,1);
+            clock.setInterpolator(null);
+            clock.setDuration(ms);
+            clock.addUpdateListener(a->{
+                float f=a.getAnimatedFraction();
+                bounds(SideRail.Reveal.span(startWidth,w,f),SideRail.Reveal.span(startHeight,h,f));
+                if (f>=1) clock=null;
+            });
+            clock.start();
+        }
+
+        void settle() {
+            duration=0;
+            if (clock!=null) {
+                clock.cancel();
+                clock=null;
+                bounds(page.getWidth(),page.getHeight());
+            }
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            settle();
+            super.onDetachedFromWindow();
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            if (event.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                float x=event.getX(),y=event.getY();
+                boolean hidden=clock!=null && SideRail.Host.outside(true,x,y,
+                        box.left,box.top,box.right,box.bottom);
+                settle();
+                if (SideRail.Host.outside(true,x,y,page.getLeft(),page.getTop(),
+                        page.getRight(),page.getBottom())) {
+                    if (hasWindowFocus() && !isFinishing() && !launchPending) finish();
+                    return true;
+                }
+                // A press on a not-yet-revealed row only ends the animation.
+                if (hidden) return true;
+            }
+            return super.dispatchTouchEvent(event);
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility") // Adjacent labelled fold button
+    private void headerSweep(TextView title,ImageButton fold) {
+        SideRail.Sweep swipe=new SideRail.Sweep();
+        int slop=ViewConfiguration.get(this).getScaledTouchSlop();
+        float density=getResources().getDisplayMetrics().density;
+        title.setFilterTouchesWhenObscured(true);
+        title.setOnTouchListener((v,e)->{
+            int a=e.getActionMasked();
+            if (compact || e.getPointerCount()!=1 || !hasWindowFocus() || (e.getFlags()&3)!=0 ||
+                    (a!=MotionEvent.ACTION_DOWN && a!=MotionEvent.ACTION_MOVE && a!=MotionEvent.ACTION_UP)) {
+                swipe.reset();
+                return true;
+            }
+            int id=e.getPointerId(0);
+            if (a==MotionEvent.ACTION_DOWN) swipe.begin(id,e.getX(),e.getY(),e.getEventTime());
+            else {
+                for (int i=0;i<e.getHistorySize();i++)
+                    swipe.sample(id,e.getHistoricalX(i),e.getHistoricalY(i),e.getHistoricalEventTime(i),
+                            false,fromLeft,slop,density);
+                if (swipe.sample(id,e.getX(),e.getY(),e.getEventTime(),a==MotionEvent.ACTION_UP,
+                        fromLeft,slop,density)) fold.performClick();
+            }
+            return true;
+        });
     }
 
     private enum Tool { CURRENT, ALL, FOLD, CLOSE }
@@ -369,6 +507,7 @@ public class Picker extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout page=new LinearLayout(this);
+        android.graphics.drawable.GradientDrawable panelBackground=null;
         if (side) {
             if ("com.android.systemui".equals(getLaunchedFromPackage())) {
                 arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
@@ -400,9 +539,7 @@ public class Picker extends Activity {
             } else {
                 getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
                 getWindow().setElevation(0);
-                page.setBackground(surface);
-                page.setClipToOutline(true);
-                page.setElevation(dp(6));
+                panelBackground=surface;
             }
             getWindow().setGravity((fromLeft ? Gravity.LEFT : Gravity.RIGHT)|Gravity.CENTER_VERTICAL);
             // A system dim layer covers the whole display, even though
@@ -420,6 +557,9 @@ public class Picker extends Activity {
         if (side) {
             heading.addView(fold,new LinearLayout.LayoutParams(dp(48),dp(48)));
             title.setText("所有应用");
+            title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+            title.setMinHeight(dp(48));
+            headerSweep(title,fold);
             title.setGravity(Gravity.CENTER);
         }
         else title.setText(R.string.title);
@@ -535,6 +675,7 @@ public class Picker extends Activity {
                 int height=compact ? folded.height() : railHeight;
                 if (panelHost==null) getWindow().setLayout(width,height);
                 else {
+                    railPanel.changing();
                     ViewGroup.LayoutParams bounds=page.getLayoutParams();
                     bounds.width=width;
                     bounds.height=height;
@@ -571,17 +712,8 @@ public class Picker extends Activity {
             // Keep WM bounds fixed; only the visible child changes size.
             // The dialog was already modal. Blank space must behave exactly
             // like tapping outside, never like an invisible list or button.
-            FrameLayout host=new FrameLayout(this) {
-                @Override public boolean dispatchTouchEvent(MotionEvent event) {
-                    if (SideRail.Host.outside(event.getActionMasked()==MotionEvent.ACTION_DOWN,
-                            event.getX(),event.getY(),page.getLeft(),page.getTop(),
-                            page.getRight(),page.getBottom())) {
-                        if (hasWindowFocus() && !isFinishing() && !launchPending) finish();
-                        return true;
-                    }
-                    return super.dispatchTouchEvent(event);
-                }
-            };
+            RailPanel host=new RailPanel(page,panelBackground);
+            railPanel=host;
             int margin=panelHost.inset();
             host.setPadding(margin,margin,margin,margin);
             host.setClipToPadding(false);
