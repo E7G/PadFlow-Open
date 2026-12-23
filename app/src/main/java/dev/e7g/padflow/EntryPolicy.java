@@ -139,6 +139,19 @@ final class EntryPolicy {
         return dy>2*Math.abs(dx) && dy-slop>30*d && dy>ms;
     }
 
+    // With just one MOVE, the tracker can still describe the slower first
+    // segment on UP. Require a straight, accelerating finish as well as a
+    // fast whole stroke. Never override a reversal or a sufficient estimate.
+    static boolean lateAcceleration(float tracked,float peak,float dx,float dy,int slop,float d,
+                                    long ms,float midX,float midY,long moveMs) {
+        if (!(tracked>=0 && tracked<=1000) || peak!=dy ||
+                !releaseOnly(dx,dy,slop,d,ms) || moveMs<8 || moveMs>=ms) return false;
+        long tailMs=ms-moveMs;
+        float tail=dy-midY;
+        return tailMs>=8 && tailMs<=40 && midY>slop && midY>2*Math.abs(midX) &&
+                tail>slop && tail>2*Math.abs(dx-midX) && tail>tailMs && tail*moveMs>midY*tailMs;
+    }
+
     // No intermediate event at all: allow roughly one extra 60 Hz
     // interval, but only for a longer, very straight two-point pull.
     static boolean twoPoint(float dx,float dy,int slop,float d,long ms,boolean sparse) {

@@ -292,6 +292,9 @@ final class HeadsUpPull {
         final long down;
         final long readyMs;
         long firstMoveMs=-1,releaseMs=-1;
+        int moves;
+        float firstDx,firstDy;
+        boolean accelerated;
         final float x,y,d;
         final int slop,height,rotation;
         final boolean landscape;
@@ -352,6 +355,12 @@ final class HeadsUpPull {
             }
             speed.addMovement(e);
             float dx=e.getRawX()-x,dy=e.getRawY()-y;
+            // Batches contain extra trajectory data; keep the platform estimate.
+            if (e.getHistorySize()!=0) moves=2;
+            if (a==MotionEvent.ACTION_MOVE && ++moves==1) {
+                firstDx=dx;
+                firstDy=dy;
+            }
             boolean releaseOnly=false;
             if (!owned) {
                 int cue=EntryPolicy.pullDirection(dx,dy,slop);
@@ -399,7 +408,13 @@ final class HeadsUpPull {
             float velocity=0;
             if (up && !releaseOnly) {
                 speed.computeCurrentVelocity(1000);
-                velocity=EntryPolicy.releaseVelocity(speed.getYVelocity(),peakY,dy,slop);
+                float tracked=speed.getYVelocity();
+                velocity=EntryPolicy.releaseVelocity(tracked,peakY,dy,slop);
+                if (moves==1 && catchShift==0 && EntryPolicy.lateAcceleration(
+                        tracked,peakY,dx,dy,slop,d,releaseMs,firstDx,firstDy,firstMoveMs)) {
+                    velocity=1000f*dy/releaseMs;
+                    accelerated=true;
+                }
             }
             boolean commit=releaseOnly || EntryPolicy.pullLaunch(travel,velocity,
                     d,landscape,panel.getWidth(),panel.getHeight());
@@ -760,7 +775,7 @@ final class HeadsUpPull {
                 streams++;
                 android.util.Log.d("PadFlowPull","stream readyMs="+readyMs+" firstMoveMs="+firstMoveMs+
                         " caught="+(catchShift>0)+" releaseMs="+releaseMs+" owned="+owned+" firstQueue="+(hint!=null && hint.first)+
-                        " geometry="+(hint==null ? -1 : hint.stage));
+                        " geometry="+(hint==null ? -1 : hint.stage)+" accelerated="+accelerated);
             }
         }
     }

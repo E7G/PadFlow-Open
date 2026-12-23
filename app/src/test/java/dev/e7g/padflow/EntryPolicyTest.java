@@ -112,6 +112,34 @@ public class EntryPolicyTest {
         }
     }
 
+    @Test public void acceleratingOneMoveCanUseTheWholeStrokeClock() {
+        for (float tracked:new float[]{0,765,1000}) {
+            assertTrue(EntryPolicy.lateAcceleration(tracked,88,0,88,14,1.75f,64,0,26,34));
+            assertTrue(EntryPolicy.pullLaunch(74,1000f*88/64,1.75f,true,1920,1200));
+        }
+        for (float tracked:new float[]{-1,1001,Float.NaN,Float.POSITIVE_INFINITY})
+            assertFalse(EntryPolicy.lateAcceleration(tracked,88,0,88,14,1.75f,64,0,26,34));
+        assertFalse(EntryPolicy.lateAcceleration(0,89,0,88,14,1.75f,64,0,26,34));
+        assertFalse(EntryPolicy.lateAcceleration(0,88,0,88,14,1.75f,64,0,89,34));
+    }
+
+    @Test public void oneMoveRejectsTurnsSlopAndCoasting() {
+        assertFalse(EntryPolicy.lateAcceleration(765,88,0,88,14,1.75f,64,13,26,34));
+        assertFalse(EntryPolicy.lateAcceleration(765,88,31,88,14,1.75f,64,0,26,34));
+        for (float y:new float[]{Float.NaN,14,48,58,74})
+            assertFalse(EntryPolicy.lateAcceleration(765,88,0,88,14,1.75f,64,0,y,34));
+        assertFalse(EntryPolicy.lateAcceleration(0,65,0,65,14,1.75f,190,0,63,34));
+        assertFalse(EntryPolicy.lateAcceleration(0,71,0,71,14,1.75f,71,0,26,34));
+    }
+
+    @Test public void oneMoveRequiresTwoDistinctRecentIntervals() {
+        for (int at=-1;at<=65;at++)
+            assertEquals(at>=24 && at<=56,
+                    EntryPolicy.lateAcceleration(0,88,0,88,14,1.75f,64,0,26,at));
+        assertFalse(EntryPolicy.lateAcceleration(0,88,0,88,14,1.75f,32,0,15,7));
+        assertTrue(EntryPolicy.lateAcceleration(0,88,0,88,14,1.75f,32,0,15,8));
+    }
+
     @Test public void staleDownwardSpeedCannotLaunchAfterPullback() {
         float release=EntryPolicy.releaseVelocity(1540,88,65,14);
         assertEquals(0,release,0);
