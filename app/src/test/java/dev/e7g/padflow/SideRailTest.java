@@ -54,6 +54,57 @@ public class SideRailTest {
         }
     }
 
+    @Test public void reverseAtEveryFrameWithoutTouchingTheOldTarget() {
+        for (int step:new int[]{8,11,16,17,33}) for (int age=0;age<115;age+=step) {
+            var r=new SideRail.Reveal();
+            r.start(126,700,543,880,136,100,12);
+            r.advance(100+age);
+            int w=r.width(),h=r.height();
+            r.stop();
+            assertFalse(r.running());
+            r.start(w,h,126,700,72,100+age,4);
+            assertTrue(r.targets(126,700));
+            for (int i=0;i<120;i+=step) {
+                r.advance(100+age+i);
+                assertTrue(r.width()<=w && r.height()<=h);
+                w=r.width(); h=r.height();
+            }
+            assertFalse(r.running());
+            assertEquals(126,w);
+            assertEquals(700,h);
+        }
+    }
+
+    @Test public void retargetTwiceAndIgnoreDuplicateOrOlderFrame() {
+        var r=new SideRail.Reveal();
+        r.start(126,700,543,880,136,0,0);
+        r.advance(38);
+        r.start(r.width(),r.height(),126,700,72,38,0);
+        r.advance(55);
+        int w=r.width();
+        r.start(w,r.height(),543,880,72,55,0);
+        assertEquals(w,r.width());
+        r.advance(72);
+        int next=r.width();
+        assertTrue(next>w);
+        r.advance(72);
+        r.advance(66);
+        assertEquals(next,r.width());
+        r.advance(150);
+        assertFalse(r.running());
+        assertEquals(543,r.width());
+    }
+
+    @Test public void sameSizeOrDisabledMotionNeedsNoFrame() {
+        var r=new SideRail.Reveal();
+        r.start(126,700,126,700,72,12,6);
+        assertFalse(r.running());
+        r.start(126,700,543,880,0,20,0);
+        assertFalse(r.running());
+        assertEquals(543,r.width());
+        assertEquals(880,r.height());
+    }
+
     @Test public void firstFrameCreditNeverJumpsPastTheFirstThird() {
         for (int ms:new int[]{72,104,136}) {
             assertEquals(0,SideRail.Reveal.credit(ms,-1));

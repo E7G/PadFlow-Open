@@ -233,7 +233,8 @@ public class Picker extends Activity {
         private final Rect box=new Rect();
         private final int radius=dp(24);
         private final int safe=SideRail.Reveal.inset(radius);
-        private android.animation.ValueAnimator clock;
+        private final SideRail.Reveal reveal=new SideRail.Reveal();
+        private final Runnable frame=this::nextFrame;
         private long last=-1;
         private int duration;
 
@@ -274,7 +275,7 @@ public class Picker extends Activity {
         private void prepareNext() {
             if (controls==null) return;
             WindowInsets insets=getRootWindowInsets();
-            int i=prep.take(android.os.SystemClock.uptimeMillis(),compact && clock==null &&
+            int i=prep.take(android.os.SystemClock.uptimeMillis(),compact && !reveal.running() &&
                     isAttachedToWindow() && hasWindowFocus() && isShown() && !isLayoutRequested() &&
                     getWidth()==panelHost.width() && getHeight()==panelHost.height() &&
                     !isFinishing() && !isDestroyed() && !launchPending && page.hasFocus() &&
@@ -312,7 +313,8 @@ public class Picker extends Activity {
 
         void changing() {
             stopPreparing();
-            settle();
+            // Reversal is not a lifecycle interruption. Keep the visible box.
+            stopClock();
             long now=android.os.SystemClock.uptimeMillis();
             duration=SideRail.Reveal.duration(compact,last<0 ? Long.MAX_VALUE : now-last,
                     isShown() && isHardwareAccelerated() && hasWindowFocus() &&
@@ -353,37 +355,46 @@ public class Picker extends Activity {
             int ms=duration;
             duration=0;
             int w=page.getWidth(),h=page.getHeight();
-            if (clock!=null && !changed && clock.isRunning()) return;
-            if (clock!=null) settle();
-            if (changed || ms==0 || box.isEmpty() || w==box.width() ||
+            if (!changed && ms==0 && reveal.running() && reveal.targets(w,h)) return;
+            stopClock();
+            if (changed || ms==0 || box.isEmpty() || (w==box.width() && h==box.height()) ||
                     getWidth()!=panelHost.width() || getHeight()!=panelHost.height()) {
                 bounds(w,h);
                 return;
             }
-            int startWidth=box.width(),startHeight=box.height();
-            clock=android.animation.ValueAnimator.ofFloat(0,1);
-            clock.setInterpolator(null);
-            clock.setDuration(ms);
-            clock.addUpdateListener(a->{
-                float f=a.getAnimatedFraction();
-                bounds(SideRail.Reveal.span(startWidth,w,f),SideRail.Reveal.span(startHeight,h,f));
-                if (f>=1) clock=null;
-            });
-            clock.start();
-            // Credit some time already spent in the first layout. Don't
-            // present the new contents behind the old narrow outline for
-            // another whole frame, or jump halfway across on a slow launch.
-            int credit=SideRail.Reveal.credit(ms,android.os.SystemClock.uptimeMillis()-last);
-            if (clock!=null && credit>0) clock.setCurrentPlayTime(credit);
+            reveal.start(box.width(),box.height(),w,h,ms,
+                    android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                    android.os.SystemClock.uptimeMillis()-last);
+            present();
+        }
+
+        private void nextFrame() {
+            if (!reveal.running()) return;
+            if (!hasWindowFocus() || !isShown() ||
+                    !android.animation.ValueAnimator.areAnimatorsEnabled() ||
+                    android.animation.ValueAnimator.getDurationScale()!=1) {
+                settle();
+                return;
+            }
+            reveal.advance(android.view.animation.AnimationUtils.currentAnimationTimeMillis());
+            present();
+        }
+
+        private void present() {
+            bounds(reveal.width(),reveal.height());
+            if (reveal.running()) postOnAnimation(frame);
+        }
+
+        private void stopClock() {
+            duration=0;
+            if (reveal.running()) removeCallbacks(frame);
+            reveal.stop();
         }
 
         void settle() {
-            duration=0;
-            if (clock!=null) {
-                clock.cancel();
-                clock=null;
-                bounds(page.getWidth(),page.getHeight());
-            }
+            boolean moving=reveal.running();
+            stopClock();
+            if (moving) bounds(page.getWidth(),page.getHeight());
         }
 
         @Override protected void onDetachedFromWindow() {
@@ -395,16 +406,15 @@ public class Picker extends Activity {
             if (event.getActionMasked()==MotionEvent.ACTION_DOWN) {
                 stopPreparing();
                 float x=event.getX(),y=event.getY();
-                boolean hidden=clock!=null && SideRail.Host.outside(true,x,y,
+                boolean hidden=reveal.running() && SideRail.Host.outside(true,x,y,
                         box.left+safe,box.top+safe,box.right-safe,box.bottom-safe);
-                settle();
                 if (SideRail.Host.outside(true,x,y,page.getLeft(),page.getTop(),
                         page.getRight(),page.getBottom())) {
                     if (hasWindowFocus() && !isFinishing() && !launchPending) finish();
                     return true;
                 }
                 // A press on a not-yet-revealed row only ends the animation.
-                if (hidden) return true;
+                if (hidden) { settle(); return true; }
             }
             return super.dispatchTouchEvent(event);
         }

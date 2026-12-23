@@ -38,6 +38,32 @@ final class SideRail {
     // The inner edge moves; the physical screen edge stays put even in RTL.
     // One layout at the final width. Do not interpolate list row bounds.
     static final class Reveal {
+        // Keep the last drawn extent, not the old target, across a reversal.
+        private int fromW,fromH,toW,toH,ms;
+        private long epoch;
+        private float progress;
+
+        void start(int w,int h,int targetW,int targetH,int duration,long frame,long age) {
+            fromW=w;
+            fromH=h;
+            toW=targetW;
+            toH=targetH;
+            ms=duration;
+            epoch=frame-credit(duration,age);
+            progress=0;
+            advance(frame);
+        }
+
+        void advance(long frame) {
+            progress=ms<=0 ? 1 : Math.max(progress,Math.min(1,(frame-epoch)/(float)ms));
+        }
+
+        int width() { return span(fromW,toW,progress); }
+        int height() { return span(fromH,toH,progress); }
+        boolean running() { return ms>0 && progress<1 && (width()!=toW || height()!=toH); }
+        boolean targets(int w,int h) { return w==toW && h==toH; }
+        void stop() { ms=0; }
+
         static int span(int from,int to,float fraction) {
             if (!Float.isFinite(fraction) || fraction>=1) return to;
             if (fraction<=0) return from;
