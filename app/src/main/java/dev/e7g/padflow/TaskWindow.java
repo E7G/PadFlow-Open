@@ -2280,17 +2280,22 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
+    private long switchAt=-1;
     // Once mode=1, clover reports false and ignores setAlwaysOnTop(false)
     // even if the stored flag would become effective on the next mode=5.
     void beforeFullscreen(int user) {
         if (!raised || !idle() || !aboveRecents(user) || lastFocused || barTransition!=null ||
                 (int)callStaticMethod(android.os.UserHandle.class,"myUserId")!=user) return;
         lowerForExit();
-        if (!raised) android.util.Log.d("PadFlowLift","quick release applied");
+        if (!raised) {
+            switchAt=SystemClock.elapsedRealtime();
+            android.util.Log.d("PadFlowLift","quick release applied");
+        }
         handler.postDelayed(restoreAfterSwitch,650);
     }
 
     private final Runnable restoreAfterSwitch=()->{
+        switchAt=-1;
         if (!closed && exiting && header!=null && !raised) {
             exiting=false;
             if (lastFocused) keepVisible();
@@ -3563,6 +3568,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         Rect full=(Rect)callMethod(getObjectField(cfg,"windowConfiguration"),"getBounds");
         Point pos=(Point)getObjectField(next,"positionInParent");
         if (full.isEmpty() || full.left!=0 || full.top!=0 || (pos!=null && (pos.x!=0 || pos.y!=0))) return;
+        long age=SystemClock.elapsedRealtime()-switchAt;
+        // A restored normal window has unit scale but still has its
+        // freeform offset. Resetting that offset early flashes at (0,0).
+        if (switchAt>=0 && age>=0 && age<=500 &&
+                full.width()==Math.round(m.displayWidth) && full.height()==Math.round(m.displayHeight) &&
+                exitAnimation.joinSwitch(handler,organizer,task,next,token,full)) {
+            transformed=false;
+            return;
+        }
         try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
             TaskCurve.apply(tx,task,0);
             tx.setScale(task,1,1).setPosition(task,0,0).setCrop(task,full).apply();

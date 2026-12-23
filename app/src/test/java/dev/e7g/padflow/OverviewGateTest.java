@@ -15,6 +15,44 @@ public final class OverviewGateTest {
         assertFalse(OverviewGate.recentsFront(3,null,null,0,0,0,2));
     }
 
+    @Test public void switchOnlyPacesAnAdjacentPageWithBoundedTravel() {
+        for (int sign:new int[]{-1,1}) {
+            int fast=OverviewGate.switchTime(1,1+sign,1920,sign*480,4,435,100,1,60);
+            assertEquals(192,fast);
+            assertTrue(OverviewGate.switchTime(1,1+sign,1920,sign*480,2,435,100,1,60)>fast);
+            assertTrue(OverviewGate.switchTime(1,1+sign,1920,sign*1600,4,435,100,1,60)>fast);
+        }
+        for (int page:new int[]{-1,2,4})
+            assertEquals(435,OverviewGate.switchTime(2,page,1200,450,3,435,0,1,60));
+        for (int delta:new int[]{0,1201,-1201,Integer.MIN_VALUE})
+            assertEquals(435,OverviewGate.switchTime(1,0,1200,delta,3,435,0,1,60));
+    }
+
+    @Test public void switchNeverExtendsOrOverridesNonstandardTiming() {
+        for (int original:new int[]{0,120,239,240,350,700,701}) {
+            int ms=OverviewGate.switchTime(0,1,1920,1920,1.5f,original,350,1,60);
+            assertTrue(ms<=original);
+            if (original<240 || original>700) assertEquals(original,ms);
+        }
+        for (float v:new float[]{1.49f,0,-1,Float.NaN,Float.POSITIVE_INFINITY})
+            assertEquals(435,OverviewGate.switchTime(0,1,1920,800,v,435,250,1,60));
+        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,351,1,60));
+        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,250,.5f,60));
+        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,250,1,120));
+    }
+
+    @Test public void switchRejectsUpwardPullsAndLateRelease() {
+        for (int dx:new int[]{-800,800}) {
+            assertTrue(OverviewGate.switchStroke(dx,60,300,8));
+            assertFalse(OverviewGate.switchStroke(dx,-510,300,8));
+            assertFalse(OverviewGate.switchStroke(dx,0,300,49));
+            assertFalse(OverviewGate.switchStroke(dx,0,481,0));
+            assertFalse(OverviewGate.switchStroke(dx,0,300,-1));
+        }
+        assertFalse(OverviewGate.switchStroke(Float.NaN,0,300,0));
+        assertFalse(OverviewGate.switchStroke(100,0,300,0));
+    }
+
     @Test public void switchReceiptIsShortLivedAndSingleTaskOnly() {
         assertTrue(OverviewGate.retryCandidate(8,100,new int[]{8}));
         assertFalse(OverviewGate.retryCandidate(8,501,new int[]{8}));
@@ -22,6 +60,28 @@ public final class OverviewGateTest {
         assertFalse(OverviewGate.retryCandidate(8,100,new int[]{7}));
         assertFalse(OverviewGate.retryCandidate(8,100,new int[]{8,9}));
         assertFalse(OverviewGate.retryCandidate(8,100,null));
+    }
+
+    @Test public void fullscreenRestoreNeverFollowsTaskReuseOrAChild() {
+        Object key=new Object();
+        var root=new OverviewGate.SwitchRoot(9,0,key,1920,1200);
+        assertTrue(root.matches(9,0,key,1,0,false));
+        assertFalse(root.matches(9,0,new Object(),1,0,false));
+        assertFalse(root.matches(9,0,key,5,0,false));
+        assertFalse(root.matches(8,0,key,1,0,false));
+        assertFalse(root.matches(9,1,key,1,0,false));
+        assertFalse(root.matches(9,0,key,1,1,false));
+        assertFalse(root.matches(9,0,key,1,0,true));
+    }
+
+    @Test public void onlyJoinAnImmediateFullSizeUnrotatedSwitch() {
+        var root=new OverviewGate.SwitchRoot(9,0,new Object(),1920,1200);
+        for (int mode=0;mode<=7;mode++)
+            assertEquals(mode==3 || mode==6,root.ready(mode,12,1,1,1920,1200));
+        assertFalse(root.ready(6,20,1,0,1920,1200));
+        assertFalse(root.ready(6,20,1,1,1200,1920));
+        assertFalse(root.ready(6,97,1,1,1920,1200));
+        assertFalse(root.ready(6,-1,1,1,1920,1200));
     }
 
     @Test public void releaseOnlyInsideLiveGestureWithFreshClock() {

@@ -16,6 +16,37 @@ final class OverviewGate {
                 (window==5 || window==1) && (requested==0 || requested==5);
     }
 
+    // The pager, not our code, chooses the next page. Shorten only a
+    // fresh, one-page scroll to a floating task, before its first step.
+    static int switchTime(int page,int next,int width,int pixels,float speed,int original,
+                          long shift,float scale,float hz) {
+        if (page<0 || next<0 || Math.abs(page-next)!=1 || width<=0 ||
+                pixels==0 || Math.abs((long)pixels)>width ||
+                !Float.isFinite(speed) || speed<1.5f || original<240 || original>700 ||
+                shift<0 || shift>350 || scale!=1 || !(hz>=59 && hz<=61)) return original;
+        // About 11–15 frames at 60 Hz. Budget more for long remaining travel.
+        int travel=Math.round(48f*Math.abs(pixels)/width);
+        int ms=180+travel+Math.round(24*Math.max(0,Math.min(1,3-speed)));
+        return Math.min(original,ms);
+    }
+
+    static boolean switchStroke(float dx,float dy,long elapsed,long age) {
+        return elapsed>=48 && elapsed<=480 && age>=0 && age<=48 &&
+                Float.isFinite(dx) && Math.abs(dx)>=160 && Math.abs(dy)<=Math.abs(dx)*.25f;
+    }
+
+    record SwitchRoot(int id,int user,Object token,int width,int height) {
+        boolean matches(int task,int owner,Object current,int mode,int display,boolean parent) {
+            return id>=0 && user>=0 && token!=null && width>0 && height>0 &&
+                    task==id && owner==user && token.equals(current) && mode==1 &&
+                    display==0 && !parent;
+        }
+        boolean ready(int change,long age,int from,int to,int w,int h) {
+            return (change==6 || change==3) && age>=0 && age<=96 && from==to &&
+                    w==width && h==height;
+        }
+    }
+
     static boolean releaseBeforeSwitch(int id,long started,long request,long now) {
         return id>=0 && started>=0 && request>=started && request-started<=2400 &&
                 now>=request && now-request<=48;

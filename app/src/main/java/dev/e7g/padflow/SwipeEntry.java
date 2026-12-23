@@ -230,6 +230,7 @@ final class SwipeEntry {
         Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
         if (QUICK_GUIDE) {
+            newTask=getStaticObjectField(recentsTarget.getClass(),"NEW_TASK");
             try { observeReady(swipe); }
             catch (RuntimeException | LinkageError missing) { /* input callbacks still work */ }
         }
@@ -428,8 +429,18 @@ final class SwipeEntry {
                 MotionEvent.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()!=main.getLooper()) return;
-                try { observe(p.thisObject,(MotionEvent)p.args[0]); }
-                catch (Throwable e) { fail(e); }
+                try {
+                    MotionEvent e=(MotionEvent)p.args[0];
+                    if (QUICK_GUIDE && switchUp==null && e.getActionMasked()==MotionEvent.ACTION_UP &&
+                            p.thisObject==consumer && e.getDownTime()==down && OverviewEntry.singleTouch(e) &&
+                            OverviewGate.switchStroke(e.getRawX()-approach.downX,e.getRawY()-touchY,
+                                    e.getEventTime()-down,SystemClock.uptimeMillis()-e.getEventTime()))
+                        switchUp=p;
+                    observe(p.thisObject,e);
+                } catch (Throwable e) { switchUp=null; fail(e); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (switchUp==p) switchUp=null;
             }
         });
     }
@@ -478,6 +489,61 @@ final class SwipeEntry {
     }
 
     private Object endScope;
+    private XC_MethodHook.MethodHookParam switchUp;
+    private Object newTask;
+    private int switchReports;
+    private float touchY;
+
+    // Quickstep has already selected NEW_TASK and queued its page callback.
+    // Only retime the host's initial, still unmoved scroll, in that very UP.
+    // Never change an index, dispatch a gesture or complete a transition.
+    private void paceSwitch(XC_MethodHook.MethodHookParam p) {
+        MotionEvent up=(MotionEvent)switchUp.args[0];
+        Object owner=p.thisObject;
+        if (getObjectField(switchUp.thisObject,"mInteractionHandler")!=owner ||
+                getBooleanField(owner,"mIsSwipeForSplit") || getBooleanField(owner,"mIsMotionPaused") ||
+                !(p.args[5] instanceof PointF speed) || !Float.isFinite(speed.x+speed.y) ||
+                Math.abs(speed.y)>Math.abs(speed.x)*.35f || speed.x*(up.getRawX()-approach.downX)<=0) return;
+        Object state=getObjectField(owner,"mGestureState");
+        if (state==null || state!=getObjectField(switchUp.thisObject,"mGestureState") ||
+                callMethod(state,"getEndTarget")!=newTask || (boolean)callMethod(state,"isTrackpadGesture") ||
+                (boolean)callMethod(state,"isHandlingAtomicEvent")) return;
+        if (!(getObjectField(owner,"mRecentsView") instanceof View grid) ||
+                !grid.isAttachedToWindow() || grid.getDisplay()==null || grid.getDisplay().getDisplayId()!=0 ||
+                getBooleanField(grid,"mIsBeingDragged") || !getBooleanField(grid,"mIsPageInTransition") ||
+                (boolean)callMethod(grid,"isSplitSelectionActive") || OverviewEntry.isModal(grid)) return;
+        int from=(int)callMethod(grid,"getRunningTaskIndex"),to=(int)callMethod(grid,"getNextPage");
+        if (from<0 || to<0 || Math.abs(from-to)!=1 ||
+                !(callMethod(grid,"getTaskViewAt",to) instanceof FrameLayout target) ||
+                target.getParent()!=grid || !target.isAttachedToWindow() ||
+                (boolean)callMethod(target,"isBeingDismissed")) return;
+        java.util.List<?> tasks=(java.util.List<?>)callMethod(target,"getTaskContainers");
+        if (tasks.size()!=1) return;
+        Object app=callMethod(tasks.get(0),"getTask"),key=getObjectField(app,"key");
+        int id=getIntField(key,"id"),mode=getIntField(key,"windowingMode");
+        if (mode!=5 || !OverviewEntry.sameTask(target,id) ||
+                id==(int)callMethod(state,"getTopRunningTaskId") ||
+                !OverviewGate.fullscreenSwitch(true,getIntField(key,"userId"),
+                        (int)callStaticMethod(android.os.UserHandle.class,"myUserId"),
+                        getIntField(key,"displayId"),mode,0,getBooleanField(app,"isLocked"))) return;
+        android.widget.OverScroller scroll=(android.widget.OverScroller)callMethod(grid,"getScroller");
+        int start=scroll.getStartX(),end=scroll.getFinalX();
+        int original=(int)callMethod(scroll,"getDuration");
+        long shift=(long)p.args[2];
+        int ms=OverviewGate.switchTime(from,to,grid.getWidth(),end-start,
+                Math.abs(speed.x)/grid.getResources().getDisplayMetrics().density,
+                original,shift,android.animation.ValueAnimator.getDurationScale(),grid.getDisplay().getRefreshRate());
+        boolean fresh=!scroll.isFinished() && start==scroll.getCurrX() && start==grid.getScrollX() &&
+                scroll.getStartY()==0 && scroll.getCurrY()==0 && scroll.getFinalY()==0 &&
+                end==(int)callMethod(grid,"getScrollForPage",to);
+        if (fresh && ms<original) {
+            scroll.startScroll(start,0,end-start,0,ms);
+            if (shift>ms) p.args[2]=(long)ms;
+        }
+        if (switchReports++<8) android.util.Log.d("PadFlowLift","floating page "+original+" -> "+
+                (fresh ? ms : original)+" fresh="+fresh+" shift="+shift);
+    }
+
     private boolean reportedPage,reportedSettle,reportedReturn;
 
     // The clip observer and the system's live tile have distinct
@@ -652,8 +718,14 @@ final class SwipeEntry {
                 android.view.animation.Interpolator.class,recentsTarget.getClass(),PointF.class,
                 new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (Looper.myLooper()!=main.getLooper() || p.thisObject!=handler || !finishing ||
-                        p.args[4]!=recentsTarget || !lift.canBridge(task)) return;
+                if (Looper.myLooper()!=main.getLooper()) return;
+                if (switchUp!=null && p.args[4]==newTask) {
+                    try { paceSwitch(p); }
+                    catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                    return;
+                }
+                if (p.thisObject!=handler || !finishing || p.args[4]!=recentsTarget ||
+                        !lift.canBridge(task)) return;
                 try {
                     if (!sameRelease()) return;
                     long original=(long)p.args[2];
@@ -699,6 +771,7 @@ final class SwipeEntry {
             if (OverviewEntry.singleTouch(e)) {
                 consumer=owner; down=e.getDownTime();
                 lastX=e.getRawX(); lastY=e.getRawY();
+                touchY=lastY;
                 approach.start(lastX,lastY);
                 firstMove=attached=source=entered=-1;
                 early=woke=fresh=quietWake=false;
