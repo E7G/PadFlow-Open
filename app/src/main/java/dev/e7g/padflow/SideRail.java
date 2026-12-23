@@ -17,6 +17,24 @@ final class SideRail {
     void park() { top=-1; parked=true; }
     void clear() { top=-1; parked=false; }
 
+    // One bounded dialog buffer for both panel widths. Retain the original
+    // window sizing on small displays, large densities and low-RAM devices.
+    record Host(int width,int height,int inset) {
+        static Host fit(int screenW,int screenH,int browser,int height,int inset) {
+            long w=browser+2L*inset,h=height+2L*inset;
+            if (inset<=0 || browser<=0 || height<=0 || w>screenW || h>screenH ||
+                    w*h>600_000) return null;
+            return new Host((int)w,(int)h,inset);
+        }
+
+        // Only a DOWN in the transparent margin can dismiss the dialog.
+        // A drag from an app row still belongs to the original child.
+        static boolean outside(boolean down,float x,float y,int left,int top,int right,int bottom) {
+            return down && left<right && top<bottom && Float.isFinite(x+y) &&
+                    (x<left || x>=right || y<top || y>=bottom);
+        }
+    }
+
     // Stable adapter ID, not the position of a filtered search result.
     record Anchor(int position,long id,int offset) {
         boolean matches(int count,long current) {

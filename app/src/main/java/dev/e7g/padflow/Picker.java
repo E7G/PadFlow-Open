@@ -138,7 +138,8 @@ public class Picker extends Activity {
     }
     private Messenger split,convert;
     private boolean compact;
-    private int railHeight;
+    private int railHeight,expandedWidth;
+    private SideRail.Host panelHost;
     private SideRail.Panel folded;
     private SideRail.Anchor bookmark;
     private android.window.OnBackInvokedCallback foldBack;
@@ -339,6 +340,7 @@ public class Picker extends Activity {
     @android.annotation.SuppressLint("RtlHardcoded") // Match the physical handle edge in both layouts.
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        LinearLayout page=new LinearLayout(this);
         if (side) {
             if ("com.android.systemui".equals(getLaunchedFromPackage())) {
                 arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
@@ -355,16 +357,30 @@ public class Picker extends Activity {
             boolean dark=getResources().getConfiguration().isNightModeActive();
             var surface=panel(dark ? 0xfa232429 : 0xfafcfcff,24);
             surface.setStroke(1,dark ? 0x30ffffff : 0x12000000);
-            getWindow().setBackgroundDrawable(surface);
-            getWindow().getAttributes().x=dp(10);
-            getWindow().setElevation(dp(12));
+            Rect screen=getWindowManager().getCurrentWindowMetrics().getBounds();
+            expandedWidth=Math.min(dp(310),getWindowManager().getMaximumWindowMetrics()
+                    .getBounds().width()-dp(24));
+            railHeight=Math.min(dp(510),Math.round(screen.height()*.86f));
+            if (android.os.Build.VERSION.SDK_INT==37 && "clover".equals(android.os.Build.DEVICE) &&
+                    !getSystemService(android.app.ActivityManager.class).isLowRamDevice())
+                panelHost=SideRail.Host.fit(screen.width(),screen.height(),expandedWidth,railHeight,dp(10));
+            if (panelHost==null) {
+                getWindow().setBackgroundDrawable(surface);
+                getWindow().getAttributes().x=dp(10);
+                getWindow().setElevation(dp(12));
+            } else {
+                getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+                getWindow().setElevation(0);
+                page.setBackground(surface);
+                page.setClipToOutline(true);
+                page.setElevation(dp(6));
+            }
             getWindow().setGravity((fromLeft ? Gravity.LEFT : Gravity.RIGHT)|Gravity.CENTER_VERTICAL);
             // A system dim layer covers the whole display, even though
             // this panel does not. Keep the existing peer unobscured.
             if (landingHint!=null) getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             else getWindow().setDimAmount(.10f);
         }
-        LinearLayout page=new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setFocusableInTouchMode(true);
         page.requestFocus();
@@ -445,8 +461,6 @@ public class Picker extends Activity {
             search.setBackground(panel(dark ? 0xff34353c : 0xffeef0f5,18));
             View divider=new View(this);
             divider.setBackground(panel(dark ? 0x40ffffff : 0x30000000,12));
-            Rect screen=getWindowManager().getCurrentWindowMetrics().getBounds();
-            railHeight=Math.min(dp(510),Math.round(screen.height()*.86f));
             folded=SideRail.Panel.fit(railHeight,dp(12),dp(48),currentButton!=null ? dp(4) : 0,
                     dp(60),dp(2),dp(6));
             LinearLayout.LayoutParams separator=new LinearLayout.LayoutParams(dp(24),dp(2));
@@ -488,9 +502,15 @@ public class Picker extends Activity {
                 heading.setVisibility(browser);
                 intro.setVisibility(browser);
                 search.setVisibility(browser);
-                getWindow().setLayout(compact ? dp(72) : Math.min(dp(310),
-                        getWindowManager().getMaximumWindowMetrics().getBounds().width()-dp(24)),
-                        compact ? folded.height() : railHeight);
+                int width=compact ? dp(72) : expandedWidth;
+                int height=compact ? folded.height() : railHeight;
+                if (panelHost==null) getWindow().setLayout(width,height);
+                else {
+                    ViewGroup.LayoutParams bounds=page.getLayoutParams();
+                    bounds.width=width;
+                    bounds.height=height;
+                    page.setLayoutParams(bounds);
+                }
                 if (list.getAdapter() instanceof BaseAdapter a) {
                     a.notifyDataSetChanged();
                     rail.reposition(compact ? bookmark : null);
@@ -515,8 +535,32 @@ public class Picker extends Activity {
                     Math.max(p.bottom,ime)+(ime>0 && isInMultiWindowMode() ? dp(36) : 0));
             return i;
         });
-        setContentView(page);
-        if (side) getWindow().setLayout(dp(72),folded.height());
+        if (panelHost==null) {
+            setContentView(page);
+            if (side) getWindow().setLayout(dp(72),folded.height());
+        } else {
+            // Keep WM bounds fixed; only the visible child changes size.
+            // The dialog was already modal. Blank space must behave exactly
+            // like tapping outside, never like an invisible list or button.
+            FrameLayout host=new FrameLayout(this) {
+                @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                    if (SideRail.Host.outside(event.getActionMasked()==MotionEvent.ACTION_DOWN,
+                            event.getX(),event.getY(),page.getLeft(),page.getTop(),
+                            page.getRight(),page.getBottom())) {
+                        if (hasWindowFocus() && !isFinishing() && !launchPending) finish();
+                        return true;
+                    }
+                    return super.dispatchTouchEvent(event);
+                }
+            };
+            int margin=panelHost.inset();
+            host.setPadding(margin,margin,margin,margin);
+            host.setClipToPadding(false);
+            host.addView(page,new FrameLayout.LayoutParams(dp(72),folded.height(),
+                    (fromLeft ? Gravity.LEFT : Gravity.RIGHT)|Gravity.CENTER_VERTICAL));
+            setContentView(host);
+            getWindow().setLayout(panelHost.width(),panelHost.height());
+        }
         loader.execute(()->{
             PackageManager pm=getPackageManager();
             ArrayList<Entry> apps=new ArrayList<>();

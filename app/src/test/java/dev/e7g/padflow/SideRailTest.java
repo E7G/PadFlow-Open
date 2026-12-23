@@ -13,6 +13,30 @@ public class SideRailTest {
     }
     private int rail() { return slots.railY(1920,1200,0,1,1.75f); }
 
+    @Test public void onePanelSurfaceFitsBothRotationsButRejectsLargeBuffers() {
+        var host=new SideRail.Host(579,929,18);
+        assertEquals(host,SideRail.Host.fit(1920,1200,543,893,18));
+        assertEquals(host,SideRail.Host.fit(1200,1920,543,893,18));
+        assertNull(SideRail.Host.fit(578,1200,543,893,18));
+        assertNull(SideRail.Host.fit(1920,928,543,893,18));
+        assertNull(SideRail.Host.fit(2560,1600,620,1020,20));
+        assertNull(SideRail.Host.fit(1920,1200,Integer.MAX_VALUE,893,18));
+    }
+
+    @Test public void marginDismissesDownOnlyAndHonorsTheActivePage() {
+        for (int start:new int[]{18,435}) {
+            int end=start+126;
+            assertFalse(SideRail.Host.outside(true,start,18,start,18,end,911));
+            assertFalse(SideRail.Host.outside(true,end-.1f,910,start,18,end,911));
+            assertTrue(SideRail.Host.outside(true,start-1,20,start,18,end,911));
+            assertTrue(SideRail.Host.outside(true,end,20,start,18,end,911));
+            assertTrue(SideRail.Host.outside(true,start,911,start,18,end,911));
+            assertFalse(SideRail.Host.outside(false,start-1,20,start,18,end,911));
+        }
+        assertFalse(SideRail.Host.outside(true,100,500,18,18,561,911));
+        assertFalse(SideRail.Host.outside(true,100,500,0,0,0,0));
+    }
+
     @Test public void restoreOnlyTheOriginalStableRowAndCrop() {
         var anchor=new SideRail.Anchor(3,17,-61);
         assertTrue(anchor.matches(12,17));
