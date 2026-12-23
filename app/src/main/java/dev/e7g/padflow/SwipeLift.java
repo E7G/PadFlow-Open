@@ -326,6 +326,11 @@ final class SwipeLift {
         return reachable ? reach(px,py,origin,width,height,density) : 0;
     }
 
+    private static boolean centralStroke(float origin,int width,int height,float density) {
+        return width==1920 && height==1200 && density==1.75f &&
+                Math.abs(origin-width*.5f)<=56*density;
+    }
+
     private static float reach(float px,float py,float origin,int width,int height,float density) {
         float direction=px<width*.5f ? -1 : 1;
         float outward=(px-origin)*direction;
@@ -337,6 +342,14 @@ final class SwipeLift {
         float rise=Math.max(height*.32f,Math.min(width,height)*.43f);
         float vertical=(height-py)/rise;
         float v=Math.min(horizontal,vertical);
+        // Central thumb stroke on clover. Require a steep diagonal until
+        // the normal lane takes over. A shallow swipe across the navigation
+        // bar, even a long one, must not acquire a corner from this shortcut.
+        if (centralStroke(origin,width,height,density)) {
+            float side=Math.min(outward/(136*density),shift/(160*density));
+            float climb=(height-py)/Math.max(height*.36f,1.5f*outward);
+            v=Math.max(v,Math.min(side,climb));
+        }
         float t=Math.max(0,Math.min(1,(v-.72f)/.28f));
         return t*t*(3-2*t);
     }
@@ -567,7 +580,10 @@ final class SwipeLift {
         // the time Quickstep binds the live tile. The actual DOWN still
         // proves the diagonal. Do not rebase the grip or bypass pause.
         float lane=reach(x,y);
-        if (height>width) intent=Math.max(intent,Math.min(rise,lane));
+        // Blend in the same travel for a late central landscape pickup.
+        // A complete lane and an actual rise are still required to select.
+        if (height>width || (reachable && centralStroke(origin,width,height,density)))
+            intent=Math.max(intent,Math.min(rise,lane));
         float t=Math.min(1,Math.max(0,following ? rise : intent));
         // Once picked up, crossing the center to the other corner must
         // not hand the tile back to the pager for a single frame.

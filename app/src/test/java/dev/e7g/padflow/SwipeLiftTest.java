@@ -175,6 +175,43 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void compactThumbStrokeRequiresRealPauseAndPreservesDirection() {
+        for (int sign:new int[]{-1,1}) {
+            int x=960+sign*288;
+            SwipeLift.Approach path=new SwipeLift.Approach();
+            path.start(960,1195);
+            assertTrue(path.sample(x,748,1920,1200,1.75f,175));
+            assertTrue(path.shortLane(x,748,1920,1200,1.75f));
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,path.x,path.y));
+            s.reachable(960,0);
+            assertTrue(s.move(x,748,175));
+            assertTrue(s.project(23,0,0,1920,1200,180));
+            assertEquals(sign>0 ? 1 : 0,s.corner);
+            assertEquals(sign<0,s.split());
+            assertFalse(s.ready(284));
+            s.pause(true);
+            assertFalse(s.ready(226));
+            assertTrue(s.ready(284));
+            assertTrue(s.move(960,610,300));
+            assertEquals(-1,s.corner);
+            assertFalse(s.ready(365));
+            assertEquals(1,s.peerAlpha(true),0);
+        }
+    }
+
+    @Test public void centralShortcutDoesNotConvertPagingStraightOrSideStarts() {
+        SwipeLift.Approach a=new SwipeLift.Approach();
+        for (int sign:new int[]{-1,1}) {
+            a.start(960,1195);
+            for (int[] delta:new int[][]{{0,748},{218,748},{264,748},{288,820},{375,748},{500,900}})
+                assertFalse(a.shortLane(960+sign*delta[0],delta[1],1920,1200,1.75f));
+            assertFalse(a.shortLane(960+sign*288,748,1920,1200,2f));
+            a.start(960-sign*124,1195);
+            assertFalse(a.shortLane(960+sign*288,748,1920,1200,1.75f));
+        }
+    }
+
     @Test public void diagonalWakeRejectsStraightPagingEdgesAndShortTravel() {
         SwipeLift.Approach a=new SwipeLift.Approach();
         a.start(960,1190);
