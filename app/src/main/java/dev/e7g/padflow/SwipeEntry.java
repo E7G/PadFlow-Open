@@ -390,7 +390,8 @@ final class SwipeEntry {
                     mapped.set(clip);
                     if (!transform.mapRect(mapped)) return;
                     dirty=false;
-                    long clock=lift.paced() ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
+                    long clock=lift.paced() || lift.reachClock()
+                            ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
                     // The host copies this matrix into its own SurfaceTransaction.
@@ -861,9 +862,12 @@ final class SwipeEntry {
             boolean original=lift.hasOriginal();
             boolean covered=close && hint.covers(lift,lastX,lastY);
             boolean held=lift.releaseAt(lastX,lastY,time,close,covered);
-            if (covered && lift.landingMs()==SwipeLift.SHORT_MS && root!=null &&
-                    root.getDisplay()!=null && root.getDisplay().getRotation()==rotation)
-                lift.paceEdge(rotation,root.getDisplay().getRefreshRate(),SystemClock.uptimeMillis());
+            if (lift.landingMs()==SwipeLift.SHORT_MS && root!=null &&
+                    root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
+                float hz=root.getDisplay().getRefreshRate();
+                if (covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
+                if (QUICK_GUIDE) lift.paceReach(rotation,hz,android.animation.ValueAnimator.getDurationScale());
+            }
             if (!lift.live()) { clear(); return; }
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
                     " quick="+askedPause+" ready="+signalled+" peers="+peakPeers+" drop="+lift.corner+" cues="+hint.cues()+
@@ -1146,10 +1150,11 @@ final class SwipeEntry {
                 if (!launched) { reject("shortcut"); return; }
                 startup.submitted();
                 if (serial && accepted==null && samples<=14)
-                    android.util.Log.d("PadFlowLift","serial switch waitMs="+(now-bindTime)+" endWake="+endWake);
+                    android.util.Log.d("PadFlowLift","serial switch waitMs="+(now-bindTime)+" endWake="+endWake+
+                            " clock="+lift.reachClock());
                 if (accepted!=null) lastCoverMs=accepted.costMs();
                 if (accepted!=null && barrierReports++<8)
-                    android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+
+                    android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+" clock="+lift.reachClock()+
                             " deferred="+accepted.waits()+" commitWake="+accepted.woken()+
                             " setupMs="+lastCoverMs+" frame="+frameStatus);
                 preparation=null; preparingController=null;

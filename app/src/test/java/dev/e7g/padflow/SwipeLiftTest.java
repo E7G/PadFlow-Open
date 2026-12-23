@@ -148,6 +148,86 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void compactReachSpreadsTheMiddleWithoutExtendingTheDeadline() {
+        for (boolean portrait:new boolean[]{false,true}) {
+            int id=portrait ? 42 : 23;
+            SwipeLift s=portrait ? portraitStroke(600,869,1280,true) : releasedReach();
+            if (portrait) {
+                s.pause(true);
+                s.project(42,0,0,1200,1920,246);
+                s.releaseAt(869,1280,290,false,false);
+            }
+            s.paceReach(portrait ? 0 : 1,60,1);
+            assertFalse(s.reachClock());
+            s.destination(true);
+            assertTrue(s.reachClock());
+            assertFalse(s.paced());
+            assertEquals(118,s.landingMs());
+            float previous=0,travel=0;
+            for (int dt=0;dt<=118;dt++) {
+                assertTrue(s.project(id,0,0,s.width,s.height,290+dt));
+                if (dt==0) travel=s.ty-70;
+                else {
+                    assertTrue(previous>=s.ty);
+                    assertTrue(previous-s.ty<=travel/96+.01);
+                }
+                previous=s.ty;
+            }
+            assertEquals(70,previous,.01);
+            s.destination(false);
+            assertFalse(s.reachClock());
+        }
+    }
+
+    @Test public void olderFrameOrSecondSimulatorCannotReverseTheReach() {
+        SwipeLift s=releasedReach();
+        s.paceReach(1,59.94f,1);
+        s.destination(true);
+        assertTrue(s.project(23,200,100,1200,750,356));
+        float y=s.ty+100;
+        for (long time:new long[]{356,344,351,356}) {
+            assertTrue(s.project(23,50,60,1600,1000,time));
+            assertEquals(y,s.ty+60,.01);
+        }
+        s.clear();
+        assertFalse(s.reachClock());
+    }
+
+    @Test public void unsupportedReachAndSplitRetainOriginalTiming() {
+        for (int[] params:new int[][]{{1,90,1},{1,58,1},{3,60,1},{1,60,0},{1,60,2}}) {
+            SwipeLift s=releasedReach();
+            s.paceReach(params[0],params[1],params[2]);
+            s.destination(true);
+            assertFalse(s.reachClock());
+        }
+        SwipeLift s=portraitStroke(600,331,1280,true);
+        s.pause(true);
+        s.project(42,0,0,1200,1920,244);
+        s.releaseAt(331,1280,290,false,false);
+        s.paceReach(0,60,1);
+        s.destination(true);
+        assertTrue(s.split());
+        assertFalse(s.reachClock());
+    }
+
+    @Test public void pacedFinalPoseIsNotPermissionToSwitch() {
+        SwipeLift s=releasedReach();
+        s.paceReach(1,60,1);
+        s.destination(true);
+        s.alignPage(23,350,304,1,false);
+        s.alignSettle(23,350,310,1);
+        assertTrue(s.project(23,200,150,1152,720,407));
+        assertFalse(s.canStageReach(23,409));
+        assertTrue(s.project(23,200,150,1152,720,408));
+        assertFalse(s.canStageReach(24,409));
+        assertFalse(s.canStageReach(23,409));
+        assertTrue(s.settle(23,true,427));
+        assertTrue(s.canStageReach(23,428));
+        assertFalse(s.canStageReach(23,449));
+        s.rejectWrite();
+        assertFalse(s.canStageReach(23,445));
+    }
+
     private SwipeLift projectedReach() {
         SwipeLift s=new SwipeLift();
         assertTrue(s.begin(23,1920,1200,1.75f,960,960));

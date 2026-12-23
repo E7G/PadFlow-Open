@@ -277,7 +277,13 @@ final class RecentFreeform implements View.OnClickListener {
                 if (side>=0 && source==null) ShellEntry.liftPhase(8);
                 if ((boolean)callMethod(manager,"startActivityFromRecents",launch.task,options)) {
                     if (side>=0 && source==null) ShellEntry.liftPhase(9);
-                    main.post(()->workspace(launch));
+                    // Only a confirmed swipe launch may wake the workspace
+                    // through an outstanding traversal barrier. Never jump to
+                    // the front of the queue or bypass workspace's checks.
+                    android.os.Message done=android.os.Message.obtain(main,()->workspace(launch));
+                    if (side>=0 && source==null && android.os.Build.VERSION.SDK_INT==37 &&
+                            "clover".equals(android.os.Build.DEVICE)) done.setAsynchronous(true);
+                    main.sendMessage(done);
                     return;
                 }
             }

@@ -341,6 +341,21 @@ final class SwipeLift {
                 dockPose>=0 && now>=dockPose && now-dockPose<=40;
     }
 
+    // Keep the edge-only pre-settle shortcuts independent of this clock.
+    private boolean reachPaced;
+    private long reachFrame;
+    void paceReach(int rotation,float hz,float scale) {
+        if (!released || recents || settled || !projectedReach ||
+                landingMs!=SHORT_MS || !fadePeers() || !waitForLanding() ||
+                !(hz>=59 && hz<=61) || scale!=1) return;
+        if (!LiftCue.portraitLane(width,height,radius,rotation) &&
+                !(rotation==1 && LiftCue.compactLane(width,height,radius))) return;
+        reachFrame=upAt;
+        reachPaced=true;
+    }
+
+    boolean reachClock() { return reachPaced && recents; }
+
     boolean fadePeers() { return reachable && corner==1 && following; }
 
     // Only quiet the other cards. The running task and split picker
@@ -389,6 +404,7 @@ final class SwipeLift {
     void clear() {
         dockPose=-1;
         projectedReach=false;
+        reachPaced=false;
         reachable=quick=false;
         landingMs=LANDING_MS;
         portraitFlush=portraitRim=portraitRelease=false;
@@ -502,10 +518,14 @@ final class SwipeLift {
         return left;
     }
 
-    // One 16 ms ramp at either end, with constant velocity between.
-    // Max slope 1/80 per ms, below the short smoothstep peak of 1.5/118.
-    // Only the already compact edge pose uses the launcher animation clock.
+    // Same UP and end as the host. Use one monotone frame time across
+    // both simulators. The 118 ms reach now peaks at 1/96 per ms rather
+    // than 1.5/118. The existing 96 ms edge path still peaks at 1/80.
     private float progress(long now) {
+        if (reachClock()) {
+            reachFrame=Math.max(reachFrame,now);
+            return ramped(reachFrame-upAt,SHORT_MS,22);
+        }
         if (!paced()) {
             // Quickstep can write the moving pager again between UP and
             // setEndTarget. Do not fade the grip toward the grid during
@@ -516,11 +536,14 @@ final class SwipeLift {
             return t*t*(3-2*t);
         }
         edgeFrame=Math.max(edgeFrame,now);
-        long elapsed=edgeFrame-upAt;
-        if (elapsed>=EDGE_MS) return 1;
-        float ramp=16, span=EDGE_MS-ramp;
+        return ramped(edgeFrame-upAt,EDGE_MS,16);
+    }
+
+    private static float ramped(long elapsed,int total,float ramp) {
+        if (elapsed>=total) return 1;
+        float span=total-ramp;
         if (elapsed<ramp) return elapsed*elapsed/(2*ramp*span);
-        float tail=EDGE_MS-elapsed;
+        float tail=total-elapsed;
         if (tail<ramp) return 1-tail*tail/(2*ramp*span);
         return (elapsed-ramp*.5f)/span;
     }
