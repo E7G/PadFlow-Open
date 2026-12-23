@@ -661,10 +661,12 @@ final class SwipeEntry {
         long shift=(long)p.args[2];
         float density=grid.getResources().getDisplayMetrics().density;
         float velocity=Math.abs(speed.x)/density;
+        float dx=up.getRawX()-approach.downX;
+        long elapsed=up.getEventTime()-up.getDownTime();
         int baseline=OverviewGate.switchTime(from,to,grid.getWidth(),end-start,velocity,
-                original,shift,android.animation.ValueAnimator.getDurationScale(),grid.getDisplay().getRefreshRate());
-        int ms=OverviewGate.sustainedTime(baseline,original,up.getRawX()-approach.downX,
-                density,up.getEventTime()-up.getDownTime(),velocity);
+                original,shift,android.animation.ValueAnimator.getDurationScale(),grid.getDisplay().getRefreshRate(),
+                dx,density,elapsed);
+        int ms=OverviewGate.sustainedTime(baseline,original,dx,density,elapsed,velocity);
         boolean fresh=!scroll.isFinished() && start==scroll.getCurrX() && start==grid.getScrollX() &&
                 scroll.getStartY()==0 && scroll.getCurrY()==0 && scroll.getFinalY()==0 &&
                 end==(int)callMethod(grid,"getScrollForPage",to);

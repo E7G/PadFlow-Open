@@ -19,15 +19,26 @@ final class OverviewGate {
     // The pager, not our code, chooses the next page. Shorten only a
     // fresh, one-page scroll to a floating task, before its first step.
     static int switchTime(int page,int next,int width,int pixels,float speed,int original,
-                          long shift,float scale,float hz) {
+                          long shift,float scale,float hz,float dx,float density,long elapsed) {
         if (page<0 || next<0 || Math.abs(page-next)!=1 || width<=0 ||
                 pixels==0 || Math.abs((long)pixels)>width ||
-                !Float.isFinite(speed) || speed<1.5f || original<240 || original>700 ||
+                !Float.isFinite(speed) || !Float.isFinite(dx) || !Float.isFinite(density) ||
+                density<=0 || elapsed<48 || elapsed>900 || original<240 || original>700 ||
                 shift<0 || shift>350 || scale!=1 || !(hz>=59 && hz<=61)) return original;
-        // About 11–15 frames at 60 Hz. Budget more for long remaining travel.
         int travel=Math.round(48f*Math.abs(pixels)/width);
-        int ms=180+travel+Math.round(24*Math.max(0,Math.min(1,3-speed)));
-        return Math.min(original,ms);
+        if (elapsed<=480 && speed>=1.5f)
+            return Math.min(original,180+travel+Math.round(24*Math.max(0,Math.min(1,3-speed))));
+
+        // A deliberate long drag can leave very little paging work even
+        // without a fling. Require both sustained travel and a moving UP.
+        // Ease into the ordinary page budget; never apply fast-fling credit.
+        float distance=Math.abs(dx);
+        if (distance<width*.45f || distance<320*density || distance>width) return original;
+        float steady=Math.min(speed,distance/density/elapsed);
+        if (steady<=.65f) return original;
+        float t=Math.min(1,(steady-.65f)/.85f);
+        int budget=204+travel+Math.round(96*(1-t*t*(3-2*t)));
+        return Math.min(original,budget);
     }
 
     // Retain most of the scroll when the last sample alone was fast.
@@ -44,7 +55,7 @@ final class OverviewGate {
     }
 
     static boolean switchStroke(float dx,float dy,long elapsed,long age) {
-        return elapsed>=48 && elapsed<=480 && age>=0 && age<=48 &&
+        return elapsed>=48 && elapsed<=900 && age>=0 && age<=48 &&
                 Float.isFinite(dx) && Math.abs(dx)>=160 && Math.abs(dy)<=Math.abs(dx)*.25f;
     }
 

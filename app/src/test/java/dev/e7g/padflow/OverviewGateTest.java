@@ -26,28 +26,72 @@ public final class OverviewGateTest {
 
     @Test public void switchOnlyPacesAnAdjacentPageWithBoundedTravel() {
         for (int sign:new int[]{-1,1}) {
-            int fast=OverviewGate.switchTime(1,1+sign,1920,sign*480,4,435,100,1,60);
+            int fast=OverviewGate.switchTime(1,1+sign,1920,sign*480,4,435,100,1,60,320,1.75f,180);
             assertEquals(192,fast);
-            assertTrue(OverviewGate.switchTime(1,1+sign,1920,sign*480,2,435,100,1,60)>fast);
-            assertTrue(OverviewGate.switchTime(1,1+sign,1920,sign*1600,4,435,100,1,60)>fast);
+            assertTrue(OverviewGate.switchTime(1,1+sign,1920,sign*480,2,435,100,1,60,320,1.75f,180)>fast);
+            assertTrue(OverviewGate.switchTime(1,1+sign,1920,sign*1600,4,435,100,1,60,320,1.75f,180)>fast);
         }
         for (int page:new int[]{-1,2,4})
-            assertEquals(435,OverviewGate.switchTime(2,page,1200,450,3,435,0,1,60));
+            assertEquals(435,OverviewGate.switchTime(2,page,1200,450,3,435,0,1,60,320,1.75f,180));
         for (int delta:new int[]{0,1201,-1201,Integer.MIN_VALUE})
-            assertEquals(435,OverviewGate.switchTime(1,0,1200,delta,3,435,0,1,60));
+            assertEquals(435,OverviewGate.switchTime(1,0,1200,delta,3,435,0,1,60,320,1.75f,180));
     }
 
     @Test public void switchNeverExtendsOrOverridesNonstandardTiming() {
         for (int original:new int[]{0,120,239,240,350,700,701}) {
-            int ms=OverviewGate.switchTime(0,1,1920,1920,1.5f,original,350,1,60);
+            int ms=OverviewGate.switchTime(0,1,1920,1920,1.5f,original,350,1,60,320,1.75f,180);
             assertTrue(ms<=original);
             if (original<240 || original>700) assertEquals(original,ms);
         }
         for (float v:new float[]{1.49f,0,-1,Float.NaN,Float.POSITIVE_INFINITY})
-            assertEquals(435,OverviewGate.switchTime(0,1,1920,800,v,435,250,1,60));
-        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,351,1,60));
-        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,250,.5f,60));
-        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,250,1,120));
+            assertEquals(435,OverviewGate.switchTime(0,1,1920,800,v,435,250,1,60,320,1.75f,180));
+        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,351,1,60,320,1.75f,180));
+        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,250,.5f,60,320,1.75f,180));
+        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,250,1,120,320,1.75f,180));
+    }
+
+    @Test public void steadyDragBudgetDependsOnBothVelocitiesAndRemainingTravel() {
+        for (int sign:new int[]{-1,1}) {
+            int last=435;
+            for (int i=0;i<=200;i++) {
+                int ms=OverviewGate.switchTime(1,1+sign,1920,sign*400,i/100f,435,0,1,60,
+                        sign*1310,1.75f,725);
+                assertTrue(ms<=last && ms>=214);
+                if (i<=65) assertEquals(435,ms);
+                if (i==100) assertTrue(ms>250 && ms<300);
+                if (i>104) assertEquals(last,ms);
+                last=ms;
+            }
+            assertTrue(last>240);
+            assertTrue(last<OverviewGate.switchTime(1,1+sign,1920,sign*1500,2,435,0,1,60,
+                    sign*1310,1.75f,725));
+        }
+    }
+
+    @Test public void steadyDragKeepsShortStoppedAndInterruptedScrolls() {
+        for (float distance:new float[]{800,1921,Float.NaN})
+            assertEquals(435,OverviewGate.switchTime(1,0,1920,400,2,435,0,1,60,distance,1.75f,725));
+        for (float density:new float[]{0,Float.NaN,5})
+            assertEquals(435,OverviewGate.switchTime(1,0,1920,400,2,435,0,1,60,1310,density,725));
+        for (int time:new int[]{47,901})
+            assertEquals(435,OverviewGate.switchTime(1,0,1920,400,2,435,0,1,60,1310,1.75f,time));
+        // Narrow viewport: covering half the page alone is not enough.
+        assertEquals(435,OverviewGate.switchTime(1,0,960,400,1,435,0,1,60,550,1.75f,400));
+        assertEquals(435,OverviewGate.switchTime(1,0,1920,400,2,435,0,1,60,900,1.75f,850));
+        assertEquals(435,OverviewGate.switchTime(1,0,1920,400,.65f,435,0,1,60,1310,1.75f,725));
+        assertEquals(435,OverviewGate.switchTime(1,3,1920,400,2,435,0,1,60,1310,1.75f,725));
+        assertEquals(435,OverviewGate.switchTime(1,0,1920,0,2,435,0,1,60,1310,1.75f,725));
+        assertEquals(435,OverviewGate.switchTime(1,0,1920,400,2,435,351,1,60,1310,1.75f,725));
+        assertEquals(435,OverviewGate.switchTime(1,0,1920,400,2,435,0,0,60,1310,1.75f,725));
+        assertEquals(435,OverviewGate.switchTime(1,0,1920,400,2,435,0,1,120,1310,1.75f,725));
+        assertEquals(240,OverviewGate.switchTime(1,0,1920,400,1,240,0,1,60,1310,1.75f,725));
+    }
+
+    @Test public void steadyDragMatchesFlingAtSharedSpeedThreshold() {
+        int a=OverviewGate.switchTime(0,1,1920,800,1.5f,435,0,1,60,1310,1.75f,480);
+        int b=OverviewGate.switchTime(0,1,1920,800,1.5f,435,0,1,60,1310,1.75f,481);
+        assertEquals(a,b);
+        assertEquals(435,OverviewGate.switchTime(0,1,1920,800,1.5f,435,0,1,60,320,1.75f,481));
     }
 
     @Test public void longFastSwitchUsesBothClocksInEitherDirection() {
@@ -89,7 +133,8 @@ public final class OverviewGateTest {
             assertTrue(OverviewGate.switchStroke(dx,60,300,8));
             assertFalse(OverviewGate.switchStroke(dx,-510,300,8));
             assertFalse(OverviewGate.switchStroke(dx,0,300,49));
-            assertFalse(OverviewGate.switchStroke(dx,0,481,0));
+            assertTrue(OverviewGate.switchStroke(dx,0,725,0));
+            assertFalse(OverviewGate.switchStroke(dx,0,901,0));
             assertFalse(OverviewGate.switchStroke(dx,0,300,-1));
         }
         assertFalse(OverviewGate.switchStroke(Float.NaN,0,300,0));
