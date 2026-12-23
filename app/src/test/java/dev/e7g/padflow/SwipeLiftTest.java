@@ -232,6 +232,29 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void acceptedSlopeSeamStillOwnsTheLastCompactFrame() {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        assertTrue(s.move(1248,748,178));
+        assertTrue(s.project(23,0,0,1920,1200,200));
+        s.pause(true);
+        assertTrue(s.ready(247));
+        // Rise 460, slope target 462: acquired but smoothstep is below 1.
+        assertFalse(s.move(1268,740,265));
+        assertEquals(1,s.corner);
+        assertTrue(s.project(23,0,0,1920,1200,275));
+        float x=s.tx+s.crop.pad,y=s.ty;
+        s.releaseAt(1282,730,295,false,false);
+        s.paceReach(1,60,1);
+        s.tuneReach(300,true);
+        s.destination(true);
+        assertTrue(s.reachClock());
+        assertTrue(s.project(23,100,50,1600,1000,295));
+        assertEquals(x,100+s.tx+s.crop.pad,.01);
+        assertEquals(y,50+s.ty,.01);
+    }
+
     @Test public void continuedDiagonalKeepsItsLastProjectedGripAcrossRelease() {
         SwipeLift s=rolling(1);
         float x=s.tx+s.crop.pad,y=s.ty;
@@ -247,6 +270,31 @@ public class SwipeLiftTest {
         assertTrue(s.project(23,100,50,1600,1000,325));
         assertTrue(100+s.tx+s.crop.pad>x);
         assertTrue(50+s.ty<y);
+    }
+
+    @Test public void onePixelReturnWithinTheRollingSeamKeepsTheEarnedDwell() {
+        SwipeLift s=rolling(1);
+        assertFalse(s.move(1275,732,277));
+        // Both samples are below full progress. The second is still
+        // outward and higher than the last unassisted hit (1264,736).
+        assertFalse(s.move(1274,733,288));
+        assertTrue(s.ready(289));
+        s.releaseAt(1282,730,330,false,false);
+        assertEquals(1,s.corner);
+    }
+
+    @Test public void correctionsCannotWalkFromThePeakOrCarryOverToSplit() {
+        SwipeLift s=rolling(1);
+        assertFalse(s.move(1279,727,280));
+        assertFalse(s.move(1278,728,283));
+        assertFalse(s.move(1277,729,286));
+        assertFalse(s.move(1276,730,289));
+        assertTrue(s.move(1275,731,292));
+        assertEquals(-1,s.corner);
+        s=rolling(-1);
+        assertFalse(s.move(641,727,280));
+        assertTrue(s.move(642,728,283));
+        assertEquals(-1,s.corner);
     }
 
     @Test public void slopeMarginCannotWalkDownTheScreenOrReplacePause() {
@@ -756,6 +804,43 @@ public class SwipeLiftTest {
         s.pause(true);
         assertTrue(s.project(23,40,50,1600,1000,244));
         return s;
+    }
+
+    @Test public void smallCompactCorrectionPreservesForwardMotionOnEachAxis() {
+        SwipeLift s=projectedReach();
+        float x=40+s.tx+s.crop.pad,y=50+s.ty;
+        assertFalse(s.move(1339,592,260));
+        assertTrue(s.project(23,100,50,1600,1000,261));
+        assertEquals(x+5,100+s.tx+s.crop.pad,.01);
+        assertEquals(y,50+s.ty,.01);
+        // Both simulators use the same bounds; no accumulating allowance.
+        assertTrue(s.project(23,150,80,1600,1000,261));
+        assertEquals(y,80+s.ty,.01);
+        assertFalse(s.move(1337,582,272));
+        assertTrue(s.project(23,0,0,1920,1200,274));
+        assertEquals(x+5,s.tx+s.crop.pad,.01);
+        assertEquals(y-4,s.ty,.01);
+        s.releaseAt(1337,582,290,false,false);
+        assertTrue(s.project(23,0,0,1920,1200,290));
+        assertEquals(x+5,s.tx+s.crop.pad,.01);
+    }
+
+    @Test public void smallCorrectionCannotWalkOrLockTheGesture() {
+        SwipeLift s=projectedReach();
+        float y=50+s.ty;
+        for (int step:new int[]{4,8}) {
+            assertFalse(s.move(1334,586+step,250+step));
+            assertTrue(s.project(23,0,0,1920,1200,260+step));
+            assertEquals(y+(step==4 ? 0 : step),s.ty,.01);
+        }
+        assertTrue(s.move(960,600,280));
+        assertEquals(-1,s.corner);
+        s.releaseAt(960,600,292,false,false);
+        assertFalse(s.canBridge(23));
+        s=projectedReach();
+        assertFalse(s.move(1334,592,420));
+        assertTrue(s.project(23,0,0,1920,1200,425));
+        assertEquals(y+6,s.ty,.01);
     }
 
     @Test public void slowDriftStartsFromTheLastGripAcrossBothSimulators() {

@@ -323,11 +323,18 @@ final class SwipeLift {
     // Keep straight home/overview and the horizontal switch lane intact.
     // A short diagonal must progress both upward and to the intended side.
     private boolean rolling;
-    private float slopeX,slopeY;
+    private float slopeX,slopeY,rollRight,rollTop;
 
     private float currentReach() {
         if (rolling) return 1;
-        return reachable ? reach(x,y,origin,width,height,density) : 0;
+        if (!reachable) return 0;
+        float lane=reach(x,y,origin,width,height,density);
+        // Selection tolerates the last fraction of the smoothstep, but
+        // project() needs an exact compact pose to keep the visible grip.
+        // Snap only after acquisition; never change the input hit test.
+        if (corner==1 && quick && following && lane>=.999f &&
+                centralStroke(origin,width,height,density)) return 1;
+        return lane;
     }
 
     // The thumb lane's required rise grows 1.5 px per outward pixel.
@@ -335,17 +342,33 @@ final class SwipeLift {
     // earned. Keep only a small continuation from the last real hit.
     // Never expand initial acquisition or accumulate slop across MOVEs.
     private float trackReach(float px,float py) {
+        boolean continued=rolling;
         rolling=false;
         if (!reachable) return 0;
         float lane=reach(px,py,origin,width,height,density);
         if (lane>=.999f) {
             slopeX=px;
             slopeY=py;
-        } else if (quick && corner>=0 && following && py<=y &&
-                (corner==1 ? px>=x : px<=x) && centralStroke(origin,width,height,density) &&
+        } else if (quick && corner>=0 && following &&
+                centralStroke(origin,width,height,density) &&
                 height-py+8*density>=1.5f*Math.abs(px-origin)) {
             float dx=px-slopeX,dy=py-slopeY,limit=18*density;
-            rolling=dx*dx+dy*dy<=limit*limit;
+            if (dx*dx+dy*dy<=limit*limit) {
+                // A small correction between two samples outside the
+                // full lane used to restart dwell just before release.
+                // Only a continuing right roll has a peak. Stay beyond
+                // the actual hit and never move the peak backwards.
+                if (continued && corner==1) {
+                    float slack=2*density;
+                    rolling=dx>=0 && dy<=0 && px>=rollRight-slack && py<=rollTop+slack;
+                    rollRight=Math.max(rollRight,px);
+                    rollTop=Math.min(rollTop,py);
+                } else {
+                    rolling=py<=y && (corner==1 ? px>=x : px<=x);
+                    rollRight=px;
+                    rollTop=py;
+                }
+            }
         }
         return rolling ? 1 : lane;
     }
@@ -747,6 +770,7 @@ final class SwipeLift {
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
         dockPose=-1;
+        boolean hadGrip=projectedReach;
         if (!released) projectedReach=portraitFlush=portraitRim=false;
         if (task!=id || !live() || !(w>0 && h>0) ||
                 !Float.isFinite(left+top+w+h)) return false;
@@ -781,6 +805,19 @@ final class SwipeLift {
         // destination. The real UP still controls eligibility and timing.
         if (corner==1 && strength==1 && approach==1 && waitForLanding()) {
             if (!released) {
+                // The last MOVE can still be presented after UP. Suppress
+                // only tiny backwards corrections of an already compact
+                // tile, relative to its submitted grip, not the last sample.
+                // Never filter the finger, selection, or cancellation.
+                if (hadGrip && quick && lastPosition-begun<=365 &&
+                        centralStroke(origin,width,height,density)) {
+                    float dx=leftGrip-reachLeft,dy=topGrip-reachTop;
+                    float limit=4*density;
+                    if (dx>=-limit && dy<=limit && closeProjection(dx,dy,false)) {
+                        leftGrip=Math.max(leftGrip,reachLeft);
+                        topGrip=Math.min(topGrip,reachTop);
+                    }
+                }
                 projectedReach=true;
                 reachLeft=leftGrip;
                 reachTop=topGrip;
