@@ -241,6 +241,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // Hidden tasks can have empty bounds while switching desktops.
         if (!getBooleanField(info,"isVisible")) {
             exiting=false;
+            switchHome=null;
             if (header!=null) {
                 boolean minimized=m.departing() && !pending.isEmpty();
                 liveRotation.reset();
@@ -271,6 +272,19 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             handler.post(raiseVisible);
         }
         if (focused && focusChanged && header!=null) slots.show(m,true);
+        // Position-only acknowledgement while the same mini is leaving.
+        // Keep its projected pose AND its normal restore point. Do not
+        // consume a rotation, focus change, IME adjustment or resize here.
+        if (switchHome!=null && exiting && !focusChanged && !focused && ox==0 && oy==0 &&
+                switchHome.staged(next.left,next.top,next.width(),next.height(),r,
+                        SystemClock.elapsedRealtime()) && stable.left==m.left && stable.top==m.top &&
+                stable.right==m.right && stable.bottom==m.bottom && switchMini()) {
+            android.util.Log.d("PadFlowLift","quick alignment acknowledged");
+            return true;
+        }
+        // No late rollback across a new layout or a fresh interaction.
+        if (switchHome!=null && (focusChanged || !switchHome.original(next.left,next.top,
+                next.width(),next.height(),r))) switchHome=null;
         if (header!=null && bounds.equals(next) && offsetX==ox && offsetY==oy && r==rotation &&
                 stable.left==m.left && stable.top==m.top && stable.right==m.right && stable.bottom==m.bottom) {
             scheduleCorner(false);
@@ -831,14 +845,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
-    private void setRaised(boolean value) {
+    private void setRaised(boolean value) { setRaised(value,null); }
+
+    private void setRaised(boolean value,OverviewGate.SwitchHome home) {
         Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+        if (home!=null) callMethod(wct,"setBounds",token,
+                new Rect(0,home.inset(),home.width(),home.inset()+home.height()));
         callMethod(wct,"setAlwaysOnTop",token,value);
         callMethod(organizer,"applyTransaction",wct);
         raised=value;
     }
 
-    private void lowerForExit() {
+    private void lowerForExit() { lowerForExit(null); }
+
+    private void lowerForExit(OverviewGate.SwitchHome home) {
         exiting=true;
         handler.removeCallbacks(raiseVisible);
         if (!raised) return;
@@ -848,7 +868,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     getIntField(live,"userId")==getIntField(currentInfo,"userId") &&
                     getIntField(live,"displayId")==0) {
                 Object pins=getObjectField(decor,"mPinnedLayerController");
-                if (pins==null || !(boolean)callMethod(pins,"isPinned",live.taskId)) setRaised(false);
+                if (pins==null || !(boolean)callMethod(pins,"isPinned",live.taskId)) {
+                    if (home!=null && (!plainMiniRoot(live) || !bounds.equals(nativeBounds(live)) ||
+                            !getBooleanField(live,"isResizeable") || !getBooleanField(live,"supportsMultiWindow")))
+                        home=null;
+                    setRaised(false,home);
+                    switchHome=home;
+                }
             }
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
@@ -2281,21 +2307,71 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private long switchAt=-1;
+    private OverviewGate.SwitchHome switchHome;
+
+    private boolean switchMini() {
+        return idle() && drawn==Motion.Mode.MINI && m.miniTranslationOnly() && transformed &&
+                offsetX==0 && offsetY==0 && !viewport.adjusted && imeCrop==0 && !m.fit.active() &&
+                slots.keyboardTop()==Integer.MAX_VALUE && !landing.pending() && !veil.visible() &&
+                barTransition==null && driver==null && !miniTap.pending() && !scheduled &&
+                m.w==bounds.width() && m.h==bounds.height();
+    }
+
+    private static Rect nativeBounds(RunningTaskInfo info) {
+        return (Rect)callMethod(getObjectField(getObjectField(info,"configuration"),
+                "windowConfiguration"),"getBounds");
+    }
+
+    private static boolean plainMiniRoot(RunningTaskInfo live) {
+        return ShellEntry.eligible(live) && getBooleanField(live,"isVisible") &&
+                !getBooleanField(live,"isFocused") && !(boolean)callMethod(live,"hasParentTask");
+    }
+
+    // Only undo our exact interim origin after an abandoned switch. A
+    // rebound task, app-chosen bounds or a new user gesture wins instead.
+    private void undoSwitchOrigin() {
+        OverviewGate.SwitchHome home=switchHome;
+        switchHome=null;
+        if (home==null || closed || !exiting || raised || lastFocused || !switchMini()) return;
+        try {
+            RunningTaskInfo live=liveVisibleTask();
+            if (live==null || !plainMiniRoot(live) || locked() || stable.top!=home.inset()) return;
+            Object controller=getObjectField(decor,"mDesktopTasksController");
+            Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",m.slotUser);
+            if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return;
+            Rect area=nativeBounds(live);
+            if (!home.staged(area.left,area.top,area.width(),area.height(),rotation,
+                    SystemClock.elapsedRealtime())) return;
+            Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            callMethod(wct,"setBounds",token,new Rect(home.x(),home.y(),
+                    home.x()+home.width(),home.y()+home.height()));
+            callMethod(organizer,"applyTransaction",wct);
+        } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+    }
+
     // Once mode=1, clover reports false and ignores setAlwaysOnTop(false)
     // even if the stored flag would become effective on the next mode=5.
     void beforeFullscreen(int user) {
         if (!raised || !idle() || !aboveRecents(user) || lastFocused || barTransition!=null ||
                 (int)callStaticMethod(android.os.UserHandle.class,"myUserId")!=user) return;
-        lowerForExit();
+        // Reuse the single unpin transaction. The miniature is already
+        // positioned by Shell; no extra frame or global animation change.
+        OverviewGate.SwitchHome home=switchMini() ? OverviewGate.SwitchHome.centered(
+                bounds.left,bounds.top,bounds.width(),bounds.height(),rotation,
+                Math.round(m.displayWidth),Math.round(m.displayHeight),m.density,stable.top,
+                SystemClock.elapsedRealtime()) : null;
+        lowerForExit(home);
         if (!raised) {
             switchAt=SystemClock.elapsedRealtime();
-            android.util.Log.d("PadFlowLift","quick release applied");
+            android.util.Log.d("PadFlowLift",switchHome==null ?
+                    "quick release applied" : "quick release aligned");
         }
         handler.postDelayed(restoreAfterSwitch,650);
     }
 
     private final Runnable restoreAfterSwitch=()->{
         switchAt=-1;
+        undoSwitchOrigin();
         if (!closed && exiting && header!=null && !raised) {
             exiting=false;
             if (lastFocused) keepVisible();

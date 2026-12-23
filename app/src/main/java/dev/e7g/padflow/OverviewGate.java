@@ -35,6 +35,27 @@ final class OverviewGate {
                 Float.isFinite(dx) && Math.abs(dx)>=160 && Math.abs(dy)<=Math.abs(dx)*.25f;
     }
 
+    // During a quick relaunch WM can position the window in fullscreen
+    // coordinates before its freeform parent relinquishes its transform.
+    // Keep the native offset out of that interval, not out of normal use.
+    record SwitchHome(int x,int y,int width,int height,int turn,int inset,long since) {
+        static SwitchHome centered(int x,int y,int w,int h,int turn,int sw,int sh,float d,int inset,long now) {
+            if (turn!=1 || sw!=1920 || sh!=1200 || d!=1.75f || inset!=49 || now<0 ||
+                    w!=DockCrop.taskWidth(sw,d) || h!=DockCrop.taskHeight(sh,d) ||
+                    x!=(sw-w)/2 || y!=(sh-h)/2) return null;
+            return new SwitchHome(x,y,w,h,turn,inset,now);
+        }
+
+        boolean original(int left,int top,int w,int h,int rotation) {
+            return left==x && top==y && w==width && h==height && rotation==turn;
+        }
+
+        boolean staged(int left,int top,int w,int h,int rotation,long now) {
+            return left==0 && top==inset && w==width && h==height && rotation==turn &&
+                    now>=since && now-since<=900;
+        }
+    }
+
     record SwitchRoot(int id,int user,Object token,int width,int height) {
         boolean matches(int task,int owner,Object current,int mode,int display,boolean parent) {
             return id>=0 && user>=0 && token!=null && width>0 && height>0 &&

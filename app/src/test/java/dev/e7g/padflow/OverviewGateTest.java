@@ -62,6 +62,35 @@ public final class OverviewGateTest {
         assertFalse(OverviewGate.retryCandidate(8,100,null));
     }
 
+    @Test public void onlyCenterLaunchedLandscapeMinisMayStageTheOrigin() {
+        assertNotNull(OverviewGate.SwitchHome.centered(601,156,718,888,1,1920,1200,1.75f,49,100));
+        assertNull(OverviewGate.SwitchHome.centered(601,156,718,888,1,1920,1200,1.75f,0,100));
+        for (int i=0;i<7;i++)
+            assertNull(OverviewGate.SwitchHome.centered(i==0?600:601,i==1?157:156,
+                    i==2?717:718,i==3?889:888,i==4?3:1,i==5?1921:1920,1200,i==6?2:1.75f,49,100));
+    }
+
+    @Test public void stagedOriginNeverOwnsDifferentGeometryOrLateAck() {
+        var home=OverviewGate.SwitchHome.centered(601,156,718,888,1,1920,1200,1.75f,49,100);
+        assertTrue(home.staged(0,49,718,888,1,100));
+        assertTrue(home.staged(0,49,718,888,1,750));
+        assertFalse(home.staged(0,49,718,888,1,99));
+        assertFalse(home.staged(0,49,718,888,1,1001));
+        assertFalse(home.staged(0,49,718,888,0,750));
+        assertFalse(home.staged(601,156,718,888,1,750));
+        assertFalse(home.staged(0,0,1920,1200,1,750));
+        assertFalse(home.staged(0,0,718,888,1,750));
+    }
+
+    @Test public void oldHomeIsNotAStagedOrReboundTask() {
+        var home=OverviewGate.SwitchHome.centered(601,156,718,888,1,1920,1200,1.75f,49,100);
+        assertTrue(home.original(601,156,718,888,1));
+        assertFalse(home.original(0,49,718,888,1));
+        assertFalse(home.original(601,156,718,888,3));
+        assertFalse(home.original(601,156,720,889,1));
+        assertFalse(home.original(605,156,718,888,1));
+    }
+
     @Test public void fullscreenRestoreNeverFollowsTaskReuseOrAChild() {
         Object key=new Object();
         var root=new OverviewGate.SwitchRoot(9,0,key,1920,1200);
