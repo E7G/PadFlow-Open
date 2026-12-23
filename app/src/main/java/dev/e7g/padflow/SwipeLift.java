@@ -341,6 +341,7 @@ final class SwipeLift {
         return t*t*(3-2*t);
     }
 
+    boolean quickReach() { return quick && waitForLanding(); }
     int dwellMs() { return quick ? 52 : DWELL_MS; }
     private int stillMs() { return quick ? 64 : STILL_MS; }
     boolean split() { return reachable && corner==0; }

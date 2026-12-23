@@ -26,6 +26,10 @@ final class CornerRelay extends BroadcastReceiver {
         shell.postDelayed(()->{ if (pending==offer) pending=null; },2500);
     }
 
+    static void phase(int value) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.switch",value);
+    }
+
     static void beforeFullscreen(int id) {
         if (android.os.Looper.myLooper()==android.os.Looper.getMainLooper()) return;
         try {
@@ -35,6 +39,7 @@ final class CornerRelay extends BroadcastReceiver {
             android.os.ResultReceiver response=new android.os.ResultReceiver(null) {
                 @Override protected void onReceiveResult(int code,android.os.Bundle data) { done.countDown(); }
             };
+            phase(1);
             long start=SystemClock.elapsedRealtime();
             Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
                     .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
@@ -42,6 +47,7 @@ final class CornerRelay extends BroadcastReceiver {
             app.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
             long wait=60-(SystemClock.elapsedRealtime()-start);
             if (wait>0) done.await(wait,java.util.concurrent.TimeUnit.MILLISECONDS);
+            phase(6);
             android.util.Log.d("PadFlowLift","quick release ms="+(SystemClock.elapsedRealtime()-start));
         } catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
@@ -49,17 +55,28 @@ final class CornerRelay extends BroadcastReceiver {
 
     private void finishSwitch(int id,long time,android.os.ResultReceiver reply) {
         Switch s=pending;
-        if (s!=null && OverviewGate.releaseBeforeSwitch(id,s.started,time,SystemClock.elapsedRealtime())
-                && s.shell.post(()->{
-                    try {
-                        if (pending!=s || !OverviewGate.releaseBeforeSwitch(id,s.started,time,
-                                SystemClock.elapsedRealtime())) return;
-                        pending=null;
-                        s.finish.accept(id);
-                    } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
-                    finally { reply.send(0,null); }
-                })) return;
+        phase(2);
+        if (s!=null && OverviewGate.releaseBeforeSwitch(id,s.started,time,SystemClock.elapsedRealtime())) {
+            // Delivery was already queued. Do not enqueue it a second time
+            // on the same Shell loop. An unknown owner uses the old route.
+            if (android.os.Looper.myLooper()==s.shell.getLooper()) {
+                release(s,id,time,reply);
+                return;
+            }
+            if (s.shell.post(()->release(s,id,time,reply))) return;
+        }
         reply.send(0,null);
+    }
+
+    private void release(Switch s,int id,long time,android.os.ResultReceiver reply) {
+        try {
+            if (pending!=s || !OverviewGate.releaseBeforeSwitch(id,s.started,time,
+                    SystemClock.elapsedRealtime())) return;
+            pending=null;
+            phase(3);
+            s.finish.accept(id);
+        } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+        finally { reply.send(0,null); }
     }
 
     static void send(Context context,int id,int corner) {
@@ -78,10 +95,10 @@ final class CornerRelay extends BroadcastReceiver {
         } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
     }
 
-    void install(Context app) {
+    void install(Context app,android.os.Handler queue) {
         if (installed || app==null) return;
         try {
-            app.registerReceiver(this,new IntentFilter(ACTION),ACCESS,null,Context.RECEIVER_EXPORTED);
+            app.registerReceiver(this,new IntentFilter(ACTION),ACCESS,queue,Context.RECEIVER_EXPORTED);
             installed=true;
         } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
     }

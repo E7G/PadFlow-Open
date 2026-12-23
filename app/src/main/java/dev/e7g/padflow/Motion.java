@@ -671,6 +671,16 @@ final class Motion {
                 scale>0 && scale==fit.zoom && extraX==0 && !gridDrag && !carrySize;
     }
 
+    // The aligned origin is temporary. Never reuse it over a lifted,
+    // fitted, displaced or not-yet-submitted normal window.
+    boolean switchPose(Mode drawn,boolean transformed,int left,int top) {
+        if (drawn!=mode) return false;
+        if (mode==Mode.MINI) return transformed && miniTranslationOnly();
+        return mode==Mode.NORMAL && !transformed && atHome() && x==left && y==top &&
+                !departing && !projectionPending && !lift.rising() && lift.factor==1 &&
+                !fit.active() && scale==1 && scaleX()==1;
+    }
+
     boolean atHome() {
         return translationOnly() && x==homeX && y==homeY;
     }

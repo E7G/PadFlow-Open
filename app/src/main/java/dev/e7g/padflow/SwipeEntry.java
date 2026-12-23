@@ -106,6 +106,7 @@ final class SwipeEntry {
     private boolean signalled;
     private boolean waitingForStill,askedPause;
     private long checkedDue=-1;
+    private int pauseStage;
     private final Runnable checkStill=this::checkStill;
 
     private boolean guidePosted;
@@ -141,7 +142,13 @@ final class SwipeEntry {
             if (waitingForStill) main.removeCallbacks(checkStill);
             waitingForStill=false;
         } else if (!waitingForStill && checkedDue!=due) {
-            waitingForStill=main.postAtTime(checkStill,due);
+            // The gesture deadline may fall behind a traversal barrier.
+            // Use the same Looper, order and cancellation token. Only the
+            // check is asynchronous; Quickstep still owns the actual alarm.
+            android.os.Message next=android.os.Message.obtain(main,checkStill);
+            if (QUICK_GUIDE && lift.quickReach())
+                next.setAsynchronous(true);
+            waitingForStill=main.sendMessageAtTime(next,due);
         }
     }
 
@@ -154,8 +161,10 @@ final class SwipeEntry {
         if (handler==null || consumer==null || finishing || !shown) return;
         if (lift.pauseDue()>now) { trackStill(); return; }
         checkedDue=lift.pauseDue();
+        pauseStage=1;
         if (!lift.canAskPause(now) || !hint.drewTargets() ||
                 android.os.Build.VERSION.SDK_INT!=37 || !"clover".equals(android.os.Build.DEVICE)) return;
+        pauseStage=2;
         try {
             if (!valid() || getObjectField(consumer,"mInteractionHandler")!=handler ||
                     getObjectField(handler,"mGestureState")!=gesture ||
@@ -165,8 +174,10 @@ final class SwipeEntry {
                     getBooleanField(handler,"mIsMotionPaused") ||
                     getBooleanField(handler,"mIsSwipeForSplit") ||
                     (boolean)callMethod(overview,"isSplitSelectionActive") ||
-                    OverviewEntry.isModal(overview) || callMethod(overview,"getRunningTaskView")!=card ||
-                    !OverviewEntry.sameTask(card,task)) return;
+                    OverviewEntry.isModal(overview)) return;
+            pauseStage=3;
+            if (callMethod(overview,"getRunningTaskView")!=card || !OverviewEntry.sameTask(card,task)) return;
+            pauseStage=4;
             Object detector=getObjectField(consumer,"mMotionPauseDetector");
             if (detector==null || getBooleanField(detector,"mDisallowPause") ||
                     getBooleanField(detector,"mMakePauseHarderToTrigger") ||
@@ -181,6 +192,7 @@ final class SwipeEntry {
                             (long)callMethod(alarm,"getLastSetTimeout"),(boolean)callMethod(alarm,"alarmPending"))) {
                 callMethod(alarm,"setAlarm",0L);
                 askedPause=true;
+                pauseStage=5;
             }
         } catch (Throwable unsupported) { /* keep native dwell on an unknown host */ }
     }
@@ -576,9 +588,12 @@ final class SwipeEntry {
         int start=scroll.getStartX(),end=scroll.getFinalX();
         int original=(int)callMethod(scroll,"getDuration");
         long shift=(long)p.args[2];
-        int ms=OverviewGate.switchTime(from,to,grid.getWidth(),end-start,
-                Math.abs(speed.x)/grid.getResources().getDisplayMetrics().density,
+        float density=grid.getResources().getDisplayMetrics().density;
+        float velocity=Math.abs(speed.x)/density;
+        int baseline=OverviewGate.switchTime(from,to,grid.getWidth(),end-start,velocity,
                 original,shift,android.animation.ValueAnimator.getDurationScale(),grid.getDisplay().getRefreshRate());
+        int ms=OverviewGate.sustainedTime(baseline,original,up.getRawX()-approach.downX,
+                density,up.getEventTime()-up.getDownTime(),velocity);
         boolean fresh=!scroll.isFinished() && start==scroll.getCurrX() && start==grid.getScrollX() &&
                 scroll.getStartY()==0 && scroll.getCurrY()==0 && scroll.getFinalY()==0 &&
                 end==(int)callMethod(grid,"getScrollForPage",to);
@@ -587,7 +602,7 @@ final class SwipeEntry {
             if (shift>ms) p.args[2]=(long)ms;
         }
         if (switchReports++<8) android.util.Log.d("PadFlowLift","floating page "+original+" -> "+
-                (fresh ? ms : original)+" fresh="+fresh+" shift="+shift);
+                (fresh ? ms : original)+" base="+baseline+" fresh="+fresh+" shift="+shift);
     }
 
     private boolean reportedPage,reportedSettle,reportedReturn;
@@ -823,7 +838,7 @@ final class SwipeEntry {
                 early=woke=fresh=quietWake=false;
                 remote=-1;
                 nextTry=down+SwipeLift.Preview.FIRST;
-                retries=0; askedPause=false; checkedDue=-1;
+                retries=0; askedPause=false; checkedDue=-1; pauseStage=0;
                 main.postDelayed(idle,8000);
             }
             return;
@@ -999,7 +1014,7 @@ final class SwipeEntry {
                     " firstPhase="+hint.firstPhase()+" remoteMs="+remote+" woke="+woke+
                     " fresh="+fresh+" bothSpan="+hint.bothSpan()+
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
-                    " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down));
+                    " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage);
             shadePeers(lift.peerAlpha(false),true);
             releaseGeneration=RemoteDock.generation();
             finishing=true;

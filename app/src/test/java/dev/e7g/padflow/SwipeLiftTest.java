@@ -167,6 +167,7 @@ public class SwipeLiftTest {
             s.move(960+dir*370,600,205);
             assertEquals(dir<0?0:1,s.corner);
             assertEquals(dir<0,s.split());
+            assertTrue(s.quickReach());
             assertTrue(s.waitForLanding());
             assertEquals(dir>0,s.fadePeers());
             assertEquals(269,s.pauseDue());
@@ -175,6 +176,7 @@ public class SwipeLiftTest {
             assertTrue(s.ready(290));
             s.move(960,600,303);
             assertFalse(s.fadePeers());
+            assertFalse(s.quickReach());
             s.releaseAt(960,600,310,false,false);
             assertEquals(-1,s.corner);
         }

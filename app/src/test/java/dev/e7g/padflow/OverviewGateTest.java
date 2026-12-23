@@ -41,6 +41,40 @@ public final class OverviewGateTest {
         assertEquals(435,OverviewGate.switchTime(0,1,1920,800,3,435,250,1,120));
     }
 
+    @Test public void longFastSwitchUsesBothClocksInEitherDirection() {
+        for (int sign:new int[]{-1,1}) {
+            float dx=sign*1310;
+            int ms=OverviewGate.sustainedTime(209,572,dx,1.75f,295,2.6f);
+            assertTrue(ms>=159 && ms<=170);
+            assertEquals(209,OverviewGate.sustainedTime(209,572,dx,1.75f,295,1.7f));
+            assertEquals(209,OverviewGate.sustainedTime(209,572,dx,1.75f,440,4));
+            assertEquals(209,OverviewGate.sustainedTime(209,572,sign*300,1.75f,50,4));
+            assertEquals(150,OverviewGate.sustainedTime(192,572,dx,1.75f,240,4));
+        }
+    }
+
+    @Test public void switchCreditCannotBypassTheOriginalTimingGate() {
+        for (int duration:new int[]{180,202,240,400,700})
+            assertEquals(duration,OverviewGate.sustainedTime(duration,duration,1310,1.75f,228,5));
+        for (float f:new float[]{Float.NaN,Float.POSITIVE_INFINITY,0,-1}) {
+            assertEquals(209,OverviewGate.sustainedTime(209,572,1310,f,220,4));
+            assertEquals(209,OverviewGate.sustainedTime(209,572,1310,1.75f,220,f));
+            assertEquals(209,OverviewGate.sustainedTime(209,572,f,1.75f,220,4));
+        }
+        for (long elapsed:new long[]{-1,0,47,481})
+            assertEquals(209,OverviewGate.sustainedTime(209,572,1310,1.75f,elapsed,4));
+    }
+
+    @Test public void fasterSwitchIsMonotonicAndLimitedToThreeFrames() {
+        int last=225;
+        for (int i=0;i<=500;i++) {
+            int ms=OverviewGate.sustainedTime(225,650,1440,1.75f,175,i/100f);
+            assertTrue(ms<=last && ms>=175);
+            last=ms;
+        }
+        assertEquals(175,last);
+    }
+
     @Test public void switchRejectsUpwardPullsAndLateRelease() {
         for (int dx:new int[]{-800,800}) {
             assertTrue(OverviewGate.switchStroke(dx,60,300,8));
@@ -62,7 +96,7 @@ public final class OverviewGateTest {
         assertFalse(OverviewGate.retryCandidate(8,100,null));
     }
 
-    @Test public void onlyCenterLaunchedLandscapeMinisMayStageTheOrigin() {
+    @Test public void onlyCenteredLandscapeTasksMayStageTheOrigin() {
         assertNotNull(OverviewGate.SwitchHome.centered(601,156,718,888,1,1920,1200,1.75f,49,100));
         assertNull(OverviewGate.SwitchHome.centered(601,156,718,888,1,1920,1200,1.75f,0,100));
         for (int i=0;i<7;i++)

@@ -131,8 +131,12 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             catch (Throwable missing) { report(missing); }
             findAndHookMethod("com.android.wm.shell.sysui.ShellInit",p.classLoader,"init",new XC_MethodHook(){
                 @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (!p.hasThrowable()) new Handler(Looper.getMainLooper()).post(()->{
-                        try { relay.install(AndroidAppHelper.currentApplication()); }
+                    if (p.hasThrowable()) return;
+                    Looper owner=Looper.myLooper();
+                    Handler queue="clover".equals(Build.DEVICE) && owner!=null &&
+                            "wmshell.main".equals(owner.getThread().getName()) ? Handler.createAsync(owner) : null;
+                    new Handler(Looper.getMainLooper()).post(()->{
+                        try { relay.install(AndroidAppHelper.currentApplication(),queue); }
                         catch (Throwable failure) { report(failure); }
                     });
                 }

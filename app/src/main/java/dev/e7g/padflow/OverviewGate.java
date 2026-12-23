@@ -30,6 +30,19 @@ final class OverviewGate {
         return Math.min(original,ms);
     }
 
+    // Retain most of the scroll when the last sample alone was fast.
+    // A long, sustained swipe can spend up to three fewer display frames
+    // settling. Preserve the original duration for an ineligible page.
+    static int sustainedTime(int baseline,int original,float dx,float density,long elapsed,float speed) {
+        if (baseline>=original || baseline<180 || baseline>252 || elapsed<48 || elapsed>480 ||
+                !Float.isFinite(dx) || !(density>0) || !Float.isFinite(density) ||
+                !Float.isFinite(speed) || Math.abs(dx)<240*density) return baseline;
+        float sustained=Math.min(speed,Math.abs(dx)/density/elapsed);
+        if (!(sustained>1.75f)) return baseline;
+        float t=Math.min(1,(sustained-1.75f)/.95f);
+        return Math.max(150,baseline-Math.round(50*t*t*(3-2*t)));
+    }
+
     static boolean switchStroke(float dx,float dy,long elapsed,long age) {
         return elapsed>=48 && elapsed<=480 && age>=0 && age<=48 &&
                 Float.isFinite(dx) && Math.abs(dx)>=160 && Math.abs(dy)<=Math.abs(dx)*.25f;

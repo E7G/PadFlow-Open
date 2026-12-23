@@ -23,6 +23,32 @@ public class MotionTest {
     static void tap(Motion m) {
         m.begin(); m.end(MOVE,0,0,0,0,0,0,true,0); settle(m);
     }
+    @Test public void switchPoseRequiresAnExactRestingOrigin() {
+        Motion m=pad();
+        assertTrue(m.switchPose(NORMAL,false,250,270));
+        assertFalse(m.switchPose(NORMAL,true,250,270));
+        assertFalse(m.switchPose(MINI,false,250,270));
+        assertFalse(m.switchPose(NORMAL,false,251,270));
+        assertFalse(m.switchPose(NORMAL,false,250,271));
+        m.projectionPending=true;
+        assertFalse(m.switchPose(NORMAL,false,250,270));
+        m.projectionPending=false;
+        m.drag(MOVE,88,0);
+        assertFalse(m.switchPose(NORMAL,false,338,270));
+    }
+
+    @Test public void switchPoseFollowsSettledMiniAndRestoredNormalOnly() {
+        Motion m=pad();
+        m.end(MOVE,0,0,0,0,0,0,true,0);
+        assertFalse(m.switchPose(MINI,true,250,270));
+        settle(m);
+        assertTrue(m.switchPose(MINI,true,250,270));
+        assertFalse(m.switchPose(MINI,false,250,270));
+        assertFalse(m.switchPose(NORMAL,false,250,270));
+        tap(m);
+        assertTrue(m.switchPose(NORMAL,false,250,270));
+    }
+
     @Test public void normalTracksGripAndRestores() {
         Motion m=pad(); m.drag(MOVE,176,342); at(m,426,612,1);
         m.cancel(); at(m,250,270,1);

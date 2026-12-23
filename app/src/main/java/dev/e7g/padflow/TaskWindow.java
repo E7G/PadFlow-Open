@@ -272,13 +272,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             handler.post(raiseVisible);
         }
         if (focused && focusChanged && header!=null) slots.show(m,true);
-        // Position-only acknowledgement while the same mini is leaving.
+        // Position-only acknowledgement while the same window is leaving.
         // Keep its projected pose AND its normal restore point. Do not
         // consume a rotation, focus change, IME adjustment or resize here.
         if (switchHome!=null && exiting && !focusChanged && !focused && ox==0 && oy==0 &&
                 switchHome.staged(next.left,next.top,next.width(),next.height(),r,
                         SystemClock.elapsedRealtime()) && stable.left==m.left && stable.top==m.top &&
-                stable.right==m.right && stable.bottom==m.bottom && switchMini()) {
+                stable.right==m.right && stable.bottom==m.bottom && canStageSwitch()) {
             android.util.Log.d("PadFlowLift","quick alignment acknowledged");
             return true;
         }
@@ -852,8 +852,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (home!=null) callMethod(wct,"setBounds",token,
                 new Rect(0,home.inset(),home.width(),home.inset()+home.height()));
         callMethod(wct,"setAlwaysOnTop",token,value);
-        callMethod(organizer,"applyTransaction",wct);
-        raised=value;
+        // On clover WM pauses the main window's surface position until
+        // its next draw when this transaction is present. Do not mutate
+        // the child's surface or wait on the Shell thread for that draw.
+        try (SurfaceControl.Transaction draw=home==null ? null : new SurfaceControl.Transaction()) {
+            if (draw!=null) {
+                try {
+                    if (android.os.Trace.isEnabled())
+                        draw.addTransactionCommittedListener(handler::post,()->CornerRelay.phase(9));
+                    callMethod(wct,"setBoundsChangeTransaction",token,draw);
+                } catch (RuntimeException | LinkageError unsupported) { ShellEntry.report(unsupported); }
+            }
+            callMethod(organizer,"applyTransaction",wct);
+            raised=value;
+        }
     }
 
     private void lowerForExit() { lowerForExit(null); }
@@ -869,7 +881,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     getIntField(live,"displayId")==0) {
                 Object pins=getObjectField(decor,"mPinnedLayerController");
                 if (pins==null || !(boolean)callMethod(pins,"isPinned",live.taskId)) {
-                    if (home!=null && (!plainMiniRoot(live) || !bounds.equals(nativeBounds(live)) ||
+                    if (home!=null && (!plainSwitchRoot(live) || !bounds.equals(nativeBounds(live)) ||
                             !getBooleanField(live,"isResizeable") || !getBooleanField(live,"supportsMultiWindow")))
                         home=null;
                     setRaised(false,home);
@@ -2309,8 +2321,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private long switchAt=-1;
     private OverviewGate.SwitchHome switchHome;
 
-    private boolean switchMini() {
-        return idle() && drawn==Motion.Mode.MINI && m.miniTranslationOnly() && transformed &&
+    private boolean canStageSwitch() {
+        return idle() && m.switchPose(drawn,transformed,bounds.left,bounds.top) &&
                 offsetX==0 && offsetY==0 && !viewport.adjusted && imeCrop==0 && !m.fit.active() &&
                 slots.keyboardTop()==Integer.MAX_VALUE && !landing.pending() && !veil.visible() &&
                 barTransition==null && driver==null && !miniTap.pending() && !scheduled &&
@@ -2322,7 +2334,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 "windowConfiguration"),"getBounds");
     }
 
-    private static boolean plainMiniRoot(RunningTaskInfo live) {
+    private static boolean plainSwitchRoot(RunningTaskInfo live) {
         return ShellEntry.eligible(live) && getBooleanField(live,"isVisible") &&
                 !getBooleanField(live,"isFocused") && !(boolean)callMethod(live,"hasParentTask");
     }
@@ -2332,10 +2344,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void undoSwitchOrigin() {
         OverviewGate.SwitchHome home=switchHome;
         switchHome=null;
-        if (home==null || closed || !exiting || raised || lastFocused || !switchMini()) return;
+        if (home==null || closed || !exiting || raised || lastFocused || !canStageSwitch()) return;
         try {
             RunningTaskInfo live=liveVisibleTask();
-            if (live==null || !plainMiniRoot(live) || locked() || stable.top!=home.inset()) return;
+            if (live==null || !plainSwitchRoot(live) || locked() || stable.top!=home.inset()) return;
             Object controller=getObjectField(decor,"mDesktopTasksController");
             Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",m.slotUser);
             if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return;
@@ -2354,14 +2366,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     void beforeFullscreen(int user) {
         if (!raised || !idle() || !aboveRecents(user) || lastFocused || barTransition!=null ||
                 (int)callStaticMethod(android.os.UserHandle.class,"myUserId")!=user) return;
-        // Reuse the single unpin transaction. The miniature is already
+        // Reuse the single unpin transaction. The freeform window is already
         // positioned by Shell; no extra frame or global animation change.
-        OverviewGate.SwitchHome home=switchMini() ? OverviewGate.SwitchHome.centered(
+        OverviewGate.SwitchHome home=canStageSwitch() ? OverviewGate.SwitchHome.centered(
                 bounds.left,bounds.top,bounds.width(),bounds.height(),rotation,
                 Math.round(m.displayWidth),Math.round(m.displayHeight),m.density,stable.top,
                 SystemClock.elapsedRealtime()) : null;
+        CornerRelay.phase(4);
         lowerForExit(home);
         if (!raised) {
+            CornerRelay.phase(5);
             switchAt=SystemClock.elapsedRealtime();
             android.util.Log.d("PadFlowLift",switchHome==null ?
                     "quick release applied" : "quick release aligned");
@@ -3650,6 +3664,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (switchAt>=0 && age>=0 && age<=500 &&
                 full.width()==Math.round(m.displayWidth) && full.height()==Math.round(m.displayHeight) &&
                 exitAnimation.joinSwitch(handler,organizer,task,next,token,full)) {
+            CornerRelay.phase(7);
             transformed=false;
             return;
         }

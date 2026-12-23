@@ -136,6 +136,7 @@ final class FullscreenBridge implements Runnable {
                         !(callMethod(c,"getLeash") instanceof SurfaceControl leash) || !leash.isValid() ||
                         !(boolean)callMethod(original,"isSameSurface",leash)) return;
                 reset(start,leash,end);
+                CornerRelay.phase(8);
                 clear();
                 android.util.Log.d("PadFlowLift","quick restore joined");
                 return;
