@@ -12,7 +12,8 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private final LiftCue cue=new LiftCue();
     private View root;
     private int width,radius,rotation;
-    private boolean queued,drawn,compactLane,travelFade;
+    private boolean queued,drawn,compactLane,travelFade,upright;
+    private float room;
     private int cues,peakGuide,peakPick,guideSpan;
     private int nearFloor;
     private long first=-1,firstContrast=-1;
@@ -55,7 +56,10 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         compactLane=clover && LiftCue.compactLane(width,lift.height,radius);
         travelFade=clover && android.os.Build.VERSION.SDK_INT==37 &&
                 ((compactLane && rotation==1) || LiftCue.portraitLane(width,lift.height,radius,rotation));
-        cue.begin(SystemClock.uptimeMillis(),ValueAnimator.getDurationScale(),clover ? wait : 0);
+        float speed=ValueAnimator.getDurationScale();
+        upright=travelFade && !compactLane && speed==1;
+        room=0;
+        cue.begin(SystemClock.uptimeMillis(),speed,clover ? wait : 0);
         root=host;
         setBounds(0,0,width,Math.min(lift.height,3*radius+Math.round(.1f*radius)+2));
         host.addOnAttachStateChangeListener(this);
@@ -68,6 +72,11 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         boolean changed=cue.update(x,y,width,radius,lift.mix,lift.corner,ready);
         changed|=cue.guide(lift.paintedGuide());
         if (travelFade) changed|=cue.follow(y,lift.height,lift.mix);
+        if (upright && !cue.landing()) {
+            float space=LiftCue.uprightSpace(y,radius);
+            changed|=room!=space;
+            room=space;
+        }
         if (changed) invalidateSelf();
     }
 
@@ -183,6 +192,31 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         cue.painted();
         if (cue.phase==LiftCue.NONE) cues|=1;
         float cx=width*.5f,cy=r*.62f;
+        if (upright && room==1 && cue.phase==LiftCue.NONE) {
+            label(c,cx-LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,"向左分屏",opacity,false);
+            label(c,cx+LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,"向右小窗",opacity,false);
+            recordGuide();
+            recordBoth();
+            return;
+        }
+        if (upright && room>0 && cue.phase>=LiftCue.HOLD) {
+            // A late first draw can already have a selected side. Keep
+            // both destinations identifiable without delaying green.
+            float other=cue.alternative(0,root.getDrawingTime(),opacity)*
+                    LiftCue.uprightAlternative(room);
+            int sign=cue.side==0 ? -1 : 1;
+            if (other>0) {
+                label(c,cx-sign*LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,
+                        sign<0 ? "向右小窗" : "向左分屏",opacity*other,false);
+                recordBoth();
+                if (!queued) { queued=true; root.postOnAnimation(this); }
+            } else bothStart=-1;
+            float half=r*.89f+(LiftCue.UPRIGHT_HALF-r*.89f)*room;
+            label(c,cx+sign*LiftCue.UPRIGHT_OFFSET*room,cy,half,r*.193f,cue.action(),opacity,ready);
+            if (!cue.landing()) peakPick=Math.max(peakPick,p.getAlpha());
+            return;
+        }
+        if (upright) bothStart=-1;
         if (compactLane) {
             float split=cue.splitWeight();
             float opposite=travelFade ? cue.alternative(split,root.getDrawingTime(),opacity) : split;

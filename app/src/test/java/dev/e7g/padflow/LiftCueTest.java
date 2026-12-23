@@ -514,6 +514,46 @@ public class LiftCueTest {
         assertEquals(-1,s.corner);
     }
 
+    @Test public void uprightDirectionPairClearsCaptionAndFoldsBeforeLiveTile() {
+        int radius=189;
+        assertTrue(radius*(.62f-.193f)>70);
+        assertTrue(2*LiftCue.UPRIGHT_HALF>8*radius*.14f+40);
+        assertEquals(0,LiftCue.uprightSpace(Float.NaN,radius),0);
+        assertEquals(0,LiftCue.uprightSpace(1200,0),0);
+        float last=0;
+        for (int y=0;y<=1920;y++) {
+            float room=LiftCue.uprightSpace(y,radius);
+            assertTrue(room>=last && room-last<.009f);
+            last=room;
+            if (y<=472) assertEquals(0,room,0);
+            if (y>=662) assertEquals(1,room,0);
+            float half=radius*.89f+(LiftCue.UPRIGHT_HALF-radius*.89f)*room;
+            float offset=LiftCue.UPRIGHT_OFFSET*room;
+            assertTrue(600-offset-half>radius);
+            if (room>0) assertTrue(y-277>radius*(.62f+.193f));
+            if (LiftCue.uprightAlternative(room)>0)
+                assertTrue(offset+LiftCue.UPRIGHT_OFFSET>LiftCue.LABEL_HALF+half+12);
+        }
+    }
+
+    @Test public void shortUprightPairNeverGrantsOrRenewsPermission() {
+        for (int side=0;side<2;side++) {
+            cue.begin(0,1);
+            cue.update(side==0?331:869,1280,1200,189,1,side,false);
+            cue.guide(1);
+            cue.follow(1280,1920,1);
+            assertEquals(1,cue.alternative(0,140,1),0);
+            assertFalse(cue.readyFor(side));
+            cue.update(side==0?331:869,1280,1200,189,1,side,true);
+            cue.painted();
+            assertTrue(cue.readyFor(side));
+            assertEquals(1,cue.alternative(0,200,1),0);
+            cue.end(202,true);
+            assertEquals(0,cue.alternative(0,203,1),0);
+            assertFalse(cue.readyFor(side));
+        }
+    }
+
     @Test public void portraitTravelOnlyMatchesTheMeasuredLane() {
         assertTrue(LiftCue.portraitLane(1200,1920,189,0));
         assertFalse(LiftCue.portraitLane(1200,1920,189,2));
@@ -522,7 +562,7 @@ public class LiftCueTest {
         assertFalse(LiftCue.portraitLane(1200,1800,189,0));
     }
 
-    @Test public void portraitUsesTheMeasuredRimWithoutSplittingTheLabel() {
+    @Test public void portraitRimKeepsTheMeasuredLandingAndClock() {
         for (int side=0;side<2;side++) {
             SwipeLift s=corner(side,true,true);
             int x=side==0 ? 0:1006;

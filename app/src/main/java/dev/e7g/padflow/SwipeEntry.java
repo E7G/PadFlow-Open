@@ -406,8 +406,8 @@ final class SwipeEntry {
                     ShellEntry.liftPhase(1);
                     // A cold first check may not run until this traversal's
                     // commit has already been posted. Observe it here.
-                    if (QUICK_GUIDE && serialController!=null && lift.canStageReach(task,bindTime) &&
-                            startup.coldCandidate() && android.animation.ValueAnimator.getDurationScale()==1)
+                    if (QUICK_GUIDE && serialController!=null && startup.coldCandidate() &&
+                            android.animation.ValueAnimator.getDurationScale()==1)
                         coldReady(bindTime);
                     // Wait for the host call stack to unwind, not for the
                     // launcher's decorative control to finish fading in.
@@ -1120,7 +1120,7 @@ final class SwipeEntry {
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
                     " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage);
             shadePeers(lift.peerAlpha(false),true);
-            greenReach=green && shortTrip && rotation==1;
+            greenReach=green && shortTrip;
             releaseGeneration=RemoteDock.generation();
             finishing=true;
             consumer=null;
@@ -1272,8 +1272,7 @@ final class SwipeEntry {
     // Only after a real settle AND a submitted dock pose. No work in the
     // live transform hook. A missed callback keeps the existing serial path.
     private boolean coldReady(long now) {
-        if (!startup.coldCandidate() || !greenReach || !lift.reachClock() ||
-                rotation!=1 || root.getWidth()!=1920 || root.getHeight()!=1200 ||
+        if (!startup.coldCandidate() || !lift.coldReach(task,now,rotation,greenReach) ||
                 !root.isHardwareAccelerated() || now-bindTime>48 || endWake) return false;
         if (coldFrame!=null) {
             if (!coldFrame.matches(task,card.getWidth(),card.getHeight(),RemoteDock.generation(),now))

@@ -50,6 +50,21 @@ final class LiftCue {
         return rotation==0 && width==1200 && height==1920 && radius==189;
     }
 
+    // Upright clover: place both cues below the status caption, not
+    // across it. Fold the selected one back to centre before the top
+    // of the compact task can reach the row. Only the finger drives this.
+    static final int UPRIGHT_HALF=128, UPRIGHT_OFFSET=142;
+    static float uprightSpace(float y,int radius) {
+        if (!(radius>0 && y>2.5f*radius)) return 0;
+        float u=Math.min(1,(y-2.5f*radius)/radius);
+        return u*u*(3-2*u);
+    }
+
+    static float uprightAlternative(float space) {
+        // Fade the other label before the selected label crosses it.
+        return Math.max(0,Math.min(1,5*space-4));
+    }
+
     // A narrow portrait tile can be just as close as the landscape one.
     // The split text layout is independent of this release decision.
     boolean shortTrip(SwipeLift lift,int rotation) {

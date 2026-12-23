@@ -1140,6 +1140,49 @@ public class SwipeLiftTest {
         assertFalse(s.canStageReach(23,456));
     }
 
+    @Test public void coldPortraitWaitsForActualSettleAndCurrentRightPose() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,246));
+            s.releaseAt(x,1280,292,false,false);
+            s.paceReach(0,60,1);
+            s.destination(true);
+            s.alignPage(42,350,306,1,false);
+            s.alignSettle(42,350,310,1);
+            assertTrue(s.project(42,0,0,1200,1920,422));
+            assertFalse(s.canCommitReach(42,423));
+            assertFalse(s.coldReach(42,423,0,true));
+            assertTrue(s.settle(42,true,430));
+            assertEquals(x==869,s.coldReach(42,436,0,true));
+            assertFalse(s.coldReach(42,436,0,false));
+            assertFalse(s.coldReach(41,436,0,true));
+            assertFalse(s.coldReach(42,436,2,true));
+            assertFalse(s.coldReach(42,436,1,true));
+            assertFalse(s.coldReach(42,463,0,true));
+            s.rejectWrite();
+            assertFalse(s.coldReach(42,440,0,true));
+        }
+    }
+
+    @Test public void coldLaneCannotAuthorizeAnUnpacedOrConsumedLaunch() {
+        for (int hz:new int[]{60,90}) {
+            SwipeLift s=releasedReach();
+            s.paceReach(1,hz,1);
+            s.destination(true);
+            s.alignPage(23,350,306,1,false);
+            s.alignSettle(23,350,310,1);
+            assertTrue(s.project(23,200,150,1152,720,422));
+            assertTrue(s.settle(23,true,430));
+            assertTrue(s.canStageReach(23,436));
+            assertEquals(hz==60,s.coldReach(23,436,1,true));
+            assertFalse(s.coldReach(23,436,3,true));
+            assertFalse(s.coldReach(23,436,0,true));
+            assertEquals(1,s.take(23,true,437));
+            assertFalse(s.coldReach(23,438,1,true));
+        }
+    }
+
     @Test public void portraitStagingNeverAppliesToSplitOrACancelledDestination() {
         for (int x:new int[]{331,869}) {
             SwipeLift s=portraitStroke(600,x,1280,true);

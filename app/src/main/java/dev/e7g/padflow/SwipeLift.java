@@ -468,7 +468,6 @@ final class SwipeLift {
     }
 
     private float releaseSpeed,rollIn;
-
     long releaseAge(long frame) { return frame-upAt; }
     int carryPermille() { return Math.round(1000*rollIn); }
 
@@ -478,12 +477,23 @@ final class SwipeLift {
         return timed && paged && rapidReach(task) && reachFrame==upAt &&
                 frame>upAt && frame-upAt<=24;
     }
+
+    // The live clock and cold post-settle receipt must describe the
+    // same measured lane. Pre-settle overlap stays landscape-only.
+    private boolean reachLane(int rotation) {
+        return LiftCue.portraitLane(width,height,radius,rotation) ||
+                (rotation==1 && LiftCue.compactLane(width,height,radius));
+    }
+
+    boolean coldReach(int task,long now,int rotation,boolean greenShort) {
+        return greenShort && reachClock() && reachLane(rotation) && canStageReach(task,now);
+    }
+
     void paceReach(int rotation,float hz,float scale) {
         if (!released || recents || settled || !projectedReach ||
                 landingMs!=SHORT_MS || !fadePeers() || !waitForLanding() ||
                 !(hz>=59 && hz<=61) || scale!=1) return;
-        if (!LiftCue.portraitLane(width,height,radius,rotation) &&
-                !(rotation==1 && LiftCue.compactLane(width,height,radius))) return;
+        if (!reachLane(rotation)) return;
         reachFrame=upAt;
         reachPaced=true;
     }
