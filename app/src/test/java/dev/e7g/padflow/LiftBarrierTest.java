@@ -42,6 +42,45 @@ public class LiftBarrierTest {
 
     private final LiftBarrier receipt=new LiftBarrier(31,1,5,100);
 
+    @Test public void startupExceptionIsNeverRearmedByLoss() {
+        for (boolean launched:new boolean[]{false,true}) {
+            LiftBarrier.Startup s=new LiftBarrier.Startup();
+            assertTrue(s.coldCandidate());
+            if (launched) s.submitted();
+            s.lostCover();
+            assertTrue(s.serial(true));
+            assertFalse(s.coldCandidate());
+            s.submitted();
+            assertFalse(s.coldCandidate());
+        }
+    }
+
+    @Test public void settledGridMustCommitWithOriginalTaskAndGeometry() {
+        LiftBarrier.Settled s=new LiftBarrier.Settled(31,633,396,7,100);
+        assertFalse(s.matches(31,633,396,7,108));
+        assertTrue(s.commit(122));
+        assertFalse(s.commit(123));
+        assertTrue(s.matches(31,633,396,7,138));
+        assertFalse(s.matches(31,633,396,7,139));
+        assertFalse(s.matches(31,633,396,7,121));
+        assertFalse(s.matches(31,633,396,8,122));
+        assertFalse(s.matches(31,634,396,7,122));
+        assertFalse(s.matches(31,633,395,7,122));
+        assertFalse(s.matches(32,633,396,7,122));
+    }
+
+    @Test public void missingOrLateFrameKeepsTheSerialPath() {
+        for (int time:new int[]{99,149,400}) {
+            LiftBarrier.Settled s=new LiftBarrier.Settled(31,633,396,7,100);
+            assertFalse(s.commit(time));
+            assertFalse(s.matches(31,633,396,7,time));
+        }
+        LiftBarrier.Settled s=new LiftBarrier.Settled(31,633,396,7,100);
+        assertTrue(s.commit(148));
+        assertTrue(s.matches(31,633,396,7,148));
+        assertFalse(s.matches(31,633,396,7,149));
+    }
+
     @Test public void onlyFirstCloverHandoffAndNextAfterLossAreSerial() {
         LiftBarrier.Startup startup=new LiftBarrier.Startup();
         assertFalse(startup.serial(false));

@@ -5,15 +5,45 @@ import java.util.function.BooleanSupplier;
 /** Per-switch receipt. A late host frame can only mark its own receipt; it has
  * no reference to the launcher, task objects, or a runnable that opens a window. */
 final class LiftBarrier implements Runnable {
-    // On a cold clover launcher let Quickstep finish the first gesture
-    // before asking for its static tile. Never replay a failed switch.
+    // Keep the first clover gesture serial unless the host has committed
+    // a frame after settle. A dropped cover disallows this exception.
     static final class Startup {
-        private boolean warm;
+        private boolean warm,first=true;
         boolean serial(boolean clover) { return clover && !warm; }
-        void submitted() { warm=true; }
-        void lostCover() { warm=false; }
+        boolean coldCandidate() { return first; }
+        void submitted() { warm=true; first=false; }
+        void lostCover() { warm=false; first=false; }
         static boolean current(long release,long generation,Object expected,Object actual) {
             return release==generation && expected==actual;
+        }
+    }
+
+    // A launcher's first grid layout can replace the running card. Keep
+    // this token per release, never treat a render callback as permission
+    // to open a task. The normal ownership checks must also pass.
+    static final class Settled {
+        private final int task,width,height;
+        private final long generation,settled;
+        private long committed=-1;
+
+        Settled(int task,int width,int height,long generation,long settled) {
+            this.task=task;
+            this.width=width;
+            this.height=height;
+            this.generation=generation;
+            this.settled=settled;
+        }
+
+        boolean commit(long now) {
+            if (committed>=0 || now<settled || now-settled>48) return false;
+            committed=now;
+            return true;
+        }
+
+        boolean matches(int id,int w,int h,long current,long now) {
+            return committed>=0 && now>=committed && now-committed<=16 && now-settled<=48 &&
+                    task>=0 && task==id && width>0 && height>0 && width==w && height==h &&
+                    generation==current;
         }
     }
 

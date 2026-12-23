@@ -404,6 +404,11 @@ final class SwipeEntry {
                         serialController=getObjectField(overview,"mRecentsAnimationController");
                     bindTime=SystemClock.uptimeMillis();
                     ShellEntry.liftPhase(1);
+                    // A cold first check may not run until this traversal's
+                    // commit has already been posted. Observe it here.
+                    if (QUICK_GUIDE && serialController!=null && lift.canStageReach(task,bindTime) &&
+                            startup.coldCandidate() && android.animation.ValueAnimator.getDurationScale()==1)
+                        coldReady(bindTime);
                     // Wait for the host call stack to unwind, not for the
                     // launcher's decorative control to finish fading in.
                     // A pending traversal can hold synchronous messages for
@@ -1257,6 +1262,50 @@ final class SwipeEntry {
         }
     }
 
+    private LiftBarrier.Settled coldFrame;
+
+    // Only after a real settle AND a submitted dock pose. No work in the
+    // live transform hook. A missed callback keeps the existing serial path.
+    private boolean coldReady(long now) {
+        if (!startup.coldCandidate() || !greenReach || !lift.reachClock() ||
+                rotation!=1 || root.getWidth()!=1920 || root.getHeight()!=1200 ||
+                !root.isHardwareAccelerated() || now-bindTime>48 || endWake) return false;
+        if (coldFrame!=null) {
+            if (!coldFrame.matches(task,card.getWidth(),card.getHeight(),RemoteDock.generation(),now))
+                return false;
+            ShellEntry.liftPhase(23);
+            return !card.isLayoutRequested() && card.isShown() && !root.isInLayout();
+        }
+        if (frameReady!=null || card.getWidth()<=0 || card.getHeight()<=0) return false;
+        android.view.ViewTreeObserver observer=root.getViewTreeObserver();
+        if (!observer.isAlive()) return false;
+        LiftBarrier.Settled ticket=new LiftBarrier.Settled(task,card.getWidth(),card.getHeight(),
+                releaseGeneration,bindTime);
+        coldFrame=ticket;
+        frameOwner=observer;
+        frameReady=new Runnable() {
+            @Override public void run() {
+                if (Looper.myLooper()!=main.getLooper() || frameReady!=this || coldFrame!=ticket) return;
+                frameReady=null;
+                frameOwner=null;
+                ShellEntry.liftPhase(22);
+                if (root==null || attempted || lift.handingOff() || endWake ||
+                        !ticket.commit(SystemClock.uptimeMillis()) || !waitingForEnd) return;
+                android.os.Message wake=android.os.Message.obtain(main,check);
+                wake.setAsynchronous(true);
+                if (main.sendMessage(wake)) root.removeCallbacks(check);
+            }
+        };
+        try {
+            observer.registerFrameCommitCallback(frameReady);
+            ShellEntry.liftPhase(21);
+        } catch (RuntimeException unavailable) {
+            frameReady=null;
+            frameOwner=null;
+        }
+        return false;
+    }
+
     private final Runnable afterCommit=this::afterCommit;
 
     private void afterCommit() {
@@ -1381,15 +1430,16 @@ final class SwipeEntry {
             boolean ready=preparation==null && chip.swipeReady(task);
             if (!ready && !attempted) {
                 // Short right diagonals still need the serial owner and
-                // real settle. On a warm launcher the static draw can now
-                // overlap the host releasing its gesture. Nothing here
+                // real settle. On first use also require a committed frame
+                // with the same geometry after landing. Nothing here
                 // can finish overview or open a task without both receipts.
                 if (!serial) prepare(now,false);
-                else if (QUICK_GUIDE && !startup.serial(true) && lift.canStageReach(task,now) &&
+                else if (QUICK_GUIDE && lift.canStageReach(task,now) &&
                         serialController!=null && android.animation.ValueAnimator.getDurationScale()==1 &&
-                        getObjectField(handler,"mRecentsAnimationController")==serialController) {
+                        getObjectField(handler,"mRecentsAnimationController")==serialController &&
+                        (!startup.serial(true) || coldReady(now))) {
                     prepare(now,false);
-                    if (preparation!=null) frameStatus="landed";
+                    if (preparation!=null) frameStatus=coldFrame!=null ? "cold-committed" : "landed";
                 }
             }
             if (preparation!=null) {
@@ -1597,6 +1647,7 @@ final class SwipeEntry {
         peakPeers=0;
         submittedAt=-1;
         waitingForEnd=endWake=false;
+        coldFrame=null;
         cancelFrame();
         frameStatus="direct";
         restoreButtons();
