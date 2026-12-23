@@ -8,6 +8,69 @@ import static dev.e7g.padflow.Motion.Grip.MOVE;
 public class CornerTicketTest {
     private final CornerTicket hints=new CornerTicket();
 
+    @Test public void tileOnlyAcceptsOneCompletePress() {
+        DockLaunch.Contact c=new DockLaunch.Contact();
+        assertFalse(c.receive(0,50,50,0,100,100,224,277,12));
+        assertTrue(c.active());
+        assertFalse(c.receive(2,50,54,0,103,103,224,277,12));
+        assertTrue(c.receive(1,50,80,0,105,100,224,277,12));
+        assertFalse(c.active());
+        assertFalse(c.receive(1,50,81,0,105,100,224,277,12));
+        assertFalse(c.receive(0,82,82,0,105,100,224,277,12));
+        assertFalse(c.active());
+    }
+
+    @Test public void interruptedTilePressCannotReviveOnUp() {
+        for (int i=0;i<12;i++) {
+            DockLaunch.Contact c=new DockLaunch.Contact();
+            c.receive(0,50,50,0,219,100,224,277,12);
+            int action=i==0?3:i==1?5:i==2?0:2;
+            assertFalse(c.receive(action,i==3?51:50,i==4?49:i==5?231:60,i==6?1:0,
+                    i==7?224:i==8?Float.NaN:i==9?200:219,i==10?-1:i==11?277:100,224,277,12));
+            assertFalse(c.active());
+            assertFalse(c.receive(1,50,70,0,219,100,224,277,12));
+        }
+    }
+
+    @Test public void onlyTheOriginalLiftCanClaimOnePress() {
+        for (boolean early:new boolean[]{true,false}) {
+            CornerTicket ticket=new CornerTicket();
+            RecentLanding window=new RecentLanding();
+            ticket.offer(7,1,1100,1105,true);
+            if (early) assertTrue(ticket.pressed(7,1100,123,1150,150));
+            assertTrue(ticket.deliver(7,1170,1171,window));
+            if (!early) assertTrue(ticket.pressed(7,1100,190,1200,200));
+            assertFalse(ticket.pressed(7,1100,195,1200,200));
+            assertEquals(-1,ticket.claimPress(7,new RecentLanding(),1300,300));
+            assertEquals(early?123:190,ticket.claimPress(7,window,1300,300));
+            assertEquals(-1,ticket.claimPress(7,window,1301,301));
+            assertFalse(ticket.pressed(7,1100,302,1303,303));
+        }
+    }
+
+    @Test public void tileReceiptsAreBoundedAndCannotCrossLaunches() {
+        RecentLanding window=new RecentLanding();
+        hints.offer(7,1,100,100,false);
+        assertFalse(hints.pressed(7,100,150,170,170));
+        hints.offer(7,0,200,200,true);
+        assertFalse(hints.pressed(7,200,250,270,270));
+        hints.offer(7,1,300,300,true);
+        assertFalse(hints.pressed(8,300,310,340,340));
+        assertFalse(hints.pressed(7,299,310,340,340));
+        assertFalse(hints.pressed(7,300,350,340,340));
+        assertFalse(hints.pressed(7,300,299,340,340));
+        assertFalse(hints.pressed(7,300,500,621,621));
+        assertTrue(hints.pressed(7,300,310,340,340));
+        assertTrue(hints.deliver(7,341,341,window));
+        hints.offer(7,1,350,350,true);
+        assertTrue(hints.deliver(7,353,355,new RecentLanding()));
+        assertEquals(-1,hints.claimPress(7,window,400,400));
+        hints.offer(8,1,500,500,true);
+        assertTrue(hints.deliver(8,503,505,window));
+        assertTrue(hints.pressed(8,500,530,540,540));
+        assertEquals(-1,hints.claimPress(8,window,851,851));
+    }
+
     @Test public void firstWindowOffersOnceForAnEmptyFocusedShell() {
         RecentLanding.FirstWindow first=new RecentLanding.FirstWindow();
         assertFalse(first.due(500));

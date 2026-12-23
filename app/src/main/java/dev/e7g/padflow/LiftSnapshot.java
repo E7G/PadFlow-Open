@@ -113,6 +113,94 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         return true;
     }
 
+    // A non-focusable child of this launcher surface, never a display
+    // overlay. The real freeform window naturally outranks it. The child
+    // cannot outlive the cover or accept an off-tile gesture.
+    private android.view.SurfaceControlViewHost input;
+    private android.view.SurfaceControl surface;
+    private final Runnable retire=this::stopListening;
+
+    void listen(DockLaunch launch) {
+        if (launch!=pinned || input!=null || width!=1920 || height!=1200 ||
+                rotation!=1 || side!=1 || !launch.freshForCover(SystemClock.elapsedRealtime()) ||
+                root.getDisplay()==null || root.getDisplay().getDisplayId()!=0 ||
+                !root.isAttachedToWindow() || ghost==null) return;
+        root.getLocationOnScreen(origin);
+        android.view.AttachedSurfaceControl parent=root.getRootSurfaceControl();
+        if (parent==null || origin[0]!=0 || origin[1]!=0) return;
+        int x=Math.round(launch.toX),y=Math.round(launch.toY);
+        int w=Math.round(launch.width*launch.toScale),h=Math.round(launch.height*launch.toScale);
+        if (x!=1675 || y!=70 || w!=224 || h!=277) return;
+        try {
+            android.content.Context ctx=root.getContext();
+            android.view.SurfaceControl.Builder builder=new android.view.SurfaceControl.Builder()
+                    .setName("PadFlow/cover").setHidden(true);
+            callMethod(builder,"setContainerLayer");
+            surface=builder.build();
+            Object manager=newInstance(findClass("android.view.WindowlessWindowManager",null),
+                    ctx.getResources().getConfiguration(),surface,null);
+            input=(android.view.SurfaceControlViewHost)newInstance(android.view.SurfaceControlViewHost.class,
+                    ctx,root.getDisplay(),manager,"PadFlow");
+            View face=new View(ctx);
+            face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int slop=android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
+            DockLaunch.Contact contact=new DockLaunch.Contact();
+            face.setSoundEffectsEnabled(false);
+            face.setOnTouchListener((v,event)->{
+                try {
+                    int action=event.getActionMasked();
+                    if (pinned!=launch || input==null || staleCard() || staleTile() ||
+                            !launch.freshForCover(SystemClock.elapsedRealtime()) ||
+                            !event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN) ||
+                            event.getPointerCount()!=1 || event.getToolType(0)!=android.view.MotionEvent.TOOL_TYPE_FINGER ||
+                            (event.getFlags()&3)!=0) {
+                        contact.cancel();
+                    } else {
+                        for (int i=0;i<event.getHistorySize() && contact.active();i++)
+                            contact.receive(2,event.getDownTime(),event.getHistoricalEventTime(i),
+                                    event.getPointerId(0),event.getHistoricalX(i),event.getHistoricalY(i),w,h,slop);
+                        if (contact.receive(action,event.getDownTime(),event.getEventTime(),
+                                event.getPointerId(0),event.getX(),event.getY(),w,h,slop)) {
+                            v.performClick();
+                            CornerRelay.tile(2);
+                            CornerRelay.send(ctx,launch.task,1,true,launch.issued,event.getDownTime());
+                        }
+                    }
+                    v.setBackgroundColor(contact.active() ? 0x20ffffff : 0);
+                } catch (RuntimeException | LinkageError stale) { contact.cancel(); }
+                return true;
+            });
+            android.view.WindowManager.LayoutParams lp=new android.view.WindowManager.LayoutParams(w,h,
+                    android.view.WindowManager.LayoutParams.TYPE_APPLICATION,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+            lp.setTitle("PadFlow/CoverTap");
+            callMethod(input,"setView",face,lp);
+            try (android.view.SurfaceControl.Transaction tx=parent.buildReparentTransaction(surface)) {
+                if (tx==null || pinned!=launch || !launch.freshForCover(SystemClock.elapsedRealtime()) ||
+                        !root.postDelayed(retire,210)) { stopListening(); return; }
+                tx.setLayer(surface,1).setPosition(surface,x,y).setVisibility(surface,true).apply();
+                CornerRelay.tile(1);
+            }
+        } catch (RuntimeException | LinkageError unavailable) { stopListening(); }
+    }
+
+    private void stopListening() {
+        if (input==null && surface==null) return;
+        if (root!=null) root.removeCallbacks(retire);
+        android.view.SurfaceControlViewHost host=input;
+        input=null;
+        try { if (host!=null) host.release(); } catch (RuntimeException ignored) {}
+        if (surface!=null) {
+            try (android.view.SurfaceControl.Transaction tx=new android.view.SurfaceControl.Transaction()) {
+                if (surface.isValid()) tx.reparent(surface,null).apply();
+            } catch (RuntimeException ignored) {}
+            surface.release();
+            surface=null;
+        }
+    }
+
     void unpin() { if (pinned!=null) reset(); }
 
     void follow(DockLaunch launch,ValueAnimator alpha) {
@@ -132,6 +220,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     }
 
     private void removeGhost(boolean faded) {
+        stopListening();
         if (pinned==null) return;
         pinned=null;
         try {

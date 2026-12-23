@@ -206,8 +206,14 @@ final class RecentFreeform implements View.OnClickListener {
                 // with no second full-grid animation after the tile has landed.
                 Object normal=getStaticObjectField(states,"NORMAL");
                 callMethod(manager,"goToState",normal,false);
-                if (android.os.Trace.isEnabled() && callMethod(manager,"getState")==normal &&
-                        callMethod(manager,"getCurrentStableState")==normal) ShellEntry.liftPhase(19);
+                if (callMethod(manager,"getState")==normal &&
+                        callMethod(manager,"getCurrentStableState")==normal) {
+                    ShellEntry.liftPhase(19);
+                    if (side==1 && launch!=null && selection==RemoteDock.selection()) {
+                        LiftSnapshot tile=OverviewEntry.cover(card);
+                        if (tile!=null) tile.listen(launch);
+                    }
+                }
             } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
@@ -277,7 +283,7 @@ final class RecentFreeform implements View.OnClickListener {
         try {
             if (launch.fresh(SystemClock.elapsedRealtime())) {
                 // Don't leave a landing hint for a cancelled or expired launch.
-                if (!launch.expanding) CornerRelay.send(context,launch.task,side,true);
+                if (!launch.expanding) CornerRelay.send(context,launch.task,side,true,launch.issued,-1);
                 if (side>=0 && source==null) ShellEntry.liftPhase(8);
                 if ((boolean)callMethod(manager,"startActivityFromRecents",launch.task,options)) {
                     if (side>=0 && source==null) ShellEntry.liftPhase(9);

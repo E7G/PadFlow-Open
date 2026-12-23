@@ -26,6 +26,10 @@ final class CornerRelay extends BroadcastReceiver {
         shell.postDelayed(()->{ if (pending==offer) pending=null; },2500);
     }
 
+    static void tile(int stage) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.coverTap",stage);
+    }
+
     static void phase(int value) {
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.switch",value);
     }
@@ -88,12 +92,17 @@ final class CornerRelay extends BroadcastReceiver {
     }
 
     static void send(Context context,int id,int corner,boolean swipe) {
+        send(context,id,corner,swipe,SystemClock.elapsedRealtime(),-1);
+    }
+
+    static void send(Context context,int id,int corner,boolean swipe,long issued,long down) {
         try {
             Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
                     .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
                     .putExtra("task",id).putExtra("corner",corner)
                     .putExtra("swipe",swipe)
-                    .putExtra("time",SystemClock.elapsedRealtime());
+                    .putExtra("time",issued);
+            if (down>=0) hint.putExtra("tileTap",down);
             context.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic()
                     .setShareIdentityEnabled(true).toBundle());
         } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
@@ -114,6 +123,12 @@ final class CornerRelay extends BroadcastReceiver {
             android.os.ResultReceiver reply=intent.getParcelableExtra("release",android.os.ResultReceiver.class);
             if (reply!=null) {
                 finishSwitch(intent.getIntExtra("task",-1),intent.getLongExtra("time",-1),reply);
+                return;
+            }
+            if (intent.hasExtra("tileTap")) {
+                if (ticket.pressed(intent.getIntExtra("task",-1),intent.getLongExtra("time",-1),
+                        intent.getLongExtra("tileTap",-1),SystemClock.elapsedRealtime(),SystemClock.uptimeMillis()))
+                    tile(3);
                 return;
             }
             ticket.offer(intent.getIntExtra("task",-1),intent.getIntExtra("corner",-1),

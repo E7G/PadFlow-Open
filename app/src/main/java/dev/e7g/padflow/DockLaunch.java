@@ -94,6 +94,42 @@ final class DockLaunch {
 
     boolean fresh(long now) { return now>=issued && now-issued<=80; }
 
+    boolean freshForCover(long now) {
+        return !expanding && !fromCard && toScale<1 && now>=issued && now-issued<=280;
+    }
+
+    static final class Contact {
+        private long down=-1,last;
+        private int pointer;
+        private float x,y;
+        private boolean done;
+        boolean active() { return down>=0 && !done; }
+        void cancel() { done=true; }
+
+        // Android DOWN / UP / MOVE. One pointer, one complete in-bounds
+        // tap. Multitouch, CANCEL and movement retire this press forever.
+        boolean receive(int action,long start,long time,int id,float u,float v,int w,int h,int slop) {
+            if (done) return false;
+            if (!(u>=0 && u<w && v>=0 && v<h) || start<0 || id<0 ||
+                    time<start || time-start>180 || time<last) {
+                cancel();
+                return false;
+            }
+            if (action==0 && down<0) {
+                down=start; last=time; pointer=id; x=u; y=v;
+                return false;
+            }
+            last=time;
+            float dx=x-u,dy=y-v;
+            if (start!=down || id!=pointer || dx*dx+dy*dy>slop*slop || (action!=1 && action!=2)) {
+                cancel();
+                return false;
+            }
+            done=action==1;
+            return done;
+        }
+    }
+
     // Four refresh intervals including the last opaque transaction. A matching
     // task number alone is not enough: it can be a different swipe.
     long coveredDuration(DockLaunch owner,long original,long fade,float hz,float scale,long now) {
