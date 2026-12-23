@@ -369,6 +369,24 @@ final class SwipeLift {
     // Keep the edge-only pre-settle shortcuts independent of this clock.
     private boolean reachPaced;
     private long reachFrame;
+    private int pageCredit;
+
+    // The live projection starts at UP, not at snapToPage. For a confirmed
+    // short green release, give both host clocks the same remaining time.
+    // Do not trim the projection itself or extend a shorter host animation.
+    int pageDuration() { return landingMs-pageCredit; }
+
+    private boolean rapidReach(int task) {
+        return reachClock() && canBridge(task) && !settled && !taken &&
+                landingMs<SHORT_MS && projectedReach && fadePeers() && waitForLanding();
+    }
+
+    // A single next-frame opportunity. A real projection (from either
+    // simulator) wins. Never move a paused, canceled or superseded task.
+    boolean needsOpeningFrame(int task,long frame) {
+        return timed && paged && rapidReach(task) && reachFrame==upAt &&
+                frame>upAt && frame-upAt<=24;
+    }
     void paceReach(int rotation,float hz,float scale) {
         if (!released || recents || settled || !projectedReach ||
                 landingMs!=SHORT_MS || !fadePeers() || !waitForLanding() ||
@@ -473,6 +491,7 @@ final class SwipeLift {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
         reachPaced=false;
+        pageCredit=0;
         reachable=quick=false;
         landingMs=LANDING_MS;
         portraitFlush=portraitRim=portraitRelease=false;
@@ -958,6 +977,7 @@ final class SwipeLift {
         recents=overview;
         if (!overview) {
             corner=-1;
+            pageCredit=0;
             landingMs=LANDING_MS;
         }
     }
@@ -972,13 +992,15 @@ final class SwipeLift {
     int alignPage(int task,int duration,long now,float animatorScale,boolean immediate) {
         if (immediate || paged || !alignable(task,duration,now,animatorScale)) return duration;
         paged=true;
-        return landingMs;
+        if (rapidReach(task) && now-upAt<=16)
+            pageCredit=(int)Math.min(now-upAt,landingMs-96);
+        return pageDuration();
     }
 
     long alignSettle(int task,long duration,long now,float animatorScale) {
         if (!alignable(task,duration,now,animatorScale)) return duration;
         timed=true;
-        return landingMs;
+        return pageDuration();
     }
 
     // A returning pager can hit the opposite limit AFTER the finger has

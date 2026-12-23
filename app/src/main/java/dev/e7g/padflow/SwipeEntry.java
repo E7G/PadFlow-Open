@@ -721,7 +721,7 @@ final class SwipeEntry {
                     getBooleanField(overview,"mIsBeingDragged") ||
                     !getBooleanField(overview,"mIsPageInTransition")) return;
             android.widget.OverScroller scroll=(android.widget.OverScroller)callMethod(overview,"getScroller");
-            if (scroll.isFinished() || (int)callMethod(scroll,"getDuration")!=lift.landingMs()) return;
+            if (scroll.isFinished() || (int)callMethod(scroll,"getDuration")!=lift.pageDuration()) return;
             if (scroll.getCurrX()==scroll.getFinalX()) {
                 EdgeEffect active=lift.corner==0 ? right : left;
                 EdgeEffect idle=lift.corner==0 ? left : right;
@@ -868,6 +868,11 @@ final class SwipeEntry {
                     if (duration!=original) {
                         p.args[2]=duration;
                         rememberSnap();
+                        if (QUICK_GUIDE && lift.reachClock() && lift.landingMs()<SwipeLift.SHORT_MS) {
+                            if (android.os.Trace.isEnabled())
+                                android.os.Trace.setCounter("PadFlow.pageMs",duration);
+                            root.postOnAnimation(openingFrame);
+                        }
                     }
                     if (!reportedSettle) {
                         reportedSettle=true;
@@ -1170,6 +1175,25 @@ final class SwipeEntry {
                 root.getWidth()==lift.width && root.getHeight()==lift.height &&
                 root.getDisplay().getRotation()==rotation && card.isAttachedToWindow() &&
                 chip.getParent()==card;
+    }
+
+    private final Runnable openingFrame=this::openFrame;
+
+    // Host settling may not submit a new live transform on its first tick.
+    // Request the ordinary host update only, never write a leash here.
+    private void openFrame() {
+        if (!finishing || handler==null || !lift.needsOpeningFrame(task,
+                android.view.animation.AnimationUtils.currentAnimationTimeMillis())) return;
+        try {
+            if (releaseGeneration!=RemoteDock.generation() || !sameRelease() ||
+                    (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
+                    android.animation.ValueAnimator.getDurationScale()!=1 ||
+                    getObjectField(handler,"mRecentsAnimationController")==null ||
+                    getObjectField(handler,"mRecentsAnimationController")!=
+                            getObjectField(overview,"mRecentsAnimationController")) return;
+            callMethod(handler,"applyScrollAndTransform");
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.openFrame",1);
+        } catch (RuntimeException | LinkageError unsupported) { ShellEntry.report(unsupported); }
     }
 
     private void redraw() {
@@ -1555,7 +1579,10 @@ final class SwipeEntry {
         main.removeCallbacks(check);
         stopPreview();
         main.removeCallbacks(retry);
-        if (root!=null) root.removeCallbacks(check);
+        if (root!=null) {
+            root.removeCallbacks(check);
+            root.removeCallbacks(openingFrame);
+        }
         stopTracking();
         hint.remove();
         restore();

@@ -329,8 +329,10 @@ public class SwipeLiftTest {
             if (up<=305) assertEquals(102,ms);
             if (up>=350) assertEquals(118,ms);
             previous=ms;
-            assertEquals(ms,s.alignPage(23,350,up+14,1,false));
-            assertEquals(ms,s.alignSettle(23,350,up+20,1));
+            int host=ms==SwipeLift.SHORT_MS ? ms : Math.max(96,ms-14);
+            assertEquals(host,s.alignPage(23,350,up+14,1,false));
+            assertEquals(host,s.alignSettle(23,350,up+20,1));
+            assertEquals(ms,s.landingMs());
             float y=0,travel=0;
             for (int dt=0;dt<=ms;dt++) {
                 assertTrue(s.project(23,0,0,1920,1200,up+dt));
@@ -362,6 +364,56 @@ public class SwipeLiftTest {
         assertEquals(160,s.landingMs());
         assertFalse(s.reachClock());
         assertFalse(s.canBridge(23));
+    }
+
+    private static SwipeLift rapid() {
+        SwipeLift s=releasedReach();
+        s.paceReach(1,60,1);
+        s.tuneReach(293,true);
+        s.destination(true);
+        return s;
+    }
+
+    @Test public void pagerAndAnimatorShareOnlyActualReleaseCredit() {
+        for (int age=0;age<=20;age++) {
+            SwipeLift s=rapid();
+            int expected=102-(age<=16 ? Math.min(age,6) : 0);
+            assertEquals(expected,s.alignPage(23,350,290+age,1,false));
+            assertEquals(expected,s.alignSettle(23,320,313,1));
+            assertEquals(expected,s.pageDuration());
+            assertEquals(102,s.landingMs());
+            assertFalse(s.paced()); // not the edge-drop profile
+            s.clear();
+            assertEquals(160,s.pageDuration());
+        }
+    }
+
+    @Test public void earlyFrameCannotDuplicateAWriteOrBypassSettle() {
+        SwipeLift s=rapid();
+        s.alignPage(23,350,294,1,false);
+        assertFalse(s.needsOpeningFrame(23,300));
+        s.alignSettle(23,350,295,1);
+        assertFalse(s.needsOpeningFrame(24,300));
+        assertFalse(s.needsOpeningFrame(23,290));
+        assertTrue(s.needsOpeningFrame(23,302));
+        assertFalse(s.needsOpeningFrame(23,315));
+        assertTrue(s.project(23,200,150,1152,720,302));
+        assertFalse(s.needsOpeningFrame(23,304));
+        assertFalse(s.canStageReach(23,304));
+        assertEquals(-1,s.take(23,true,304));
+    }
+
+    @Test public void interruptedReleaseCannotLeadAnotherTask() {
+        for (int scenario=0;scenario<5;scenario++) {
+            SwipeLift s=rapid();
+            s.alignPage(23,350,294,1,scenario==0);
+            s.alignSettle(23,350,295,1);
+            if (scenario==1) s.destination(false);
+            if (scenario==2) s.rejectWrite();
+            if (scenario==3) s.settle(23,true,300);
+            if (scenario==4) s.clear();
+            assertFalse(s.needsOpeningFrame(23,306));
+        }
     }
 
     @Test public void pacedFinalPoseIsNotPermissionToSwitch() {
