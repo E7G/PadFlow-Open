@@ -35,6 +35,24 @@ final class SideRail {
         }
     }
 
+    // A single safe mark while the local icon is decoding. Don't display
+    // standalone controls, half an emoji sequence or a package identifier.
+    static String initial(String label) {
+        for (int at=0;at<label.length();) {
+            int c=label.codePointAt(at);
+            if (Character.isLetterOrDigit(c))
+                return Character.toString(Character.toUpperCase(c));
+            if (!Character.isSpaceChar(c) && !Character.isWhitespace(c) &&
+                    Character.getType(c)!=Character.FORMAT) break;
+            at+=Character.charCount(c);
+        }
+        return "";
+    }
+
+    static String description(String label,boolean pinned,boolean folded) {
+        return pinned ? "已置顶，"+label : folded ? label : null;
+    }
+
     // Stable adapter ID, not the position of a filtered search result.
     record Anchor(int position,long id,int offset) {
         boolean matches(int count,long current) {

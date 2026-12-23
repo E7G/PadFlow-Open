@@ -403,6 +403,31 @@ public class SideArrivalTest {
         assertFalse(gate.requestReplacement(42,1,92499));
     }
 
+    @Test public void soloObserverCanBeReplacedButNeverRevived() {
+        var old=new SideArrival(42,1,0,100);
+        assertFalse(SideArrival.due(-1,100000));
+        assertFalse(SideArrival.due(100,99));
+        assertFalse(SideArrival.due(100,80099));
+        assertTrue(SideArrival.due(100,80100));
+        assertFalse(old.replaceSolo(42,1,80099,80100,true,true,12));
+        assertTrue(old.replaceSolo(42,1,92000,92002,true,true,12));
+        assertFalse(old.arm(42,1,92004));
+        assertFalse(old.replaceSolo(42,1,92004,92005,true,true,12));
+        var fresh=new SideArrival(42,1,0,92002);
+        assertTrue(fresh.arm(42,1,92010));
+        assertFalse(fresh.arm(42,1,92011));
+        assertTrue(conversion(fresh,92020));
+    }
+
+    @Test public void soloObserverRequiresTimelyOriginalUnpairedOpening() {
+        for (int i=0;i<8;i++) {
+            var gate=new SideArrival(42,1,0,100);
+            if (i==7) assertTrue(gate.arm(42,1,500));
+            assertFalse(gate.replaceSolo(i==0?41:42,i==1?0:1,92000,i==2?91999:i==3?92241:92001,
+                    i!=4,i!=5,i==6?-1:12));
+        }
+    }
+
     @Test public void replacementRequiresOriginalUnselectedPicker() {
         SideArrival gate=new SideArrival(42,1,0,0);
         assertFalse(gate.requestReplacement(24,1,89000));

@@ -4,6 +4,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideRailTest {
+    @Test public void loadingMarkUsesOneWholeCodePoint() {
+        assertEquals("文",SideRail.initial("　文档"));
+        assertEquals("P",SideRail.initial(" \u200epfCount"));
+        assertEquals("6",SideRail.initial("6 times"));
+        String han=new String(Character.toChars(0x20000));
+        assertEquals(han,SideRail.initial(han+"x"));
+    }
+
+    @Test public void loadingMarkFallsBackForControlsAndSymbols() {
+        for (String name:new String[]{"","\u200e  ","\ud800a","\u0301a","\ud83d\udcbbEdit"})
+            assertEquals("",SideRail.initial(name));
+    }
+
+    @Test public void pinStateDoesNotReplaceTheLabelOrSurviveUnpin() {
+        for (boolean folded:new boolean[]{false,true}) {
+            assertEquals("已置顶，测试",SideRail.description("测试",true,folded));
+            assertEquals(folded ? "测试" : null,SideRail.description("测试",false,folded));
+        }
+    }
+
     private final EdgeSlots slots=new EdgeSlots();
     private Motion task(int x,int y,int w,int h) {
         Motion m=new Motion(1.75f,slots);

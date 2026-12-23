@@ -223,6 +223,21 @@ final class SideArrival {
         return gate;
     }
 
+    // The solo sidebar has no peer rectangle to refresh. Ask only on a
+    // real row press, never while browsing idly. A new watcher is not an
+    // extension of the original split, convert or return-to-peer request.
+    static final String SOLO="dev.e7g.padflow.side.solo";
+    static final int REPLACE_SOLO=9;
+    static boolean due(long opened,long now) {
+        return opened>=0 && now>=opened && now-opened>=SidePair.LIFETIME-10_000;
+    }
+
+    boolean replaceSolo(int sender,int orientation,long sent,long now,
+                        boolean solo,boolean idle,int picker) {
+        return solo && idle && picker>=0 && due(opened,sent) &&
+                now>=sent && now-sent<=WAIT_MS && requestReplacement(sender,orientation,now);
+    }
+
     private long refreshed=-1;
     private boolean identity(int sender,int orientation,long now) {
         return !pull && uid>=0 && uid==sender && user>=0 && orientation==rotation && selected<0 &&
@@ -236,7 +251,7 @@ final class SideArrival {
     // Don't return an eight-second hint on a channel about to expire.
     // This never moves the deadline or authorizes WATCH on an expired channel.
     boolean needsReplacement(long now) {
-        return opened>=0 && now>=opened && now-opened>=SidePair.LIFETIME-10_000;
+        return due(opened,now);
     }
 
     boolean requestReplacement(int sender,int orientation,long now) {

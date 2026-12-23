@@ -66,7 +66,7 @@ public class Picker extends Activity {
 
     public static final class Side extends Picker {}
     private final boolean side=this instanceof Side;
-    private record Entry(String name, String pinKey, ComponentName component) {}
+    private record Entry(String name, String pinKey, ComponentName component, String initial) {}
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService loader=
             java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"PadFlow-picker"));
@@ -280,15 +280,43 @@ public class Picker extends Activity {
     private long[] landingHint;
     private static int measured,returns,refreshes;
     private Object refreshing;
-    private long checkedAt=-1;
+    private long checkedAt=-1,soloSince=-1;
+
+    // A delayed reply must not select a row or replay a click. Normal
+    // launch and the bounded local fade do not wait for this message.
+    private void refreshSolo(long now) {
+        int rotation=getDisplay().getRotation();
+        int task=getTaskId();
+        Message request=Message.obtain(null,SideArrival.REPLACE_SOLO,task,0);
+        request.getData().putLong("sent",now);
+        checkedAt=now;
+        request.replyTo=new Messenger(Handler.createAsync(Looper.getMainLooper(),reply->{
+            long at=android.os.SystemClock.elapsedRealtime();
+            if (reply.sendingUid==sender && reply.what==SideArrival.REPLACE_SOLO &&
+                    reply.replyTo!=null && checkedAt==now && at>=now && at-now<=SideArrival.WAIT_MS &&
+                    !launchPending && !isFinishing() && !isDestroyed() && hasWindowFocus() &&
+                    getTaskId()==task && getDisplay()!=null && getDisplay().getRotation()==rotation) {
+                soloSince=at;
+                arrivals=reply.replyTo;
+                if (refreshes++<6) android.util.Log.d("PadFlowSide","solo renewed elapsedMs="+(at-now));
+            }
+            return true;
+        }));
+        try { arrivals.send(request); }
+        catch (android.os.RemoteException | RuntimeException gone) { /* local fade */ }
+    }
 
     // A successful refresh can also prepare a transparent host while the
     // original finger is still down. No icon work, selection or click here.
     private void refreshLanding(SideList list,View touched,long down) {
         long now=android.os.SystemClock.elapsedRealtime();
         if (arrivals==null || sender<0 || getDisplay()==null || !hasWindowFocus() ||
-                launchPending || (checkedAt>=0 && now-checkedAt<500) ||
-                !SideLanding.needsRefresh(landingHint,getDisplay().getRotation(),now)) return;
+                launchPending || (checkedAt>=0 && now-checkedAt<500)) return;
+        if (landingHint==null) {
+            if (down>=0 && SideArrival.due(soloSince,now)) refreshSolo(now);
+            return;
+        }
+        if (!SideLanding.needsRefresh(landingHint,getDisplay().getRotation(),now)) return;
         Object key=refreshing=new Object();
         checkedAt=now;
         Message request=Message.obtain(null,SideArrival.REFRESH);
@@ -344,6 +372,7 @@ public class Picker extends Activity {
         if (side) {
             if ("com.android.systemui".equals(getLaunchedFromPackage())) {
                 arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
+                soloSince=getIntent().getLongExtra(SideArrival.SOLO,-1);
                 landingHint=getIntent().getLongArrayExtra(SideLanding.HINT);
                 sender=getLaunchedFromUid();
                 returnable=getIntent().getBooleanExtra(SideArrival.RETURNABLE,false);
@@ -570,7 +599,8 @@ public class Picker extends Activity {
                 if (a.exported && !getPackageName().equals(a.packageName)) {
                     String label=r.loadLabel(pm).toString();
                     ComponentName component=new ComponentName(a.packageName,a.name);
-                    apps.add(new Entry(label,side ? component.flattenToString() : "",component));
+                    apps.add(new Entry(label,side ? component.flattenToString() : "",component,
+                            side ? SideRail.initial(label) : ""));
                 }
             }
             Collator collator=Collator.getInstance();
@@ -592,17 +622,19 @@ public class Picker extends Activity {
                     public View getView(int i,View old,ViewGroup parent) {
                         TextView row=old==null ? (side ? new IconRow((SideList)parent) : new TextView(Picker.this)) : (TextView)old;
                         Entry item=getItem(i);
-                        String label=side && pins.contains(item.pinKey) ? "★  "+item.name : item.name;
-                        row.setContentDescription(compact ? label : null);
-                        row.setText(compact ? "" : label);
+                        boolean pinned=side && pins.contains(item.pinKey);
+                        row.setContentDescription(SideRail.description(item.name,pinned,compact));
+                        row.setText(compact ? "" : item.name);
                         row.setSingleLine();
                         row.setEllipsize(android.text.TextUtils.TruncateAt.END);
                         row.setTextSize(side ? 16 : 18);
                         row.setGravity(Gravity.CENTER_VERTICAL);
                         row.setMinHeight(dp(compact ? 60 : 58));
-                        row.setPadding(dp(compact ? 4 : 8),0,0,0);
-                        if (row instanceof IconRow iconRow) icon(iconRow,item.component);
-                        else row.setTag(item.component);
+                        row.setPaddingRelative(dp(compact ? 4 : 8),0,0,0);
+                        if (row instanceof IconRow iconRow) {
+                            iconRow.tile.mark(item.initial,pinned);
+                            icon(iconRow,item.component);
+                        } else row.setTag(item.component);
                         return row;
                     }
                 };
@@ -717,15 +749,88 @@ public class Picker extends Activity {
         }
     }
 
+    // One 48 dp compound drawable per recycled row. Resolving an icon
+    // invalidates the slot, not the layout of every row in the list.
+    static final class RailIcon extends android.graphics.drawable.DrawableWrapper {
+        private final android.graphics.Paint pen=new android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final boolean dark;
+        private final float baseline;
+        private String letter="";
+        private boolean pinned;
+
+        RailIcon(int edge,boolean dark) {
+            super(null);
+            this.dark=dark;
+            setBounds(0,0,edge,edge);
+            pen.setTextAlign(android.graphics.Paint.Align.CENTER);
+            pen.setTextSize(21);
+            pen.setFakeBoldText(true);
+            baseline=24-(pen.ascent()+pen.descent())*.5f;
+        }
+
+        void mark(String initial,boolean pin) {
+            if (pinned==pin && letter.equals(initial)) return;
+            letter=initial;
+            pinned=pin;
+            invalidateSelf();
+        }
+
+        @Override public void draw(android.graphics.Canvas canvas) {
+            boolean loading=getDrawable()==null;
+            if (!loading) super.draw(canvas);
+            if (!loading && !pinned) return;
+            Rect b=getBounds();
+            int save=canvas.save();
+            canvas.translate(b.left,b.top);
+            canvas.scale(b.width()/48f,b.height()/48f);
+            if (loading) {
+                pen.setColor(dark ? 0xff303d52 : 0xffe5edff);
+                canvas.drawRoundRect(1,1,47,47,14,14,pen);
+                pen.setColor(dark ? 0xffbed5ff : 0xff365ca4);
+                if (!letter.isEmpty()) canvas.drawText(letter,24,baseline,pen);
+                else {
+                    canvas.drawRoundRect(13,15,35,33,4,4,pen);
+                    pen.setColor(dark ? 0xff303d52 : 0xffe5edff);
+                    canvas.drawRoundRect(15,20,33,31,2,2,pen);
+                }
+            }
+            if (pinned) {
+                boolean rtl=getLayoutDirection()==View.LAYOUT_DIRECTION_RTL;
+                canvas.translate(rtl ? 9 : 39,39);
+                pen.setColor(dark ? 0xff232429 : 0xfffcfcff);
+                canvas.drawCircle(0,0,9,pen);
+                pen.setColor(0xff2563d4);
+                canvas.drawCircle(0,0,7.5f,pen);
+                canvas.rotate(rtl ? -35 : 35);
+                pen.setColor(0xffffffff);
+                canvas.drawRoundRect(-3,-4,3,-2.5f,1,1,pen);
+                canvas.drawRect(-2,-3,2,1,pen);
+                canvas.drawRoundRect(-3.5f,0,3.5f,1.5f,1,1,pen);
+                canvas.drawRoundRect(-.75f,1,.75f,5,.75f,.75f,pen);
+            }
+            canvas.restoreToCount(save);
+        }
+    }
+
+    // Only the exact real artwork is eligible for preview or fallback.
+    private android.graphics.drawable.Drawable boundIcon(TextView row) {
+        if (!(row instanceof IconRow icon) || row.getCompoundDrawablesRelative()[0]!=icon.tile)
+            return null;
+        return icon.tile.getDrawable();
+    }
+
     @android.annotation.SuppressLint({"ViewConstructor","AppCompatCustomView"})
     private final class IconRow extends TextView {
         final SideTap.Load<ComponentName> load=new SideTap.Load<>();
+        final RailIcon tile=new RailIcon(dp(48),getResources().getConfiguration().isNightModeActive());
         private boolean cancelSent;
         final SideTap.Contact contact=new SideTap.Contact();
         private final int slop;
         IconRow(SideList list) {
             super(Picker.this);
             slop=list.slop;
+            setCompoundDrawablesRelative(tile,null,null,null);
             if (arrivals==null || sender<0) return;
             // A real View click is posted on release instead of waiting for
             // ListView to clear its pressed selector. ListView still handles
@@ -852,7 +957,7 @@ public class Picker extends Activity {
                     icon.selected(list)<0 || getDisplay()==null ||
                     !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
             var image=icons.get((ComponentName)icon.getTag());
-            if (image==null || image!=icon.getCompoundDrawablesRelative()[0]) return;
+            if (image==null || image!=boundIcon(icon)) return;
             int w,h;
             if (pair) {
                 if (!hostDrawn || sparePopup==null || !sparePopup.isShowing() || spareHost==null ||
@@ -953,9 +1058,7 @@ public class Picker extends Activity {
         var load=row.load;
         boolean schedule=load.bind(cached==null ? app : null);
         if (cached==null) {
-            var blank=new android.graphics.drawable.ColorDrawable(0);
-            blank.setBounds(0,0,dp(48),dp(48));
-            row.setCompoundDrawablesRelative(blank,null,null,null);
+            row.tile.setDrawable(null);
             if (!schedule) return;
             loader.execute(()->{
                 ComponentName request=load.take();
@@ -967,11 +1070,11 @@ public class Picker extends Activity {
                         icon.setBounds(0,0,dp(48),dp(48));
                         icons.put(request,icon);
                         warmPlate();
-                        row.setCompoundDrawablesRelative(icon,null,null,null);
+                        row.tile.setDrawable(icon);
                     });
                 } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
             });
-        } else row.setCompoundDrawablesRelative(cached,null,null,null);
+        } else row.tile.setDrawable(cached);
     }
 
     // One attached, non-interactive preview per drag. No overlay permission,
@@ -1107,7 +1210,7 @@ public class Picker extends Activity {
                     !android.animation.ValueAnimator.areAnimatorsEnabled() || target.isEmpty()) return false;
             var cached=icons.get(app);
             if (cached==null || cached.getConstantState()==null ||
-                    cached!=row.getCompoundDrawablesRelative()[0]) return false;
+                    cached!=boundIcon(row)) return false;
             int size=cached.getBounds().width();
             row.getLocationOnScreen(origin);
             int x=origin[0]+(row.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ?
@@ -1158,7 +1261,7 @@ public class Picker extends Activity {
                     surface.cancel();
                     surface=null;
                     if (hint==null) {
-                        if (!gate.restore(cached,row.getCompoundDrawablesRelative()[0])) {
+                        if (!gate.restore(cached,boundIcon(row))) {
                             close();
                             return;
                         }

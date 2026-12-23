@@ -227,6 +227,8 @@ final class SideBridge {
         } catch (RuntimeException | LinkageError unavailable) { /* ordinary launch */ }
         if (previous!=null) picker.putExtra(SideArrival.RETURNABLE,true);
         picker.putExtra(SideArrival.BRIDGE,channel(opening,shell,ctx,uid,user,plan,pickerAbove,previous));
+        if (plan==null && previous==null)
+            picker.putExtra(SideArrival.SOLO,SystemClock.elapsedRealtime());
     }
 
     private Messenger channel(Object serial,Handler shell,Context ctx,int uid,int user,
@@ -246,6 +248,18 @@ final class SideBridge {
                             TaskWindow.railChoice(windows,user,rotation,previous,app,m.arg2==1) :
                             SideArrival.DEFAULT;
                     m.replyTo.send(Message.obtain(null,SideArrival.CURRENT,choice,0));
+                    return true;
+                }
+                if (m.what==SideArrival.REPLACE_SOLO) {
+                    long now=SystemClock.elapsedRealtime();
+                    if (!gate.replaceSolo(m.sendingUid,display.getRotation(),
+                            m.getData().getLong("sent",-1),now,plan==null && previous==null,
+                            pending==null,m.arg1) || !pickerAbove.test(m.arg1)) return true;
+                    Object next=new Object();
+                    Message response=Message.obtain(null,SideArrival.REPLACE_SOLO);
+                    response.replyTo=channel(next,shell,ctx,uid,user,null,pickerAbove,null);
+                    m.replyTo.send(response);
+                    opening=next;
                     return true;
                 }
                 if (m.what==SideArrival.REFRESH) {
