@@ -457,6 +457,11 @@ final class SwipeEntry {
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
+                    if (greenReach && lift.reachClock() && lift.releaseAge(clock)<=32 &&
+                            android.os.Trace.isEnabled()) {
+                        android.os.Trace.setCounter("PadFlow.liftAge",lift.releaseAge(clock));
+                        android.os.Trace.setCounter("PadFlow.rollIn",lift.carryPermille());
+                    }
                     if (lift.reachClock() && lift.reachCorrection()>0 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());
                     // The host copies this matrix into its own SurfaceTransaction.

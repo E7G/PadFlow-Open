@@ -467,6 +467,11 @@ final class SwipeLift {
                 landingMs<SHORT_MS && projectedReach && fadePeers() && waitForLanding();
     }
 
+    private float releaseSpeed,rollIn;
+
+    long releaseAge(long frame) { return frame-upAt; }
+    int carryPermille() { return Math.round(1000*rollIn); }
+
     // A single next-frame opportunity. A real projection (from either
     // simulator) wins. Never move a paused, canceled or superseded task.
     boolean needsOpeningFrame(int task,long frame) {
@@ -504,6 +509,8 @@ final class SwipeLift {
         float travel=(float)Math.hypot(endX-left,top-endY);
         extendedReach=travel>620;
         landingMs=releaseDuration(travel,t,radius);
+        if (releaseSpeed>0 && travel>0)
+            rollIn=Math.min(.5f,releaseSpeed*cruiseMs()/travel);
     }
 
     // Shorter finger strokes leave more distance for the tile. Don't
@@ -612,6 +619,7 @@ final class SwipeLift {
         projectedReach=quietReach=guardHeld=false;
         reachPaced=false;
         reachProgress=catchUp=0;
+        releaseSpeed=rollIn=0;
         pageCredit=0;
         extendedReach=false;
         reachable=quick=rolling=false;
@@ -739,7 +747,7 @@ final class SwipeLift {
             // timestamp. Never spend the same step twice.
             if (now<=reachFrame) return reachProgress;
             reachFrame=now;
-            float target=ramped(now-upAt,landingMs,Math.min(32,landingMs-cruiseMs()));
+            float target=ramped(now-upAt,landingMs,Math.min(32,landingMs-cruiseMs()),rollIn);
             reachProgress=(landingMs==SHORT_MS || extendedReach) && quick && LiftCue.compactLane(width,height,radius)
                     ? reachStep(target) : target;
             return reachProgress;
@@ -754,16 +762,19 @@ final class SwipeLift {
             return t*t*(3-2*t);
         }
         edgeFrame=Math.max(edgeFrame,now);
-        return ramped(edgeFrame-upAt,EDGE_MS,16);
+        return ramped(edgeFrame-upAt,EDGE_MS,16,0);
     }
 
-    private static float ramped(long elapsed,int total,float ramp) {
+    // Start at a fraction of cruise speed. Lengthening the braking ramp
+    // by that same fraction preserves distance, peak speed and deadline.
+    private static float ramped(long elapsed,int total,float ramp,float carry) {
         if (elapsed>=total) return 1;
         float span=total-ramp;
-        if (elapsed<ramp) return elapsed*elapsed/(2*ramp*span);
-        float tail=total-elapsed;
-        if (tail<ramp) return 1-tail*tail/(2*ramp*span);
-        return (elapsed-ramp*.5f)/span;
+        if (elapsed<ramp)
+            return elapsed*(carry+(1-carry)*elapsed/(2*ramp))/span;
+        float tail=total-elapsed,brake=ramp*(1+carry);
+        if (tail<brake) return 1-tail*tail/(2*brake*span);
+        return (elapsed-ramp*.5f*(1-carry))/span;
     }
 
     // Use the first real, already cropped task rectangle to locate the grip.
@@ -1041,6 +1052,7 @@ final class SwipeLift {
         if (!live() || released) return false;
         int side=corner;
         float fromX=x,fromY=y;
+        long elapsed=time-lastPosition;
         // Remember the quiet interval before move() consumes the UP.
         // A real MOVE back towards the centre must never qualify as jitter.
         boolean quiet=projectedReach && corner==1 && lastPosition>=0 &&
@@ -1072,6 +1084,11 @@ final class SwipeLift {
         if (held) { x=fromX; y=fromY; }
         portraitRelease=(flush && corner==side) || (held && pin==Pin.RIM);
         finishRelease(time,close && side==corner && (held || stationary(time)));
+        // The projected tile stays at its last MOVE for an UP-only roll.
+        // Keep its outgoing speed instead of accelerating from rest again.
+        if (!held && rolling && side==1 && corner==1 && elapsed>0 && elapsed<=64 &&
+                px>fromX && py<fromY && closeProjection(px-fromX,py-fromY,false))
+            releaseSpeed=(float)Math.hypot(px-fromX,py-fromY)/elapsed;
         // The real UP still selects the target and clock. This is not a hold.
         if (!held && corner>=0 && side==corner && mix==1 && landingMs==LANDING_MS)
             portraitStart=start;

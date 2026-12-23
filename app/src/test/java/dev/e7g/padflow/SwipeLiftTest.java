@@ -749,6 +749,53 @@ public class SwipeLiftTest {
         }
     }
 
+    private static SwipeLift rollEnd(int at,boolean green,int x,int y) {
+        SwipeLift s=rolling(1);
+        s.releaseAt(x,y,at,false,false);
+        s.paceReach(1,60,1);
+        s.tuneReach(at+4,green);
+        s.destination(true);
+        return s;
+    }
+
+    @Test public void rollingVelocityCarriesAcrossTheSeamWithoutMovingTheDeadline() {
+        int last=501;
+        for (int dt=1;dt<=64;dt++) {
+            SwipeLift s=rollEnd(265+dt,true,1278,726);
+            assertTrue(s.carryPermille()>0 && s.carryPermille()<=last);
+            last=s.carryPermille();
+            int end=s.landingMs();
+            float start=s.ty,prev=start;
+            s.alignPage(23,350,270+dt,1,false);
+            s.alignSettle(23,350,271+dt,1);
+            for (int i=0;i<=end;i++) {
+                assertTrue(s.project(23,0,0,1920,1200,265+dt+i));
+                if (i==0) assertEquals(start,s.ty,.01);
+                if (i==1) assertTrue(start-s.ty>.1f);
+                assertTrue(s.ty<=prev && prev-s.ty<=(start-70)/96+.01f);
+                prev=s.ty;
+                assertEquals(i==end,s.canCommitReach(23,265+dt+i));
+            }
+            assertEquals(70,s.ty,.01);
+            assertTrue(s.settle(23,true,265+dt+end));
+            s.clear();
+            assertEquals(0,s.carryPermille());
+        }
+    }
+
+    @Test public void velocityCannotReplaceARealConfirmedShortRoll() {
+        assertEquals(0,rollEnd(265,true,1278,726).carryPermille());
+        assertEquals(0,rollEnd(330,true,1278,726).carryPermille());
+        assertEquals(0,rollEnd(295,false,1278,726).carryPermille());
+        assertEquals(0,rollEnd(295,true,1264,736).carryPermille());
+        assertEquals(0,rollEnd(295,true,1278,738).carryPermille());
+        SwipeLift s=rollEnd(295,true,1278,726);
+        assertTrue(s.carryPermille()>0);
+        s.destination(false);
+        assertFalse(s.canBridge(23));
+        assertFalse(s.reachClock());
+    }
+
     @Test public void earlyFrameCannotDuplicateAWriteOrBypassSettle() {
         SwipeLift s=rapid();
         s.alignPage(23,350,294,1,false);
