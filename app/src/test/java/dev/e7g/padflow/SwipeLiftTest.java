@@ -318,7 +318,7 @@ public class SwipeLiftTest {
     }
 
     @Test public void fastReachAlignsBothClocksWithoutRaisingPeakSpeed() {
-        int previous=102;
+        int previous=92;
         for (int up=290;up<=360;up++) {
             SwipeLift s=releasedReach(up);
             s.paceReach(1,60,1);
@@ -326,19 +326,21 @@ public class SwipeLiftTest {
             s.destination(true);
             int ms=s.landingMs();
             assertTrue(ms>=previous && ms<=118);
-            if (up<=305) assertEquals(102,ms);
+            if (up<=305) assertEquals(92,ms);
             if (up>=350) assertEquals(118,ms);
             previous=ms;
-            int host=ms==SwipeLift.SHORT_MS ? ms : Math.max(96,ms-14);
+            int host=ms==SwipeLift.SHORT_MS ? ms : ms-Math.min(14,Math.max(6,ms-96));
             assertEquals(host,s.alignPage(23,350,up+14,1,false));
             assertEquals(host,s.alignSettle(23,350,up+20,1));
             assertEquals(ms,s.landingMs());
-            float y=0,travel=0;
+            float x=0,y=0;
             for (int dt=0;dt<=ms;dt++) {
                 assertTrue(s.project(23,0,0,1920,1200,up+dt));
-                if (dt==0) travel=s.ty-70;
-                else assertTrue(y>=s.ty && y-s.ty<=travel/96+.01f);
-                y=s.ty;
+                if (dt!=0) {
+                    assertTrue(y>=s.ty && x<=s.tx);
+                    assertTrue(Math.hypot(s.tx-x,y-s.ty)<=620.0/96+.001);
+                }
+                x=s.tx; y=s.ty;
             }
             assertEquals(70,y,.01f);
             assertFalse(s.canStageReach(23,up+ms));
@@ -346,6 +348,46 @@ public class SwipeLiftTest {
             assertTrue(s.canStageReach(23,up+ms+11));
             assertFalse(s.canStageReach(24,up+ms+11));
         }
+    }
+
+    @Test public void aNinetySixMsReachIsNotThePhysicalEdgeShortcut() {
+        boolean found=false;
+        for (int up=305;up<350;up++) {
+            SwipeLift s=releasedReach(up);
+            s.paceReach(1,60,1);
+            s.tuneReach(up+4,true);
+            s.destination(true);
+            if (s.landingMs()!=96) continue;
+            found=true;
+            assertFalse(s.paced());
+            assertTrue(s.reachClock());
+            assertEquals(90,s.alignPage(23,350,up+12,1,false));
+            assertEquals(90,s.alignSettle(23,350,up+12,1));
+            assertTrue(s.project(23,0,0,1920,1200,up+96));
+            assertFalse(s.canStartCover(23,up+96,0));
+            assertFalse(s.canStageReach(23,up+96));
+            assertTrue(s.settle(23,true,up+97));
+            assertTrue(s.canStageReach(23,up+98));
+        }
+        assertTrue(found);
+    }
+
+    @Test public void tripClockIsBoundedByDistanceAndReleaseSpeed() {
+        for (int speed=0;speed<=100;speed++) {
+            int last=88;
+            for (int px=0;px<=620;px++) {
+                int ms=SwipeLift.tripDuration(px,speed*.01f);
+                assertTrue(ms>=last && ms<=118);
+                assertTrue(px/(double)Math.min(96,ms-6)<=620.0/96);
+                if (speed==0) assertEquals(118,ms);
+                if (speed>0) assertTrue(ms<=SwipeLift.tripDuration(px,(speed-1)*.01f));
+                last=ms;
+            }
+        }
+        assertEquals(118,SwipeLift.tripDuration(Float.NaN,1));
+        assertEquals(118,SwipeLift.tripDuration(621,1));
+        assertEquals(118,SwipeLift.tripDuration(530,-1));
+        assertEquals(102,SwipeLift.tripDuration(620,1));
     }
 
     @Test public void adaptiveReachRequiresCurrentGreenProjectionAndPromptDelivery() {
@@ -359,7 +401,7 @@ public class SwipeLiftTest {
         SwipeLift s=releasedReach();
         s.paceReach(1,60,1);
         s.tuneReach(306,true);
-        assertEquals(102,s.landingMs());
+        assertEquals(92,s.landingMs());
         s.destination(false);
         assertEquals(160,s.landingMs());
         assertFalse(s.reachClock());
@@ -377,11 +419,11 @@ public class SwipeLiftTest {
     @Test public void pagerAndAnimatorShareOnlyActualReleaseCredit() {
         for (int age=0;age<=20;age++) {
             SwipeLift s=rapid();
-            int expected=102-(age<=16 ? Math.min(age,6) : 0);
+            int expected=92-(age<=16 ? Math.min(age,6) : 0);
             assertEquals(expected,s.alignPage(23,350,290+age,1,false));
             assertEquals(expected,s.alignSettle(23,320,313,1));
             assertEquals(expected,s.pageDuration());
-            assertEquals(102,s.landingMs());
+            assertEquals(92,s.landingMs());
             assertFalse(s.paced()); // not the edge-drop profile
             s.clear();
             assertEquals(160,s.pageDuration());

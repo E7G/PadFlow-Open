@@ -407,7 +407,28 @@ final class SwipeLift {
                 now<upAt || now-upAt>16 || duration<190 || duration>=350) return;
         if (!shortProjection()) return;
         float t=Math.min(1,(350-duration)/45f);
-        landingMs=SHORT_MS-Math.round(16*t*t*(3-2*t));
+        // The original 102 ms clock covers a 620 px trip. A shorter
+        // projection can spend less time cruising at the same px/ms cap.
+        // Bound both the last live grip and the release grip: UP can
+        // retreat without a MOVE, and a wide crop can constrain the edge.
+        float endX=LiftDock.left(1,width,density,crop.width);
+        float endY=LiftDock.top(height,density);
+        float left=Math.min(reachLeft,LiftDock.grip(x,anchorX,crop.width,width));
+        float top=Math.max(reachTop,LiftDock.grip(y,anchorY,crop.height,height));
+        landingMs=tripDuration((float)Math.hypot(endX-left,top-endY),t);
+    }
+
+    static int tripDuration(float distance,float speed) {
+        if (!(distance>=0 && distance<=620 && speed>=0 && speed<=1)) return SHORT_MS;
+        int cruise=Math.max(82,(int)Math.ceil(distance*96.0/620));
+        int room=SHORT_MS-(cruise+6);
+        return SHORT_MS-Math.round(room*speed*speed*(3-2*speed));
+    }
+
+    // Keep at least 6 ms of acceleration and deceleration. The pager
+    // and the shift animator may debit the same elapsed ramp, not cruise.
+    private int cruiseMs() {
+        return Math.min(96,landingMs-6);
     }
 
     private boolean shortProjection() {
@@ -457,7 +478,7 @@ final class SwipeLift {
     private long edgeFrame;
     private boolean portraitFlush,portraitRim,portraitRelease;
     private float portraitStart=Float.NaN;
-    boolean paced() { return landingMs==EDGE_MS; }
+    boolean paced() { return !reachPaced && landingMs==EDGE_MS; }
     int landingMs() { return landingMs; }
     private int id=-1;
     int width,height,radius,corner=-1;
@@ -606,12 +627,12 @@ final class SwipeLift {
     }
 
     // Same UP and end as the host. Use one monotone frame time across
-    // both simulators. Trim the two ramps rather than increasing the
-    // 1/96 per ms peak. The 96 ms edge path still peaks at 1/80.
+    // both simulators. Reach uses a distance budget; the unrelated
+    // 96 ms edge path still peaks at 1/80 of its travel per ms.
     private float progress(long now) {
         if (reachClock()) {
             reachFrame=Math.max(reachFrame,now);
-            return ramped(reachFrame-upAt,landingMs,Math.min(32,landingMs-96));
+            return ramped(reachFrame-upAt,landingMs,Math.min(32,landingMs-cruiseMs()));
         }
         if (!paced()) {
             // Quickstep can write the moving pager again between UP and
@@ -993,7 +1014,7 @@ final class SwipeLift {
         if (immediate || paged || !alignable(task,duration,now,animatorScale)) return duration;
         paged=true;
         if (rapidReach(task) && now-upAt<=16)
-            pageCredit=(int)Math.min(now-upAt,landingMs-96);
+            pageCredit=(int)Math.min(now-upAt,landingMs-cruiseMs());
         return pageDuration();
     }
 
