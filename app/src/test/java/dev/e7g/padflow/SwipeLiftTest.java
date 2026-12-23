@@ -283,6 +283,53 @@ public class SwipeLiftTest {
         assertEquals(1,s.corner);
     }
 
+    @Test public void greenSplitKeepsItsDwellAcrossOnePixelReturnAtUp() {
+        SwipeLift s=rolling(-1);
+        assertFalse(s.move(641,727,280));
+        assertTrue(s.ready(384));
+        s.releaseAt(642,728,384,false,false,true);
+        assertTrue(s.split());
+        s.destination(true);
+        assertTrue(s.split());
+        assertFalse(s.fadePeers());
+        assertFalse(s.reachClock());
+        s.destination(false);
+        assertEquals(-1,s.corner);
+    }
+
+    @Test public void splitJitterCannotWalkOrSurviveRetreatOnEitherAxis() {
+        for (int axis=0;axis<2;axis++) {
+            SwipeLift s=rolling(-1);
+            // Keep all four samples outside the ordinary acquisition lane.
+            assertFalse(s.move(640,731,280));
+            for (int i=1;i<=4;i++) {
+                int x=640+(axis==0?i:0), y=731+(axis==1?i:0);
+                assertEquals(i==4,s.move(x,y,280+i,280+i,true));
+                assertEquals(i==4?-1:0,s.corner);
+            }
+        }
+        SwipeLift s=rolling(-1);
+        assertFalse(s.move(641,727,280));
+        assertFalse(s.move(642,728,290,290,true));
+        s.releaseAt(960,600,350,false,false,true);
+        assertEquals(-1,s.corner);
+    }
+
+    @Test public void splitJitterRequiresCurrentPaintAndHostPause() {
+        for (int mode=0;mode<3;mode++) {
+            SwipeLift s=rolling(-1);
+            assertFalse(s.move(641,727,280));
+            if (mode==1) s.pause(false);
+            if (mode==2) {
+                assertTrue(s.move(960,600,290,290,true));
+                assertTrue(s.move(656,736,300,300,true));
+                assertFalse(s.move(641,727,310,310,true));
+            }
+            s.releaseAt(642,728,320,false,false,mode!=0);
+            assertEquals(-1,s.corner);
+        }
+    }
+
     @Test public void correctionsCannotWalkFromThePeakOrCarryOverToSplit() {
         SwipeLift s=rolling(1);
         assertFalse(s.move(1279,727,280));

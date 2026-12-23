@@ -1085,12 +1085,13 @@ final class SwipeEntry {
     }
 
     private void update(long time,boolean up) {
+        boolean greenSplit=QUICK_GUIDE && signalled && lift.split() && hint.readyFor(0);
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             boolean close=hint.nearDock(lift);
             boolean original=lift.hasOriginal();
             boolean covered=close && hint.covers(lift,lastX,lastY);
-            boolean held=lift.releaseAt(lastX,lastY,time,close,covered);
+            boolean held=lift.releaseAt(lastX,lastY,time,close,covered,greenSplit);
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
             boolean green=signalled && hint.readyFor(lift.corner);
             if ((shortTrip || (QUICK_GUIDE && green && lift.fadePeers())) &&
@@ -1131,7 +1132,7 @@ final class SwipeEntry {
             main.postDelayed(idle,1550);
             return;
         }
-        boolean change=lift.move(lastX,lastY,time,preview.lastMove());
+        boolean change=lift.move(lastX,lastY,time,preview.lastMove(),greenSplit);
         if (!lift.live()) { clear(); return; }
         if (change) {
             releasedEdge=null;

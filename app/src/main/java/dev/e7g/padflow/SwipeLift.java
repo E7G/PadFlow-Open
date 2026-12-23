@@ -323,7 +323,7 @@ final class SwipeLift {
     // Keep straight home/overview and the horizontal switch lane intact.
     // A short diagonal must progress both upward and to the intended side.
     private boolean rolling;
-    private float slopeX,slopeY,rollRight,rollTop;
+    private float slopeX,slopeY,rollOut,rollTop;
 
     private float currentReach() {
         if (rolling) return 1;
@@ -341,7 +341,7 @@ final class SwipeLift {
     // A finger still moving up can therefore leave a corner it already
     // earned. Keep only a small continuation from the last real hit.
     // Never expand initial acquisition or accumulate slop across MOVEs.
-    private float trackReach(float px,float py) {
+    private float trackReach(float px,float py,long time,boolean greenSplit) {
         boolean continued=rolling;
         rolling=false;
         if (!reachable) return 0;
@@ -356,16 +356,18 @@ final class SwipeLift {
             if (dx*dx+dy*dy<=limit*limit) {
                 // A small correction between two samples outside the
                 // full lane used to restart dwell just before release.
-                // Only a continuing right roll has a peak. Stay beyond
-                // the actual hit and never move the peak backwards.
-                if (continued && corner==1) {
+                // Split may keep a *painted*, still authorized choice, not
+                // acquire one. Measure from the peak, never the last fix.
+                float sign=corner==1 ? 1 : -1;
+                float out=sign*px;
+                if (continued && (corner==1 || (greenSplit && ready(time)))) {
                     float slack=2*density;
-                    rolling=dx>=0 && dy<=0 && px>=rollRight-slack && py<=rollTop+slack;
-                    rollRight=Math.max(rollRight,px);
+                    rolling=sign*dx>=0 && dy<=0 && out>=rollOut-slack && py<=rollTop+slack;
+                    rollOut=Math.max(rollOut,out);
                     rollTop=Math.min(rollTop,py);
                 } else {
                     rolling=py<=y && (corner==1 ? px>=x : px<=x);
-                    rollRight=px;
+                    rollOut=out;
                     rollTop=py;
                 }
             }
@@ -658,6 +660,10 @@ final class SwipeLift {
     // A late binding can count actual motionless time, never time in
     // the visible corner. Keep the full corner dwell from attachment.
     boolean move(float px,float py,long time,long lastMove) {
+        return move(px,py,time,lastMove,false);
+    }
+
+    boolean move(float px,float py,long time,long lastMove,boolean greenSplit) {
         if (!live() || released) return false;
         portraitFlush=portraitRim=false;
         if (!Float.isFinite(px) || !Float.isFinite(py) || px<0 || py<0 || px>=width || py>=height) {
@@ -666,7 +672,7 @@ final class SwipeLift {
         quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS && closeStep(px,py);
         original=false;
-        float lane=trackReach(px,py);
+        float lane=trackReach(px,py,time,greenSplit);
         x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.
@@ -1059,6 +1065,10 @@ final class SwipeLift {
     // Process it normally first: leaving the corner always wins. Only the
     // projection and the landing clock may retain the already held pose.
     boolean releaseAt(float px,float py,long time,boolean close,boolean covered) {
+        return releaseAt(px,py,time,close,covered,false);
+    }
+
+    boolean releaseAt(float px,float py,long time,boolean close,boolean covered,boolean greenSplit) {
         if (!live() || released) return false;
         int side=corner;
         float fromX=x,fromY=y;
@@ -1088,7 +1098,7 @@ final class SwipeLift {
         }
         // Check the real UP before a quiet release restores the last MOVE.
         boolean flush=covered && portraitFlush && sameGrip(px,py);
-        move(px,py,time);
+        move(px,py,time,time,greenSplit);
         if (!live()) return false;
         held=held && corner==side && mix==1 && (stillSince==time || pin==Pin.RIM);
         if (held) { x=fromX; y=fromY; }
