@@ -24,6 +24,8 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     int peakPick() { return peakPick; }
     private long firstStrong,bothStart;
     private int span;
+    private boolean pairedReady;
+    boolean pairedReady() { return pairedReady; }
     int bothSpan() { return span; }
     int guideSpan() { return guideSpan; }
     int peakGuide() { return peakGuide; }
@@ -45,6 +47,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         first=firstContrast=initial=-1;
         firstStrong=bothStart=-1;
         span=0;
+        pairedReady=false;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
         boolean clover="clover".equals(android.os.Build.DEVICE);
@@ -218,6 +221,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private void recordBoth() {
         if (p.getAlpha()<200) { bothStart=-1; return; }
         long now=root.getDrawingTime();
+        if (cue.phase==LiftCue.READY) pairedReady=true;
         if (bothStart<0) bothStart=now;
         span=Math.max(span,(int)(now-bothStart));
     }

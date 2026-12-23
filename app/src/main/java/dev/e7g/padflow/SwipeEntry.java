@@ -1001,7 +1001,10 @@ final class SwipeEntry {
                     root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
                 float hz=root.getDisplay().getRefreshRate();
                 if (covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
-                if (QUICK_GUIDE) lift.paceReach(rotation,hz,android.animation.ValueAnimator.getDurationScale());
+                if (QUICK_GUIDE) {
+                    lift.paceReach(rotation,hz,android.animation.ValueAnimator.getDurationScale());
+                    lift.tuneReach(SystemClock.uptimeMillis(),signalled && (hint.cues()&4)!=0);
+                }
             }
             if (!lift.live()) { clear(); return; }
             if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
@@ -1013,7 +1016,7 @@ final class SwipeEntry {
                     " moveMs="+firstMove+" sampleMs="+source+" attemptMs="+entered+
                     " attachedMs="+attached+" firstDrawMs="+hint.firstDraw(down)+
                     " firstPhase="+hint.firstPhase()+" remoteMs="+remote+" woke="+woke+
-                    " fresh="+fresh+" bothSpan="+hint.bothSpan()+
+                    " fresh="+fresh+" bothSpan="+hint.bothSpan()+" pairedReady="+hint.pairedReady()+
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
                     " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage);
             shadePeers(lift.peerAlpha(false),true);
@@ -1208,7 +1211,9 @@ final class SwipeEntry {
         if (Looper.myLooper()!=main.getLooper() || preparation!=receipt || awaitingSettle) return;
         root.removeCallbacks(check);
         main.removeCallbacks(check);
-        main.post(check);
+        android.os.Message next=android.os.Message.obtain(main,check);
+        if (QUICK_GUIDE && lift.reachClock()) next.setAsynchronous(true);
+        main.sendMessage(next);
     }
 
     private void watchAlignment(LiftBarrier receipt) {

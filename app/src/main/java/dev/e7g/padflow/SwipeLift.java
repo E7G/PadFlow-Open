@@ -360,7 +360,7 @@ final class SwipeLift {
     private boolean projectedReach;
     void rejectWrite() { dockPose=-1; projectedReach=false; }
     boolean canStageReach(int task,long now) {
-        return settled && !taken && timed && paged && landingMs==SHORT_MS &&
+        return settled && !taken && timed && paged && (landingMs==SHORT_MS || reachClock()) &&
                 canBridge(task) && fadePeers() && waitForLanding() &&
                 dockPose>=0 && now>=dockPose && now-dockPose<=40;
     }
@@ -376,6 +376,21 @@ final class SwipeLift {
                 !(rotation==1 && LiftCue.compactLane(width,height,radius))) return;
         reachFrame=upAt;
         reachPaced=true;
+    }
+
+    // Only accelerate the measured short diagonal with a rendered ready
+    // cue. Neither delayed UP delivery nor a stale projection earns time.
+    void tuneReach(long now,boolean greenDrawn) {
+        long duration=upAt-begun;
+        if (!reachPaced || recents || settled || taken || !greenDrawn || !projectedReach ||
+                !quick || !fadePeers() || !ready(upAt) || mix!=1 || coverage!=1 ||
+                !LiftCue.compactLane(width,height,radius) || !(reach(x,y)>=.999f) ||
+                now<upAt || now-upAt>16 || duration<190 || duration>=350) return;
+        float dx=LiftDock.left(1,width,density,crop.width)-reachLeft;
+        float dy=LiftDock.top(height,density)-reachTop;
+        if (!(dx*dx+dy*dy<=620*620)) return;
+        float t=Math.min(1,(350-duration)/45f);
+        landingMs=SHORT_MS-Math.round(16*t*t*(3-2*t));
     }
 
     boolean reachClock() { return reachPaced && recents; }
@@ -550,12 +565,12 @@ final class SwipeLift {
     }
 
     // Same UP and end as the host. Use one monotone frame time across
-    // both simulators. The 118 ms reach now peaks at 1/96 per ms rather
-    // than 1.5/118. The existing 96 ms edge path still peaks at 1/80.
+    // both simulators. Trim the two ramps rather than increasing the
+    // 1/96 per ms peak. The 96 ms edge path still peaks at 1/80.
     private float progress(long now) {
         if (reachClock()) {
             reachFrame=Math.max(reachFrame,now);
-            return ramped(reachFrame-upAt,SHORT_MS,22);
+            return ramped(reachFrame-upAt,landingMs,landingMs-96);
         }
         if (!paced()) {
             // Quickstep can write the moving pager again between UP and
@@ -620,7 +635,7 @@ final class SwipeLift {
                 projectedReach=true;
                 reachLeft=leftGrip;
                 reachTop=topGrip;
-            } else if (projectedReach && landingMs==SHORT_MS) {
+            } else if (projectedReach && (landingMs==SHORT_MS || reachPaced)) {
                 float dx=leftGrip-reachLeft,dy=topGrip-reachTop,limit=18*density;
                 if (dx*dx+dy*dy<=limit*limit) {
                     leftGrip=Math.max(leftGrip,reachLeft);

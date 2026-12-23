@@ -241,7 +241,9 @@ public class SwipeLiftTest {
         }
     }
 
-    private static SwipeLift releasedReach() {
+    private static SwipeLift releasedReach() { return releasedReach(290); }
+
+    private static SwipeLift releasedReach(int up) {
         SwipeLift s=new SwipeLift();
         assertTrue(s.begin(23,1920,1200,1.75f,960,960));
         s.reachable(960,0);
@@ -249,7 +251,7 @@ public class SwipeLiftTest {
         s.move(1330,600,180);
         s.pause(true);
         assertTrue(s.project(23,40,50,1600,1000,264));
-        s.releaseAt(1330,600,290,false,false);
+        s.releaseAt(1330,600,up,false,false);
         return s;
     }
 
@@ -313,6 +315,53 @@ public class SwipeLiftTest {
         s.destination(true);
         assertTrue(s.split());
         assertFalse(s.reachClock());
+    }
+
+    @Test public void fastReachAlignsBothClocksWithoutRaisingPeakSpeed() {
+        int previous=102;
+        for (int up=290;up<=360;up++) {
+            SwipeLift s=releasedReach(up);
+            s.paceReach(1,60,1);
+            s.tuneReach(up+6,true);
+            s.destination(true);
+            int ms=s.landingMs();
+            assertTrue(ms>=previous && ms<=118);
+            if (up<=305) assertEquals(102,ms);
+            if (up>=350) assertEquals(118,ms);
+            previous=ms;
+            assertEquals(ms,s.alignPage(23,350,up+14,1,false));
+            assertEquals(ms,s.alignSettle(23,350,up+20,1));
+            float y=0,travel=0;
+            for (int dt=0;dt<=ms;dt++) {
+                assertTrue(s.project(23,0,0,1920,1200,up+dt));
+                if (dt==0) travel=s.ty-70;
+                else assertTrue(y>=s.ty && y-s.ty<=travel/96+.01f);
+                y=s.ty;
+            }
+            assertEquals(70,y,.01f);
+            assertFalse(s.canStageReach(23,up+ms));
+            assertTrue(s.settle(23,true,up+ms+10));
+            assertTrue(s.canStageReach(23,up+ms+11));
+            assertFalse(s.canStageReach(24,up+ms+11));
+        }
+    }
+
+    @Test public void adaptiveReachRequiresCurrentGreenProjectionAndPromptDelivery() {
+        for (int i=0;i<6;i++) {
+            SwipeLift s=releasedReach();
+            s.paceReach(1,i==3?90:60,i==4?2:1);
+            if (i==5) s.rejectWrite();
+            s.tuneReach(i==0?289:i==1?307:290,i!=2);
+            assertEquals(118,s.landingMs());
+        }
+        SwipeLift s=releasedReach();
+        s.paceReach(1,60,1);
+        s.tuneReach(306,true);
+        assertEquals(102,s.landingMs());
+        s.destination(false);
+        assertEquals(160,s.landingMs());
+        assertFalse(s.reachClock());
+        assertFalse(s.canBridge(23));
     }
 
     @Test public void pacedFinalPoseIsNotPermissionToSwitch() {

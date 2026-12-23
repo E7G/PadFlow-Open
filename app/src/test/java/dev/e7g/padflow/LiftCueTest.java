@@ -317,6 +317,38 @@ public class LiftCueTest {
         }
     }
 
+    @Test public void firstReadableHoldNamesDirectionAndDoesNotDelayGreen() {
+        for (int side=0;side<2;side++) {
+            cue.begin(0,1);
+            cue.frame(210);
+            cue.update(960,600,1920,189,1,side,false);
+            assertEquals(1,cue.alternative(0,210,1),0);
+            assertEquals(side==0?"向左分屏 · 稍停":"向右小窗 · 稍停",cue.action());
+            cue.update(960,600,1920,189,1,side,true);
+            assertEquals(1,cue.alternative(0,252,1),0);
+            assertEquals(side==0?"松手分屏":"松手开小窗",cue.action());
+            assertEquals(.5f,cue.alternative(0,298,1),.001f);
+            assertEquals(0,cue.alternative(0,322,1),0);
+        }
+    }
+
+    @Test public void latePairNeverSurvivesReleaseRetreatOrSideChange() {
+        for (int side=-1;side<2;side++) {
+            cue.begin(0,1);
+            cue.frame(210);
+            cue.update(1330,600,1920,189,1,1,false);
+            assertEquals(1,cue.alternative(0,210,1),0);
+            cue.update(960,600,1920,189,1,side,side==1);
+            if (side==1) cue.end(211,true);
+            if (side<0) cue.update(1330,600,1920,189,1,1,false);
+            assertEquals(0,cue.alternative(0,212,1),0);
+        }
+        cue.begin(0,1);
+        cue.frame(210);
+        cue.update(1330,600,1920,189,1,1,true);
+        assertEquals(0,cue.alternative(0,210,1),0);
+    }
+
     @Test public void normalGuideDoesNotRestartOnRetreatOrChangeCustomSpeeds() {
         cue.begin(0,1);
         cue.frame(200);

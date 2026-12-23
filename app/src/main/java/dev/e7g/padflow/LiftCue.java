@@ -57,6 +57,8 @@ final class LiftCue {
     String action() {
         if (landing()) return side==0 ? "选择分屏应用" : "打开小窗";
         if (phase==READY) return side==0 ? "松手分屏" : "松手开小窗";
+        if (phase==HOLD && firstHold==side)
+            return side==0 ? "向左分屏 · 稍停" : "向右小窗 · 稍停";
         if (phase==HOLD) return side==0 ? "分屏·稍作停留" : "小窗·稍作停留";
         if (phase==NONE) return "左滑分屏 · 右滑小窗";
         return side==0 ? "向左分屏" : "向右小窗";
@@ -71,10 +73,16 @@ final class LiftCue {
     // Keep the alternative visible briefly, without changing the selected
     // action, rim, hit test or any permission to release.
     private long directions=-1;
+    private int firstHold=-1;
     float alternative(float split,long now,float opacity) {
         if (!normalSpeed || leaving || directions==-2) return split;
-        if (phase==READY) { directions=-2; return split; }
-        if (directions<0 && opacity*alpha>=.8f) directions=now;
+        // Only when the first readable pair already has a selection:
+        // keep its original fade on green, never restart it on retreat.
+        if (phase==READY && firstHold<0) { directions=-2; return split; }
+        if (directions<0 && opacity*alpha>=.8f) {
+            directions=now;
+            if (phase==HOLD) firstHold=side;
+        }
         if (directions<0 || now<directions) return split;
         long age=now-directions;
         if (age>=112) { directions=-2; return split; }
@@ -123,6 +131,7 @@ final class LiftCue {
         leaving=false;
         normalSpeed=speed==1;
         directions=-1;
+        firstHold=-1;
         float scale=Float.isFinite(speed) ? Math.max(0,Math.min(speed,10)) : 0;
         in=Math.round(200*scale);
         out=Math.round(150*scale);
@@ -164,7 +173,10 @@ final class LiftCue {
         if (corner==1) b=1;
         int next=corner>=0 ? (ready?READY:HOLD) : Math.max(a,b)>0 ? NEAR : NONE;
         if (next==phase && a==left && b==right) return false;
-        if (next<HOLD || corner!=side) rim=false;
+        if (next<HOLD || corner!=side) {
+            rim=false;
+            if (firstHold>=0) { firstHold=-1; directions=-2; }
+        }
         if (next!=NONE) confirmed=-1;
         phase=next;
         left=a; right=b;
