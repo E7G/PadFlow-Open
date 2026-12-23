@@ -86,6 +86,16 @@ final class OverviewGate {
                 now>=request && now-request<=48;
     }
 
+    // A canceled screenshot request belongs to its own swipe, even if
+    // RecentsView has since been reused for another animation.
+    static boolean staleSwitch(Object source,Object previous,Object current,
+                               Object oldControl,Object liveControl,Object gridControl,
+                               boolean finishing,int switched,int running) {
+        return source!=null && source==previous && current!=null && current!=source &&
+                liveControl!=null && liveControl==gridControl && liveControl!=oldControl &&
+                !finishing && switched>=0 && switched==running;
+    }
+
     static boolean retryCandidate(int id,long age,int[] started) {
         return id>=0 && age>=0 && age<=500 && started!=null && started.length==1 && started[0]==id;
     }

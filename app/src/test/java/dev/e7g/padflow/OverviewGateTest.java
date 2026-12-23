@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void oldCleanupOnlyYieldsToADifferentLiveSwitchOwner() {
+        Object a=new Object(),b=new Object(),live=new Object(),old=new Object();
+        assertTrue(OverviewGate.staleSwitch(a,a,b,old,live,live,false,8,8));
+        assertTrue(OverviewGate.staleSwitch(a,a,b,null,live,live,false,8,8));
+        for (int i=0;i<10;i++)
+            assertFalse(OverviewGate.staleSwitch(i==0?null:a,i==1?b:a,i==2?null:i==3?a:b,
+                    i==4?live:old,i==5?null:live,i==6?old:live,i==7,i==8?-1:8,i==9?9:8));
+    }
+
     @Test public void preserveOnlyHomeOrRecentsComingToFront() {
         Object a=new Object(),b=new Object();
         for (int type=0;type<=5;type++)

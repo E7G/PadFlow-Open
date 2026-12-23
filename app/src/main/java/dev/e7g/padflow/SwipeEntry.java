@@ -285,6 +285,8 @@ final class SwipeEntry {
             newTask=getStaticObjectField(recentsTarget.getClass(),"NEW_TASK");
             try { installDrawProof(loader); }
             catch (Throwable missing) { /* keep both host deferrals */ }
+            try { guardSwitchCleanup(swipe,loader); }
+            catch (Throwable missing) { /* leave host cleanup untouched */ }
             try { observeReady(swipe); }
             catch (RuntimeException | LinkageError missing) { /* input callbacks still work */ }
         }
@@ -547,6 +549,70 @@ final class SwipeEntry {
         });
     }
 
+    private java.lang.ref.WeakReference<Object> lastSwitch;
+    private int switchedTask=-1;
+    private Object cancelScope;
+    private boolean guardInstalled;
+
+    // The canceled animation's screenshot may complete on the next draw
+    // after returning to the launcher. Let its controller finish normally.
+    // Only protect a replacement controller from the old callback's final
+    // onRecentsAnimationComplete(), which would clear the new running card.
+    private void guardSwitchCleanup(Class<?> swipe,ClassLoader loader) {
+        findField(findClass(Q+"RecentsAnimationController",loader),"mFinishRequested");
+        findAndHookMethod(swipe,"lambda$onActivityInit$5",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper()) return;
+                p.setObjectExtra("pfCancelParent",cancelScope);
+                cancelScope=p.thisObject;
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()==main.getLooper())
+                    cancelScope=p.getObjectExtra("pfCancelParent");
+            }
+        });
+        findAndHookMethod(Q+"views.RecentsView",loader,"onRecentsAnimationComplete",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || cancelScope==null ||
+                        lastSwitch==null || lastSwitch.get()!=cancelScope) return;
+                Object previous=lastSwitch.get();
+                lastSwitch=null;
+                try {
+                    if (!replacementSwipe((View)p.thisObject,previous)) return;
+                    p.setResult(null);
+                    android.util.Log.d("PadFlowLift","preserved new swipe after old switch");
+                } catch (Throwable unsupported) { /* keep host cleanup */ }
+            }
+        });
+        guardInstalled=true;
+    }
+
+    private boolean replacementSwipe(View grid,Object previous) {
+        if (consumer==null || finishing || !grid.isAttachedToWindow() ||
+                grid.getDisplay()==null || grid.getDisplay().getDisplayId()!=0 ||
+                getObjectField(previous,"mRecentsView")!=grid ||
+                (boolean)callMethod(grid,"isSplitSelectionActive") || OverviewEntry.isModal(grid))
+            return false;
+        Object current=getObjectField(consumer,"mInteractionHandler");
+        if (current==null || current==previous || getObjectField(current,"mRecentsView")!=grid ||
+                !getBooleanField(current,"mGestureStarted") || getBooleanField(current,"mIsSwipeForSplit") ||
+                getBooleanField(current,"mContinuingLastGesture")) return false;
+        Object state=getObjectField(current,"mGestureState");
+        Object old=getObjectField(previous,"mGestureState");
+        if (state==null || old==null || old==state || getObjectField(consumer,"mGestureState")!=state ||
+                callMethod(old,"getEndTarget")!=newTask || callMethod(state,"getEndTarget")!=null ||
+                (boolean)callMethod(state,"isTrackpadGesture") ||
+                (boolean)callMethod(state,"isHandlingAtomicEvent")) return false;
+        int running=(int)callMethod(state,"getTopRunningTaskId");
+        Object live=getObjectField(current,"mRecentsAnimationController");
+        return live!=null && OverviewGate.staleSwitch(cancelScope,previous,current,
+                getObjectField(previous,"mRecentsAnimationController"),live,
+                getObjectField(grid,"mRecentsAnimationController"),getBooleanField(live,"mFinishRequested"),
+                switchedTask,running) &&
+                callMethod(grid,"getRunningTaskView") instanceof FrameLayout view &&
+                view.getParent()==grid && view.isAttachedToWindow() && OverviewEntry.sameTask(view,running);
+    }
+
     private Object endScope;
     private XC_MethodHook.MethodHookParam switchUp;
     private Object newTask;
@@ -585,6 +651,10 @@ final class SwipeEntry {
                 !OverviewGate.fullscreenSwitch(true,getIntField(key,"userId"),
                         (int)callStaticMethod(android.os.UserHandle.class,"myUserId"),
                         getIntField(key,"displayId"),mode,0,getBooleanField(app,"isLocked"))) return;
+        if (guardInstalled) {
+            lastSwitch=new java.lang.ref.WeakReference<>(owner);
+            switchedTask=id;
+        }
         android.widget.OverScroller scroll=(android.widget.OverScroller)callMethod(grid,"getScroller");
         int start=scroll.getStartX(),end=scroll.getFinalX();
         int original=(int)callMethod(scroll,"getDuration");
