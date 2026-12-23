@@ -4,6 +4,68 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideRailTest {
+    @Test public void prepVisitsEachHiddenControlOnlyOnce() {
+        SideRail.Prep prep=new SideRail.Prep();
+        assertEquals(0,prep.take(100,true));
+        assertEquals(1,prep.take(133,true));
+        assertEquals(2,prep.take(167,true));
+        assertFalse(prep.pending());
+        assertEquals(-1,prep.take(180,true));
+    }
+
+    @Test public void interactionOrLostFocusNeverRestartsPreparation() {
+        for (int i=0;i<5;i++) {
+            SideRail.Prep prep=new SideRail.Prep();
+            if (i==0) prep.stop();
+            else assertEquals(0,prep.take(400,true));
+            if (i==1) prep.stop();
+            assertEquals(-1,prep.take(i==2?399:i==3?581:450,i!=4));
+            assertFalse(prep.pending());
+            assertEquals(-1,prep.take(470,true));
+        }
+    }
+
+    @Test public void panelPrepRespectsBothInsetsAndFinalPadding() {
+        assertEquals(487,SideRail.Prep.width(579,18,28,0,0));
+        assertEquals(451,SideRail.Prep.width(579,18,28,25,11));
+        assertEquals(0,SideRail.Prep.width(579,-1,28,25,11));
+        assertEquals(0,SideRail.Prep.width(579,18,28,Integer.MAX_VALUE,11));
+        assertEquals(0,SideRail.Prep.width(579,18,Integer.MAX_VALUE,0,0));
+    }
+
+    @Test public void movingScissorAlwaysFitsInsideTheCorners() {
+        assertEquals(13,SideRail.Reveal.inset(42));
+        assertEquals(0,SideRail.Reveal.inset(0));
+        for (int r=1;r<=200;r++) {
+            int d=SideRail.Reveal.inset(r);
+            assertTrue(2*(r-d)*(r-d)<=r*r);
+            assertTrue(2*(r-d+1)*(r-d+1)>r*r);
+        }
+    }
+
+    @Test public void cloverClipLeavesControlsAndWholeIconsUntouched() {
+        for (float density:new float[]{1,1.25f,1.5f,1.75f,2}) {
+            int edge=SideRail.Reveal.inset(Math.round(24*density));
+            assertTrue(edge<=Math.round(8*density));
+            for (int span=0;span<=136;span++) {
+                int w=SideRail.Reveal.span(Math.round(72*density),Math.round(310*density),span/136f);
+                assertTrue(w-2*edge>=Math.round(48*density));
+            }
+        }
+    }
+
+    @Test public void firstFrameCreditNeverJumpsPastTheFirstThird() {
+        for (int ms:new int[]{72,104,136}) {
+            assertEquals(0,SideRail.Reveal.credit(ms,-1));
+            assertEquals(3,SideRail.Reveal.credit(ms,3));
+            int credit=SideRail.Reveal.credit(ms,Long.MAX_VALUE);
+            assertTrue(credit>0 && credit<=12);
+            int w=SideRail.Reveal.span(126,543,credit/(float)ms);
+            assertTrue(w>126 && w<=265);
+        }
+        assertEquals(0,SideRail.Reveal.credit(0,300));
+    }
+
     @Test public void edgeStaysFixedBothWaysDuringReveal() {
         for (boolean left:new boolean[]{false,true}) for (boolean fold:new boolean[]{false,true}) {
             int from=fold?543:126,to=fold?126:543,prev=from;

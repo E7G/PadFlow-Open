@@ -99,7 +99,7 @@ public class Picker extends Activity {
     }
 
     @Override protected void onPause() {
-        if (railPanel!=null) railPanel.settle();
+        if (railPanel!=null) railPanel.pause();
         refreshing=null;
         if (conversion!=null) mainHandler.removeCallbacks(conversion);
         conversion=null;
@@ -232,6 +232,7 @@ public class Picker extends Activity {
         private final android.graphics.drawable.GradientDrawable fill;
         private final Rect box=new Rect();
         private final int radius=dp(24);
+        private final int safe=SideRail.Reveal.inset(radius);
         private android.animation.ValueAnimator clock;
         private long last=-1;
         private int duration;
@@ -247,11 +248,70 @@ public class Picker extends Activity {
                     else outline.setRoundRect(box,radius);
                 }
             });
-            setClipToOutline(true);
+            // Only background and shadow need rounded geometry. Keep the
+            // moving clip out of nested app artwork and text masks.
             setElevation(dp(6));
         }
 
+        private final SideRail.Prep prep=new SideRail.Prep();
+        private final Runnable advance=this::prepareNext;
+        private View[] controls;
+
+        // The views already belong to this activity. Never show, draw,
+        // focus, start an IME or attach a second hierarchy to prepare them.
+        void prepare(View heading,View hint,SearchView field) {
+            if (!prep.pending() || !compact || sender<0) return;
+            controls=new View[]{heading,hint,field};
+            postDelayed(advance,200);
+        }
+
+        private void stopPreparing() {
+            if (controls!=null) removeCallbacks(advance);
+            controls=null;
+            prep.stop();
+        }
+
+        private void prepareNext() {
+            if (controls==null) return;
+            WindowInsets insets=getRootWindowInsets();
+            int i=prep.take(android.os.SystemClock.uptimeMillis(),compact && clock==null &&
+                    isAttachedToWindow() && hasWindowFocus() && isShown() && !isLayoutRequested() &&
+                    getWidth()==panelHost.width() && getHeight()==panelHost.height() &&
+                    !isFinishing() && !isDestroyed() && !launchPending && page.hasFocus() &&
+                    insets!=null && !insets.isVisible(WindowInsets.Type.ime()));
+            if (i<0 || controls[i].getVisibility()!=GONE || controls[i].getParent()!=page) {
+                stopPreparing();
+                return;
+            }
+            Insets bars=insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int width=SideRail.Prep.width(getWidth(),panelHost.inset(),dp(16),bars.left,bars.right);
+            if (width<dp(200)) { stopPreparing(); return; }
+            View child=controls[i];
+            int h=i==2 ? MeasureSpec.makeMeasureSpec(dp(52),MeasureSpec.EXACTLY)
+                    : MeasureSpec.makeMeasureSpec(railHeight,MeasureSpec.AT_MOST);
+            android.os.Trace.beginSection("PadFlow.panelPrep");
+            try {
+                child.measure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),h);
+                child.layout(0,0,width,child.getMeasuredHeight());
+            } finally {
+                android.os.Trace.endSection();
+            }
+            if (prep.pending()) postOnAnimationDelayed(advance,16);
+            else controls=null;
+        }
+
+        void pause() {
+            stopPreparing();
+            settle();
+        }
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            if (!focused) pause();
+            super.onWindowFocusChanged(focused);
+        }
+
         void changing() {
+            stopPreparing();
             settle();
             long now=android.os.SystemClock.uptimeMillis();
             duration=SideRail.Reveal.duration(compact,last<0 ? Long.MAX_VALUE : now-last,
@@ -278,6 +338,16 @@ public class Picker extends Activity {
             fill.draw(canvas);
         }
 
+        @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
+            int saved=canvas.save();
+            try {
+                if (canvas.clipRect(box.left+safe,box.top+safe,box.right-safe,box.bottom-safe))
+                    super.dispatchDraw(canvas);
+            } finally {
+                canvas.restoreToCount(saved);
+            }
+        }
+
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
             super.onLayout(changed,l,t,r,b);
             int ms=duration;
@@ -300,6 +370,11 @@ public class Picker extends Activity {
                 if (f>=1) clock=null;
             });
             clock.start();
+            // Credit some time already spent in the first layout. Don't
+            // present the new contents behind the old narrow outline for
+            // another whole frame, or jump halfway across on a slow launch.
+            int credit=SideRail.Reveal.credit(ms,android.os.SystemClock.uptimeMillis()-last);
+            if (clock!=null && credit>0) clock.setCurrentPlayTime(credit);
         }
 
         void settle() {
@@ -312,15 +387,16 @@ public class Picker extends Activity {
         }
 
         @Override protected void onDetachedFromWindow() {
-            settle();
+            pause();
             super.onDetachedFromWindow();
         }
 
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
             if (event.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                stopPreparing();
                 float x=event.getX(),y=event.getY();
                 boolean hidden=clock!=null && SideRail.Host.outside(true,x,y,
-                        box.left,box.top,box.right,box.bottom);
+                        box.left+safe,box.top+safe,box.right-safe,box.bottom-safe);
                 settle();
                 if (SideRail.Host.outside(true,x,y,page.getLeft(),page.getTop(),
                         page.getRight(),page.getBottom())) {
@@ -558,13 +634,13 @@ public class Picker extends Activity {
             heading.addView(fold,new LinearLayout.LayoutParams(dp(48),dp(48)));
             title.setText("所有应用");
             title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
-            title.setMinHeight(dp(48));
             headerSweep(title,fold);
             title.setGravity(Gravity.CENTER);
         }
         else title.setText(R.string.title);
         title.setTextSize(side ? 19 : 22);
         title.setSingleLine();
+        if (side) title.setMinHeight(dp(48));
         heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         page.addView(heading);
         ImageButton currentButton=side && convert!=null ? railButton(Tool.CURRENT) : null;
@@ -702,7 +778,8 @@ public class Picker extends Activity {
             intro.setVisibility(tight ? View.GONE : View.VISIBLE);
             heading.setVisibility(ime>0 ? View.GONE : View.VISIBLE);
             v.setPadding(p.left+dp(16),p.top+dp(12),p.right+dp(16),
-                    Math.max(p.bottom,ime)+(ime>0 && isInMultiWindowMode() ? dp(36) : 0));
+                    Math.max(panelHost==null ? 0 : dp(12),Math.max(p.bottom,ime))+
+                            (ime>0 && isInMultiWindowMode() ? dp(36) : 0));
             return i;
         });
         if (panelHost==null) {
@@ -753,14 +830,16 @@ public class Picker extends Activity {
                     public boolean hasStableIds(){ return true; }
                     public View getView(int i,View old,ViewGroup parent) {
                         TextView row=old==null ? (side ? new IconRow((SideList)parent) : new TextView(Picker.this)) : (TextView)old;
+                        if (old==null) {
+                            row.setSingleLine();
+                            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                            row.setTextSize(side ? 16 : 18);
+                            row.setGravity(Gravity.CENTER_VERTICAL);
+                        }
                         Entry item=getItem(i);
                         boolean pinned=side && pins.contains(item.pinKey);
                         row.setContentDescription(SideRail.description(item.name,pinned,compact));
                         row.setText(compact ? "" : item.name);
-                        row.setSingleLine();
-                        row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                        row.setTextSize(side ? 16 : 18);
-                        row.setGravity(Gravity.CENTER_VERTICAL);
                         row.setMinHeight(dp(compact ? 60 : 58));
                         row.setPaddingRelative(dp(compact ? 4 : 8),0,0,0);
                         if (row instanceof IconRow iconRow) {
@@ -771,6 +850,7 @@ public class Picker extends Activity {
                     }
                 };
                 list.setAdapter(adapter);
+                if (railPanel!=null) railPanel.prepare(heading,intro,search);
                 var filter=new SearchView.OnQueryTextListener(){
                     private boolean requested,loading;
                     private void message() {

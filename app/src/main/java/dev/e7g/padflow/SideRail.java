@@ -49,10 +49,41 @@ final class SideRail {
             return fromLeft ? margin : screen-margin-width;
         }
 
+        // Largest axis-aligned rectangle with equal integer margins
+        // inside the curve. Less than the strip's 8 dp horizontal padding.
+        static int inset(int radius) {
+            return (int)Math.ceil(Math.max(0,radius)*(1-Math.sqrt(.5)));
+        }
+
+        static int credit(int duration,long age) {
+            if (age<=0 || duration<=0) return 0;
+            return (int)Math.min(age,Math.min(12,duration/10));
+        }
+
         static int duration(boolean fold,long since,boolean enabled,float scale) {
             if (!enabled || scale!=1 || since<0) return 0;
             if (since<250) return 72;
             return fold ? 104 : 136;
+        }
+    }
+
+    // Three single-use passes after the compact panel has drawn. An
+    // interrupted panel never restarts this work, even when folded again.
+    static final class Prep {
+        private long first=-1;
+        private int step;
+        void stop() { step=3; }
+        boolean pending() { return step<3; }
+        int take(long now,boolean ready) {
+            if (first<0) first=now;
+            if (!ready || now<0 || now<first || now-first>180) stop();
+            return pending() ? step++ : -1;
+        }
+
+        static int width(int host,int margin,int padding,int start,int end) {
+            if (host<=0 || margin<0 || padding<0 || start<0 || end<0) return 0;
+            long w=host-2L*margin-2L*padding-start-end;
+            return (int)Math.max(0,w);
         }
     }
 
