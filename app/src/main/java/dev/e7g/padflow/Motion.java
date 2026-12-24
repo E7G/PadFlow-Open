@@ -800,6 +800,18 @@ final class Motion {
             if (restoring && mode==Mode.NORMAL && slots.avoidOnRestore(this)) action=Action.COMMIT;
         } else if (grip==Grip.BAR) {
             boolean vertical=BottomPull.vertical(dx,dy);
+            // A compact window's bottom capsule is also its drag surface.
+            // A horizontal pass across that capsule is an ordinary
+            // translation attempt, not a request to restore the full task.
+            // Restoring here made a left/right swipe look like the mini had
+            // flown away, especially when the next app was being focused.
+            // Keep the reserved compact slot until the user makes a real
+            // vertical pull or taps the window itself.
+            if (mode==Mode.MINI && !vertical) {
+                toMini(edgeRight,edgeFraction);
+                barCatch.clear();
+                return Action.NONE;
+            }
             // OS4 bottom caption: a fast upward fling is a close. Slow pulls
             // that reached the mini preview are a separate, reversible action.
             int distance=Math.round(dy);

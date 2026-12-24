@@ -191,6 +191,16 @@ public class MotionTest {
         assertEquals(CLOSE,pad().end(BAR,500,900,0,-81,0,-1001,false,0));
         assertEquals(NONE,pad().end(BAR,500,900,110,-120,0,-2000,false,0));
     }
+    @Test public void horizontalPassOnMiniBarKeepsTheCompactTask() {
+        Motion m=pad();
+        tap(m);
+        assertEquals(MINI,m.mode);
+        m.beginBar(false);
+        m.drag(BAR,-260,0);
+        assertEquals(NONE,m.end(BAR,m.downCenterX()-260,m.y+m.h*m.scale*.5f,-260,0,-2600,0,false,0));
+        assertEquals(MINI,m.mode);
+        assertFalse(m.departing());
+    }
     @Test public void fullScreenPortrait() {
         assertEquals(FULL,pad().end(BAR,500,1500,0,301,0,0,false,0));
         assertEquals(NONE,pad().end(BAR,500,1200,0,100,0,1000,false,0));

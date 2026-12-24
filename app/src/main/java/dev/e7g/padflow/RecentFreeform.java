@@ -195,6 +195,21 @@ final class RecentFreeform implements View.OnClickListener {
                     callMethod(manager,"getState")==recents,callMethod(manager,"getCurrentStableState")==recents,
                     (boolean)callMethod(overview,"isSplitSelectionActive"),OverviewEntry.isModal(overview),
                     (boolean)callMethod(overview,"isGestureActive"));
+            // Once WM has confirmed the exact task as a visible freeform
+            // root, the remaining Recents animation is only launcher chrome.
+            // OS4 leaves the overview surface immediately at this point;
+            // keeping it interactive makes the task-view grid flash above
+            // the newly opened window and lets a second gesture hit Recents.
+            // This proof is stricter than a launch receipt and does not run
+            // for a failed or still-fullscreen start.
+            if (launch!=null && focusedFreeform(launch.task)) {
+                Object normal=getStaticObjectField(states,"NORMAL");
+                callMethod(manager,"goToState",normal,false);
+                if (callMethod(manager,"getState")==normal &&
+                        callMethod(manager,"getCurrentStableState")==normal)
+                    ShellEntry.liftPhase(19);
+                return;
+            }
             // Once the exact task is already the focused freeform root, the
             // remaining Overview animation is only launcher chrome.  Do not
             // leave the task-view grid interactive over the newly opened

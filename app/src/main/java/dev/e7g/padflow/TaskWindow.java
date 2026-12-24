@@ -258,6 +258,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 handler.post(keepMiniAbove);
                 handler.postDelayed(keepMiniAbove,96);
                 handler.postDelayed(keepMiniAbove,192);
+                handler.postDelayed(keepMiniAbove,320);
             }
         }
         // Hidden tasks can have empty bounds while switching desktops.
@@ -272,6 +273,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 handler.post(keepMiniAbove);
                 handler.postDelayed(keepMiniAbove,96);
                 handler.postDelayed(keepMiniAbove,192);
+                handler.postDelayed(keepMiniAbove,320);
                 handler.postDelayed(deferredMiniHide,MINI_HANDOFF_MS);
                 return true;
             }
@@ -880,7 +882,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
-    private static final long MINI_HANDOFF_MS=320;
+    private static final long MINI_HANDOFF_MS=420;
     private final Runnable keepMiniAbove=this::keepMiniAbove;
     private final Runnable deferredMiniHide=this::deferredMiniHide;
     private long lastMiniRepair=-1;
@@ -906,6 +908,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         handler.post(keepMiniAbove);
         handler.postDelayed(keepMiniAbove,96);
         handler.postDelayed(keepMiniAbove,192);
+        handler.postDelayed(keepMiniAbove,320);
         layers.schedule();
     }
 

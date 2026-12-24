@@ -589,6 +589,10 @@ public class Picker extends Activity {
     private int sender=-1;
     private boolean horizontal,fromLeft;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
+    // HyperOS uses a slightly wider compact rail than the old 72 dp strip.
+    // Keep the hit target and icon column centered so a fast inward pull does
+    // not land on the neighbouring app row.
+    private int compactWidth() { return dp(80); }
     @android.annotation.SuppressLint("RtlHardcoded") // Match the physical handle edge in both layouts.
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -757,7 +761,7 @@ public class Picker extends Activity {
                 heading.setVisibility(browser);
                 intro.setVisibility(browser);
                 search.setVisibility(browser);
-                int width=compact ? dp(72) : expandedWidth;
+                int width=compact ? compactWidth() : expandedWidth;
                 int height=compact ? folded.height() : railHeight;
                 if (panelHost==null) getWindow().setLayout(width,height);
                 else {
@@ -794,7 +798,7 @@ public class Picker extends Activity {
         });
         if (panelHost==null) {
             setContentView(page);
-            if (side) getWindow().setLayout(dp(72),folded.height());
+            if (side) getWindow().setLayout(compactWidth(),folded.height());
         } else {
             // Keep WM bounds fixed; only the visible child changes size.
             // The dialog was already modal. Blank space must behave exactly
@@ -804,7 +808,7 @@ public class Picker extends Activity {
             int margin=panelHost.inset();
             host.setPadding(margin,margin,margin,margin);
             host.setClipToPadding(false);
-            host.addView(page,new FrameLayout.LayoutParams(dp(72),folded.height(),
+            host.addView(page,new FrameLayout.LayoutParams(compactWidth(),folded.height(),
                     (fromLeft ? Gravity.LEFT : Gravity.RIGHT)|Gravity.CENTER_VERTICAL));
             setContentView(host);
             getWindow().setLayout(panelHost.width(),panelHost.height());
@@ -844,14 +848,14 @@ public class Picker extends Activity {
                             row.setSingleLine();
                             row.setEllipsize(android.text.TextUtils.TruncateAt.END);
                             row.setTextSize(side ? 16 : 18);
-                            row.setGravity(Gravity.CENTER_VERTICAL);
                         }
+                        row.setGravity(side && compact ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
                         Entry item=getItem(i);
                         boolean pinned=side && pins.contains(item.pinKey);
                         row.setContentDescription(SideRail.description(item.name,pinned,compact));
                         row.setText(compact ? "" : item.name);
                         row.setMinHeight(dp(compact ? 60 : 58));
-                        row.setPaddingRelative(dp(compact ? 4 : 8),0,0,0);
+                        row.setPaddingRelative(dp(compact ? 0 : 8),0,0,0);
                         if (row instanceof IconRow iconRow) {
                             iconRow.tile.mark(item.initial,pinned);
                             icon(iconRow,item.component);
@@ -1000,7 +1004,20 @@ public class Picker extends Activity {
 
         @Override public void draw(android.graphics.Canvas canvas) {
             boolean loading=getDrawable()==null;
-            if (!loading) super.draw(canvas);
+            if (!loading) {
+                // Legacy activity icons are often square. The HyperOS rail
+                // clips the artwork to the same rounded tile as its loading
+                // placeholder; otherwise a square icon flashes while the
+                // drawable is being rebound or during the drag preview.
+                int clip=canvas.save();
+                Rect b=getBounds();
+                android.graphics.Path path=new android.graphics.Path();
+                path.addRoundRect(new android.graphics.RectF(b.left+1,b.top+1,
+                        b.right-1,b.bottom-1),14,14,android.graphics.Path.Direction.CW);
+                canvas.clipPath(path,android.graphics.Region.Op.INTERSECT);
+                super.draw(canvas);
+                canvas.restoreToCount(clip);
+            }
             if (!loading && !pinned) return;
             Rect b=getBounds();
             int save=canvas.save();
@@ -1031,6 +1048,25 @@ public class Picker extends Activity {
                 canvas.drawRoundRect(-3.5f,0,3.5f,1.5f,1,1,pen);
                 canvas.drawRoundRect(-.75f,1,.75f,5,.75f,.75f,pen);
             }
+            canvas.restoreToCount(save);
+        }
+    }
+
+    /** Clip the transient sidebar launch icon without changing its intrinsic size. */
+    static final class RoundedIcon extends android.graphics.drawable.DrawableWrapper {
+        private final float radius;
+        RoundedIcon(android.graphics.drawable.Drawable icon,float radius) {
+            super(icon);
+            this.radius=radius;
+        }
+        @Override public void draw(android.graphics.Canvas canvas) {
+            Rect b=getBounds();
+            int save=canvas.save();
+            android.graphics.Path path=new android.graphics.Path();
+            path.addRoundRect(new android.graphics.RectF(b),radius,radius,
+                    android.graphics.Path.Direction.CW);
+            canvas.clipPath(path,android.graphics.Region.Op.INTERSECT);
+            super.draw(canvas);
             canvas.restoreToCount(save);
         }
     }
@@ -1392,6 +1428,13 @@ public class Picker extends Activity {
                 surface=SideSurface.prepare(target.width(),target.height(),dp(52),
                         shape,cached,plate,dp(2),dp(22),landingHint!=null,buffersReady);
             if (surface==null) addPreviewViews(root,cached,shape);
+            // The popup is shown before the first placement frame. Hide a
+            // tap-created icon until its source geometry has been installed;
+            // otherwise one frame can flash the 52 dp artwork at the origin.
+            if (iconRect!=null && hint!=null) {
+                hint.setAlpha(0);
+                if (emblem!=null) emblem.setAlpha(0);
+            }
             if (reserved) return;
             popup=previewWindow(root,width,height);
             try { popup.showAtLocation(source,Gravity.TOP|Gravity.LEFT,previewLeft,previewTop); }
@@ -1407,6 +1450,7 @@ public class Picker extends Activity {
             if (iconRect==null) hint.setText("松手打开小窗");
             if (cached!=null && cached.getConstantState()!=null) {
                 var icon=cached.getConstantState().newDrawable(getResources()).mutate();
+                icon=new RoundedIcon(icon,dp(14));
                 if (iconRect==null) {
                     icon.setBounds(0,0,dp(52),dp(52));
                     hint.setCompoundDrawables(null,icon,null,null);
@@ -1461,6 +1505,9 @@ public class Picker extends Activity {
                 if (surface!=null) {
                     // The source row still shows its real icon until confirmation.
                     hint.setAlpha(0); emblem.setAlpha(0);
+                } else {
+                    hint.setAlpha(1);
+                    if (emblem!=null) emblem.setAlpha(1);
                 }
             }
             ready=()->{
@@ -1539,7 +1586,8 @@ public class Picker extends Activity {
             hint.setScaleX(s); hint.setScaleY(s);
             hint.setTranslationX(l); hint.setTranslationY(t);
             int size=dp(52);
-            float iconScale=p+(1-p)*iconRect.width()/size;
+            float ratio=Math.max(0,Math.min(1,iconRect.width()/(float)size));
+            float iconScale=p+(1-p)*ratio;
             emblem.setScaleX(iconScale); emblem.setScaleY(iconScale);
             emblem.setTranslationX(l+(target.width()*s-size)/2);
             emblem.setTranslationY(t+(target.height()*s-size)/2);
