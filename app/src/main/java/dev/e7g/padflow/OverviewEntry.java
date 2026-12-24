@@ -434,21 +434,15 @@ final class OverviewEntry {
         }
 
         void display() {
-            if (menuInstalled) {
-                if (!gate.ready()) drag.reset();
-                return; // Invisible state carrier for task drag and swipe only.
-            }
-            if (swipe.hideButton(this)) return;
-            float alpha=snapshot==null && bridge==null ? gate.alpha() : 0;
+            // The small-window action belongs in the task's existing app
+            // menu (the same menu as app info/split/close), not as a second
+            // pill painted on every Recents card. Keep this object only as a
+            // non-visual state carrier for the menu and drag hand-off.
+            if (!menuInstalled) swipe.hideButton(this);
             if (!gate.ready()) drag.reset();
-            // The button is a sibling of the clipped thumbnail. Make it
-            // transparent and inert until the drag releases its view pose.
-            float opacity=drag.moving() ? 0 : alpha;
-            boolean enabled=!drag.moving() && gate.ready();
-            int visibility=alpha>0 ? VISIBLE : INVISIBLE;
-            if (getAlpha()!=opacity) setAlpha(opacity);
-            if (isEnabled()!=enabled) setEnabled(enabled);
-            if (getVisibility()!=visibility) setVisibility(visibility);
+            if (getAlpha()!=0) setAlpha(0);
+            if (isEnabled()) setEnabled(false);
+            if (getVisibility()!=INVISIBLE) setVisibility(INVISIBLE);
         }
 
         @Override public String toString() {
