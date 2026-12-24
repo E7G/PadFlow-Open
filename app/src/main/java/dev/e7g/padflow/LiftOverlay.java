@@ -36,6 +36,9 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     boolean heldFor(int corner) { return root!=null && cue.heldFor(corner); }
 
     boolean readyFor(int corner) { return root!=null && cue.readyFor(corner); }
+    long landingDraw(View host) {
+        return root!=null && root==host && compactLane && rotation==1 ? cue.landingDraw() : -1;
+    }
 
     // Only the current uninterrupted ready phase, before release. This
     // is a draw timestamp, not a presentation receipt or an input gate.
@@ -204,8 +207,9 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             p.setStyle(Paint.Style.FILL);
             cues|=ready?4:2;
         }
-        cue.painted();
-        if (readyAt<0 && cue.readyFor(cue.side)) readyAt=SystemClock.uptimeMillis();
+        long now=SystemClock.uptimeMillis();
+        cue.painted(now);
+        if (readyAt<0 && cue.readyFor(cue.side)) readyAt=now;
         if (cue.phase==LiftCue.NONE) cues|=1;
         float cx=width*.5f,cy=r*.62f;
         if (upright && room==1 && cue.phase==LiftCue.NONE) {

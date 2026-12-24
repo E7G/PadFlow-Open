@@ -1250,7 +1250,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         coverRotation=rotation;
         coverDown=down;
         coverQueued=handler.postAtTime(restoreCover,down+MiniTap.WINDOW_MS);
-        if (coverQueued) CornerRelay.tile(4);
+        if (coverQueued) {
+            // Continue the launcher's acknowledgement on the real mini.
+            // Only the time remaining from the original DOWN belongs to it.
+            if (header!=null) header.pressMini(down);
+            CornerRelay.tile(4);
+        }
     }
 
     private final MiniTap.Arrival arrival;
@@ -3644,7 +3649,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             coverWait.ticket.cancelWait(coverWait);
             coverWait=null;
         }
-        if (coverQueued) handler.removeCallbacks(restoreCover);
+        if (coverQueued) {
+            handler.removeCallbacks(restoreCover);
+            if (header!=null) header.releaseMiniPress();
+        }
         coverQueued=false;
     }
 

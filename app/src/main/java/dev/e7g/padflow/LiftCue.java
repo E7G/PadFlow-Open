@@ -17,6 +17,17 @@ final class LiftCue {
     // Cumulative cue statistics can include a previous corner. Never
     // inherit its green frame for a new selection or renewed pause.
     private boolean paintedReady,paintedHold;
+    // The pause can mature on UP, one traversal too late for paintedReady.
+    // Record the first opaque landing draw separately. It can never arm
+    // the drop, accelerate the live projection or stand in for a commit.
+    private long landingDraw=-1;
+    void painted(long now) {
+        painted();
+        if (landingDraw<0 && landing() && normalSpeed && side==1 && alpha==1)
+            landingDraw=now;
+    }
+    long landingDraw() { return landing() ? landingDraw : -1; }
+
     void painted() {
         paintedReady=phase==READY && !leaving && alpha>0;
         paintedHold=phase==HOLD && !leaving && normalSpeed && alpha==1;
@@ -157,6 +168,7 @@ final class LiftCue {
         creditMs=0;
         confirmed=-1;
         leaving=paintedReady=paintedHold=false;
+        landingDraw=-1;
         normalSpeed=speed==1;
         directions=-1;
         firstHold=-1;

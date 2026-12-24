@@ -1375,8 +1375,16 @@ final class SwipeEntry {
     // Only after a real settle AND a submitted dock pose. No work in the
     // live transform hook. A missed callback keeps the existing serial path.
     private boolean coldReady(long now) {
-        if (!startup.coldCandidate() || !lift.coldReach(task,now,rotation,greenReach) ||
-                !root.isHardwareAccelerated() || now-bindTime>48 || endWake) return false;
+        if (!startup.coldCandidate() || !root.isHardwareAccelerated() || now-bindTime>48 || endWake)
+            return false;
+        if (greenReach) {
+            if (!lift.coldReach(task,now,rotation,true)) return false;
+        } else {
+            long draw=hint.landingDraw(root);
+            if (!lift.coldLanding(task,now,rotation,draw)) return false;
+            if (coldFrame==null && android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.landingDraw",(int)lift.releaseAge(draw));
+        }
         if (coldFrame!=null) {
             if (!coldFrame.matches(task,card.getWidth(),card.getHeight(),RemoteDock.generation(),now))
                 return false;

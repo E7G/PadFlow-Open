@@ -580,6 +580,14 @@ final class SwipeLift {
         return greenShort && reachClock() && reachLane(rotation) && canStageReach(task,now);
     }
 
+    // Post-settle only: a full right-side cue drawn in the first two
+    // refresh intervals of the unshortened trip. Require a later dock pose.
+    boolean coldLanding(int task,long now,int rotation,long drawn) {
+        return rotation==1 && corner==1 && quick && landingMs==SHORT_MS &&
+                drawn>=0 && drawn>=upAt && drawn-upAt<=34 && dockPose>=upAt+SHORT_MS &&
+                coldReach(task,now,rotation,true);
+    }
+
     void paceReach(int rotation,float hz,float scale) {
         if (!released || recents || settled || !projectedReach ||
                 landingMs!=SHORT_MS || !fadePeers() || !waitForLanding() ||
