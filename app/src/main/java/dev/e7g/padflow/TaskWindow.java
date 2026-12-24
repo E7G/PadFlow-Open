@@ -210,6 +210,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean focused=getBooleanField(info,"isFocused");
         boolean focusChanged=lastFocused!=focused;
         lastFocused=focused;
+        // A new ordinary app can cover an already-unfocused mini without
+        // delivering a second focusChanged callback to that mini. Repair the
+        // compact root from the real focused-root receipt as part of this
+        // task-info turn; the helper is bounded and coalesced below.
+        repairMiniForExternalRoot(focusChanged);
         if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
@@ -878,6 +883,31 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private static final long MINI_HANDOFF_MS=320;
     private final Runnable keepMiniAbove=this::keepMiniAbove;
     private final Runnable deferredMiniHide=this::deferredMiniHide;
+    private long lastMiniRepair=-1;
+
+    /** Keep an existing mini above a newly opened full-screen/freeform root. */
+    private void repairMiniForExternalRoot(boolean focusChanged) {
+        if (closed || header==null || m.mode!=Motion.Mode.MINI || m.animating() ||
+                m.departing() || currentInfo==null || !getBooleanField(currentInfo,"isVisible")) return;
+        boolean foreign=focusChanged;
+        if (!foreign) {
+            try {
+                Object service=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+                Object root=callMethod(service,"getFocusedRootTaskInfo");
+                foreign=root!=null && getIntField(root,"taskId")!=currentInfo.taskId &&
+                        getIntField(root,"displayId")==0 && getBooleanField(root,"isVisible");
+            } catch (Throwable unavailable) { return; }
+        }
+        if (!foreign) return;
+        long now=SystemClock.elapsedRealtime();
+        if (lastMiniRepair>=0 && now-lastMiniRepair<240) return;
+        lastMiniRepair=now;
+        handler.removeCallbacks(keepMiniAbove);
+        handler.post(keepMiniAbove);
+        handler.postDelayed(keepMiniAbove,96);
+        handler.postDelayed(keepMiniAbove,192);
+        layers.schedule();
+    }
 
     private void deferredMiniHide() {
         if (closed || header==null || m.mode!=Motion.Mode.MINI ||

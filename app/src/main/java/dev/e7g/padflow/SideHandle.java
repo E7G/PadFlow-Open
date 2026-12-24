@@ -41,13 +41,18 @@ final class SideHandle extends FrameLayout {
         setOnClickListener(v->open.run());
         bar=new View(ctx);
         GradientDrawable bg=new GradientDrawable();
-        bg.setCornerRadius(4*d);
-        bg.setColor(0x99707886);
-        bg.setStroke(Math.max(1,Math.round(.5f*d)),0x88ffffff);
+        bg.setCornerRadius(3*d);
+        boolean night=(getResources().getConfiguration().uiMode &
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK)==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        // Keep the hit strip unchanged, but use a slimmer contrast-safe
+        // capsule instead of the muddy gray block.
+        bg.setColor(night ? 0xccdce4ee : 0xcc24334a);
+        bg.setStroke(Math.max(1,Math.round(.5f*d)),night ? 0x66ffffff : 0x553fffff);
         bar.setBackground(bg);
-        LayoutParams lp=new LayoutParams(Math.round(4*d),Math.round(52*d),
+        LayoutParams lp=new LayoutParams(Math.round(6*d),Math.round(58*d),
                 Gravity.CENTER_VERTICAL|Gravity.RIGHT);
-        lp.rightMargin=Math.round(3*d);
+        lp.rightMargin=Math.round(2*d);
         addView(bar,lp);
     }
 

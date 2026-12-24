@@ -64,6 +64,15 @@ public class FlingPathTest {
         assertTrue(path.pin); assertFalse(path.exit);
         resolve(500,480,0,-2016,false); assertFalse(path.exit);
     }
+
+    @Test public void diagonalHorizontalBarPassDoesNotDismissMini() {
+        resolve(500,499,1900,-2016,true);
+        assertFalse(path.exit);
+        resolve(500,499,-1900,-2016,true);
+        assertFalse(path.exit);
+        resolve(500,499,0,-2016,true);
+        assertTrue(path.exit);
+    }
     @Test public void miniProjectsVerticalTravelButStopsWithoutVelocity() {
         Motion m=pad(); tap(m);
         m.begin(); m.drag(MOVE,0,400);

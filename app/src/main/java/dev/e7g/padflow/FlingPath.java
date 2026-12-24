@@ -29,7 +29,10 @@ final class FlingPath {
         if (mini) {
             pin=(ax>ay && outside(x,y,px,py,width,height,0)) ||
                     (slow && (x<0 || x>width));
-            exit=!pin && py<100 && vy< -1500;
+            // A compact title/bar pass must not be interpreted as the
+            // upward-dismiss gesture. A diagonal final sample from the
+            // horizontal strip should keep the mini in place.
+            exit=!pin && py<100 && vy< -1500 && ay>ax*1.15f;
         } else if (!slow) {
             // Compare the ray and the corner without dividing by a zero
             // velocity or a zero distance when released on a display edge.

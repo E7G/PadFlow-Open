@@ -462,7 +462,10 @@ final class SwipeLift {
             float climb=(height-py)/Math.max(height*.36f,1.5f*outward);
             v=Math.max(v,Math.min(side,climb));
         }
-        float t=Math.max(0,Math.min(1,(v-.72f)/.28f));
+        // Show the corner affordance a little earlier, while retaining the
+        // two-axis lane checks above so a shallow overview swipe is not
+        // captured. This removes the tiring last reach to the corner.
+        float t=Math.max(0,Math.min(1,(v-.66f)/.34f));
         return t*t*(3-2*t);
     }
 
