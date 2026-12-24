@@ -321,6 +321,8 @@ final class SwipeEntry {
             catch (Throwable missing) { /* leave host cleanup untouched */ }
             try { observeReady(swipe); }
             catch (RuntimeException | LinkageError missing) { /* input callbacks still work */ }
+            try { observeInsets(loader); }
+            catch (Throwable missing) { /* optional: keep every layout pass */ }
         }
         try { observeAbsorb(loader); }
         catch (Throwable missing) { ShellEntry.report(missing); }
@@ -917,6 +919,10 @@ final class SwipeEntry {
                     if (duration!=original) {
                         p.args[2]=duration;
                         rememberSnap();
+                        if (insetUpdate!=null && endScope!=null && lift.reachClock() &&
+                                lift.fadePeers() && rotation==1 &&
+                                LiftCue.compactLane(lift.width,lift.height,lift.radius))
+                            insets.begin(p);
                         if (QUICK_GUIDE && lift.reachClock() && lift.landingMs()<SwipeLift.SHORT_MS) {
                             if (android.os.Trace.isEnabled())
                                 android.os.Trace.setCounter("PadFlow.pageMs",duration);
@@ -929,7 +935,57 @@ final class SwipeEntry {
                     }
                 } catch (Throwable problem) { ShellEntry.report(problem); }
             }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()==main.getLooper() && insets.owns(p)) flushInsets();
+            }
         });
+    }
+
+    private final InsetPass insets=new InsetPass();
+    private java.lang.reflect.Method insetUpdate;
+
+    // Clover's stash and state changes both request a complete rebuild.
+    // The second reads the latest state for all rotations, including touch
+    // regions. Never defer across a frame or outside animateGestureEnd.
+    private void observeInsets(ClassLoader loader) {
+        Class<?> controller=findClass("com.android.launcher3.taskbar.TaskbarInsetsController",loader);
+        String update="onTaskbarOrBubblebarWindowHeightOrInsetsChanged";
+        java.lang.reflect.Method method=findMethodExact(controller,update);
+        if (method.getReturnType()!=void.class ||
+                !java.lang.reflect.Modifier.isFinal(method.getModifiers()) ||
+                !java.lang.reflect.Modifier.isPublic(method.getModifiers())) return;
+        findField(controller,"windowLayoutParams");
+        findField(controller,"defaultTouchableRegion");
+        findMethodExact(controller,"setProviderInsets",findClass("android.view.InsetsFrameProvider",loader),
+                int.class,int.class);
+        method.setAccessible(true);
+        findAndHookMethod(controller,update,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || !insets.active()) return;
+                switch (insets.offer(p.thisObject,finishing && endScope!=null && lift.canBridge(task))) {
+                    case HOLD -> p.setResult(null);
+                    case MERGE -> {
+                        if (android.os.Trace.isEnabled())
+                            android.os.Trace.setCounter("PadFlow.insetMerge",1);
+                    }
+                    case FLUSH -> flushInsets();
+                    case PASS -> { }
+                }
+            }
+        });
+        insetUpdate=method;
+    }
+
+    private void flushInsets() {
+        Object pending=insets.finish();
+        if (pending==null) return;
+        try {
+            insetUpdate.invoke(pending);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.insetFlush",1);
+        } catch (ReflectiveOperationException | RuntimeException failure) {
+            insetUpdate=null;
+            ShellEntry.report(failure);
+        }
     }
 
     // RecentsView owns a different simulator from the swipe handler. Its
@@ -1687,6 +1743,7 @@ final class SwipeEntry {
     }
 
     private void clear() {
+        if (insets.active()) flushInsets();
         restorePeers();
         peakPeers=0;
         submittedAt=-1;
