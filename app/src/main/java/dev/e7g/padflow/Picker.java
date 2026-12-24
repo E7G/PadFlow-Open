@@ -980,6 +980,8 @@ public class Picker extends Activity {
     static final class RailIcon extends android.graphics.drawable.DrawableWrapper {
         private final android.graphics.Paint pen=new android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path clipPath=new android.graphics.Path();
+        private final android.graphics.RectF clipBounds=new android.graphics.RectF();
         private final boolean dark;
         private final float baseline;
         private String letter="";
@@ -1011,10 +1013,17 @@ public class Picker extends Activity {
                 // drawable is being rebound or during the drag preview.
                 int clip=canvas.save();
                 Rect b=getBounds();
-                android.graphics.Path path=new android.graphics.Path();
-                path.addRoundRect(new android.graphics.RectF(b.left+1,b.top+1,
-                        b.right-1,b.bottom-1),14,14,android.graphics.Path.Direction.CW);
-                canvas.clipPath(path,android.graphics.Region.Op.INTERSECT);
+                // The placeholder is drawn in a 48-unit space below. Keep
+                // the loaded-artwork radius in that same space instead of
+                // using a raw pixel radius: on clover's 280 dpi display a
+                // literal 14 px radius is visibly much squarer than the
+                // loading tile and produces a corner pop during rebinding.
+                clipBounds.set(b.left+1,b.top+1,b.right-1,b.bottom-1);
+                float radius=Math.min(b.width(),b.height())*14f/48f;
+                clipPath.reset();
+                clipPath.addRoundRect(clipBounds,radius,radius,
+                        android.graphics.Path.Direction.CW);
+                canvas.clipPath(clipPath,android.graphics.Region.Op.INTERSECT);
                 super.draw(canvas);
                 canvas.restoreToCount(clip);
             }
@@ -1055,6 +1064,8 @@ public class Picker extends Activity {
     /** Clip the transient sidebar launch icon without changing its intrinsic size. */
     static final class RoundedIcon extends android.graphics.drawable.DrawableWrapper {
         private final float radius;
+        private final android.graphics.Path clipPath=new android.graphics.Path();
+        private final android.graphics.RectF clipBounds=new android.graphics.RectF();
         RoundedIcon(android.graphics.drawable.Drawable icon,float radius) {
             super(icon);
             this.radius=radius;
@@ -1062,10 +1073,11 @@ public class Picker extends Activity {
         @Override public void draw(android.graphics.Canvas canvas) {
             Rect b=getBounds();
             int save=canvas.save();
-            android.graphics.Path path=new android.graphics.Path();
-            path.addRoundRect(new android.graphics.RectF(b),radius,radius,
+            clipBounds.set(b);
+            clipPath.reset();
+            clipPath.addRoundRect(clipBounds,radius,radius,
                     android.graphics.Path.Direction.CW);
-            canvas.clipPath(path,android.graphics.Region.Op.INTERSECT);
+            canvas.clipPath(clipPath,android.graphics.Region.Op.INTERSECT);
             super.draw(canvas);
             canvas.restoreToCount(save);
         }
