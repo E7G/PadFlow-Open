@@ -1143,7 +1143,9 @@ final class SwipeEntry {
                     " fresh="+fresh+" bothSpan="+hint.bothSpan()+" pairedReady="+hint.pairedReady()+
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
                     " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage);
-            shadePeers(lift.peerAlpha(false),true);
+            // Do not force a second grid scan for an unchanged ready pose.
+            // The host's accepted target still forces a fresh collection.
+            shadePeers(lift.peerAlpha(false),false);
             greenReach=green && shortTrip;
             releaseGeneration=RemoteDock.generation();
             finishing=true;
@@ -1561,17 +1563,21 @@ final class SwipeEntry {
             if (alpha==next && width==w && height==h) return true;
             Matrix current=view.getAnimationMatrix();
             if (scaled ? !depth.equals(current) : current!=null) return false;
+            // An invisible peer need not reset its matrix until release.
+            // Keep the ownership check above even for alpha-only writes.
+            if (SwipeLift.changeDepth(alpha,next,width!=w || height!=h || !scaled)) {
+                float scale=SwipeLift.peerScale(next);
+                if (scale<1 && w>0 && h>0) {
+                    depth.setScale(scale,scale,w*.5f,h*.5f);
+                    view.setAnimationMatrix(depth);
+                    scaled=true;
+                } else if (scaled) {
+                    view.setAnimationMatrix(null);
+                    scaled=false;
+                }
+            }
             width=w;
             height=h;
-            float scale=SwipeLift.peerScale(next);
-            if (next>0 && scale<1 && w>0 && h>0) {
-                depth.setScale(scale,scale,w*.5f,h*.5f);
-                view.setAnimationMatrix(depth);
-                scaled=true;
-            } else if (scaled) {
-                view.setAnimationMatrix(null);
-                scaled=false;
-            }
             view.setTransitionAlpha(next);
             alpha=next;
             return true;

@@ -71,9 +71,9 @@ public class SwipeLiftTest {
     @Test public void peersFadeBeforeConfirmationButNeverGrantTheDrop() {
         SwipeLift s=portraitStroke(600,869,1370,false);
         float near=s.peerAlpha(false);
-        assertTrue(near<1 && near>.16f);
+        assertTrue(near<1 && near>.06f);
         s.move(869,1280,210);
-        assertEquals(.16f,s.peerAlpha(false),.001f);
+        assertEquals(.06f,s.peerAlpha(false),.001f);
         assertFalse(s.ready(320));
         s.releaseAt(869,1280,320,false,false);
         assertEquals(-1,s.corner);
@@ -85,13 +85,36 @@ public class SwipeLiftTest {
         for (int i=0;i<=100;i++) {
             float alpha=1-i/100f;
             float scale=SwipeLift.peerScale(alpha);
-            assertTrue(scale<=previous && scale>=.90f);
+            assertTrue(scale<=previous && scale>=.86f);
             previous=scale;
         }
-        assertEquals(.90f,SwipeLift.peerScale(.16f),.00001f);
-        assertEquals(.90f,SwipeLift.peerScale(.04f),.00001f);
+        assertEquals(.86f,SwipeLift.peerScale(.06f),.00001f);
+        assertEquals(.86f,SwipeLift.peerScale(.015f),.00001f);
         for (float a:new float[]{1,1.1f,-.1f,Float.NaN,Float.NEGATIVE_INFINITY})
             assertEquals(1,SwipeLift.peerScale(a),0);
+    }
+
+    @Test public void fadeMovesEarlierWithoutSkippingConfirmation() {
+        float last=1;
+        for (int i=1;i<=200;i++) {
+            float p=i/200f;
+            float alpha=SwipeLift.approachAlpha(p);
+            assertTrue(alpha<last && alpha>=.06f);
+            assertTrue(alpha<1-.84f*p);
+            last=alpha;
+        }
+        assertEquals(.4125f,SwipeLift.approachAlpha(.5f),.00001f);
+        assertEquals(1,SwipeLift.approachAlpha(Float.NaN),0);
+        assertEquals(1,SwipeLift.approachAlpha(-1),0);
+    }
+
+    @Test public void readyAndHiddenSkipRedundantMatrixWritesButRetreatDoesNot() {
+        assertTrue(SwipeLift.changeDepth(1,.06f,false));
+        assertFalse(SwipeLift.changeDepth(.06f,.015f,false));
+        assertTrue(SwipeLift.changeDepth(.06f,.015f,true));
+        assertFalse(SwipeLift.changeDepth(.015f,0,false));
+        assertFalse(SwipeLift.changeDepth(.5f,0,true));
+        assertTrue(SwipeLift.changeDepth(.015f,.35f,false));
     }
 
     @Test public void onlyConfirmedRightLandingCanHideTheGridPeers() {
@@ -116,10 +139,10 @@ public class SwipeLiftTest {
     @Test public void retreatReturnsToFullSizeBeforeRelease() {
         SwipeLift s=portraitStroke(600,869,1280,false);
         s.pause(true);
-        assertEquals(.90f,SwipeLift.peerScale(s.peerAlpha(true)),.00001f);
+        assertEquals(.86f,SwipeLift.peerScale(s.peerAlpha(true)),.00001f);
         s.move(869,1370,275);
         float near=SwipeLift.peerScale(s.peerAlpha(false));
-        assertTrue(near>.9f && near<1);
+        assertTrue(near>.86f && near<1);
         s.move(600,1280,310);
         assertEquals(1,SwipeLift.peerScale(s.peerAlpha(false)),0);
     }
@@ -128,7 +151,7 @@ public class SwipeLiftTest {
         SwipeLift s=portraitStroke(600,869,1280,false);
         s.pause(true);
         assertTrue(s.ready(260));
-        assertEquals(.04f,s.peerAlpha(true),0);
+        assertEquals(.015f,s.peerAlpha(true),0);
         s.move(600,1200,280);
         assertEquals(1f,s.peerAlpha(false),0);
         s.move(331,1200,310);
@@ -136,7 +159,7 @@ public class SwipeLiftTest {
         assertEquals(1f,s.peerAlpha(true),0);
         s.move(869,1200,380);
         s.releaseAt(869,1200,500,false,false);
-        assertEquals(.04f,s.peerAlpha(false),0);
+        assertEquals(.015f,s.peerAlpha(false),0);
         s.destination(false);
         assertEquals(1f,s.peerAlpha(true),0);
         s.clear();
