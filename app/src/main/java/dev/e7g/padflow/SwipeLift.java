@@ -500,6 +500,7 @@ final class SwipeLift {
     // Keep the edge-only pre-settle shortcuts independent of this clock.
     private boolean reachPaced;
     private long reachFrame;
+    private long openingFloor=-1;
     private float reachProgress,catchUp;
 
     // A normal 60 Hz tick uses at most 18/96 of this trip. If a late
@@ -539,6 +540,33 @@ final class SwipeLift {
     boolean needsOpeningFrame(int task,long frame) {
         return timed && paged && rapidReach(task) && reachFrame==upAt &&
                 frame>upAt && frame-upAt<=24;
+    }
+
+    // The synchronous end animator may have submitted the first pose
+    // with a newer timestamp than the immediately following vsync. On
+    // that real callback only, reserve part of the elapsed time for the
+    // next host projection. Don't draw here or move the landing deadline.
+    boolean staleOpening(int task,long frame,long now) {
+        if (openingFloor>=0 || !timed || !paged || !rapidReach(task) ||
+                !extendedReach || rollIn!=0 || !LiftCue.compactLane(width,height,radius) ||
+                reachFrame<=upAt || reachFrame-upAt>20 || frame>reachFrame ||
+                frame<upAt || reachFrame-frame>8 || now-reachFrame<6 ||
+                now-upAt>32 || now-frame>24) return false;
+        return true;
+    }
+
+    int openingCredit(int task,long frame,long now) {
+        if (!staleOpening(task,frame,now)) return 0;
+        int ms=(int)Math.min(8-(reachFrame-frame)/2,(now-reachFrame+1)/2);
+        // A late first pose can otherwise take nearly all of the next
+        // interval's distance. Use the earliest regular 60 Hz sample as
+        // a ceiling only: credit must leave at least half for step two.
+        int ramp=landingMs-cruiseMs();
+        float limit=.5f*ramped(frame+16-upAt,landingMs,ramp,0);
+        while (ms>0 && ramped(reachFrame+ms-upAt,landingMs,ramp,0)>limit) ms--;
+        if (ms==0) return 0;
+        openingFloor=reachFrame+ms;
+        return ms;
     }
 
     // The live clock and cold post-settle receipt must describe the
@@ -665,6 +693,13 @@ final class SwipeLift {
         return after>0 && (resized || peerScale(before)!=peerScale(after));
     }
 
+    // Include split pairs in the grid, not the live task, clear-all,
+    // an arbitrary plugin subclass or any child nested inside a pair.
+    static boolean peerType(Class<?> running,Class<?> other,Class<?> pair,Class<?> desktop) {
+        return running!=null && other!=null && (other==running ||
+                ((other==pair || other==desktop) && other.getSuperclass()==running));
+    }
+
     private long edgeFrame;
     private boolean portraitFlush,portraitRim,portraitRelease;
     private float portraitStart=Float.NaN;
@@ -702,6 +737,7 @@ final class SwipeLift {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
         reachPaced=false;
+        openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
         pageCredit=0;
@@ -836,6 +872,7 @@ final class SwipeLift {
         if (reachClock()) {
             // Quickstep and its live-tile simulator may submit the same
             // timestamp. Never spend the same step twice.
+            if (openingFloor>=0 && now>=upAt) now=Math.max(now,openingFloor);
             if (now<=reachFrame) return reachProgress;
             reachFrame=now;
             float target=ramped(now-upAt,landingMs,Math.min(32,landingMs-cruiseMs()),rollIn);

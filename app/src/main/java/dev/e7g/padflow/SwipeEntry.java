@@ -315,6 +315,8 @@ final class SwipeEntry {
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
         if (QUICK_GUIDE) {
             newTask=getStaticObjectField(recentsTarget.getClass(),"NEW_TASK");
+            groupedPeer=findClassIfExists(Q+"views.GroupedTaskView",loader);
+            desktopPeer=findClassIfExists(Q+"views.DesktopTaskView",loader);
             try { installDrawProof(loader); }
             catch (Throwable missing) { /* keep both host deferrals */ }
             try { guardSwitchCleanup(swipe,loader); }
@@ -1292,8 +1294,11 @@ final class SwipeEntry {
     // Host settling may not submit a new live transform on its first tick.
     // Request the ordinary host update only, never write a leash here.
     private void openFrame() {
-        if (!finishing || handler==null || !lift.needsOpeningFrame(task,
-                android.view.animation.AnimationUtils.currentAnimationTimeMillis())) return;
+        if (!finishing || handler==null) return;
+        long frame=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+        boolean request=lift.needsOpeningFrame(task,frame);
+        if (!request && (!greenReach || rotation!=1 ||
+                !lift.staleOpening(task,frame,SystemClock.uptimeMillis()))) return;
         try {
             if (releaseGeneration!=RemoteDock.generation() || !sameRelease() ||
                     (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
@@ -1301,6 +1306,12 @@ final class SwipeEntry {
                     getObjectField(handler,"mRecentsAnimationController")==null ||
                     getObjectField(handler,"mRecentsAnimationController")!=
                             getObjectField(overview,"mRecentsAnimationController")) return;
+            if (!request) {
+                int credit=lift.openingCredit(task,frame,SystemClock.uptimeMillis());
+                if (credit>0 && android.os.Trace.isEnabled())
+                    android.os.Trace.setCounter("PadFlow.openCredit",credit);
+                return;
+            }
             callMethod(handler,"applyScrollAndTransform");
             if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.openFrame",1);
         } catch (RuntimeException | LinkageError unsupported) { ShellEntry.report(unsupported); }
@@ -1645,6 +1656,9 @@ final class SwipeEntry {
             width=w;
             height=h;
             view.setTransitionAlpha(next);
+            if (next==0 && alpha!=0 && view.getClass()==groupedPeer &&
+                    view.getTransitionAlpha()==0 && android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.groupHidden",1);
             alpha=next;
             return true;
         }
@@ -1660,6 +1674,7 @@ final class SwipeEntry {
         }
     }
 
+    private Class<?> groupedPeer,desktopPeer;
     private final java.util.ArrayList<Peer> peers=new java.util.ArrayList<>();
     private final java.util.ArrayList<View> relinquished=new java.util.ArrayList<>();
     private final android.view.ViewTreeObserver.OnPreDrawListener peerDraw=this::drawPeers;
@@ -1707,11 +1722,16 @@ final class SwipeEntry {
                 childCount=grid.getChildCount();
                 for (int i=0;i<childCount;i++) {
                     View v=grid.getChildAt(i);
-                    if (v==card || v.getClass()!=card.getClass() || !v.isShown() ||
+                    if (v==card || !SwipeLift.peerType(card.getClass(),v.getClass(),groupedPeer,desktopPeer) ||
+                            !v.isShown() ||
                             v.getTransitionAlpha()!=1 || v.getAnimation()!=null ||
                             v.getAnimationMatrix()!=null || relinquished.contains(v)) continue;
                     Peer peer=new Peer(v);
-                    if (peer.apply(peerAlpha)) peers.add(peer);
+                    if (peer.apply(peerAlpha)) {
+                        peers.add(peer);
+                        if (v.getClass()!=card.getClass() && android.os.Trace.isEnabled())
+                            android.os.Trace.setCounter("PadFlow.groupPeer",v.getClass()==groupedPeer ? 1 : 2);
+                    }
                     else peer.release();
                 }
                 peakPeers=Math.max(peakPeers,peers.size());

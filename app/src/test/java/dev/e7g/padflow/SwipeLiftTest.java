@@ -1057,6 +1057,91 @@ public class SwipeLiftTest {
         assertFalse(s.reachClock());
     }
 
+    @Test public void gridPeerTypesMustBelongToTheSameTaskViewFamily() {
+        class Task {}
+        class Group extends Task {}
+        class Desktop extends Task {}
+        class Child extends Group {}
+        class Other extends Task {}
+        for (Class<?> peer:new Class<?>[]{Task.class,Group.class,Desktop.class})
+            assertTrue(SwipeLift.peerType(Task.class,peer,Group.class,Desktop.class));
+        for (Class<?> peer:new Class<?>[]{null,Child.class,Other.class,Object.class})
+            assertFalse(SwipeLift.peerType(Task.class,peer,Group.class,Desktop.class));
+        assertFalse(SwipeLift.peerType(Task.class,Group.class,null,null));
+        assertFalse(SwipeLift.peerType(Task.class,Child.class,Child.class,null));
+    }
+
+    private static SwipeLift openingPocket(int age) {
+        SwipeLift s=pocket(true);
+        s.alignPage(23,350,294,1,false);
+        s.alignSettle(23,350,295,1);
+        assertTrue(s.project(23,0,0,1920,1200,290+age));
+        return s;
+    }
+
+    @Test public void firstVsyncMaySpendAlreadyElapsedTimeOnce() {
+        for (int age=5;age<=20;age++) {
+            SwipeLift s=openingPocket(age);
+            float before=s.ty;
+            int ms=s.openingCredit(23,290+age-3,300+age);
+            assertTrue(ms>=0 && ms<=5);
+            if (age<=7) assertTrue(ms>0);
+            if (age>=19) assertEquals(0,ms);
+            assertEquals(before,s.ty,0);
+            assertTrue(s.project(23,0,0,1920,1200,290+age-3));
+            if (ms>0) assertTrue(s.ty<before);
+            else assertEquals(before,s.ty,0);
+            float step=s.ty;
+            if (ms>0) assertEquals(0,s.openingCredit(23,290+age,301+age));
+            assertTrue(s.project(23,0,0,1920,1200,290+age));
+            assertEquals(step,s.ty,0);
+            for (int i=age+1;i<=s.landingMs();i++) {
+                assertTrue(s.project(23,0,0,1920,1200,290+i));
+                assertTrue(s.ty<=step);
+                step=s.ty;
+                assertEquals(i==s.landingMs(),s.canCommitReach(23,290+i));
+            }
+            assertEquals(70,s.ty,.01);
+        }
+    }
+
+    @Test public void openingCannotBorrowTheSecondStepsDistance() {
+        int hits=0;
+        for (int age=1;age<=20;age++) for (int lag=0;lag<=Math.min(8,age);lag++) {
+            SwipeLift s=openingPocket(age);
+            long stamp=290+age-lag;
+            int ms=s.openingCredit(23,stamp,290+age+12);
+            if (ms==0) continue;
+            hits++;
+            float origin=pocket(true).ty;
+            assertTrue(s.project(23,0,0,1920,1200,stamp));
+            float first=origin-s.ty;
+            assertTrue(s.project(23,0,0,1920,1200,stamp+16));
+            assertTrue(first>0 && first*2<=origin-s.ty+.01f);
+        }
+        assertTrue(hits>30);
+        assertEquals(0,openingPocket(17).openingCredit(23,298,314));
+    }
+
+    @Test public void openingCreditCannotForceAnUnconfirmedOrLateFrame() {
+        assertEquals(0,openingPocket(12).openingCredit(24,302,311));
+        assertEquals(0,openingPocket(12).openingCredit(23,303,311));
+        assertEquals(0,openingPocket(12).openingCredit(23,302,307));
+        assertEquals(0,openingPocket(12).openingCredit(23,293,311));
+        assertEquals(0,openingPocket(12).openingCredit(23,302,323));
+        assertEquals(0,openingPocket(0).openingCredit(23,290,312));
+        for (int i=0;i<4;i++) {
+            SwipeLift s=openingPocket(12);
+            if (i==0) s.clear();
+            if (i==1) s.rejectWrite();
+            if (i==2) s.destination(false);
+            if (i==3) s.settle(23,true,303);
+            assertEquals(0,s.openingCredit(23,302,312));
+        }
+        SwipeLift s=pocket(false);
+        assertEquals(0,s.openingCredit(23,302,312));
+    }
+
     @Test public void earlyFrameCannotDuplicateAWriteOrBypassSettle() {
         SwipeLift s=rapid();
         s.alignPage(23,350,294,1,false);
