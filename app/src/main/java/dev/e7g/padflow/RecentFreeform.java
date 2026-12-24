@@ -195,6 +195,13 @@ final class RecentFreeform implements View.OnClickListener {
                     callMethod(manager,"getState")==recents,callMethod(manager,"getCurrentStableState")==recents,
                     (boolean)callMethod(overview,"isSplitSelectionActive"),OverviewEntry.isModal(overview),
                     (boolean)callMethod(overview,"isGestureActive"));
+            // Once the exact task is already the focused freeform root, the
+            // remaining Overview animation is only launcher chrome.  Do not
+            // leave the task-view grid interactive over the newly opened
+            // window; finish the launcher state immediately on the clover
+            // swipe path.  Before this proof, retain the normal gate below.
+            if (action==OverviewGate.Grid.UNSETTLED && side>=0 && source==null &&
+                    launch!=null && focusedFreeform(launch.task)) action=OverviewGate.Grid.LEAVE;
             if (action==OverviewGate.Grid.KEEP) return;
             if (wait!=null) {
                 if (!wait.accept(now,manager,getIntField(getObjectField(manager,"mConfig"),"changeId"),
@@ -224,6 +231,16 @@ final class RecentFreeform implements View.OnClickListener {
                 }
             } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    private static boolean focusedFreeform(int task) {
+        try {
+            Object service=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+            Object root=callMethod(service,"getFocusedRootTaskInfo");
+            return root!=null && getIntField(root,"taskId")==task &&
+                    getIntField(root,"displayId")==0 && getIntField(root,"windowingMode")==5 &&
+                    getBooleanField(root,"isVisible");
+        } catch (Throwable unavailable) { return false; }
     }
 
     // Quickstep writes mState at animation start, mCurrentStableState at
