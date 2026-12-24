@@ -206,6 +206,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (current==null || (token!=null && !current.equals(token))) return false;
         token=current;
         currentInfo=info;
+        if (getBooleanField(info,"isVisible")) handler.removeCallbacks(deferredMiniHide);
         boolean focused=getBooleanField(info,"isFocused");
         boolean focusChanged=lastFocused!=focused;
         lastFocused=focused;
@@ -255,6 +256,18 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
         // Hidden tasks can have empty bounds while switching desktops.
         if (!getBooleanField(info,"isVisible")) {
+            // A newly focused fullscreen app can report the old mini as
+            // hidden for one Shell turn while the AOT transaction is being
+            // committed. Releasing its surface here makes the mini appear to
+            // fly away. Keep the settled mini through that short hand-off;
+            // the delayed path still releases a genuinely hidden task.
+            if (m.mode==Motion.Mode.MINI && !m.departing() && !exiting && header!=null) {
+                handler.removeCallbacks(deferredMiniHide);
+                handler.post(keepMiniAbove);
+                handler.postDelayed(keepMiniAbove,96);
+                handler.postDelayed(deferredMiniHide,160);
+                return true;
+            }
             exiting=false;
             switchHome=null;
             if (header!=null) {
@@ -861,6 +874,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private final Runnable keepMiniAbove=this::keepMiniAbove;
+    private final Runnable deferredMiniHide=this::deferredMiniHide;
+
+    private void deferredMiniHide() {
+        if (closed || header==null || m.mode!=Motion.Mode.MINI ||
+                m.departing() || (currentInfo!=null && getBooleanField(currentInfo,"isVisible"))) return;
+        exiting=false;
+        switchHome=null;
+        liveRotation.reset();
+        stop();
+        resetTask();
+        releaseGrips();
+        layers.schedule();
+        m.suspend();
+    }
 
     private void keepMiniAbove() {
         if (closed || exiting || header==null || m.mode!=Motion.Mode.MINI ||
@@ -868,8 +895,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         try {
             if (locked()) return;
             RunningTaskInfo live=liveVisibleTask();
+            if (live==null) {
+                // During an external OPEN, RunningTaskInfo can briefly carry
+                // the same valid token with isVisible=false. The task is
+                // still the owned mini and can safely receive the same AOT
+                // repair; do not discard the surface before WM settles.
+                live=currentInfo;
+            }
             if (live==null || getBooleanField(live,"isFocused") ||
-                    !getBooleanField(live,"isVisible") ||
                     getIntField(live,"userId")!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId"))
                 return;
             Object config=getObjectField(getObjectField(live,"configuration"),"windowConfiguration");
@@ -3849,6 +3882,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     void close(RunningTaskInfo next) {
         if (closed) return;
         closed=true;
+        handler.removeCallbacks(deferredMiniHide);
         handler.removeCallbacks(keepMiniAbove);
         handler.removeCallbacks(restoreAfterSwitch);
         handler.removeCallbacks(verifySwitch);
