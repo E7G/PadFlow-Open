@@ -237,6 +237,21 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 clearBar();
                 request();
             }
+            // A mini must remain visible above the newly focused app. The
+            // first focus transition normally raised it already, but an
+            // external OPEN can arrive in the same Shell turn and overwrite
+            // that WCT. Retry only for a settled, visible mini; never
+            // reorder or focus the task from this callback.
+            if (m.mode==Motion.Mode.MINI && !m.animating() && !m.departing()) {
+                // HyperOS commits the newly focused task in a later Shell
+                // turn.  A single post can therefore be overwritten by that
+                // commit.  Use two bounded, coalesced checks: the first is
+                // immediate, the second is only a hand-off repair.  Neither
+                // check changes focus or reorders the task.
+                handler.removeCallbacks(keepMiniAbove);
+                handler.post(keepMiniAbove);
+                handler.postDelayed(keepMiniAbove,96);
+            }
         }
         // Hidden tasks can have empty bounds while switching desktops.
         if (!getBooleanField(info,"isVisible")) {
@@ -841,6 +856,31 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             Object controller=getObjectField(decor,"mDesktopTasksController");
             Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",getIntField(live,"userId"));
             if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return;
+            setRaised(true);
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    private final Runnable keepMiniAbove=this::keepMiniAbove;
+
+    private void keepMiniAbove() {
+        if (closed || exiting || header==null || m.mode!=Motion.Mode.MINI ||
+                m.animating() || m.departing() || !task.isValid()) return;
+        try {
+            if (locked()) return;
+            RunningTaskInfo live=liveVisibleTask();
+            if (live==null || getBooleanField(live,"isFocused") ||
+                    !getBooleanField(live,"isVisible") ||
+                    getIntField(live,"userId")!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId"))
+                return;
+            Object config=getObjectField(getObjectField(live,"configuration"),"windowConfiguration");
+            if ((boolean)callMethod(config,"isAlwaysOnTop")) return;
+            Object controller=getObjectField(decor,"mDesktopTasksController");
+            Object repo=callMethod(getObjectField(controller,"userRepositories"),
+                    "getProfile",getIntField(live,"userId"));
+            if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return;
+            // `raised` records our last submission, not WM's committed
+            // state.  Do not let that local bit suppress the one repair that
+            // is needed when an external OPEN overwrites our transaction.
             setRaised(true);
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
@@ -3809,6 +3849,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     void close(RunningTaskInfo next) {
         if (closed) return;
         closed=true;
+        handler.removeCallbacks(keepMiniAbove);
         handler.removeCallbacks(restoreAfterSwitch);
         handler.removeCallbacks(verifySwitch);
         lowerForExit();
