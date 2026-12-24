@@ -107,6 +107,22 @@ public class FlingPathTest {
             assertEquals(NORMAL,m.mode);
         }
     }
+
+    @Test public void compactHorizontalPassDoesNotFlyIntoAnInvisibleTab() {
+        Motion m=pad();
+        tap(m);
+        assertEquals(MINI,m.mode);
+        // A fast pass across the compact title is not an edge stash.  The
+        // compact task must remain on-screen and recoverable.
+        m.begin();
+        float releaseX=m.x+300;
+        m.drag(MOVE,300,0);
+        assertEquals(NONE,m.end(MOVE,releaseX,m.y,300,0,6000,0,false,0));
+        settle(m);
+        assertEquals(MINI,m.mode);
+        assertTrue(m.x>=m.left && m.x+m.w*m.scale<=m.right);
+        assertTrue(m.y>=m.top && m.y+m.h*m.scale<=m.bottom);
+    }
     @Test public void pinRegrabDoesNotFlashOrResetTheBadge() {
         Motion m=pad();
         m.end(MOVE,1130,750,580,480,2016,1008,false,0);

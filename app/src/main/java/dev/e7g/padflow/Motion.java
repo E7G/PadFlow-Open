@@ -393,7 +393,18 @@ final class Motion {
     // High horizontal velocity alone can predict a crossing hundreds of
     // pixels away. A title swipe must approach the actual edge to stash.
     private boolean intentionalPin(float x,float vx,float vy) {
-        if (!flight.pin || mode!=Mode.NORMAL) return flight.pin;
+        if (!flight.pin) return false;
+        // A compact window is already a reserved, visible surface.  Do not
+        // turn an ordinary horizontal pass across its title area into a
+        // hidden side tab merely because the velocity projection crosses an
+        // edge.  Stashing is still available when the release is actually in
+        // the outward edge corridor, in the same direction as the fling.
+        if (mode==Mode.MINI) {
+            float edge=Math.min(displayWidth*.18f,110*density);
+            boolean outward=vx<0 ? x<=edge : x>=displayWidth-edge;
+            return Math.abs(vx)>Math.abs(vy) && outward;
+        }
+        if (mode!=Mode.NORMAL) return flight.pin;
         float edge=Math.min(displayWidth*.12f,76*density);
         return Math.abs(vx)>Math.abs(vy) &&
                 (vx<0 ? x<=edge : x>=displayWidth-edge);
@@ -813,7 +824,8 @@ final class Motion {
         } else {
             flight.resolve(fx,fy,vx,vy,displayWidth,displayHeight,mode==Mode.MINI);
             int zone=zone(fx,fy);
-            if (intentionalPin(fx,vx,vy)) {
+            boolean stash=intentionalPin(fx,vx,vy);
+            if (stash) {
                 float center=Math.round(flight.tabY)+h*tabScale()*.5f;
                 toTab(flight.right,(center-top)/(bottom-top));
             } else if (flight.exit) {
@@ -827,6 +839,12 @@ final class Motion {
             } else if (zone>=4 && flight.slow) {
                 // Extra clover affordance: deliberate slow drops and mouse input.
                 toTab(zone==5,(fy-top)/(bottom-top));
+            } else if (mode==Mode.MINI && flight.pin) {
+                // The projection crossed an edge, but the finger did not
+                // release in the outward corridor. Keep the existing compact
+                // slot instead of following a transformed/rotated pass to a
+                // new corner. This is the common left-swipe-on-the-bar case.
+                toMini(edgeRight,edgeFraction);
             } else if (mode==Mode.MINI) {
                 // Apply predicted displacement to the original grab point,
                 // not the clamped preview. Project before testing the midline.
@@ -873,8 +891,15 @@ final class Motion {
             startNs=now;
             tapFraction=expand && mode==Mode.NORMAL ? 0 : -1;
             tapPulse=now;
-            durationNs=liftOnly ? 160_000_000L : departing ? 180_000_000L : returning!=null ? 210_000_000L :
+            long base=liftOnly ? 160_000_000L : departing ? 180_000_000L : returning!=null ? 210_000_000L :
                     mode==Mode.NORMAL ? 200_000_000L : 265_000_000L;
+            // A deliberate fast release has already supplied the user's
+            // intent. Trim only the tail of the settle, never the first
+            // frame or the WM acknowledgement path.
+            float speed=(float)Math.hypot(vx,vy);
+            if (!tap && speed>2600 && !departing && returning==null)
+                base=Math.max(150_000_000L,Math.round(base*.80f));
+            durationNs=base;
         }
         return action;
     }

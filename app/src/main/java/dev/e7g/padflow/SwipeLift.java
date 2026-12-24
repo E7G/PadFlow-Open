@@ -74,7 +74,9 @@ final class SwipeLift {
                     downY<h*.85f || downY>h || downX<0 || downX>=w) return false;
             if (crossed && (width!=w || height!=h)) return false;
             float rise=downY-py,side=Math.abs(px-downX);
-            if (rise<Math.min(128*d,.19f*h)) return false;
+            // Keep the corner lane short enough for a comfortable one-handed
+            // pull while retaining the real edge/slope checks below.
+            if (rise<Math.min(128*d,.16f*h)) return false;
             if (side>rise*1.32f) {
                 // A thumb starting on the opposite side can travel further
                 // sideways than the fixed slope allows. Require real lift
@@ -87,7 +89,7 @@ final class SwipeLift {
             if (!crossed) {
                 // Even with a late remote target, start at the point where
                 // this stroke crossed the working band, not inside a corner.
-                float band=Math.min(.80f*h,downY-Math.min(128*d,.19f*h));
+                float band=Math.min(.80f*h,downY-Math.min(128*d,.16f*h));
                 y=Math.max(py,band);
                 x=downX+(px-downX)*(downY-y)/rise;
                 width=w; height=h;
