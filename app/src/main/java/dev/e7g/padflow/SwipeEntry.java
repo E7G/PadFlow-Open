@@ -141,7 +141,7 @@ final class SwipeEntry {
     }
 
     private void trackStill() {
-        trackStill(QUICK_GUIDE ? lift.promptDue(rotation) : lift.pauseDue());
+        trackStill(QUICK_GUIDE ? lift.stillCheck(rotation) : lift.pauseDue());
     }
 
     private void trackStill(long due) {
@@ -170,12 +170,21 @@ final class SwipeEntry {
         long ordinary=lift.pauseDue();
         if (ordinary<0 || !QUICK_GUIDE) return;
         boolean prompt=ordinary>now;
+        boolean lead=false;
+        long fallback=ordinary;
         if (prompt) {
             long due=lift.promptDue(rotation);
-            if (due>now) { trackStill(due); return; }
-            if (!lift.canPrompt(rotation,now,hint.heldFor(lift.corner)) ||
+            boolean held=hint.heldFor(lift.corner);
+            if (due>now) {
+                long check=lift.stillCheck(rotation);
+                if (check>now) { trackStill(check); return; }
+                fallback=due;
+                android.view.Display display=root==null ? null : root.getDisplay();
+                lead=display!=null && lift.canLead(rotation,now,held,display.getRefreshRate());
+            }
+            if ((!lead && !lift.canPrompt(rotation,now,held)) ||
                     android.animation.ValueAnimator.getDurationScale()!=1) {
-                trackStill(ordinary);
+                trackStill(fallback);
                 return;
             }
         }
@@ -212,11 +221,11 @@ final class SwipeEntry {
                 checkedDue=ordinary;
                 if (prompt) lift.promptRequested(now);
                 askedPause=true;
-                pauseStage=prompt ? 6 : 5;
+                pauseStage=lead ? 7 : prompt ? 6 : 5;
             }
         } catch (Throwable unsupported) { /* keep native dwell on an unknown host */ }
         finally {
-            if (prompt && checkedDue!=ordinary && lift.pauseDue()==ordinary) trackStill(ordinary);
+            if (prompt && checkedDue!=ordinary && lift.pauseDue()==ordinary) trackStill(fallback);
         }
     }
 
@@ -1142,7 +1151,8 @@ final class SwipeEntry {
                     " firstPhase="+hint.firstPhase()+" remoteMs="+remote+" woke="+woke+
                     " fresh="+fresh+" bothSpan="+hint.bothSpan()+" pairedReady="+hint.pairedReady()+
                     " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
-                    " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage);
+                    " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage+
+                    " readyDrawMs="+hint.readyDraw(down,lift.corner));
             // Do not force a second grid scan for an unchanged ready pose.
             // The host's accepted target still forces a fresh collection.
             shadePeers(lift.peerAlpha(false),false);

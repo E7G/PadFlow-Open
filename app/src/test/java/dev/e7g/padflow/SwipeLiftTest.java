@@ -541,6 +541,80 @@ public class SwipeLiftTest {
         assertEquals(s.pauseDue(),s.promptDue(1));
     }
 
+    @Test public void stillCheckIsOnlyAnOpportunityForARealPaintedStop() {
+        for (int side:new int[]{-1,1}) {
+            SwipeLift s=tick(side,181);
+            assertEquals(215,s.stillCheck(1));
+            assertFalse(s.canLead(1,215,true,60));
+            assertTrue(s.project(23,0,0,1920,1200,190));
+            for (float hz:new float[]{0,58,62,90,Float.NaN})
+                assertFalse(s.canLead(1,215,true,hz));
+            assertFalse(s.canLead(1,215,false,60));
+            assertFalse(s.canLead(3,215,true,60));
+            assertFalse(s.canLead(1,214,true,60));
+            assertTrue(s.canLead(1,215,true,60));
+            assertFalse(s.canLead(1,221,true,60));
+            assertTrue(s.canPrompt(1,221,true));
+            s.promptRequested(215);
+            assertFalse(s.ready(222));
+            s.pause(true);
+            assertFalse(s.ready(214));
+            assertTrue(s.ready(215));
+            s.pause(false);
+            assertFalse(s.ready(222));
+            s.move(960,748,223);
+            assertEquals(-1,s.stillCheck(1));
+            assertFalse(s.canLead(1,224,true,60));
+        }
+    }
+
+    @Test public void aSingleNewMoveOrRejectedProjectionDisablesTheExtraCheck() {
+        SwipeLift s=tick(1,181);
+        assertTrue(s.project(23,0,0,1920,1200,190));
+        s.move(1249,748,207);
+        assertEquals(221,s.stillCheck(1));
+        assertFalse(s.canLead(1,215,true,60));
+        assertTrue(s.canPrompt(1,221,true));
+        s=tick(1,181);
+        assertTrue(s.project(23,0,0,1920,1200,190));
+        s.rejectWrite();
+        assertFalse(s.canLead(1,215,true,60));
+        s.releaseAt(1248,748,222,false,false);
+        assertEquals(-1,s.corner);
+        assertEquals(-1,s.stillCheck(1));
+    }
+
+    @Test public void extraCheckTapersOutWithoutShorteningTheOrdinaryDeadline() {
+        long previous=0;
+        for (long at=140;at<=320;at++) {
+            SwipeLift s=tick(-1,at);
+            long wait=s.stillCheck(1)-at;
+            assertTrue(wait>=34 && wait>=previous && wait<=64);
+            assertTrue(s.promptDue(1)-s.stillCheck(1)<=6);
+            assertTrue(s.stillCheck(1)<=s.promptDue(1));
+            assertEquals(at+64,s.pauseDue());
+            if (at>=280) assertEquals(64,wait);
+            previous=wait;
+        }
+        SwipeLift upright=portraitStroke(600,869,1280,false);
+        assertEquals(upright.pauseDue(),upright.stillCheck(0));
+        assertEquals(upright.pauseDue(),upright.stillCheck(1));
+    }
+
+    @Test public void earlyDetectorCannotAuthorizeAnAlreadyQueuedUpOrRetreat() {
+        for (int mode=0;mode<4;mode++) {
+            SwipeLift s=tick(1,181);
+            assertTrue(s.project(23,0,0,1920,1200,191));
+            assertTrue(s.canLead(1,215,true,60));
+            s.promptRequested(215);
+            s.pause(true);
+            s.releaseAt(mode==1?960:1248,748,mode==0?214:226,false,false);
+            assertEquals(mode<2?-1:1,s.corner);
+            s.destination(mode==3);
+            assertEquals(mode==3?1:-1,s.corner);
+        }
+    }
+
     @Test public void shortDiagonalArmsBothDirectionsAndCancelsAtCentre() {
         for (int dir:new int[]{-1,1}) {
             SwipeLift s=new SwipeLift();

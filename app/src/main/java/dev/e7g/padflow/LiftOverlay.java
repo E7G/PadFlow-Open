@@ -37,6 +37,13 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     boolean readyFor(int corner) { return root!=null && cue.readyFor(corner); }
 
+    // Only the current uninterrupted ready phase, before release. This
+    // is a draw timestamp, not a presentation receipt or an input gate.
+    private long readyAt=-1;
+    long readyDraw(long down,int corner) {
+        return readyAt>=down && readyFor(corner) ? readyAt-down : -1;
+    }
+
     void project(Matrix transform,Rect clip) {
         if (root==null || cue.phase<LiftCue.HOLD || cue.landing()) return;
         tile.set(clip);
@@ -48,7 +55,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         remove();
         drawn=false; cues=peakGuide=peakPick=guideSpan=0;
         nearFloor=256;
-        first=firstContrast=initial=-1;
+        first=firstContrast=readyAt=initial=-1;
         firstStrong=bothStart=-1;
         span=0;
         pairedReady=false;
@@ -72,6 +79,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     void point(float x,float y,SwipeLift lift,boolean ready) {
         if (root==null) return;
         boolean changed=cue.update(x,y,width,radius,lift.mix,lift.corner,ready);
+        if (!cue.readyFor(lift.corner)) readyAt=-1;
         changed|=cue.guide(lift.paintedGuide());
         if (travelFade) changed|=cue.follow(y,lift.height,lift.mix);
         if (upright && !cue.landing()) {
@@ -197,6 +205,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             cues|=ready?4:2;
         }
         cue.painted();
+        if (readyAt<0 && cue.readyFor(cue.side)) readyAt=SystemClock.uptimeMillis();
         if (cue.phase==LiftCue.NONE) cues|=1;
         float cx=width*.5f,cy=r*.62f;
         if (upright && room==1 && cue.phase==LiftCue.NONE) {

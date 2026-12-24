@@ -337,6 +337,22 @@ final class SwipeLift {
                 held && anchored && compactHold;
     }
 
+    // A genuinely stationary short stroke leaves little time for the
+    // detector's own callback AND a green draw. Check up to 6 ms earlier
+    // (at least two 60 Hz periods of silence). Even a tiny subsequent
+    // MOVE takes this opportunity away. Keep the regular prompt as backup.
+    long stillCheck(int rotation) {
+        long due=promptDue(rotation);
+        if (due<0 || due>=pauseDue() || lastPosition!=stillSince) return due;
+        return due-Math.round((64-(due-stillSince))*.25f);
+    }
+
+    boolean canLead(int rotation,long now,boolean held,float hz) {
+        long due=stillCheck(rotation);
+        return due>=0 && now>=due && now<promptDue(rotation) &&
+                hz>=59 && hz<=61 && held && anchored && compactHold;
+    }
+
     // Only after Quickstep accepted an ordinary alarm reschedule. Its
     // live pause is still mandatory, even on the UP immediately following.
     void promptRequested(long now) { promptedAt=now; }
