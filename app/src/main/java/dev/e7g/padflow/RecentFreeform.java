@@ -204,7 +204,7 @@ final class RecentFreeform implements View.OnClickListener {
             // for a failed or still-fullscreen start.
             if (launch!=null && focusedFreeform(launch.task)) {
                 Object normal=getStaticObjectField(states,"NORMAL");
-                callMethod(manager,"goToState",normal,false);
+                cutOverviewTail(manager,normal);
                 if (callMethod(manager,"getState")==normal &&
                         callMethod(manager,"getCurrentStableState")==normal)
                     ShellEntry.liftPhase(19);
@@ -235,7 +235,7 @@ final class RecentFreeform implements View.OnClickListener {
                 // Same destination as returnToHomescreenAfterFreeformShortcut,
                 // with no second full-grid animation after the tile has landed.
                 Object normal=getStaticObjectField(states,"NORMAL");
-                callMethod(manager,"goToState",normal,false);
+                cutOverviewTail(manager,normal);
                 if (callMethod(manager,"getState")==normal &&
                         callMethod(manager,"getCurrentStableState")==normal) {
                     ShellEntry.liftPhase(19);
@@ -246,6 +246,26 @@ final class RecentFreeform implements View.OnClickListener {
                 }
             } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    /**
+     * The freeform root is already visible and focused at this point. The
+     * remaining AnimatorSet is launcher chrome only; cancel it before the
+     * non-animated NORMAL state write so Overview cannot paint one more task
+     * grid frame above the newly opened window. Failed launches never call
+     * this helper and retain the normal rollback animation.
+     */
+    private static void cutOverviewTail(Object manager,Object normal) {
+        try {
+            Object config=getObjectField(manager,"mConfig");
+            Object current=getObjectField(config,"currentAnimation");
+            if (current instanceof AnimatorSet animation && animation.isStarted())
+                animation.cancel();
+        } catch (Throwable unavailable) {
+            // The state manager layout changed; the immediate NORMAL write is
+            // still safer than inventing a host-specific animation call.
+        }
+        callMethod(manager,"goToState",normal,false);
     }
 
     private static boolean focusedFreeform(int task) {
