@@ -17,6 +17,17 @@ import static de.robv.android.xposed.XposedHelpers.*;
 /** A transient task child. Neither a full-display input monitor nor a focusable popup. */
 @android.annotation.SuppressLint("ViewConstructor")
 final class CaptionMenu extends LinearLayout {
+    // Accept a quick tap while the menu is still settling. Waiting for 75%
+    // of the reveal made fast, deliberate taps disappear on 60 Hz devices.
+    // Once a real tap lands, the menu snaps to its final geometry before the
+    // choice is dispatched; this removes the needless animation race without
+    // changing the normal no-input reveal.
+    private static final float INPUT_REVEAL_FRACTION=.10f;
+
+    static boolean inputReady(float amount) {
+        return Float.isFinite(amount) && amount>=INPUT_REVEAL_FRACTION;
+    }
+
     interface Owner {
         void choose(CaptionMenu menu,CaptionPlan.Choice choice);
         void dismissCaption(CaptionMenu menu,long down);
@@ -213,13 +224,16 @@ final class CaptionMenu extends LinearLayout {
         if (closing) return true;
         if (a==MotionEvent.ACTION_DOWN) {
             int choice=index(e.getX(),e.getY());
-            ignoredPress=choice<0 || !Float.isFinite(e.getRawY()) || reveal.amount<.75f ||
+            ignoredPress=choice<0 || !Float.isFinite(e.getRawY()) || !inputReady(reveal.amount) ||
                     !GripPointer.primary(e.isFromSource(InputDevice.SOURCE_MOUSE),e.getButtonState());
             if (ignoredPress) return true;
             removeCallbacks(expire);
+            if (animation!=null) {
+                stopAnimation();
+                place(1);
+            }
             // Freeze the hit targets until UP. A partly open menu must
             // not move a different choice under a stationary finger.
-            if (animation!=null) animation.pause();
             press.begin(choice,e.getX(),e.getY(),e.getRawY());
         } else if (ignoredPress) {
             if (a==MotionEvent.ACTION_UP || a==MotionEvent.ACTION_CANCEL) ignoredPress=false;
@@ -235,6 +249,16 @@ final class CaptionMenu extends LinearLayout {
             if (had && (!click || swipe)) cancelChild(e);
             if (swipe) { collapse(); return true; }
             if (a==MotionEvent.ACTION_UP) {
+                if (click) {
+                    int selected=index(e.getX(),e.getY());
+                    CaptionPlan.Choice choice=selected>=0 && selected<getChildCount() ?
+                            ((Item)getChildAt(selected)).choice : null;
+                    cancelChild(e);
+                    press.cancel();
+                    ignoredPress=false;
+                    if (choice!=null) owner.choose(this,choice);
+                    return true;
+                }
                 press.cancel();
                 if (animation!=null && animation.isPaused()) animation.resume();
                 armIdle();
