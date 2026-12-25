@@ -112,6 +112,32 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         } finally { cpu.recycle(); }
     }
 
+    /**
+     * The rail preview is a texture, not a View.  The old View fallback used
+     * RoundedIcon, but the SurfaceControl fast path uploaded the raw launcher
+     * artwork and therefore exposed square corners for one whole handoff.
+     * Clip the uploaded artwork in the same 14/48 design-space radius before
+     * it reaches SurfaceFlinger.  This is a one-time bitmap operation on the
+     * already prepared worker, not per-frame canvas work.
+     */
+    private static Bitmap renderRounded(Drawable shape,int width,int height,float radius) {
+        Bitmap cpu=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas=new Canvas(cpu);
+            int save=canvas.save();
+            android.graphics.Path clip=new android.graphics.Path();
+            clip.addRoundRect(0,0,width,height,radius,radius,
+                    android.graphics.Path.Direction.CW);
+            canvas.clipPath(clip);
+            shape.setBounds(0,0,width,height);
+            shape.draw(canvas);
+            canvas.restoreToCount(save);
+            Bitmap upload=cpu.copy(Bitmap.Config.HARDWARE,false);
+            if (upload==null) throw new IllegalStateException("no texture");
+            return upload;
+        } finally { cpu.recycle(); }
+    }
+
     private void bind(SurfaceControl surface,SurfaceControl alternate,Bitmap upload) {
         try (HardwareBuffer buffer=upload.getHardwareBuffer()) {
             if (buffer==null) throw new IllegalStateException("no buffer");
@@ -138,7 +164,8 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
                 tx.setLayer(twin,1).setVisibility(twin,false).setLayer(badge,1).setVisibility(badge,true);
             }
             bind(card,twin,reused ? cached : render(plate,w,h));
-            bind(icon,badge,render(mark,size,size));
+            float iconRadius=Math.min(size*.5f,size*14f/48f);
+            bind(icon,badge,renderRounded(mark,size,size,iconRadius));
             tx.setLayer(card,1).setVisibility(card,false).setLayer(icon,1).setVisibility(icon,true).apply();
             // Reserve one pulse while the UI confirms the click. A pulse
             // before attach does nothing and never reschedules itself.

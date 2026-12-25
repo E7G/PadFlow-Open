@@ -1518,8 +1518,14 @@ public class Picker extends Activity {
                     // The source row still shows its real icon until confirmation.
                     hint.setAlpha(0); emblem.setAlpha(0);
                 } else {
-                    hint.setAlpha(1);
-                    if (emblem!=null) emblem.setAlpha(1);
+                    // A short tap is a launch, not a drag preview.  Showing
+                    // the 52dp fallback here caused the source icon to flash
+                    // large for one frame before the click handoff.  Keep
+                    // the fallback parked at zero alpha; the surface/WM
+                    // launch remains authoritative and no animation is
+                    // needed for a tap.
+                    hint.setAlpha(0);
+                    if (emblem!=null) emblem.setAlpha(0);
                 }
             }
             ready=()->{
@@ -1555,7 +1561,12 @@ public class Picker extends Activity {
                             close(); submit(app,row,null); return;
                         }
                     }
-                    hint.setAlpha(1); emblem.setAlpha(1);
+                    // This path is only a tap handoff.  Do not resurrect the
+                    // fallback artwork after the independent texture missed
+                    // its deadline; that was the other source of the large
+                    // icon flash on fast taps.
+                    hint.setAlpha(0);
+                    if (emblem!=null) emblem.setAlpha(0);
                 }
                 expansion=android.animation.ValueAnimator.ofFloat(0,1);
                 expansion.setDuration(SideTap.MS);

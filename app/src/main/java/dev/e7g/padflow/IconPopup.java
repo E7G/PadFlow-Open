@@ -143,6 +143,12 @@ final class IconPopup {
         symbol.setLayerInset(0,0,Math.round(2*d),0,Math.round(2*d));
         symbol.setLayerInset(1,half,half,inset,Math.round(6*d));
         glyph.setBackground(symbol);
+        // The launcher shortcut row applies a pressed scale to its icon
+        // while the popup is closing.  The actual launch is already handled
+        // by the original icon, so a second pressed animation only produces
+        // a one-frame oversized glyph.
+        row.setStateListAnimator(null);
+        glyph.setStateListAnimator(null);
         row.setOnClickListener(v->{
             if (!v.isAttachedToWindow() || !v.isShown()) return;
             try {
@@ -150,7 +156,13 @@ final class IconPopup {
                         callMethod(popup,"getItemInfo")!=item || !eligible(host,icon,item)) return;
                 callMethod(popup,"close",false);
                 if (icon.getTag()!=item || !icon.isAttachedToWindow() || !request.begin(host,icon,item)) return;
-                try { icon.performClick(); }
+                try {
+                    icon.setPressed(false);
+                    icon.animate().cancel();
+                    icon.setScaleX(1f);
+                    icon.setScaleY(1f);
+                    icon.performClick();
+                }
                 finally { request.end(); }
             } catch (Throwable problem) { ShellEntry.report(problem); }
         });
