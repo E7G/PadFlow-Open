@@ -29,6 +29,7 @@ final class RecentFreeform implements View.OnClickListener {
     private OverviewEntry.Chip originChip;
     private CardBridge early;
     private boolean finishing;
+    private boolean homeCleanupScheduled;
 
     private CardOrigin origin() {
         try {
@@ -195,6 +196,18 @@ final class RecentFreeform implements View.OnClickListener {
                     callMethod(manager,"getState")==recents,callMethod(manager,"getCurrentStableState")==recents,
                     (boolean)callMethod(overview,"isSplitSelectionActive"),OverviewEntry.isModal(overview),
                     (boolean)callMethod(overview,"isGestureActive"));
+            // The freeform root can become focused one or two launcher
+            // traversals after Quickstep's finish callback.  The stock
+            // callback may then re-apply OVERVIEW and leave the task grid as
+            // a visible background behind the new window.  OS4 clears that
+            // stale launcher surface after the root is accepted.  Schedule a
+            // bounded post-launch receipt so a late state write cannot
+            // resurrect the grid, while a failed launch still keeps the
+            // normal Overview rollback.
+            if (launch!=null && !homeCleanupScheduled) {
+                homeCleanupScheduled=true;
+                settleLauncherHome(manager,grid,launch.task);
+            }
             // Once WM has confirmed the exact task as a visible freeform
             // root, the remaining Recents animation is only launcher chrome.
             // OS4 leaves the overview surface immediately at this point;
@@ -293,6 +306,34 @@ final class RecentFreeform implements View.OnClickListener {
         catch (Throwable unavailable) { }
         recents.setVisibility(View.INVISIBLE);
         recents.setAlpha(1f);
+    }
+
+    /**
+     * Re-apply the BetterYAMF/HyperOS home cleanup only while this exact task
+     * is already the visible freeform root.  The short bounded retry covers
+     * the WM/Launcher ordering on clover without disabling a later, explicit
+     * invocation of Recents.
+     */
+    private static void settleLauncherHome(Object manager,View grid,int task) {
+        final long[] delays={0,16,48,96,180,320,560};
+        for (long delay:delays) {
+            if (!grid.postDelayed(()->{
+                try {
+                    if (!grid.isAttachedToWindow() || !focusedFreeform(task)) return;
+                    Class<?> states=findClass("com.android.launcher3.LauncherState",
+                            grid.getContext().getClassLoader());
+                    Object normal=getStaticObjectField(states,"NORMAL");
+                    Object recents=getStaticObjectField(states,"OVERVIEW");
+                    Object state=callMethod(manager,"getState");
+                    Object stable=callMethod(manager,"getCurrentStableState");
+                    if (state==recents || stable==recents || grid.isShown() ||
+                            grid.getVisibility()!=View.INVISIBLE) {
+                        cutOverviewTail(manager,normal);
+                        finishLauncherHome(manager,grid);
+                    }
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            },delay)) break;
+        }
     }
 
     private static boolean focusedFreeform(int task) {
