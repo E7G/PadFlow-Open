@@ -66,6 +66,80 @@ final class NotificationWindow {
         hook(findClass(row+"NotificationInfo",loader));
         Class<?> conversation=findClassIfExists(row+"NotificationConversationInfo",loader);
         if (conversation!=null) hook(conversation);
+        hookRow(findClass(row+"ExpandableNotificationRow",loader));
+    }
+
+    /** Android 17 clover binds ordinary expanded rows without creating the
+     * legacy NotificationInfo panel. Attach the same action to the real
+     * notification header as a fallback, after the row has its adapter. */
+    private static void hookRow(Class<?> row) {
+        findField(row,"mEntryAdapter");
+        for (String name:new String[]{"setEntry","onNotificationUpdated","onContentUpdated"}) {
+            try {
+                XposedBridge.hookAllMethods(row,name,new XC_MethodHook(){
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.hasThrowable() || !(p.thisObject instanceof View view)) return;
+                        view.post(()->bindRow(view));
+                        view.postDelayed(()->bindRow(view),120);
+                        view.postDelayed(()->bindRow(view),360);
+                        view.postDelayed(()->bindRow(view),800);
+                    }
+                });
+            } catch (Throwable unavailable) { /* optional host method */ }
+        }
+    }
+
+    private static void bindRow(View row) {
+        try {
+            if (!row.isAttachedToWindow() || row.getDisplay()==null) return;
+            Object adapter=getObjectField(row,"mEntryAdapter");
+            if (adapter==null) return;
+            PendingIntent action=target(row.getContext(),callMethod(adapter,"getSbn"));
+            if (action==null) return;
+            Context ctx=row.getContext();
+            int id=ctx.getResources().getIdentifier("notification_header","id","android");
+            if (id==0) id=ctx.getResources().getIdentifier("notification_header","id","com.android.systemui");
+            View found=id==0 ? null : row.findViewById(id);
+            if (!(found instanceof android.view.ViewGroup header)) return;
+            Button button=header.findViewWithTag("dev.e7g.padflow.notification");
+            if (button==null) {
+                button=new Button(ctx,null,android.R.attr.borderlessButtonStyle);
+                button.setTag("dev.e7g.padflow.notification");
+                button.setText("小窗");
+                button.setContentDescription("在小窗中打开通知");
+                button.setSingleLine();
+                button.setMinWidth(0); button.setMinimumWidth(0);
+                button.setPadding(0,0,0,0);
+                button.setGravity(Gravity.CENTER);
+                button.setFilterTouchesWhenObscured(true);
+                int side=Math.round(48*ctx.getResources().getDisplayMetrics().density);
+                android.view.ViewGroup.LayoutParams lp;
+                if (header instanceof android.widget.RelativeLayout) {
+                    android.widget.RelativeLayout.LayoutParams relative=
+                            new android.widget.RelativeLayout.LayoutParams(side,side);
+                    int expand=ctx.getResources().getIdentifier("expand_button","id","android");
+                    if (expand==0) expand=ctx.getResources().getIdentifier("expand_button","id","com.android.systemui");
+                    if (expand!=0) relative.addRule(android.widget.RelativeLayout.LEFT_OF,expand);
+                    relative.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+                    lp=relative;
+                } else lp=new android.view.ViewGroup.LayoutParams(side,side);
+                header.addView(button,lp);
+            }
+            Button current=button;
+            current.setVisibility(View.VISIBLE);
+            current.setEnabled(true);
+            current.setOnClickListener(v->{
+                try {
+                    PendingIntent latest=target(ctx,callMethod(getObjectField(row,"mEntryAdapter"),"getSbn"));
+                    if (latest==null || !latest.equals(action)) return;
+                    v.setEnabled(false);
+                    prepare(v,v.getHeight(),null).send(ctx,latest);
+                } catch (Throwable unavailable) {
+                    v.setEnabled(true);
+                    Toast.makeText(ctx,"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
+                }
+            });
+        } catch (Throwable unavailable) { /* row was recycled or host changed */ }
     }
 
     private static void hook(Class<?> info) {
@@ -101,8 +175,7 @@ final class NotificationWindow {
         Context ctx=panel.getContext();
         int id=ctx.getResources().getIdentifier("info","id","com.android.systemui");
         View settings=id==0 ? null : panel.findViewById(id);
-        if (settings==null || !(settings.getParent() instanceof LinearLayout header) ||
-                header.getOrientation()!=LinearLayout.HORIZONTAL) return;
+        if (settings==null || !(settings.getParent() instanceof android.view.ViewGroup header)) return;
         Button button=header.findViewWithTag("dev.e7g.padflow.notification");
         if (button!=null) {
             button.setVisibility(View.GONE);
@@ -122,7 +195,22 @@ final class NotificationWindow {
             button.setGravity(Gravity.CENTER);
             button.setFilterTouchesWhenObscured(true);
             int side=Math.round(48*ctx.getResources().getDisplayMetrics().density);
-            header.addView(button,header.indexOfChild(settings),new LinearLayout.LayoutParams(side,side));
+            android.view.ViewGroup.LayoutParams lp;
+            if (header instanceof LinearLayout linear) {
+                lp=new LinearLayout.LayoutParams(side,side);
+            } else if (header instanceof android.widget.RelativeLayout) {
+                android.widget.RelativeLayout.LayoutParams relative=
+                        new android.widget.RelativeLayout.LayoutParams(side,side);
+                int anchor=settings.getId();
+                if (anchor!=View.NO_ID) {
+                    relative.addRule(android.widget.RelativeLayout.END_OF,anchor);
+                    relative.addRule(android.widget.RelativeLayout.ALIGN_TOP,anchor);
+                } else relative.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
+                lp=relative;
+            } else {
+                lp=new android.view.ViewGroup.LayoutParams(side,side);
+            }
+            header.addView(button,Math.min(header.getChildCount(),header.indexOfChild(settings)+1),lp);
         }
         button.setVisibility(View.VISIBLE);
         button.setEnabled(true);

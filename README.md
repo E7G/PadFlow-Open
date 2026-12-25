@@ -12,6 +12,8 @@
 
 **0.266.0 · 裁剪已确认成功后的任务视图尾动画**：只有在 WM 已确认目标是可见、聚焦的 freeform 根任务后，才取消 Launcher 仍在运行的 Overview `AnimatorSet`，并立即写入 `NORMAL`；失败启动仍保留原回退动画。
 
+**0.267.0–0.269.0 · 通知小窗入口**：适配 Android 17 SystemUI 的 `RelativeLayout` 通知头部，并覆盖普通 `ExpandableNotificationRow` 的异步绑定路径；对隔离测试通知挂载“小窗”入口，点击时重新校验 PendingIntent。
+
 
 Android 平板上的原生自由窗口实验，使用 Android 任务与 SurfaceControl 实现拖动、缩放和停靠。独立项目，非小米官方软件。当前验证目标为 MI PAD 4（clover）上的 Android 17 / API 37、Trebuchet 与系统界面。
 
