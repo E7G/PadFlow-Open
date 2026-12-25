@@ -67,6 +67,26 @@ final class NotificationWindow {
         Class<?> conversation=findClassIfExists(row+"NotificationConversationInfo",loader);
         if (conversation!=null) hook(conversation);
         hookRow(findClass(row+"ExpandableNotificationRow",loader));
+        hookStack(findClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",loader));
+    }
+
+    private static void hookStack(Class<?> stack) {
+        try {
+            XposedBridge.hookAllMethods(stack,"onViewAdded",new XC_MethodHook(){
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    for (Object arg:p.args)
+                        if (arg instanceof View view && view.getClass().getName().contains("ExpandableNotificationRow"))
+                            scheduleRow(view);
+                }
+            });
+        } catch (Throwable unavailable) { /* host-specific stack API */ }
+    }
+
+    private static void scheduleRow(View view) {
+        view.post(()->bindRow(view));
+        view.postDelayed(()->bindRow(view),120);
+        view.postDelayed(()->bindRow(view),360);
+        view.postDelayed(()->bindRow(view),800);
     }
 
     /** Android 17 clover binds ordinary expanded rows without creating the
@@ -74,15 +94,12 @@ final class NotificationWindow {
      * notification header as a fallback, after the row has its adapter. */
     private static void hookRow(Class<?> row) {
         findField(row,"mEntryAdapter");
-        for (String name:new String[]{"setEntry","onNotificationUpdated","onContentUpdated"}) {
+        for (String name:new String[]{"setEntry","setEntryAdapter","onNotificationUpdated","onContentUpdated"}) {
             try {
                 XposedBridge.hookAllMethods(row,name,new XC_MethodHook(){
                     @Override protected void afterHookedMethod(MethodHookParam p) {
                         if (p.hasThrowable() || !(p.thisObject instanceof View view)) return;
-                        view.post(()->bindRow(view));
-                        view.postDelayed(()->bindRow(view),120);
-                        view.postDelayed(()->bindRow(view),360);
-                        view.postDelayed(()->bindRow(view),800);
+                        scheduleRow(view);
                     }
                 });
             } catch (Throwable unavailable) { /* optional host method */ }
@@ -100,6 +117,7 @@ final class NotificationWindow {
             int id=ctx.getResources().getIdentifier("notification_header","id","android");
             if (id==0) id=ctx.getResources().getIdentifier("notification_header","id","com.android.systemui");
             View found=id==0 ? null : row.findViewById(id);
+            if (found==null && row.getRootView()!=null) found=row.getRootView().findViewById(id);
             if (!(found instanceof android.view.ViewGroup header)) return;
             Button button=header.findViewWithTag("dev.e7g.padflow.notification");
             if (button==null) {

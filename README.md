@@ -14,6 +14,8 @@
 
 **0.267.0–0.269.0 · 通知小窗入口**：适配 Android 17 SystemUI 的 `RelativeLayout` 通知头部，并覆盖普通 `ExpandableNotificationRow` 的异步绑定路径；对隔离测试通知挂载“小窗”入口，点击时重新校验 PendingIntent。
 
+**0.277.0 · 通知栈实际挂载**：使用 `NotificationStackScrollLayout.onViewAdded`、`ExpandableNotificationRow.setEntryAdapter` 和真实根视图回退查找，已在 MI PAD 4 展开通知列表显示“小窗”按钮。
+
 
 Android 平板上的原生自由窗口实验，使用 Android 任务与 SurfaceControl 实现拖动、缩放和停靠。独立项目，非小米官方软件。当前验证目标为 MI PAD 4（clover）上的 Android 17 / API 37、Trebuchet 与系统界面。
 
