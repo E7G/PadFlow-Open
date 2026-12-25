@@ -6,6 +6,8 @@
 
 另用正式 Cadence shell UID 2000 隔离流程验证横屏斜滑：`lift-reachfast-right` 进入 freeform，右上输入区为 `[853,1675][1130,1899]`；回拖取消样本保持 fullscreen。记录的 `liftMs` 仅为输入时钟，不等于呈现延迟。
 
+左斜样本进入系统分屏选择态并显示“另选一个应用才可使用分屏模式”，未自动替用户选择第二应用。
+
 
 
 **0.279.0 · Overview 收尾清理**：参考 BetterYAMF 的 Launcher `reapplyState(true)` 清理逻辑，在 freeform 根任务已确认后取消残留 RecentsView 动画并隐藏已完成的任务视图。MI PAD 4 最近任务菜单路径实测约 250ms 已无任务视图网格，约 1.15s 计算器 freeform 窗口出现。
