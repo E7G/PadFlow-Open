@@ -4,6 +4,8 @@
 
 **0.280.0 · 小窗落地后强制清掉残留任务视图**：在 WM 已确认同一任务为可见 freeform 根任务后，补做 0/16/48/96/180/320/560ms 的有界 Launcher 收尾复核，处理 Quickstep 晚到状态写回导致的 RecentsView 背景复现；失败启动不隐藏 Overview。MI PAD 4 重启后从最近任务菜单点“小窗”，+120ms、+340ms、+790ms 均为桌面+计算器小窗，没有任务视图网格。
 
+另用正式 Cadence shell UID 2000 隔离流程验证横屏斜滑：`lift-reachfast-right` 进入 freeform，右上输入区为 `[853,1675][1130,1899]`；回拖取消样本保持 fullscreen。记录的 `liftMs` 仅为输入时钟，不等于呈现延迟。
+
 
 
 **0.279.0 · Overview 收尾清理**：参考 BetterYAMF 的 Launcher `reapplyState(true)` 清理逻辑，在 freeform 根任务已确认后取消残留 RecentsView 动画并隐藏已完成的任务视图。MI PAD 4 最近任务菜单路径实测约 250ms 已无任务视图网格，约 1.15s 计算器 freeform 窗口出现。
