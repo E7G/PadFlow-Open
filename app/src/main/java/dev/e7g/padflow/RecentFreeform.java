@@ -205,6 +205,7 @@ final class RecentFreeform implements View.OnClickListener {
             if (launch!=null && focusedFreeform(launch.task)) {
                 Object normal=getStaticObjectField(states,"NORMAL");
                 cutOverviewTail(manager,normal);
+                finishLauncherHome(manager,overview);
                 if (callMethod(manager,"getState")==normal &&
                         callMethod(manager,"getCurrentStableState")==normal)
                     ShellEntry.liftPhase(19);
@@ -244,6 +245,7 @@ final class RecentFreeform implements View.OnClickListener {
                         if (tile!=null) tile.listen(this,launch);
                     }
                 }
+                finishLauncherHome(manager,overview);
             } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
@@ -266,6 +268,31 @@ final class RecentFreeform implements View.OnClickListener {
             // still safer than inventing a host-specific animation call.
         }
         callMethod(manager,"goToState",normal,false);
+    }
+
+    /**
+     * HyperOS/BetterYAMF clears the launcher-owned Overview properties after
+     * the freeform root is confirmed.  A plain goToState(NORMAL) can leave a
+     * stale RecentsView alpha/freeze flag alive for one more traversal, which
+     * is the task-grid flash seen above the new window.  Run the stock state
+     * reapplication and hide only the already-finished Overview view; this is
+     * never called for a failed launch.
+     */
+    private static void finishLauncherHome(Object manager,Object overview) {
+        try { callMethod(manager,"reapplyState",Boolean.TRUE); }
+        catch (Throwable unavailable) { /* optional Launcher3 API */ }
+        if (!(overview instanceof View recents)) return;
+        try { recents.animate().cancel(); } catch (Throwable ignored) { }
+        try { callMethod(recents,"setOverviewStateEnabled",Boolean.FALSE); }
+        catch (Throwable unavailable) { }
+        try { callMethod(recents,"setOverlayEnabled",Boolean.FALSE); }
+        catch (Throwable unavailable) { }
+        try { callMethod(recents,"setFreezeViewVisibility",Boolean.FALSE); }
+        catch (Throwable unavailable) { }
+        try { callMethod(recents,"setContentAlpha",0f); }
+        catch (Throwable unavailable) { }
+        recents.setVisibility(View.INVISIBLE);
+        recents.setAlpha(1f);
     }
 
     private static boolean focusedFreeform(int task) {
