@@ -35,6 +35,45 @@ public class CompactOrderTest {
         assertEquals(-1,layer(new int[]{NORMAL,0,HOME},0));
     }
 
+    private static CompactLayers.Root root(int id,int pos,int rank,int user,boolean raised,boolean focus) {
+        return new CompactLayers.Root(id,user,new Object(),pos,rank,false,focus,raised);
+    }
+
+    @Test public void previewUsesHighestPhysicalRankNotLastIdOrHomePosition() {
+        var high=root(7,0,2,0,true,false);
+        var low=root(99,1,1,0,false,false);
+        var home=root(123,2,0,0,false,true);
+        assertSame(high,CompactLayers.Root.top(new CompactLayers.Root[]{high,low,home},0));
+        assertSame(high,CompactLayers.Root.top(new CompactLayers.Root[]{low,home,high},0));
+    }
+
+    @Test public void ambiguousOrForeignTopNeverFallsThroughToOurLowerWindow() {
+        var lower=root(8,0,0,0,true,false);
+        for (var top:new CompactLayers.Root[]{null,root(4,1,1,1,true,false),
+                root(4,1,1,0,true,true),root(4,1,1,0,false,false),root(4,1,0,0,true,false),
+                root(4,1,2,0,true,false)}) {
+            assertNull(CompactLayers.Root.top(new CompactLayers.Root[]{lower,top},0));
+        }
+        var high=root(7,1,1,0,true,false);
+        assertNull(CompactLayers.Root.top(new CompactLayers.Root[]{high,high},0));
+        assertNull(CompactLayers.Root.top(null,0));
+    }
+
+    @Test public void committedLandingRequiresContiguousBlockAndRealFocus() {
+        var home=root(6,0,0,0,false,false);
+        var old=root(42,1,1,0,true,false);
+        var mini=root(9,2,2,0,true,true);
+        var rows=new CompactLayers.Root[]{home,mini,old};
+        assertSame(mini,CompactLayers.Root.landing(rows,2));
+        assertNull(CompactLayers.Root.landing(rows,1));
+        assertNull(CompactLayers.Root.landing(rows,3));
+        for (var invalid:new CompactLayers.Root[]{null,home,mini,root(42,1,1,0,true,true),
+                root(42,1,1,0,false,false),root(42,1,1,-1,true,false)})
+            assertNull(CompactLayers.Root.landing(new CompactLayers.Root[]{home,invalid,mini},2));
+        assertNull(CompactLayers.Root.landing(new CompactLayers.Root[]{
+                home,old,root(9,2,2,0,true,false)},2));
+    }
+
     @Test public void stablePartitionMatchesReference() {
         java.util.Random random=new java.util.Random(801);
         for (int trial=0;trial<1000;trial++) {

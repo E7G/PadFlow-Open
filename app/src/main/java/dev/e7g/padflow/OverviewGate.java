@@ -191,14 +191,19 @@ final class OverviewGate {
     }
 
     static final class PreviewOrder {
-        private long latest;
+        private long latest,requested;
         private boolean open;
+        boolean ready(long start,long now) {
+            return open && requested>=start && now>=requested &&
+                    now-requested<=96_000_000L && now-start<=1_500_000_000L;
+        }
         boolean change(long start,long issued,long now,boolean show) {
             if (issued<=latest || start<=0 || issued<start || now<issued) return false;
             latest=issued;
             if (show && (now-issued>96_000_000L || now-start>1_500_000_000L)) return false;
             if (open==show) return false;
             open=show;
+            requested=issued;
             return true;
         }
     }

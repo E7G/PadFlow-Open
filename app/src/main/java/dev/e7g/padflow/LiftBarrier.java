@@ -11,6 +11,9 @@ final class LiftBarrier implements Runnable {
         private boolean warm,first=true;
         boolean serial(boolean clover) { return clover && !warm; }
         boolean coldCandidate() { return first; }
+        // Returning a borrowed layer can invalidate the first grid tile
+        // even after a committed pose. Keep the cold handoff serial.
+        void stackedLanding() { first=false; }
         void submitted() { warm=true; first=false; }
         void lostCover() { warm=false; first=false; }
         static boolean current(long release,long generation,Object expected,Object actual) {

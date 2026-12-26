@@ -173,6 +173,18 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return !closed && header!=null && lastFocused && m.mode==Motion.Mode.NORMAL;
     }
 
+    boolean focusedMini() {
+        return !closed && lastFocused && m.mode==Motion.Mode.MINI && !m.departing();
+    }
+
+    boolean landingOwner(CompactLayers.Root root,int user) {
+        int displayRotation=context.getDisplay().getRotation();
+        return raised && root.user()==user && matchesRoot(root) && root.focused()==lastFocused &&
+                idle() && !cover.active() && !m.departing() && !landing.pending() &&
+                barTransition==null && !exiting && offsetX==0 && offsetY==0 &&
+                rotation==displayRotation && aboveRecents(user);
+    }
+
     boolean matchesRoot(CompactLayers.Root root) {
         return token!=null && token.equals(root.token()) && root.user()==m.slotUser;
     }
@@ -1761,6 +1773,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (!m.reserveCorner(side)) { discardArrival(); return; }
             long down=side==1 && arrivingSide==1 ? finishCover(ticket,info.taskId) : -1;
             arrivalLanded(side);
+            if (group.size()>1) {
+                try {
+                    finish.addTransactionCommittedListener(handler::post,()->layers.landed(this));
+                } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
+            }
             request();
             if (down>=0) adoptCover(down);
         }

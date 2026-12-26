@@ -506,6 +506,7 @@ final class SwipeEntry {
                                     callMethod(gesture,"getEndTarget")==recentsTarget,SystemClock.uptimeMillis())) {
                         reject("settle"); return;
                     }
+                    if (stack!=null && stack.rank>0) startup.stackedLanding();
                     endStack();
                     forgetSnap();
                     cancelFrame();

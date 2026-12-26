@@ -67,6 +67,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                     RunningTaskInfo info=(RunningTaskInfo)p.args[0];
                     TaskWindow w=windows.get(info.taskId);
                     if (w!=null) {
+                        if (stack!=null) stack.close();
                         windows.remove(info.taskId);
                         w.close(info);
                     }
@@ -113,6 +114,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             TaskWindow w=new TaskWindow(ctx,organizer,decor,displays,leash,slots,miniTaps,
                                     bubbleEdge,caption,exitAnimation,closeAnimation,layers,windows,()->drop(id));
                             liftPhase(20);
+                            if (stack!=null) stack.close();
                             windows.put(id,w);
                             w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
                                     android.os.SystemClock.elapsedRealtime()));
@@ -283,7 +285,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
     // the existing closing animation leash; never move either real task.
     private void offerPreview(Object ctrl,Object info,Object finish,int user) {
         if (stack!=null) stack.close();
-        if (windows.size()!=1 || Looper.myLooper()==null) return;
+        if (windows.size()==0 || Looper.myLooper()==null) return;
         java.util.List<?> changes=(java.util.List<?>)callMethod(info,"getChanges");
         Object match=null;
         int task=-1,rank=-1;
@@ -308,12 +310,16 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                 (boolean)callMethod(leash,"isSameSurface",source)) return;
         int layer=(int)callMethod(leash,"getLayerId");
         if (layer<=0) return;
-        PreviewStack next=new PreviewStack(task,layer,user,rank,leash,windows.valueAt(0),
+        PreviewStack next=new PreviewStack(task,layer,user,rank,leash,
                 ()->getObjectField(ctrl,"mFinishCB")==finish && getObjectField(ctrl,"mInfo")==info &&
                         getObjectField(ctrl,"mLeashMap")==map && ((java.util.Map<?,?>)map).get(source)==leash);
         if (!next.shell.postDelayed(next,1800)) return;
         stack=next;
         relay.stack(next);
+        // All mutations to windows invalidate this lease on the same Shell queue.
+        // The common single-window path still performs no extra binder reads.
+        if (windows.size()==1) next.anchor=windows.valueAt(0);
+        else if (!CompactLayers.preview(next.shell,next::resolve)) next.close();
     }
 
     private final class PreviewStack implements CornerRelay.Stack,Runnable {
@@ -322,23 +328,42 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         final long start=android.os.SystemClock.elapsedRealtimeNanos();
         final int task,layer,user,rank;
         final SurfaceControl leash;
-        final TaskWindow anchor;
+        TaskWindow anchor;
+        android.os.ResultReceiver pending;
         final java.util.function.BooleanSupplier current;
         boolean applied;
 
-        PreviewStack(int task,int layer,int user,int rank,SurfaceControl leash,TaskWindow anchor,
+        PreviewStack(int task,int layer,int user,int rank,SurfaceControl leash,
                      java.util.function.BooleanSupplier current) {
             this.task=task; this.layer=layer; this.user=user; this.rank=rank;
-            this.leash=leash; this.anchor=anchor; this.current=current;
+            this.leash=leash; this.current=current;
         }
         @Override public void run() { close(); }
 
         @Override public void change(int id,int target,long issued,boolean show,android.os.ResultReceiver reply) {
             if (stack!=this || Looper.myLooper()!=shell.getLooper() || id!=task || layer!=target ||
                     !order.change(start,issued,android.os.SystemClock.elapsedRealtimeNanos(),show)) return;
-            if (!show) { reset(); return; }
-            if (!leash.isValid() || !current.getAsBoolean() || windows.size()!=1 ||
-                    windows.valueAt(0)!=anchor || !anchor.previewAnchor(user)) return;
+            if (!show) { pending=null; reset(); return; }
+            pending=reply;
+            if (anchor!=null) lift();
+        }
+
+        void resolve(CompactLayers.Root[] roots) {
+            if (stack!=this) return;
+            try {
+                CompactLayers.Root top=CompactLayers.Root.top(roots,user);
+                TaskWindow w=top==null ? null : windows.get(top.id());
+                if (w==null || !w.matchesRoot(top)) { close(); return; }
+                anchor=w;
+                if (pending!=null) lift();
+            } catch (RuntimeException | LinkageError unavailable) { close(); report(unavailable); }
+        }
+
+        private void lift() {
+            android.os.ResultReceiver reply=pending;
+            pending=null;
+            if (reply==null || !order.ready(start,android.os.SystemClock.elapsedRealtimeNanos()) ||
+                    !leash.isValid() || !current.getAsBoolean() || !anchor.previewAnchor(user)) return;
             try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
                 callMethod(tx,"setRelativeLayer",leash,anchor.layerTask(),1);
                 tx.apply();
@@ -362,6 +387,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         void close() {
             if (stack!=this) return;
             shell.removeCallbacks(this);
+            pending=null;
             relay.stack(null);
             stack=null;
             reset();
@@ -385,7 +411,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
 
     private void drop(int id) {
         TaskWindow w=windows.get(id);
-        if (stack!=null && stack.anchor==w) stack.close();
+        if (stack!=null && w!=null) stack.close();
         windows.remove(id);
         if (w!=null) w.close(null);
     }

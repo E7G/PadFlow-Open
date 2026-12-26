@@ -54,6 +54,21 @@ public class LiftBarrierTest {
 
     private final LiftBarrier receipt=new LiftBarrier(31,1,5,100);
 
+    @Test public void stackedColdLandingSkipsOnlyTheSpeculativeFirstTile() {
+        LiftBarrier.Startup s=new LiftBarrier.Startup();
+        assertTrue(s.coldCandidate());
+        s.stackedLanding();
+        assertFalse(s.coldCandidate());
+        assertTrue(s.serial(true));
+        assertFalse(s.serial(false));
+        s.submitted();
+        s.stackedLanding();
+        assertFalse(s.serial(true));
+        s.lostCover();
+        assertTrue(s.serial(true));
+        assertFalse(s.coldCandidate());
+    }
+
     @Test public void startupExceptionIsNeverRearmedByLoss() {
         for (boolean launched:new boolean[]{false,true}) {
             LiftBarrier.Startup s=new LiftBarrier.Startup();

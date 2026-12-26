@@ -13,6 +13,18 @@ public final class OverviewGateTest {
         }
     }
 
+    @Test public void pendingOrderReadCannotResurrectCancelledOrExpiredPreview() {
+        OverviewGate.PreviewOrder o=new OverviewGate.PreviewOrder();
+        assertFalse(o.ready(100,110));
+        assertTrue(o.change(100,110,120,true));
+        assertTrue(o.ready(100,96_000_110));
+        assertFalse(o.ready(100,96_000_111));
+        assertTrue(o.change(100,96_000_120,96_000_130,false));
+        assertFalse(o.ready(100,96_000_140));
+        assertTrue(o.change(100,1_500_000_000,1_500_000_020,true));
+        assertFalse(o.ready(100,1_500_000_101));
+    }
+
     @Test public void delayedLiftCannotOutliveAReleaseOrReplaceItsTransition() {
         OverviewGate.PreviewOrder o=new OverviewGate.PreviewOrder();
         assertFalse(o.change(100,99,104,true));
