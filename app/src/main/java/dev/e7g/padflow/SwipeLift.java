@@ -512,7 +512,7 @@ final class SwipeLift {
     }
 
     // Keep the edge-only pre-settle shortcuts independent of this clock.
-    private boolean reachPaced;
+    private boolean reachPaced,portraitHold;
     private long reachFrame;
     private long openingFloor=-1;
     private float reachProgress,catchUp;
@@ -551,8 +551,14 @@ final class SwipeLift {
 
     // A single next-frame opportunity. A real projection (from either
     // simulator) wins. Never move a paused, canceled or superseded task.
+    boolean watchOpening() {
+        return reachClock() && (portraitHold || landingMs<SHORT_MS);
+    }
+
     boolean needsOpeningFrame(int task,long frame) {
-        return timed && paged && rapidReach(task) && reachFrame==upAt &&
+        boolean held=portraitHold && reachClock() && projectedReach && canBridge(task) &&
+                !settled && !taken && fadePeers() && waitForLanding();
+        return timed && paged && (held || rapidReach(task)) && reachFrame==upAt &&
                 frame>upAt && frame-upAt<=24;
     }
 
@@ -660,10 +666,12 @@ final class SwipeLift {
         return Math.min(96,landingMs-6);
     }
 
-    private boolean shortProjection() {
+    private boolean shortProjection() { return withinProjection(620); }
+
+    private boolean withinProjection(int limit) {
         float dx=LiftDock.left(1,width,density,crop.width)-reachLeft;
         float dy=LiftDock.top(height,density)-reachTop;
-        return dx>=0 && dy<=0 && dx*dx+dy*dy<=620*620;
+        return dx>=0 && dy<=0 && dx*dx+dy*dy<=limit*limit;
     }
 
     // Continue the short-trip clock through a longer, stationary hold.
@@ -674,9 +682,18 @@ final class SwipeLift {
         if (!released || recents || settled || taken || reachPaced || !quietReach ||
                 !projectedReach || landingMs!=LANDING_MS || duration<=365 || !greenDrawn ||
                 !fadePeers() || !waitForLanding() || !ready(upAt) || coverage!=1 || mix!=1 ||
-                !(currentReach()>=.999f) || !shortProjection() || rotation!=1 ||
-                !LiftCue.compactLane(width,height,radius) || !(hz>=59 && hz<=61) || scale!=1 ||
+                !(currentReach()>=.999f) || !(hz>=59 && hz<=61) || scale!=1 ||
                 now<upAt || now-upAt>16) return;
+        if (LiftCue.portraitLane(width,height,radius,rotation)) {
+            // Upright: the measured interior stroke leaves ~980 px, not
+            // the landscape 620 px. Require both a still finger AND a
+            // matching submitted grip. Never advance a rim or a stale tile.
+            if (!quick || !withinProjection(1024) ||
+                    !closeProjection(LiftDock.grip(x,anchorX,crop.width,width)-reachLeft,
+                            LiftDock.grip(y,anchorY,crop.height,height)-reachTop,false)) return;
+            portraitHold=true;
+        } else if (rotation!=1 || !LiftCue.compactLane(width,height,radius) ||
+                !shortProjection()) return;
         float t=Math.min(1,(duration-365)/200f);
         landingMs=SHORT_MS+Math.round((LANDING_MS-SHORT_MS)*t*t*(3-2*t));
         reachFrame=upAt;
@@ -758,7 +775,7 @@ final class SwipeLift {
     void clear() {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
-        reachPaced=false;
+        reachPaced=portraitHold=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -898,8 +915,9 @@ final class SwipeLift {
             if (now<=reachFrame) return reachProgress;
             reachFrame=now;
             float target=ramped(now-upAt,landingMs,Math.min(32,landingMs-cruiseMs()),rollIn);
-            reachProgress=(landingMs==SHORT_MS || extendedReach) && quick && LiftCue.compactLane(width,height,radius)
-                    ? reachStep(target) : target;
+            boolean ease=portraitHold || ((landingMs==SHORT_MS || extendedReach) &&
+                    quick && LiftCue.compactLane(width,height,radius));
+            reachProgress=ease ? reachStep(target) : target;
             return reachProgress;
         }
         if (!paced()) {
@@ -987,8 +1005,8 @@ final class SwipeLift {
                 if (closeProjection(dx,dy,guardHeld)) {
                     // A continued thumb stroke has no frame at its UP-only
                     // offset. Start the landing at the submitted MOVE instead.
-                    leftGrip=rolling ? reachLeft : Math.max(leftGrip,reachLeft);
-                    topGrip=rolling ? reachTop : Math.min(topGrip,reachTop);
+                    leftGrip=rolling || portraitHold ? reachLeft : Math.max(leftGrip,reachLeft);
+                    topGrip=rolling || portraitHold ? reachTop : Math.min(topGrip,reachTop);
                 }
             }
         }

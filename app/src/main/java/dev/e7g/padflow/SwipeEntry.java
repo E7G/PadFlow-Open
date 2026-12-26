@@ -930,7 +930,7 @@ final class SwipeEntry {
                                 lift.fadePeers() && rotation==1 &&
                                 LiftCue.compactLane(lift.width,lift.height,lift.radius))
                             insets.begin(p);
-                        if (QUICK_GUIDE && lift.reachClock() && lift.landingMs()<SwipeLift.SHORT_MS) {
+                        if (QUICK_GUIDE && lift.watchOpening()) {
                             if (android.os.Trace.isEnabled())
                                 android.os.Trace.setCounter("PadFlow.pageMs",duration);
                             root.postOnAnimation(openingFrame);

@@ -1264,6 +1264,84 @@ public class SwipeLiftTest {
         assertFalse(s.canStageReach(23,597));
     }
 
+    private SwipeLift uprightHold(int x,int y) {
+        SwipeLift s=portraitStroke(600,x,y,true);
+        s.pause(true);
+        assertTrue(s.project(42,0,0,1200,1920,246));
+        return s;
+    }
+
+    @Test public void uprightHoldStartsFromSubmittedGripAndUsesOneClock() {
+        int last=118;
+        for (int up=366;up<=580;up++) {
+            SwipeLift s=uprightHold(869,1280);
+            float x=s.tx+s.crop.pad,y=s.ty;
+            s.releaseAt(879,1272,up,false,false);
+            s.paceHeldReach(0,60,1,up+3,true);
+            assertFalse(s.watchOpening());
+            s.destination(true);
+            int ms=s.landingMs();
+            assertTrue(ms>=last && ms<=last+1 && ms<=160);
+            if (up>=565) assertEquals(160,ms);
+            last=ms;
+            assertTrue(s.watchOpening());
+            assertEquals(ms,s.alignPage(42,330,up+7,1,false));
+            assertFalse(s.needsOpeningFrame(42,up+12));
+            assertEquals(ms,s.alignSettle(42,330,up+10,1));
+            assertFalse(s.needsOpeningFrame(41,up+12));
+            assertFalse(s.needsOpeningFrame(42,up+25));
+            assertTrue(s.needsOpeningFrame(42,up+12));
+            for (int dt:new int[]{0,14,13,31,48,82,82,96,113,117,ms}) {
+                assertTrue(s.project(42,60,100,900,1440,up+dt));
+                float nx=60+s.tx+s.crop.pad,ny=100+s.ty;
+                if (dt==0 || dt==13) {
+                    assertEquals(x,nx,.01);
+                    assertEquals(y,ny,.01);
+                }
+                assertTrue(nx>=x-.01 && ny<=y+.01);
+                if (dt>0) assertFalse(s.needsOpeningFrame(42,up+18));
+                x=nx; y=ny;
+            }
+            assertEquals(70,y,.01);
+            assertFalse(s.canCommitReach(42,up+ms));
+        }
+    }
+
+    @Test public void uprightHoldRequiresCurrentVisibleStillRightGrip() {
+        for (int i=0;i<12;i++) {
+            int x=i==0 ? 331 : 869, y=i==1 ? 1370 : 1280;
+            SwipeLift s=uprightHold(x,y);
+            if (i==2) s.rejectWrite();
+            if (i==3) s.move(x,y,431);
+            s.releaseAt(i==4 ? x-55 : x,y,448,false,false);
+            s.paceHeldReach(i==5?2:0,i==6?90:60,i==7?0:1,i==8?465:451,i!=9);
+            if (i==11) s.rejectWrite();
+            s.destination(i!=10);
+            if (i!=11) {
+                assertFalse("guard "+i,s.reachClock());
+                assertEquals(160,s.landingMs());
+            }
+            s.alignPage(42,330,454,1,false);
+            s.alignSettle(42,330,458,1);
+            assertFalse(s.needsOpeningFrame(42,462));
+        }
+    }
+
+    @Test public void uprightLateOpeningBoundsTheFirstStepAndDoesNotExtendTheTail() {
+        SwipeLift s=uprightHold(869,1280);
+        float y=s.ty;
+        s.releaseAt(869,1280,448,false,false);
+        s.paceHeldReach(0,60,1,450,true);
+        s.destination(true);
+        assertEquals(134,s.alignPage(42,330,454,1,false));
+        assertEquals(134,s.alignSettle(42,330,458,1));
+        assertTrue(s.project(42,0,0,1200,1920,489));
+        assertEquals(.20,(y-s.ty)/(y-70),.001);
+        assertTrue(s.reachCorrection()>0);
+        assertTrue(s.project(42,0,0,1200,1920,582));
+        assertEquals(70,s.ty,.01);
+    }
+
     @Test public void heldTravelDoesNotJumpFrom118To160AtTheQuickBoundary() {
         int previous=118;
         for (int up=365;up<=590;up++) {
