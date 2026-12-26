@@ -4,6 +4,36 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void onlyFreeformOnDefaultOrUnassignedDisplay() {
+        for (int mode=0;mode<=6;mode++) {
+            assertEquals(mode==5,OverviewGate.omitCard(mode,0));
+            assertEquals(mode==5,OverviewGate.omitCard(mode,-1));
+            assertFalse(OverviewGate.omitCard(mode,2));
+        }
+    }
+
+    @Test public void chooserNotArbitrarySystemWindows() {
+        assertTrue(OverviewGate.shareSheet("com.android.intentresolver","a.ChooserActivityLauncher"));
+        assertTrue(OverviewGate.shareSheet("android","a.ChooserActivity"));
+        assertFalse(OverviewGate.shareSheet("com.example","a.ChooserActivity"));
+        assertFalse(OverviewGate.shareSheet("com.android.systemui","a.OtherActivity"));
+        assertFalse(OverviewGate.shareSheet(null,null));
+    }
+
+    @Test public void overlappingCoversRestoreOnlyOnLastExit() {
+        OverviewGate.Cover c=new OverviewGate.Cover();
+        assertFalse(c.update(1,false));
+        assertTrue(c.update(4,true));
+        assertFalse(c.update(4,true));
+        assertFalse(c.update(1,true));
+        assertFalse(c.update(4,false));
+        assertFalse(c.update(2,true));
+        assertFalse(c.update(1,false));
+        assertTrue(c.active());
+        assertTrue(c.update(2,false));
+        assertFalse(c.active());
+    }
+
     @Test public void oldCleanupOnlyYieldsToADifferentLiveSwitchOwner() {
         Object a=new Object(),b=new Object(),live=new Object(),old=new Object();
         assertTrue(OverviewGate.staleSwitch(a,a,b,old,live,live,false,8,8));

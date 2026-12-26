@@ -33,14 +33,23 @@ final class ReopenBridge extends XC_MethodHook {
     }
 
     @Override protected void beforeHookedMethod(MethodHookParam p) {
-        if (!owner.onShellThread() || decor==null || slots.keyboardTop()!=Integer.MAX_VALUE) return;
+        if (!owner.onShellThread() || decor==null) return;
         try {
             Object original=p.args[1];
             int type=(int)callMethod(original,"getType");
             if ((type!=1 && type!=3) || (int)callMethod(original,"getFlags")!=0 ||
                     (int)callMethod(original,"getRootCount")!=1) return;
             List<?> changes=(List<?>)callMethod(original,"getChanges");
-            if (changes.size()!=1) return;
+            // DesktopWindowLimitUnminimize reparents the launching task
+            // and applies Shell's entire start transaction. A companion
+            // CHANGE is not animated, but its native offset still gets
+            // submitted. Fix that write before it crosses the binder.
+            if (changes.size()>1 && owner.available()) {
+                SurfaceControl.Transaction start=(SurfaceControl.Transaction)p.args[2];
+                owner.sidebarChange(original,start);
+                owner.preserveCovers(start);
+            }
+            if (changes.size()!=1 || slots.keyboardTop()!=Integer.MAX_VALUE) return;
             Object c=changes.get(0);
             RunningTaskInfo info=(RunningTaskInfo)callMethod(c,"getTaskInfo");
             if (info==null || !ShellEntry.eligible(info) || (int)callMethod(c,"getMode")!=3 ||

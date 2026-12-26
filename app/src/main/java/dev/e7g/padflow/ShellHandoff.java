@@ -101,6 +101,12 @@ final class ShellHandoff {
         });
     }
 
+    void preserveCovers(SurfaceControl.Transaction tx) {
+        if (tx!=null) {
+            for (int i=0;i<windows.size();i++) windows.valueAt(i).preserveCover(tx);
+        }
+    }
+
     // Only a single-task TO_FRONT can be the focus request for a grab.
     void reorderGrab(Object info,SurfaceControl.Transaction start) {
         if ((int)callMethod(info,"getType")!=3 || (int)callMethod(info,"getRootCount")!=1) return;
@@ -126,40 +132,54 @@ final class ShellHandoff {
     // one display pulse too late. Do not edit WM's shared Change.
     private final java.util.WeakHashMap<Object,Object> sideCopies=new java.util.WeakHashMap<>();
 
-    Object sidebarChange(Object info,SurfaceControl.Transaction finish) {
-        if ((int)callMethod(info,"getType")!=2 || (int)callMethod(info,"getRootCount")!=1) return null;
+    Object sidebarChange(Object info,SurfaceControl.Transaction tx) {
+        int type=(int)callMethod(info,"getType");
+        if ((type!=1 && type!=2 && type!=3) || (int)callMethod(info,"getRootCount")!=1) return null;
+        if (type!=2) {
+            boolean parked=false;
+            for (int i=0;i<windows.size();i++) {
+                if (windows.valueAt(i).hasTab()) { parked=true; break; }
+            }
+            if (!parked) return null;
+        }
         List<?> changes=(List<?>)callMethod(info,"getChanges");
         int user=-1;
-        for (int i=0;i<changes.size();i++) {
+        for (int i=0;type==2 && i<changes.size();i++) {
             Object c=changes.get(i);
             if ((int)callMethod(c,"getMode")!=2) continue;
             RunningTaskInfo side=(RunningTaskInfo)callMethod(c,"getTaskInfo");
             if (sidebar(side)) user=getIntField(side,"userId");
         }
-        if (user<0) return null;
+        boolean closingRail=type==2 && user>=0;
+        if (type==2 && !closingRail) return null;
         Point offset=(Point)callMethod(callMethod(info,"getRoot",0),"getOffset");
         if (offset.x!=0 || offset.y!=0) return null;
+        Object copy=null;
         for (int i=0;i<changes.size();i++) {
             Object c=changes.get(i);
             if ((int)callMethod(c,"getMode")!=6) continue;
             RunningTaskInfo task=(RunningTaskInfo)callMethod(c,"getTaskInfo");
             TaskWindow w=task==null ? null : windows.get(task.taskId);
-            if (w==null || getIntField(task,"userId")!=user) continue;
-            Point pose=w.sidebarPose(task,c);
+            if (w==null || (closingRail && getIntField(task,"userId")!=user)) continue;
+            Point pose=w.parkedTab(task,c);
+            if (pose==null && closingRail) pose=w.sidebarPose(task,c);
             if (pose==null) continue;
-            if (finish!=null) {
-                w.finishSidebar(finish,pose);
+            if (tx!=null) {
+                w.placeSidebar(tx,pose);
                 continue;
             }
-            if (sideCopies.containsKey(info) || (int)callMethod(info,"getFlags")!=0) return null;
-            // clover copies root and task leashes but shares compat handles.
-            for (int j=0;j<changes.size();j++) {
-                Object item=changes.get(j);
-                if (callMethod(item,"getSnapshot")!=null ||
-                        callMethod(item,"getTopCompatActivityLeash")!=null) return null;
+            // One private copy per transition, including multiple parked tabs.
+            // DefaultTransitionHandler writes native positions after setupStartState.
+            if (copy==null) {
+                if (sideCopies.containsKey(info) || (int)callMethod(info,"getFlags")!=0) return null;
+                for (int j=0;j<changes.size();j++) {
+                    Object item=changes.get(j);
+                    if (callMethod(item,"getSnapshot")!=null ||
+                            callMethod(item,"getTopCompatActivityLeash")!=null) return null;
+                }
+                copy=callMethod(info,"localRemoteCopy");
+                sideCopies.put(info,copy);
             }
-            Object copy=callMethod(info,"localRemoteCopy");
-            sideCopies.put(info,copy);
             try {
                 Object fit=((List<?>)callMethod(copy,"getChanges")).get(i);
                 Rect target=new Rect((Rect)callMethod(c,"getEndAbsBounds"));
@@ -169,13 +189,12 @@ final class ShellHandoff {
                 callMethod(fit,"setEndRelOffset",pose.x,pose.y);
                 if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
                     android.util.Log.d("PadFlowPlace","sidebar start mapped");
-                return copy;
             } catch (RuntimeException | Error failed) {
                 releaseSidebarCopy(info);
                 throw failed;
             }
         }
-        return null;
+        return copy;
     }
 
     void releaseSidebarCopy(Object info) {
@@ -411,6 +430,7 @@ final class ShellHandoff {
                 },early ? 0 : 64);
             }
         }
+        preserveCovers(tx);
         if (closedSide && (int)callMethod(info,"getRootCount")==1) {
             for (int i=0;i<windows.size();i++) windows.valueAt(i).finishSlide(tx,null,null,true);
             if (tx!=null) sidebarChange(info,tx);

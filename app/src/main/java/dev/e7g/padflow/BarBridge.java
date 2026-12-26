@@ -96,6 +96,7 @@ final class BarBridge {
                 if (!owner.available()) return;
                 scope=null;
                 try {
+                    owner.preserveCovers((SurfaceControl.Transaction)p.args[2]);
                     Object copy=owner.sidebarChange(p.args[1],null);
                     if (copy!=null) {
                         p.setObjectExtra("pfSideOriginal",p.args[1]);

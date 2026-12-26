@@ -162,6 +162,38 @@ final class FullCaption {
         });
     }
 
+    private int sheet=-1,railTask=-1;
+
+    // Observe even non-resizable Chooser tasks before the caption gate.
+    // Visibility, not focus, owns the cover while a dialog is being dragged.
+    private void coverFrom(RunningTaskInfo info,boolean removed) {
+        if (info==null || info.taskId<0 || getIntField(info,"displayId")!=0) return;
+        ComponentName top=info.topActivity;
+        boolean shown=!removed && getBooleanField(info,"isVisible");
+        boolean share=shown && top!=null && OverviewGate.shareSheet(top.getPackageName(),top.getClassName());
+        boolean rail=shown && top!=null && PICKER.equals(top.getPackageName()) &&
+                (PICKER+".Picker$Side").equals(top.getClassName());
+        if (share || sheet==info.taskId) {
+            sheet=share ? info.taskId : -1;
+            setCover(OverviewGate.Cover.SHARE,share);
+        }
+        if (rail || railTask==info.taskId) {
+            railTask=rail ? info.taskId : -1;
+            setCover(OverviewGate.Cover.RAIL,rail);
+        }
+    }
+
+    void coverNewWindow(TaskWindow w) {
+        if (sheet>=0) w.cover(OverviewGate.Cover.SHARE,true);
+    }
+
+    private void setCover(int reason,boolean active) {
+        for (int i=windows.size()-1;i>=0;i--) {
+            try { windows.valueAt(i).cover(reason,active); }
+            catch (Throwable failure) { ShellEntry.report(failure); }
+        }
+    }
+
     private XC_MethodHook watch(boolean removed) {
         return new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -169,7 +201,8 @@ final class FullCaption {
                 if (!removed && !p.hasThrowable()) arrivals.observeQueue(false);
                 RunningTaskInfo info=(RunningTaskInfo)p.args[0];
                 try {
-                    if (removed || p.hasThrowable() || !available(info)) {
+                    if (!p.hasThrowable()) coverFrom(info,removed);
+                    if (removed || p.hasThrowable() || sheet==info.taskId || !available(info)) {
                         if (current!=null && current.id==info.taskId) publish(null);
                         if (backing!=null && backing.id==info.taskId) anchor(null);
                         else if (backing!=null && removed) backing.scheduleEdge(0);
@@ -914,21 +947,42 @@ final class FullCaption {
             if (currentRequest!=request) return;
             try {
                 Session front=current;
+                // Clover may focus an existing always-on-top tab instead
+                // of the fullscreen task when the picker is removed. Never
+                // choose that tab: revalidate the original backing session.
+                if (front==null && backing==this && sheet<0 && railTask<0) {
+                    RunningTaskInfo original=railBacking();
+                    if (original!=null && !getBooleanField(original,"isFocused")) {
+                        int user=getIntField(original,"userId");
+                        for (int i=0;i<windows.size();i++) {
+                            TaskWindow w=windows.valueAt(i);
+                            if (w.hasTab() && w.focusedAbove(user)) { front=this; break; }
+                        }
+                    }
+                }
                 boolean waiting=front==null || front.id==closing ||
                         (front.id==id && callMethod(organizer,"getRunningTaskInfo",closing)!=null);
-                RunningTaskInfo info=waiting ? null : front.live();
+                RunningTaskInfo info=waiting ? null : front==this && current==null ? railSource() : front.live();
                 boolean same=info!=null && matches(info) && leash==front.leash;
                 switch(request.returnToCurrent(SystemClock.elapsedRealtime(),
                         ctx.getDisplay().getRotation(),waiting,same)) {
                     case WAIT -> shell.postDelayed(()->resumeCurrent(request,closing),16);
-                    case ABORT -> currentRequest=null;
+                    case ABORT -> {
+                        currentRequest=null;
+                        currentUnavailable();
+                    }
                     case LAUNCH -> {
                         currentRequest=null;
                         sidebar=null;
                         front.centeredWindow(info,false);
                     }
                 }
-            } catch (Throwable failure) { currentRequest=null; ShellEntry.report(failure); }
+            } catch (Throwable failure) { currentRequest=null; currentUnavailable(); ShellEntry.report(failure); }
+        }
+
+        private void currentUnavailable() {
+            main.post(()->android.widget.Toast.makeText(ctx,"原应用已切换或无法转为小窗",
+                    android.widget.Toast.LENGTH_SHORT).show());
         }
 
         private void accept(SidePair request,Message message) {

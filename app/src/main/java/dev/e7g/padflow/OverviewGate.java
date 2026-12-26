@@ -8,6 +8,31 @@ import android.os.SystemClock;
 
 /** A card is pooled by Quickstep. Never send a click to a task from a previous binding. */
 final class OverviewGate {
+    // Concurrent owners must release only their own cover. Never use
+    // timeouts: the user may stay in Overview or Sharesheet indefinitely.
+    static final class Cover {
+        static final int GRID=1,SHARE=2,RAIL=4;
+        private int owners;
+        boolean update(int reason,boolean enabled) {
+            boolean was=active();
+            owners=enabled ? owners|reason : owners&~reason;
+            return was!=active();
+        }
+        boolean active() { return owners!=0; }
+    }
+
+    static boolean omitCard(int mode,int display) {
+        return mode==5 && (display==0 || display==-1);
+    }
+
+    static boolean shareSheet(String pkg,String cls) {
+        if (pkg==null || cls==null) return false;
+        return ("android".equals(pkg) || "com.android.intentresolver".equals(pkg) ||
+                "com.android.systemui".equals(pkg)) &&
+                (cls.endsWith("ChooserActivityLauncher") || cls.endsWith("ChooserActivity") ||
+                 cls.endsWith("ResolverActivity") || cls.endsWith("SharesheetActivity"));
+    }
+
     // Only the launcher's horizontal hand-off may change its own options.
     // Missing task metadata, a different user, split and special modes fail closed.
     static boolean fullscreenSwitch(boolean quick,int user,int currentUser,int display,int window,

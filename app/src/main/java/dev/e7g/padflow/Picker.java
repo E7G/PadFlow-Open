@@ -474,9 +474,12 @@ public class Picker extends Activity {
                 } else if (convertButton) {
                     pen.setStyle(android.graphics.Paint.Style.STROKE);
                     pen.setStrokeWidth(2*u);
-                    canvas.drawRoundRect(12*u,14*u,36*u,33*u,4*u,4*u,pen);
+                    canvas.drawRoundRect(13*u,6*u,35*u,22*u,4*u,4*u,pen);
                     pen.setStyle(android.graphics.Paint.Style.FILL);
-                    canvas.drawRoundRect(23*u,22*u,32*u,29*u,1.5f*u,1.5f*u,pen);
+                    canvas.drawRoundRect(24*u,13*u,32*u,19*u,1.5f*u,1.5f*u,pen);
+                    pen.setTextAlign(android.graphics.Paint.Align.CENTER);
+                    pen.setTextSize(10*u);
+                    canvas.drawText("转小窗",24*u,38*u,pen);
                 } else for (int i=0;i<4;i++) {
                     float x=(i%2)*12*u+13*u,y=(i/2)*12*u+13*u;
                     canvas.drawRoundRect(x,y,x+10*u,y+10*u,3*u,3*u,pen);
@@ -2147,10 +2150,8 @@ public class Picker extends Activity {
             if (side && arrivals!=null && sender>=0 && getDisplay()!=null)
                 x=tapLeft(row,area,w,h,getDisplay().getRotation());
             target=new Rect(x,y,x+w,y+h);
-            Rect visible=new Rect();
-            animation=side && row.getLocalVisibleRect(visible) && !visible.isEmpty() ?
-                    ActivityOptions.makeClipRevealAnimation(row,visible.left,visible.top,
-                            visible.width(),visible.height()) : ActivityOptions.makeBasic();
+            // No source-rectangle reveal for a tap without a preview.
+            animation=ActivityOptions.makeBasic();
         } else {
             int[] xy=new int[2];
             row.getLocationOnScreen(xy);

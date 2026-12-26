@@ -183,6 +183,61 @@ final class OverviewEntry {
         });
     }
 
+    // clover: the Shell handler is offered *every* transition. Only
+    // Quickstep knows whether the grid, rather than Home, owns the screen.
+    private static void installOverview(ClassLoader loader) {
+        Class<?> grid=findClass(QUICK+"views.LauncherRecentsView",loader);
+        Class<?> state=findClass("com.android.launcher3.LauncherState",loader);
+        Object overview=getStaticObjectField(state,"OVERVIEW");
+        Object modalState=getStaticObjectField(state,"OVERVIEW_MODAL_TASK");
+        Object split=getStaticObjectField(state,"OVERVIEW_SPLIT_SELECT");
+        XC_MethodHook watch=new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || !grid.isInstance(p.thisObject)) return;
+                View view=(View)p.thisObject;
+                if (view.getDisplay()==null || view.getDisplay().getDisplayId()!=0) return;
+                Object next=p.args[0];
+                boolean active=next==overview || next==modalState || next==split;
+                if (active || !"onStateTransitionStart".equals(p.method.getName()))
+                    CornerRelay.grid(view.getContext(),active && view.getWindowVisibility()==View.VISIBLE);
+            }
+        };
+        Class<?> parent=findClass(QUICK+"views.RecentsView",loader);
+        findAndHookMethod(parent,"onWindowVisibilityChanged",int.class,new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (grid.isInstance(p.thisObject) && (int)p.args[0]!=View.VISIBLE)
+                    CornerRelay.grid(((View)p.thisObject).getContext(),false);
+            }
+        });
+        findAndHookMethod(grid,"onStateTransitionComplete",state,watch);
+        findAndHookMethod(grid,"onStateTransitionStart",state,watch);
+
+        // Filter the local layout plan BEFORE page counts and binding. Do
+        // not mutate the cached list, pooled views, split groups or WM tasks.
+        Class<?> single=findClass(QUICK+"util.SingleTask",loader);
+        findAndHookMethod(parent,"applyLoadPlan",List.class,int.class,new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!grid.isInstance(p.thisObject) || !(p.args[0] instanceof List<?> plan)) return;
+                try {
+                    java.util.ArrayList<Object> filtered=null;
+                    for (int i=0;i<plan.size();i++) {
+                        Object group=plan.get(i);
+                        if (single.isInstance(group)) {
+                            Object key=getObjectField(callMethod(group,"getTask"),"key");
+                            if (key!=null && OverviewGate.omitCard(getIntField(key,"windowingMode"),
+                                    getIntField(key,"displayId"))) {
+                                if (filtered==null) filtered=new java.util.ArrayList<>(plan.subList(0,i));
+                                continue;
+                            }
+                        }
+                        if (filtered!=null) filtered.add(group);
+                    }
+                    if (filtered!=null) p.args[0]=filtered;
+                } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
+            }
+        });
+    }
+
     static void install(ClassLoader loader) throws ReflectiveOperationException {
         Class<?> task=findClass(QUICK+"views.TaskView",loader);
         modal=findClass(QUICK+"views.RecentsView",loader).getDeclaredMethod("isModal");
@@ -196,6 +251,8 @@ final class OverviewEntry {
         canEnter.setAccessible(true);
         shortcuts.setAccessible(true);
         if ("clover".equals(android.os.Build.DEVICE)) {
+            try { installOverview(loader); }
+            catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             try { installSwitch(loader); installSwitchReceipt(loader); }
             catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         }
@@ -270,7 +327,10 @@ final class OverviewEntry {
                             !i.hasCategory(Intent.CATEGORY_HOME) ||
                             !(p.thisObject instanceof android.app.Activity host)) return;
                     android.view.Display display=host.getDisplay();
-                    if (display!=null && display.getDisplayId()==0) RemoteDock.clear();
+                    if (display!=null && display.getDisplayId()==0) {
+                        RemoteDock.clear();
+                        CornerRelay.grid(host,false);
+                    }
                 }
             });
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }

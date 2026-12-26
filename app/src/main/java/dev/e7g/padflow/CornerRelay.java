@@ -15,6 +15,40 @@ final class CornerRelay extends BroadcastReceiver {
     private static final String LAUNCHER="com.android.launcher3";
     final CornerTicket ticket=new CornerTicket();
     private boolean installed;
+    private static final android.os.IBinder owner=new android.os.Binder();
+    private static boolean sentGrid;
+    private java.util.function.Consumer<Boolean> gridChanged;
+    private android.os.IBinder launcher;
+    private android.os.IBinder.DeathRecipient death;
+
+    static void grid(Context context,boolean visible) {
+        if (sentGrid==visible) return;
+        try {
+            Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
+                    .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
+                    .putExtra("grid",visible);
+            android.os.Bundle extra=new android.os.Bundle();
+            extra.putBinder("owner",owner);
+            context.sendBroadcast(hint.putExtras(extra),ACCESS,BroadcastOptions.makeBasic()
+                    .setShareIdentityEnabled(true).toBundle());
+            sentGrid=visible;
+        } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
+    }
+
+    private void receiveGrid(android.os.IBinder next,boolean visible) {
+        if (next==null || gridChanged==null || (!visible && !next.equals(launcher))) return;
+        if (launcher!=null) launcher.unlinkToDeath(death,0);
+        launcher=null;
+        if (visible) {
+            android.os.Handler handler=new android.os.Handler(android.os.Looper.myLooper());
+            death=()->handler.post(()->{
+                if (launcher==next) { launcher=null; gridChanged.accept(false); }
+            });
+            try { next.linkToDeath(death,0); launcher=next; }
+            catch (android.os.RemoteException dead) { visible=false; }
+        }
+        gridChanged.accept(visible);
+    }
     private volatile Switch pending;
     private record Switch(long started,android.os.Handler shell,java.util.function.IntPredicate finish) {}
 
@@ -108,7 +142,8 @@ final class CornerRelay extends BroadcastReceiver {
         } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
     }
 
-    void install(Context app,android.os.Handler queue) {
+    void install(Context app,android.os.Handler queue,java.util.function.Consumer<Boolean> changed) {
+        if (queue!=null) gridChanged=changed;
         if (installed || app==null) return;
         try {
             app.registerReceiver(this,new IntentFilter(ACTION),ACCESS,queue,Context.RECEIVER_EXPORTED);
@@ -120,6 +155,10 @@ final class CornerRelay extends BroadcastReceiver {
         try {
             if (!ACTION.equals(intent.getAction()) || !LAUNCHER.equals(getSentFromPackage()) ||
                     getSentFromUid()!=context.getPackageManager().getPackageUid(LAUNCHER,0)) return;
+            if (intent.hasExtra("grid")) {
+                receiveGrid(intent.getExtras().getBinder("owner"),intent.getBooleanExtra("grid",false));
+                return;
+            }
             android.os.ResultReceiver reply=intent.getParcelableExtra("release",android.os.ResultReceiver.class);
             if (reply!=null) {
                 finishSwitch(intent.getIntExtra("task",-1),intent.getLongExtra("time",-1),reply);

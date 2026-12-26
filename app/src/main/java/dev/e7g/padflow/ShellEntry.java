@@ -117,7 +117,11 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             w.fromBar(bars.take(id,getIntField(info,"userId"),getObjectField(info,"token"),
                                     android.os.SystemClock.elapsedRealtime()));
                             if (!w.update(info,handoff.arrivals,relay.ticket)) drop(id);
-                            else w.acceptHint(relay.ticket);
+                            else {
+                                w.acceptHint(relay.ticket);
+                                if (gridVisible) w.cover(OverviewGate.Cover.GRID,true);
+                                if (caption!=null) caption.coverNewWindow(w);
+                            }
                         } catch (Throwable failure) {
                             drop(id); report(failure);
                         }
@@ -138,7 +142,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                     Handler queue="clover".equals(Build.DEVICE) && owner!=null &&
                             "wmshell.main".equals(owner.getThread().getName()) ? Handler.createAsync(owner) : null;
                     new Handler(Looper.getMainLooper()).post(()->{
-                        try { relay.install(AndroidAppHelper.currentApplication(),queue); }
+                        try { relay.install(AndroidAppHelper.currentApplication(),queue,ShellEntry.this::overview); }
                         catch (Throwable failure) { report(failure); }
                     });
                 }
@@ -269,6 +273,15 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                 } catch (Throwable unsupported) { report(unsupported); }
             }
         });
+    }
+
+    private boolean gridVisible;
+    private void overview(boolean active) {
+        gridVisible=active;
+        for (int i=windows.size()-1;i>=0;i--) {
+            try { windows.valueAt(i).cover(OverviewGate.Cover.GRID,active); }
+            catch (Throwable failure) { report(failure); }
+        }
     }
 
     private void displayChanged() {

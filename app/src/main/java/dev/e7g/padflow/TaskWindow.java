@@ -856,7 +856,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     Math.max(0,(wake-System.nanoTime()+999_999L)/1_000_000L));
         }
         if (veil.moving() || m.lift.rising()) request();
-        if ((visual==Motion.Mode.TAB || !bubbleHit.empty()) &&
+        if (!cover.active() && (visual==Motion.Mode.TAB || !bubbleHit.empty()) &&
                 bubbleHit.update(m,source==null && pending.isEmpty() && !closed && !entry.active()))
             bubbleEdge.changed(bubbleHit);
     }
@@ -866,13 +866,64 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean raised,exiting;
     private final Runnable raiseVisible=this::keepVisible;
 
-    private void keepVisible() {
+    private final OverviewGate.Cover cover=new OverviewGate.Cover();
+
+    // Presentation only. No WCT, reordering, focus change or background
+    // task removal. Restore the projected pose in the same transaction.
+    void cover(int reason,boolean hide) {
+        if (closed || !task.isValid() || handler.getLooper()!=Looper.myLooper()) return;
+        if (hide && (header==null || (reason==OverviewGate.Cover.RAIL &&
+                (!hasTab() || !slots.rail.sharesEdge(m.dockedRight()))))) return;
+        if (!cover.update(reason,hide)) return;
+        if (hide && bubbleHit.clear()) bubbleEdge.changed(bubbleHit);
+        if (hide) {
+            handler.removeCallbacks(keepMiniAbove);
+            handler.removeCallbacks(raiseVisible);
+        }
+        try (SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
+            if (!hide) {
+                if (currentInfo==null || !getBooleanField(currentInfo,"isVisible")) return;
+                compactPose(t);
+            }
+            t.setVisibility(task,!hide).apply();
+        }
+        if (!hide) {
+            if (hasTab() && bubbleHit.update(m,idle())) bubbleEdge.changed(bubbleHit);
+            if (m.mode==Motion.Mode.MINI) handler.post(keepMiniAbove);
+            else if (lastFocused) handler.post(raiseVisible);
+        }
+    }
+
+    private void compactPose(SurfaceControl.Transaction t) {
+        if (!idle() || m.mode==Motion.Mode.NORMAL || m.departing() || viewport.adjusted) return;
+        t.setScale(task,m.scaleX(),m.scale).setPosition(task,m.x+offsetX,m.y+offsetY);
+        TaskCurve.apply(t,task,m.bufferRadius(false));
+    }
+
+    void preserveCover(SurfaceControl.Transaction t) {
+        if (cover.active() && !closed && task.isValid()) t.setVisibility(task,false);
+    }
+
+    private void keepVisible() { keepVisible(false); }
+
+    private boolean tabHasFocus(int user) {
+        for (int i=0;i<group.size();i++) {
+            TaskWindow w=group.valueAt(i);
+            if (w!=this && w.hasTab() && w.focusedAbove(user)) return true;
+        }
+        return false;
+    }
+
+    private void keepVisible(boolean fromCaption) {
+        if (cover.active()) return;
         if (closed || raised || exiting || header==null || !task.isValid() ||
                 !"clover".equals(android.os.Build.DEVICE)) return;
         try {
             RunningTaskInfo live=liveVisibleTask();
-            if (live==null || locked() || !getBooleanField(live,"isFocused") ||
-                    getIntField(live,"userId")!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId")) return;
+            if (live==null || locked()) return;
+            int user=getIntField(live,"userId");
+            if (user!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId")) return;
+            if (!getBooleanField(live,"isFocused") && !(fromCaption && tabHasFocus(user))) return;
             Object config=getObjectField(getObjectField(live,"configuration"),"windowConfiguration");
             if ((boolean)callMethod(config,"isAlwaysOnTop")) return;
             Object controller=getObjectField(decor,"mDesktopTasksController");
@@ -889,6 +940,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     /** Keep an existing mini above a newly opened full-screen/freeform root. */
     private void repairMiniForExternalRoot(boolean focusChanged) {
+        if (cover.active()) return;
         if (closed || header==null || m.mode!=Motion.Mode.MINI || m.animating() ||
                 m.departing() || currentInfo==null || !getBooleanField(currentInfo,"isVisible")) return;
         boolean foreign=focusChanged;
@@ -926,6 +978,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void keepMiniAbove() {
+        if (cover.active()) return;
         if (closed || exiting || header==null || m.mode!=Motion.Mode.MINI ||
                 m.animating() || m.departing() || !task.isValid()) return;
         try {
@@ -1278,6 +1331,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             drawn=null;
             if (reserved && slots.followForRail(m) && caption!=null) caption.keyboardFrame(frame);
             paint(reserved || placed);
+            // A verified caption conversion can finish under a focused
+            // parked tab. It gets no focus edge, so Home would bury it.
+            if (!reserved && !placed && !lastFocused && m.mode==Motion.Mode.NORMAL)
+                keepVisible(true);
             scheduleCorner(false);
         } catch (Throwable failure) { fail(failure); }
     }
@@ -1907,6 +1964,24 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Use the last submitted pose, not a sampled future drag target.
     // The start copy and the finish observer each revalidate the task.
+    boolean hasTab() { return drawn==Motion.Mode.TAB && m.mode==Motion.Mode.TAB; }
+
+    // A parked tab is still a real task. During another app's OPEN the
+    // animator can otherwise put its badge at the task's native top-left.
+    Point parkedTab(RunningTaskInfo info,Object change) {
+        // A closing translucent picker can give focus to the pinned
+        // task. Focus alone must not invalidate its stationary tab.
+        if (!hasTab() || !idle() ||
+                m.departing() || barTransition!=null || offsetX!=0 || offsetY!=0 || viewport.adjusted ||
+                !token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
+                getIntField(info,"userId")!=m.slotUser || callMethod(change,"getParent")!=null ||
+                (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation") ||
+                !bounds.equals(callMethod(change,"getStartAbsBounds")) ||
+                !bounds.equals(callMethod(change,"getEndAbsBounds")) || locked()) return null;
+        int displayRotation=context.getDisplay().getRotation();
+        return rotation==displayRotation ? new Point(Math.round(m.x),Math.round(m.y)) : null;
+    }
+
     Point sidebarPose(RunningTaskInfo info,Object change) {
         if (closed || header==null || !task.isValid() || !token.equals(getObjectField(info,"token")) ||
                 !ShellEntry.eligible(info) || callMethod(change,"getParent")!=null ||
@@ -1966,7 +2041,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !locked() && liveBounds(lastFocused);
     }
 
-    void finishSidebar(SurfaceControl.Transaction tx,Point pose) {
+    void placeSidebar(SurfaceControl.Transaction tx,Point pose) {
         if (grabbed!=null) preserveGrab(tx,"sidebar");
         else tx.setPosition(task,pose.x,pose.y);
     }
@@ -3917,6 +3992,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     void close(RunningTaskInfo next) {
         if (closed) return;
+        if (cover.active() && task.isValid() && next!=null && getBooleanField(next,"isVisible") &&
+                !(boolean)callMethod(next,"isFreeform")) {
+            try (SurfaceControl.Transaction show=new SurfaceControl.Transaction()) {
+                show.setVisibility(task,true).apply();
+            } catch (RuntimeException failure) { ShellEntry.report(failure); }
+        }
         closed=true;
         handler.removeCallbacks(deferredMiniHide);
         handler.removeCallbacks(keepMiniAbove);
