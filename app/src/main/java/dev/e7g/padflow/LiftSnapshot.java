@@ -73,6 +73,66 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private boolean owns;
     private float sx,sy,tx,ty,outSx,outSy,outTx,outTy;
 
+    // Quickstep resets the thumbnail children on its next state change.
+    // Record only the already visible tile's drawing commands before HOME.
+    // No pixel readback, extra window, task snapshot request or input target.
+    private final class CornerTile extends View {
+        private final android.graphics.RenderNode node=new android.graphics.RenderNode("PadFlow/Tile");
+        private int paints;
+
+        CornerTile(View image) {
+            super(thumb.getContext());
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setWillNotDraw(false);
+            int x=Math.round(bounds.left),y=Math.round(bounds.top);
+            int w=Math.round(bounds.width()),h=Math.round(bounds.height());
+            layout(x,y,x+w,y+h);
+            node.setPosition(0,0,w,h);
+            android.graphics.Canvas canvas=node.beginRecording();
+            try {
+                android.graphics.Path mask=new android.graphics.Path();
+                float r=12*getResources().getDisplayMetrics().density;
+                mask.addRoundRect(0,0,w,h,r,r,android.graphics.Path.Direction.CW);
+                canvas.clipPath(mask);
+                canvas.translate(-x,-y);
+                canvas.concat(global);
+                canvas.clipRect(tile);
+                // Drawing the parent would record a reference to the
+                // mutable child RenderNode. Draw the visible leaf itself.
+                canvas.translate(image.getLeft()-thumb.getScrollX(),image.getTop()-thumb.getScrollY());
+                canvas.concat(image.getMatrix());
+                image.draw(canvas);
+            } finally { node.endRecording(); }
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            if (ghost!=this || pinned==null || !canvas.isHardwareAccelerated() ||
+                    !node.hasDisplayList()) return;
+            // The pre-draw listener validates ownership on every traversal.
+            canvas.drawRenderNode(node);
+            paints++;
+        }
+
+        void detach() {
+            ((ViewGroup)root).getOverlay().remove(this);
+            node.discardDisplayList();
+        }
+    }
+
+    // Only an unobscured Quickstep image, never an app-lock, placeholder,
+    // live tile, masked splash or an image from a previous task binding.
+    private View visibleImage() {
+        Object state=getObjectField(thumb,"uiState");
+        if (state==null || !DockLaunch.SNAPSHOT.equals(state.getClass().getName()) ||
+                !(callMethod(thumb,"getThumbnailView") instanceof android.widget.ImageView image) ||
+                image.getParent()!=thumb || !image.isShown() || image.getWidth()<=0 ||
+                image.getHeight()<=0 || image.getAlpha()!=1 || image.getTransitionAlpha()!=1 ||
+                image.getImageAlpha()!=255 || image.getAnimation()!=null ||
+                !(callMethod(thumb,"getSplashBackground") instanceof View splash) ||
+                splash.getAlpha()!=0) return null;
+        return image;
+    }
+
     private View ghost;
     private DockLaunch pinned;
     private final Rect tile=new Rect();
@@ -81,9 +141,9 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private long since;
     private static int reports;
 
-    // Keep only the existing thumbnail's RenderNode at the corner. Its
-    // parent TaskView immediately returns to the grid on the way to HOME.
-    boolean pin(DockLaunch launch) {
+    // Recheck at both ends of the asynchronous launch. Do not retain a
+    // view, bitmap or extra surface on the worker.
+    boolean readyToCover(DockLaunch launch) {
         if (card==null || pinned!=null || !aligned() || !thumb.isShown() ||
                 !(root instanceof ViewGroup host) || !host.isHardwareAccelerated() ||
                 !thumb.isAttachedToWindow() || thumb.getRootView()!=root ||
@@ -99,13 +159,32 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (!global.isAffine() || !global.mapRect(bounds) ||
                 !launch.covers(id,rotation,SystemClock.elapsedRealtime(),
                         bounds.left,bounds.top,bounds.right,bounds.bottom)) return false;
+        return true;
+    }
+
+    // Keep only the existing thumbnail at the corner, not its TaskView.
+    boolean pin(DockLaunch launch) {
+        if (!readyToCover(launch)) return false;
+        ViewGroup host=(ViewGroup)root;
         Class<?> type=findClass("android.view.GhostView",null);
         if (callStaticMethod(type,"getGhost",thumb)!=null) return false;
         local.set(thumb.getMatrix());
         tileLeft=thumb.getLeft(); tileTop=thumb.getTop();
         tileWidth=thumb.getWidth(); tileHeight=thumb.getHeight();
-        ghost=(View)callStaticMethod(type,"addGhost",thumb,host);
-        if (ghost==null) return false;
+        View image=null;
+        if ("clover".equals(android.os.Build.DEVICE) && android.os.Build.VERSION.SDK_INT==37 &&
+                launch.coverSlot(id,rotation,width,height,side,SystemClock.elapsedRealtime())) {
+            try { image=visibleImage(); }
+            catch (RuntimeException | LinkageError unknown) { /* normal ghost */ }
+        }
+        if (image!=null) {
+            CornerTile face=new CornerTile(image);
+            host.getOverlay().add(face);
+            ghost=face;
+        } else {
+            ghost=(View)callStaticMethod(type,"addGhost",thumb,host);
+            if (ghost==null) return false;
+        }
         pinned=launch;
         since=SystemClock.elapsedRealtimeNanos();
         draws=0;
@@ -300,10 +379,14 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         stopListening();
         if (pinned==null) return;
         pinned=null;
+        int paints=ghost instanceof CornerTile face ? face.paints : -1;
         try {
-            Class<?> type=ghost.getClass();
-            if (callStaticMethod(type,"getGhost",thumb)==ghost)
-                callStaticMethod(type,"removeGhost",thumb);
+            if (ghost instanceof CornerTile face) face.detach();
+            else {
+                Class<?> type=ghost.getClass();
+                if (callStaticMethod(type,"getGhost",thumb)==ghost)
+                    callStaticMethod(type,"removeGhost",thumb);
+            }
         } catch (Throwable e) { ShellEntry.report(e); }
         finally {
             ghost=null;
@@ -312,7 +395,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (reports<4) {
             reports++;
             android.util.Log.d("PadFlowLift","corner cover "+since+" "+SystemClock.elapsedRealtimeNanos()+
-                    " draws="+draws+" faded="+faded);
+                    " draws="+draws+" faded="+faded+" paints="+paints);
         }
     }
 
@@ -357,6 +440,14 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     }
 
     private boolean staleTile() {
+        if (ghost instanceof CornerTile) {
+            Object current=getObjectField(thumb,"uiState");
+            // onRecycle clears the child before the next HOME traversal.
+            // Only the recorded commands may outlive that reset. A different
+            // binding, locked tile or visible grid still ends the handoff.
+            if (current==null || !DockLaunch.keepsTile(current.getClass().getName(),
+                    card.isShown())) return true;
+        }
         return !ghost.isAttachedToWindow() || !thumb.isAttachedToWindow() ||
                 thumb.getRootView()!=root || !clip.intact() || card.getTransitionAlpha()!=0 ||
                 ghost.getVisibility()!=View.VISIBLE || thumb.getAlpha()!=1 ||

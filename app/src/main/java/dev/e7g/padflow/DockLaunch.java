@@ -118,6 +118,18 @@ final class DockLaunch {
                 coverBounds(turn,sw,sh,toX,toY,width*toScale,height*toScale);
     }
 
+    // Quickstep can omit a second starting surface only for a fresh
+    // landed swipe. A card drag, sidebar or notification has no such tile.
+    boolean replaceSplash(int id,int turn,int sw,int sh,int side,long now,boolean aligned) {
+        return aligned && fresh(now) && coverSlot(id,turn,sw,sh,side,now);
+    }
+
+    private static final String STATE="com.android.quickstep.task.thumbnail.TaskThumbnailUiState$";
+    static final String SNAPSHOT=STATE+"SnapshotSplash";
+    static boolean keepsTile(String state,boolean gridShown) {
+        return SNAPSHOT.equals(state) || (!gridShown && (STATE+"Uninitialized").equals(state));
+    }
+
     static final class Contact {
         private long down=-1,last;
         private int pointer;

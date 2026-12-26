@@ -216,6 +216,12 @@ final class RecentFreeform implements View.OnClickListener {
             // This proof is stricter than a launch receipt and does not run
             // for a failed or still-fullscreen start.
             if (launch!=null && focusedFreeform(launch.task)) {
+                // Focus can precede the first app buffer. Keep the same
+                // corner cover as the slower launcher callback below.
+                if (side==1 && source==null && selection==RemoteDock.selection()) {
+                    try { RemoteDock.pin(launch,OverviewEntry.cover(card)); }
+                    catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                }
                 Object normal=getStaticObjectField(states,"NORMAL");
                 cutOverviewTail(manager,normal);
                 finishLauncherHome(manager,overview);
@@ -393,6 +399,18 @@ final class RecentFreeform implements View.OnClickListener {
                 Handler main=new Handler(Looper.getMainLooper());
                 Context context=card.getContext();
                 if (side>=0 && source==null) ShellEntry.liftPhase(6);
+                // clover TaskView.launchWithoutAnimation also suppresses
+                // the WM starting window when Quickstep supplies the cover.
+                // Only change this request, never global splash policy.
+                if (side==1 && source==null && android.os.Build.VERSION.SDK_INT==37 &&
+                        "clover".equals(android.os.Build.DEVICE)) {
+                    try {
+                        LiftSnapshot tile=OverviewEntry.cover(card);
+                        if (tile!=null && launch.replaceSplash(task,orientation,width,height,side,
+                                SystemClock.elapsedRealtime(),tile.readyToCover(launch)))
+                            callMethod(options,"setDisableStartingWindow",true);
+                    } catch (RuntimeException | LinkageError unavailable) { /* stock launch */ }
+                }
                 worker.execute(()->submit(launch,manager,options,main,context));
                 RemoteDock.preview(launch,originChip,source,early);
                 return;

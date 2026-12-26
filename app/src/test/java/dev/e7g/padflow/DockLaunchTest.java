@@ -6,6 +6,29 @@ import static org.junit.Assert.*;
 public class DockLaunchTest {
     private final DockLaunch right=new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,1,1000);
 
+    @Test public void onlyFreshMatchedLandingsReplaceTheStartingWindow() {
+        DockLaunch portrait=new DockLaunch(73,1,1200,1920,1.75f,241,443,718,1033,0,1000);
+        assertTrue(portrait.replaceSplash(73,0,1200,1920,1,1080,true));
+        assertTrue(right.replaceSplash(73,1,1920,1200,1,1000,true));
+        assertFalse(right.replaceSplash(73,1,1920,1200,1,1081,true));
+        assertFalse(right.replaceSplash(73,1,1920,1200,1,1000,false));
+        assertFalse(right.replaceSplash(73,0,1200,1920,1,1000,true));
+        assertFalse(right.replaceSplash(74,1,1920,1200,1,1000,true));
+        assertFalse(right.replaceSplash(73,1,1920,1200,0,1000,true));
+        assertFalse(new DockLaunch(73,1,601,156,718,888,1000)
+                .replaceSplash(73,1,1920,1200,1,1000,true));
+    }
+
+    @Test public void clearedChildrenOnlyBridgeTheInvisibleHomeCut() {
+        String state="com.android.quickstep.task.thumbnail.TaskThumbnailUiState$";
+        assertTrue(DockLaunch.keepsTile(state+"SnapshotSplash",true));
+        assertTrue(DockLaunch.keepsTile(state+"Uninitialized",false));
+        assertFalse(DockLaunch.keepsTile(state+"Uninitialized",true));
+        for (String other:new String[]{null,state+"AppLocked",state+"BackgroundOnly",
+                state+"LiveTile","other.Uninitialized","other.SnapshotSplash"})
+            assertFalse(DockLaunch.keepsTile(other,false));
+    }
+
     @Test public void temporaryTargetIsBoundToOneLiveLandscapeSlot() {
         assertTrue(right.coverSlot(73,1,1920,1200,1,1000));
         assertTrue(right.coverSlot(73,1,1920,1200,1,1280));
