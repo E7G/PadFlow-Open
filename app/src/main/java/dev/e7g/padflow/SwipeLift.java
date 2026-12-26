@@ -496,6 +496,15 @@ final class SwipeLift {
                 now>=dockPose && now-dockPose<=24 && now-upAt<=landingMs+40;
     }
 
+    // Only the final redraw of an already settled right-hand projection.
+    // A return, split or rejected surface write must stay with Quickstep.
+    boolean keepDockLayer(int task,int rotation,long frame,long now) {
+        return settled && timed && paged && fadePeers() && waitForLanding() &&
+                canBridge(task) && reachLane(rotation) && dockPose==frame &&
+                frame>=upAt+landingMs && now>=frame && now-frame<=48 &&
+                now-upAt<=landingMs+240;
+    }
+
     boolean canStageReach(int task,long now) {
         return settled && !taken && timed && paged && (landingMs==SHORT_MS || reachClock()) &&
                 canBridge(task) && fadePeers() && waitForLanding() &&

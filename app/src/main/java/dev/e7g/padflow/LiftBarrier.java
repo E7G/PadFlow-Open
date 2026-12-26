@@ -77,6 +77,14 @@ final class LiftBarrier implements Runnable {
         }
     }
 
+    // Never extend the original 550 ms visual cover window. A successful
+    // finish authorizes one attempt at reusing a released static tile only.
+    static long remaining(int expected,int task,long start,long now,boolean busy) {
+        if (busy || task<0 || task!=expected || start<=0 || now<start || now-start>240)
+            return 0;
+        return 550-(now-start);
+    }
+
     enum State { WAIT, WATCH_ALIGNMENT, ACCEPT, DROP }
     private final int task,side;
     private final long generation,started;

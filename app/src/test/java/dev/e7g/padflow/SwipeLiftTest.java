@@ -1486,6 +1486,33 @@ public class SwipeLiftTest {
         assertFalse(s.canStageReach(23,456));
     }
 
+    @Test public void onlySettledRightDockRedrawCanKeepTheExistingLayer() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,246));
+            s.releaseAt(x,1280,292,false,false);
+            s.paceReach(0,60,1);
+            s.destination(true);
+            s.alignPage(42,350,306,1,false);
+            s.alignSettle(42,350,310,1);
+            assertTrue(s.project(42,0,0,1200,1920,422));
+            assertFalse(s.keepDockLayer(42,0,422,426));
+            assertTrue(s.settle(42,true,430));
+            assertTrue(s.project(42,0,0,1200,1920,440));
+            assertEquals(x==869,s.keepDockLayer(42,0,440,442));
+            assertFalse(s.keepDockLayer(42,1,440,442));
+            assertFalse(s.keepDockLayer(41,0,440,442));
+            assertFalse(s.keepDockLayer(42,0,439,442));
+            assertFalse(s.keepDockLayer(42,0,440,439));
+            assertFalse(s.keepDockLayer(42,0,440,489));
+            s.rejectWrite();
+            assertFalse(s.keepDockLayer(42,0,440,442));
+            assertTrue(s.project(42,0,0,1200,1920,655));
+            assertFalse(s.keepDockLayer(42,0,655,656));
+        }
+    }
+
     @Test public void coldPortraitWaitsForActualSettleAndCurrentRightPose() {
         for (int x:new int[]{331,869}) {
             SwipeLift s=portraitStroke(600,x,1280,true);

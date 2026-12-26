@@ -69,6 +69,36 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (card!=null && !owns && observer!=null && observer.isAlive() &&
                 root.isHardwareAccelerated()) alignmentCommit=wake;
     }
+    private long serialStart,serialGeneration;
+    private static int corrected;
+
+    void observeSerial(long start,long generation) {
+        if (card!=null && side==1 && DockLaunch.coverWidth(rotation,width,height)>0) {
+            serialStart=start;
+            serialGeneration=generation;
+        }
+    }
+
+    // A first grid layout can reapply the task's persistent scale or
+    // translation after alignment, before Quickstep finishes. Rebase once
+    // inside the same pre-draw, not on a later open callback. Never fight
+    // a new clip, new gesture, dismissal or a live/locked thumbnail.
+    private boolean rebaseSerial() {
+        long start=serialStart;
+        serialStart=0;
+        if (start<=0 || serialGeneration!=RemoteDock.generation() ||
+                !frame.intact() || !clip.intact() || chip.snapshot!=this ||
+                LiftBarrier.remaining(id,id,start,SystemClock.uptimeMillis(),
+                        chip.drag.moving() || chip.bridge!=null || card.getAnimation()!=null)==0 ||
+                !chip.swipeReady(id) || ValueAnimator.getDurationScale()!=1 ||
+                visibleImage()==null) return false;
+        releaseAlignment();
+        align();
+        if (card==null || !aligned()) return false;
+        if (corrected++<4) android.util.Log.d("PadFlowLift","serial tile rebased before draw");
+        return true;
+    }
+
     private int id,side,rotation,width,height;
     private boolean owns;
     private float sx,sy,tx,ty,outSx,outSy,outTx,outTy;
@@ -400,6 +430,31 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     }
 
     void watch(OverviewEntry.Chip item,int task,int corner) {
+        watch(item,task,corner,550);
+    }
+
+    // No new switch, start or input target. Reuse only the serial owner's
+    // already visible static image if the host left both clips unowned.
+    boolean recoverStatic(OverviewEntry.Chip item,int task,long start,DockLaunch launch) {
+        long remaining=LiftBarrier.remaining(id,task,start,SystemClock.uptimeMillis(),
+                card!=null || item.snapshot!=null || item.bridge!=null || item.drag.moving());
+        if (remaining==0 || !item.gate.boundTo(task) || !item.isAttachedToWindow() ||
+                item.getParent()!=item.card || item.card.getClipBounds()!=null ||
+                item.card.getAnimation()!=null || !RemoteDock.current(launch)) return false;
+        watch(item,task,1,remaining);
+        if (item.snapshot!=this) return false;
+        boolean ready=false;
+        try {
+            if (staleCard() || thumb.getClipBounds()!=null || visibleImage()==null) return false;
+            align();
+            ready=readyToCover(launch);
+            return ready;
+        } finally {
+            if (!ready) reset();
+        }
+    }
+
+    private void watch(OverviewEntry.Chip item,int task,int corner,long remaining) {
         reset();
         try {
             FrameLayout target=item.card;
@@ -411,7 +466,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             rotation=root.getDisplay().getRotation();
             observer=root.getViewTreeObserver();
             observer.addOnPreDrawListener(this);
-            if (!root.postDelayed(this,550)) { reset(); return; }
+            if (!root.postDelayed(this,remaining)) { reset(); return; }
             chip.snapshot=this;
             chip.display();
         } catch (Throwable e) { reset(); ShellEntry.report(e); }
@@ -479,7 +534,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 return true;
             }
             if (owns) {
-                if (!aligned()) reset();
+                if (!aligned() && !rebaseSerial()) reset();
             } else if ((boolean)callMethod(callMethod(card,"getRecentsView"),"isGestureActive")) {
                 // Quickstep still owns the grid transforms. The actual live
                 // task is already projected at the corner in a separate layer.
@@ -595,6 +650,13 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         }
         screenshotMode=null; checkedMode=false;
         removeGhost(faded);
+        serialStart=0;
+        releaseAlignment();
+        if (chip.snapshot==this) { chip.snapshot=null; chip.display(); }
+        chip=null; card=null; thumb=root=null; observer=null;
+    }
+
+    private void releaseAlignment() {
         frame.reset(); clip.reset();
         if (owns) {
             owns=false;
@@ -603,7 +665,5 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             if (card.getTranslationX()==outTx) card.setTranslationX(tx);
             if (card.getTranslationY()==outTy) card.setTranslationY(ty);
         }
-        if (chip.snapshot==this) { chip.snapshot=null; chip.display(); }
-        chip=null; card=null; thumb=root=null; observer=null;
     }
 }

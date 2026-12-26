@@ -30,6 +30,9 @@ final class RecentFreeform implements View.OnClickListener {
     private CardBridge early;
     private boolean finishing;
     private boolean homeCleanupScheduled;
+    private static int coverReports;
+    private OverviewEntry.Chip serialChip;
+    private LiftSnapshot serialTile;
 
     private CardOrigin origin() {
         try {
@@ -121,8 +124,13 @@ final class RecentFreeform implements View.OnClickListener {
                 finish();
             };
             if (side==1 && source==null && v instanceof OverviewEntry.Chip item &&
-                    item.card==card && item.snapshot!=null && SwipeEntry.proofAvailable())
-                item.snapshot.observeDraw(drawn);
+                    item.card==card && item.snapshot!=null) {
+                serialChip=item;
+                serialTile=item.snapshot;
+                if (android.os.Build.VERSION.SDK_INT==37 && "clover".equals(android.os.Build.DEVICE))
+                    serialTile.observeSerial(start,generation);
+                if (SwipeEntry.proofAvailable()) serialTile.observeDraw(drawn);
+            }
             callMethod(overview,"switchToScreenshot",drawn);
             if (!finishing && source!=null && originChip!=null && side<0 &&
                     !originChip.drag.moving() && RemoteDock.idle()) stageTap();
@@ -406,9 +414,23 @@ final class RecentFreeform implements View.OnClickListener {
                         "clover".equals(android.os.Build.DEVICE)) {
                     try {
                         LiftSnapshot tile=OverviewEntry.cover(card);
-                        if (tile!=null && launch.replaceSplash(task,orientation,width,height,side,
-                                SystemClock.elapsedRealtime(),tile.readyToCover(launch)))
-                            callMethod(options,"setDisableStartingWindow",true);
+                        // The first serial layout can retire alignment between
+                        // the host screenshot switch and its finish callback.
+                        // valid(true) has just rechecked this exact container.
+                        if (tile==null && serialTile!=null && serialChip.card==card &&
+                                launch.coverSlot(task,orientation,width,height,side,SystemClock.elapsedRealtime()) &&
+                                !(boolean)callMethod(overview,"isGestureActive") &&
+                                serialTile.recoverStatic(serialChip,task,start,launch)) {
+                            tile=serialTile;
+                            if (coverReports++<4)
+                                android.util.Log.d("PadFlowLift","serial cover realigned");
+                        }
+                        boolean covered=tile!=null && launch.replaceSplash(task,orientation,width,height,side,
+                                SystemClock.elapsedRealtime(),tile.readyToCover(launch));
+                        if (covered) callMethod(options,"setDisableStartingWindow",true);
+                        else if (coverReports++<4) android.util.Log.d("PadFlowLift",
+                                "cover unavailable: "+(tile==null ? "released" :
+                                        tile.aligned() ? "geometry" : "unaligned"));
                     } catch (RuntimeException | LinkageError unavailable) { /* stock launch */ }
                 }
                 worker.execute(()->submit(launch,manager,options,main,context));

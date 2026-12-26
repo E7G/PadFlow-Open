@@ -40,6 +40,18 @@ public class LiftBarrierTest {
         assertFalse(next.credit(frame,1,129));
     }
 
+    @Test public void serialRecheckCannotRefreshTheLeaseOrReplaceAnOwner() {
+        assertEquals(550,LiftBarrier.remaining(72,72,100,100,false));
+        assertEquals(469,LiftBarrier.remaining(72,72,100,181,false));
+        assertEquals(310,LiftBarrier.remaining(72,72,100,340,false));
+        assertEquals(0,LiftBarrier.remaining(72,72,100,341,false));
+        assertEquals(0,LiftBarrier.remaining(72,72,100,99,false));
+        assertEquals(0,LiftBarrier.remaining(72,72,100,181,true));
+        assertEquals(0,LiftBarrier.remaining(71,72,100,181,false));
+        assertEquals(0,LiftBarrier.remaining(-1,-1,100,181,false));
+        assertEquals(0,LiftBarrier.remaining(72,72,0,181,false));
+    }
+
     private final LiftBarrier receipt=new LiftBarrier(31,1,5,100);
 
     @Test public void startupExceptionIsNeverRearmedByLoss() {

@@ -76,6 +76,8 @@ final class SwipeEntry {
     private final Runnable idle=this::clear, check=this::check, redraw=this::redraw;
     private Object consumer,handler,gesture,simulator,recentsTarget;
     private Object tile,writing;
+    private boolean keptLayer;
+    private int retained;
     private int cropWidth;
     private Matrix tileMatrix;
     private Rect tileCrop;
@@ -510,6 +512,9 @@ final class SwipeEntry {
                     transform.postScale(lift.scale,lift.scale,mapped.left,mapped.top);
                     transform.postTranslate(lift.tx,lift.ty);
                     if (!finishing && lift.corner>=0) hint.project(transform,clip);
+                    if (QUICK_GUIDE && finishing && !original && serialController!=null &&
+                            lift.keepDockLayer(task,rotation,clock,SystemClock.uptimeMillis()))
+                        keepLayer(p.thisObject);
                 } catch (Throwable e) { restore(); fail(e); }
             }
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -1614,7 +1619,32 @@ final class SwipeEntry {
         if (root!=null && touched.getRootView()==root && finishing) clear();
     }
 
+    // On gesture end, clover moves the live task below Recents and
+    // redraws it while the card is still at the grid position. Suppress
+    // just that layer write, not blur, crop, radius or the transaction.
+    // With both optional layer hints null the simulator returns before
+    // setLayer. Never assign a new z-order or touch other app targets.
+    private void keepLayer(Object source) {
+        try {
+            if (getObjectField(source,"mDrawsBelowRecents")!=Boolean.TRUE ||
+                    getObjectField(source,"mDrawAboveOtherApps")!=null ||
+                    releaseGeneration!=RemoteDock.generation() || !sameRelease() ||
+                    getObjectField(overview,"mRecentsAnimationController")!=serialController ||
+                    android.animation.ValueAnimator.getDurationScale()!=1) return;
+            setObjectField(source,"mDrawsBelowRecents",null);
+            keptLayer=true;
+            retained++;
+        } catch (RuntimeException | LinkageError unavailable) { /* host order */ }
+    }
+
     private void restore() {
+        if (keptLayer) {
+            keptLayer=false;
+            try {
+                if (getObjectField(writing,"mDrawsBelowRecents")==null)
+                    setObjectField(writing,"mDrawsBelowRecents",Boolean.TRUE);
+            } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
+        }
         mask.restore();
         if (modified!=null) { modified.set(save); modified=null; writing=null; }
     }
@@ -1773,6 +1803,9 @@ final class SwipeEntry {
     private void clear() {
         if (insets.active()) flushInsets();
         restorePeers();
+        if (retained!=0 && samples<=14)
+            android.util.Log.d("PadFlowLift","retained layer writes="+retained);
+        retained=0;
         peakPeers=0;
         submittedAt=-1;
         waitingForEnd=endWake=false;
