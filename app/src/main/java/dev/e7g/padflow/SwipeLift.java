@@ -469,6 +469,27 @@ final class SwipeLift {
         return t*t*(3-2*t);
     }
 
+    // A diagonal already shrinking into a task, not a straight overview,
+    // split, edge grab, horizontal switch or a full-screen animation.
+    boolean stackedPreview(int rotation) {
+        return live() && reachable && !released && anchored && mix>0 &&
+                x>width*.5f && currentReach()>.10f && reachLane(rotation) &&
+                crop.width>0 && crop.width<width*.60f &&
+                crop.height>0 && crop.height<height*.60f;
+    }
+
+    boolean returnedToGrid() {
+        return released && recents && corner<0 && live() && coverage<=.16f;
+    }
+
+    // On the way to the grid the card can briefly grow, then shrink
+    // again inside the old window. Size alone is not an exit signal.
+    // Only a return to the bottom band can restore early on MOVE.
+    boolean compactRetreat() {
+        return !released && corner<0 && mix>0 && (y<height*.75f ||
+                (crop.width<width*.42f && crop.height<height*.42f));
+    }
+
     boolean quickReach() { return quick && waitForLanding(); }
     int dwellMs() { return quick ? 52 : DWELL_MS; }
     private int stillMs() { return quick ? 64 : STILL_MS; }

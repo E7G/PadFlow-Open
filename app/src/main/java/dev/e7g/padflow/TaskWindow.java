@@ -2690,6 +2690,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     };
 
+    // A single, idle, already raised window can anchor a transient
+    // animation leash. No task or input ordering changes are requested.
+    boolean previewAnchor(int user) {
+        return raised && !cover.active() && m.mode==Motion.Mode.NORMAL &&
+                !lastFocused && !exiting && placementCandidate() && barTransition==null &&
+                imeCrop==0 && !veil.visible() && m.slotUser==user && aboveRecents(user);
+    }
+
     boolean aboveRecents(int user) {
         if (exiting || closed || !task.isValid() || header==null ||
                 getIntField(currentInfo,"userId")!=user || locked()) return false;

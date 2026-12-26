@@ -4,6 +4,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void previewRankOnlyForClosingFullscreenRoot() {
+        assertEquals(8,OverviewGate.previewRank(3,1,4,1,1,0,0,0,false));
+        assertEquals(6,OverviewGate.previewRank(2,0,4,1,1,10,10,0,false));
+        for (int i=0;i<10;i++) {
+            assertEquals(-1,OverviewGate.previewRank(i==0?1:i==1?9:3,i==2?-1:i==3?3:1,
+                    i==4?2:4,i==5?2:1,i==6?5:1,i==7?10:0,0,i==8?1:0,i==9));
+        }
+    }
+
+    @Test public void delayedLiftCannotOutliveAReleaseOrReplaceItsTransition() {
+        OverviewGate.PreviewOrder o=new OverviewGate.PreviewOrder();
+        assertFalse(o.change(100,99,104,true));
+        assertFalse(o.change(100,105,104,true));
+        assertFalse(o.change(100,110,120,false));
+        assertFalse(o.change(100,105,125,true));
+        assertFalse(o.change(100,120,96_000_121,true));
+        assertTrue(o.change(100,97_000_000,100_000_000,true));
+        assertFalse(o.change(100,100_000_000,110_000_000,true));
+        assertFalse(o.change(100,99_000_000,125_000_000,false));
+        assertTrue(o.change(100,110_000_000,300_000_000,false));
+        assertFalse(o.change(100,1_500_000_101,1_500_000_101,true));
+    }
+
     @Test public void pauseHandsOffToRealOverviewWithoutAnUncoveredFrame() {
         OverviewGate.GridHold h=new OverviewGate.GridHold();
         Object owner=new Object();

@@ -180,6 +180,29 @@ final class OverviewGate {
         }
     }
 
+    // Clover RecentsTransitionHandler.startAnimation: a closing non-home
+    // app target gets 3 * changeCount - changeIndex. Never apply this to
+    // the task itself or to any mixed / nested transition.
+    static int previewRank(int count,int index,int mode,int type,int window,
+                           int user,int current,int display,boolean parent) {
+        if (count<2 || count>8 || index<0 || index>=count || mode!=4 || type!=1 ||
+                window!=1 || user<0 || user!=current || display!=0 || parent) return -1;
+        return 3*count-index;
+    }
+
+    static final class PreviewOrder {
+        private long latest;
+        private boolean open;
+        boolean change(long start,long issued,long now,boolean show) {
+            if (issued<=latest || start<=0 || issued<start || now<issued) return false;
+            latest=issued;
+            if (show && (now-issued>96_000_000L || now-start>1_500_000_000L)) return false;
+            if (open==show) return false;
+            open=show;
+            return true;
+        }
+    }
+
     static boolean releaseBeforeSwitch(int id,long started,long request,long now) {
         return id>=0 && started>=0 && request>=started && request-started<=2400 &&
                 now>=request && now-request<=48;

@@ -86,6 +86,76 @@ final class SwipeEntry {
     private OverviewEntry.Chip chip;
     private Matrix matrix,modified;
     private Rect crop;
+    private StackReceipt stack,stackReturn;
+
+    // Restore the borrowed rank with the first expanded pose, not while
+    // the last compact grip is still wholly behind the stationary window.
+    private final class StackReceipt extends android.os.ResultReceiver implements Runnable {
+        final int id=task,layer;
+        final Object source=simulator;
+        final android.content.Context context=root.getContext().getApplicationContext();
+        final long opened=SystemClock.uptimeMillis();
+        int rank;
+        StackReceipt(int layer) { super(main); this.layer=layer; }
+        @Override protected void onReceiveResult(int code,android.os.Bundle ignored) {
+            if (rank==0 && (stack==this || stackReturn==this) && code>=5 && code<=24) rank=code;
+        }
+        @Override public void run() {
+            if (stackReturn==this) stackReturn=null;
+            else if (stack==this) stack=null;
+            else return;
+            main.removeCallbacks(this);
+            CornerRelay.preview(context,id,layer,null);
+        }
+        void restoreFrame(XC_MethodHook.MethodHookParam p) {
+            if (p.thisObject!=source || p.hasThrowable()) return;
+            try {
+                if (getIntField(p.args[1],"taskId")!=id) return;
+                SurfaceControl live=(SurfaceControl)getObjectField(p.args[1],"leash");
+                if (!live.isValid() || (int)callMethod(live,"getLayerId")!=layer) return;
+                // Respect any explicit layer order from the host.
+                if (rank>0 && SystemClock.uptimeMillis()-opened<1200 &&
+                        getObjectField(source,"mDrawsBelowRecents")==null &&
+                        getObjectField(source,"mDrawAboveOtherApps")==null &&
+                        getObjectField(p.args[0],"mSurface")==live) {
+                    callMethod(p.args[0],"setLayer",rank);
+                    android.util.Log.d("PadFlowLift","stack together");
+                }
+            } catch (RuntimeException | LinkageError unavailable) { /* Shell fallback */ }
+            // Keep the Shell fallback until the frame has had a chance
+            // to submit. A new gesture flushes the old receipt first.
+            if (stack==this) awaitReturn();
+            if (stackReturn==this) rank=-1;
+        }
+    }
+
+    private void awaitReturn() {
+        if (stackReturn!=null) stackReturn.run();
+        stackReturn=stack;
+        stack=null;
+        if (stackReturn!=null && !main.postDelayed(stackReturn,96)) stackReturn.run();
+    }
+
+    private void endStack() {
+        if (stack!=null) stack.run();
+    }
+
+    private void stackFrame(XC_MethodHook.MethodHookParam p) {
+        if (!lift.stackedPreview(rotation)) {
+            if (stack!=null && lift.corner!=1 && !lift.compactRetreat()) stack.restoreFrame(p);
+            return;
+        }
+        if (stack!=null) return;
+        try {
+            SurfaceControl live=(SurfaceControl)getObjectField(p.args[1],"leash");
+            int id=(int)callMethod(live,"getLayerId");
+            if (id<=0 || !valid()) return;
+            if (stackReturn!=null) stackReturn.run();
+            stack=new StackReceipt(id);
+            CornerRelay.preview(stack.context,task,id,stack);
+        } catch (RuntimeException | LinkageError unavailable) { /* keep original order */ }
+    }
+
     private int task=-1,rotation;
     private boolean finishing,dirty,posted,shown,wasFollowing,paused;
     private long down,bindTime;
@@ -340,6 +410,7 @@ final class SwipeEntry {
                 if (p.thisObject!=gesture || !finishing || Looper.myLooper()!=main.getLooper()) return;
                 boolean accepted=!p.hasThrowable() && p.args[0]==recentsTarget;
                 lift.destination(accepted);
+                if (!accepted) endStack();
                 if (!accepted) {
                     restorePeers();
                     restoreButtons();
@@ -435,6 +506,7 @@ final class SwipeEntry {
                                     callMethod(gesture,"getEndTarget")==recentsTarget,SystemClock.uptimeMillis())) {
                         reject("settle"); return;
                     }
+                    endStack();
                     forgetSnap();
                     cancelFrame();
                     awaitingSettle=false;
@@ -520,9 +592,15 @@ final class SwipeEntry {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()!=main.getLooper()) return;
                 heldCard.after(p.thisObject);
+                if (stackReturn!=null && stackReturn.rank>=0) stackReturn.restoreFrame(p);
+                if (stack!=null && finishing && lift.returnedToGrid()) stack.restoreFrame(p);
                 if (modified!=null && writing==p.thisObject) {
                     restore();
                     if (p.hasThrowable()) lift.rejectWrite();
+                    if (QUICK_GUIDE && !finishing && p.thisObject==simulator) {
+                        if (p.hasThrowable()) endStack();
+                        else stackFrame(p);
+                    }
                     if (QUICK_GUIDE && finishing && !overlapQueued && !attempted &&
                             !startup.serial(true) && !p.hasThrowable()) {
                         long now=SystemClock.uptimeMillis();
@@ -1015,6 +1093,7 @@ final class SwipeEntry {
     private void observe(Object owner,MotionEvent e) {
         int a=e.getActionMasked();
         if (a==MotionEvent.ACTION_DOWN) {
+            if (stackReturn!=null) stackReturn.run();
             RemoteDock.clear();
             heldCard.interrupt();
             snapshot.reset();
@@ -1034,6 +1113,7 @@ final class SwipeEntry {
             return;
         }
         if (owner!=consumer) return;
+        if (a==MotionEvent.ACTION_CANCEL && stack!=null) awaitReturn();
         if (e.getPointerCount()!=1 || e.getDownTime()!=down ||
                 (a!=MotionEvent.ACTION_MOVE && a!=MotionEvent.ACTION_UP)) { clear(); return; }
         lastX=e.getRawX(); lastY=e.getRawY();
@@ -1187,6 +1267,9 @@ final class SwipeEntry {
             boolean original=lift.hasOriginal();
             boolean covered=close && hint.covers(lift,lastX,lastY);
             boolean held=lift.releaseAt(lastX,lastY,time,close,covered,greenSplit);
+            // A retreat to the grid can still be completely behind the
+            // window at UP. Restore only once the host pose takes over.
+            if (lift.split()) endStack();
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
             boolean green=signalled && hint.readyFor(lift.corner);
             if ((shortTrip || (QUICK_GUIDE && green && lift.fadePeers())) &&
@@ -1801,6 +1884,7 @@ final class SwipeEntry {
     }
 
     private void clear() {
+        endStack();
         if (insets.active()) flushInsets();
         restorePeers();
         if (retained!=0 && samples<=14)

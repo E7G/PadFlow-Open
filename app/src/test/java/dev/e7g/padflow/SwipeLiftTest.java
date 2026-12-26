@@ -1271,6 +1271,55 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void previewOrderIsForMovingDiagonalOnly() {
+        for (int x:new int[]{331,600,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            s.project(42,0,0,1200,1920,235);
+            assertEquals(x==869,s.stackedPreview(0));
+            assertFalse(s.stackedPreview(1));
+            assertFalse(s.stackedPreview(2));
+            s.releaseAt(x,1280,300,false,false);
+            assertFalse(s.stackedPreview(0));
+            s.clear();
+            assertFalse(s.stackedPreview(0));
+        }
+        SwipeLift s=uprightHold(869,1280);
+        assertTrue(s.stackedPreview(0));
+        assertFalse(s.compactRetreat());
+        // Retreat past the 0.999 selection tolerance, while still compact.
+        s.move(851,1320,265);
+        s.project(42,0,0,1200,1920,267);
+        assertTrue(s.compactRetreat());
+        s.move(600,950,295);
+        s.project(42,0,0,1200,1920,296);
+        assertTrue(s.crop.width>=1200*.42f);
+        assertTrue(s.compactRetreat());
+        assertFalse(s.stackedPreview(0));
+        s.move(640,1510,372);
+        s.project(42,0,0,1200,1920,375);
+        assertFalse(s.compactRetreat());
+    }
+
+    @Test public void centerRetreatStaysAboveUntilTheGridHasTakenOver() {
+        for (boolean recents:new boolean[]{true,false}) {
+            SwipeLift s=uprightHold(869,1280);
+            s.move(600,950,650);
+            assertTrue(s.project(42,0,0,700,1120,665));
+            s.releaseAt(600,950,950,false,false);
+            assertFalse(s.returnedToGrid());
+            s.destination(recents);
+            assertEquals(-1,s.corner);
+            for (int dt:new int[]{0,30,65,90,140,160}) {
+                s.project(42,0,0,700,1120,950+dt);
+                assertEquals(recents && dt>=140,s.returnedToGrid());
+                assertFalse(s.canBridge(42));
+            }
+            s.clear();
+            assertFalse(s.returnedToGrid());
+        }
+    }
+
     @Test public void uprightHoldStartsFromSubmittedGripAndUsesOneClock() {
         int last=118;
         for (int up=366;up<=580;up++) {

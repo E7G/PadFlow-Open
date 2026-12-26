@@ -21,6 +21,24 @@ final class CornerRelay extends BroadcastReceiver {
     private android.os.IBinder launcher;
     private android.os.IBinder.DeathRecipient death;
 
+    interface Stack {
+        void change(int task,int layer,long issued,boolean show,android.os.ResultReceiver reply);
+    }
+    private Stack stack;
+    void stack(Stack value) { stack=value; }
+
+    // Only identities and the temporary leash rank cross processes.
+    static void preview(Context context,int task,int layer,android.os.ResultReceiver reply) {
+        try {
+            Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
+                    .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
+                    .putExtra("previewLayer",layer).putExtra("task",task)
+                    .putExtra("issued",SystemClock.elapsedRealtimeNanos()).putExtra("rankReceipt",reply);
+            context.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic()
+                    .setShareIdentityEnabled(true).toBundle());
+        } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
+    }
+
     static void grid(Context context,boolean visible) {
         if (sentGrid==visible) return;
         try {
@@ -155,6 +173,14 @@ final class CornerRelay extends BroadcastReceiver {
         try {
             if (!ACTION.equals(intent.getAction()) || !LAUNCHER.equals(getSentFromPackage()) ||
                     getSentFromUid()!=context.getPackageManager().getPackageUid(LAUNCHER,0)) return;
+            if (intent.hasExtra("previewLayer")) {
+                android.os.ResultReceiver receipt=intent.getParcelableExtra(
+                        "rankReceipt",android.os.ResultReceiver.class);
+                if (stack!=null) stack.change(intent.getIntExtra("task",-1),
+                        intent.getIntExtra("previewLayer",-1),intent.getLongExtra("issued",0),
+                        receipt!=null,receipt);
+                return;
+            }
             if (intent.hasExtra("grid")) {
                 receiveGrid(intent.getExtras().getBinder("owner"),intent.getBooleanExtra("grid",false));
                 return;

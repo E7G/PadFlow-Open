@@ -267,6 +267,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                         TaskWindow w=windows.get(id);
                         return w!=null && w.beforeFullscreen(user);
                     });
+                    try { offerPreview(ctrl,info,transition,user); }
+                    catch (RuntimeException | LinkageError ignored) { /* optional order only */ }
                     android.util.Log.d("PadFlowLift","preserve recents front");
                     p.setResult(null);
                 } catch (Throwable unsupported) { report(unsupported); }
@@ -274,11 +276,104 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         });
     }
 
+    private PreviewStack stack;
+
+    // The transition root sits below an always-on-top window. Raising a
+    // sibling inside that root cannot solve the occlusion. Only borrow
+    // the existing closing animation leash; never move either real task.
+    private void offerPreview(Object ctrl,Object info,Object finish,int user) {
+        if (stack!=null) stack.close();
+        if (windows.size()!=1 || Looper.myLooper()==null) return;
+        java.util.List<?> changes=(java.util.List<?>)callMethod(info,"getChanges");
+        Object match=null;
+        int task=-1,rank=-1;
+        for (int i=0;i<changes.size();i++) {
+            Object c=changes.get(i);
+            RunningTaskInfo t=(RunningTaskInfo)callMethod(c,"getTaskInfo");
+            if (t==null || (int)callMethod(c,"getMode")==3) continue;
+            if (match!=null || !getObjectField(t,"token").equals(callMethod(c,"getContainer")) ||
+                    (int)callMethod(c,"getStartRotation")!=(int)callMethod(c,"getEndRotation")) return;
+            rank=OverviewGate.previewRank(changes.size(),i,(int)callMethod(c,"getMode"),
+                    getIntField(t,"topActivityType"),(int)callMethod(t,"getWindowingMode"),
+                    getIntField(t,"userId"),user,getIntField(t,"displayId"),(boolean)callMethod(t,"hasParentTask"));
+            if (rank<0 || t.taskId<0 || windows.get(t.taskId)!=null) return;
+            task=t.taskId;
+            match=c;
+        }
+        if (match==null) return;
+        Object source=callMethod(match,"getLeash");
+        Object map=getObjectField(ctrl,"mLeashMap");
+        Object candidate=((java.util.Map<?,?>)map).get(source);
+        if (!(candidate instanceof SurfaceControl leash) || !leash.isValid() ||
+                (boolean)callMethod(leash,"isSameSurface",source)) return;
+        int layer=(int)callMethod(leash,"getLayerId");
+        if (layer<=0) return;
+        PreviewStack next=new PreviewStack(task,layer,user,rank,leash,windows.valueAt(0),
+                ()->getObjectField(ctrl,"mFinishCB")==finish && getObjectField(ctrl,"mInfo")==info &&
+                        getObjectField(ctrl,"mLeashMap")==map && ((java.util.Map<?,?>)map).get(source)==leash);
+        if (!next.shell.postDelayed(next,1800)) return;
+        stack=next;
+        relay.stack(next);
+    }
+
+    private final class PreviewStack implements CornerRelay.Stack,Runnable {
+        final Handler shell=Handler.createAsync(Looper.myLooper());
+        final OverviewGate.PreviewOrder order=new OverviewGate.PreviewOrder();
+        final long start=android.os.SystemClock.elapsedRealtimeNanos();
+        final int task,layer,user,rank;
+        final SurfaceControl leash;
+        final TaskWindow anchor;
+        final java.util.function.BooleanSupplier current;
+        boolean applied;
+
+        PreviewStack(int task,int layer,int user,int rank,SurfaceControl leash,TaskWindow anchor,
+                     java.util.function.BooleanSupplier current) {
+            this.task=task; this.layer=layer; this.user=user; this.rank=rank;
+            this.leash=leash; this.anchor=anchor; this.current=current;
+        }
+        @Override public void run() { close(); }
+
+        @Override public void change(int id,int target,long issued,boolean show,android.os.ResultReceiver reply) {
+            if (stack!=this || Looper.myLooper()!=shell.getLooper() || id!=task || layer!=target ||
+                    !order.change(start,issued,android.os.SystemClock.elapsedRealtimeNanos(),show)) return;
+            if (!show) { reset(); return; }
+            if (!leash.isValid() || !current.getAsBoolean() || windows.size()!=1 ||
+                    windows.valueAt(0)!=anchor || !anchor.previewAnchor(user)) return;
+            try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
+                callMethod(tx,"setRelativeLayer",leash,anchor.layerTask(),1);
+                tx.apply();
+                applied=true;
+                reply.send(rank,null);
+                android.util.Log.d("PadFlowLift","stack above");
+            }
+        }
+
+        void reset() {
+            if (!applied) return;
+            applied=false;
+            try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
+                if (leash.isValid() && current.getAsBoolean()) {
+                    tx.setLayer(leash,rank).apply();
+                    android.util.Log.d("PadFlowLift","stack reset");
+                }
+            } catch (RuntimeException | LinkageError unavailable) { report(unavailable); }
+        }
+
+        void close() {
+            if (stack!=this) return;
+            shell.removeCallbacks(this);
+            relay.stack(null);
+            stack=null;
+            reset();
+        }
+    }
+
     private void overview(boolean active) {
         if (caption!=null) caption.overview(active);
     }
 
     private void displayChanged() {
+        if (stack!=null) stack.close();
         slots.openFocus.cancel();
         // A display rotation can leave a freeform task's own bounds unchanged.
         // Reproject all surviving tasks, not only the one holding focus.
@@ -290,6 +385,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
 
     private void drop(int id) {
         TaskWindow w=windows.get(id);
+        if (stack!=null && stack.anchor==w) stack.close();
         windows.remove(id);
         if (w!=null) w.close(null);
     }
