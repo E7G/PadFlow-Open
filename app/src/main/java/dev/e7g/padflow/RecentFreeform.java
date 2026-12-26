@@ -306,6 +306,9 @@ final class RecentFreeform implements View.OnClickListener {
         catch (Throwable unavailable) { }
         recents.setVisibility(View.INVISIBLE);
         recents.setAlpha(1f);
+        // This hides only the view, not its launcher window. No
+        // onWindowVisibilityChanged receipt follows a forced Home cut.
+        OverviewEntry.clearGrid(recents.getContext());
     }
 
     /**
@@ -326,6 +329,7 @@ final class RecentFreeform implements View.OnClickListener {
                     Object recents=getStaticObjectField(states,"OVERVIEW");
                     Object state=callMethod(manager,"getState");
                     Object stable=callMethod(manager,"getCurrentStableState");
+                    if ((boolean)callMethod(grid,"isGestureActive")) return;
                     if (state==recents || stable==recents || grid.isShown() ||
                             grid.getVisibility()!=View.INVISIBLE) {
                         cutOverviewTail(manager,normal);

@@ -274,10 +274,11 @@ public class SideRailTest {
         assertTrue(e.hidden(SideRail.HIDE_DOTS));
         assertTrue(e.receive(request,71,0,-3600,3,slots.rail));
         assertFalse(e.expire(request));
-        for (int f:new int[]{1,2,0,3}) {
+        for (int f:new int[]{1,2,0,3,4,5,6,7,0}) {
             assertTrue(e.receive(request,71,SideRail.CHANGED,0,f,slots.rail));
             assertEquals((f&1)!=0,e.hidden(SideRail.HIDE_HANDLE));
             assertEquals((f&2)!=0,e.hidden(SideRail.HIDE_DOTS));
+            assertEquals((f&4)!=0,e.hidden(SideRail.HIDE_IN_OVERVIEW));
             assertEquals(-3600,slots.rail.position());
         }
     }
@@ -290,7 +291,7 @@ public class SideRailTest {
         assertFalse(e.receive(live,71,0,3600,0,slots.rail));
         assertFalse(e.receive(live,72,SideRail.CHANGED,0,0,slots.rail));
         assertFalse(e.receive(live,72,0,10000,0,slots.rail));
-        assertFalse(e.receive(live,72,0,3600,4,slots.rail));
+        assertFalse(e.receive(live,72,0,3600,8,slots.rail));
         assertTrue(e.receive(live,72,0,-4200,1,slots.rail));
         assertFalse(e.receive(live,72,0,0,0,slots.rail));
         assertFalse(e.receive(live,72,SideRail.CHANGED,3600,0,slots.rail));

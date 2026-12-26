@@ -187,14 +187,14 @@ final class SideRail {
     }
 
     static final String CURRENT="dev.e7g.padflow.rail.current";
-    static final int HIDE_HANDLE=1, HIDE_DOTS=2;
-    static boolean validFlags(int flags) { return (flags & ~(HIDE_HANDLE|HIDE_DOTS))==0; }
+    static final int HIDE_HANDLE=1, HIDE_DOTS=2, HIDE_IN_OVERVIEW=4;
+    static boolean validFlags(int flags) { return (flags & ~(HIDE_HANDLE|HIDE_DOTS|HIDE_IN_OVERVIEW))==0; }
 
     static final int CHANGED=1;
 
     // One authenticated mailbox. Do not show the defaults while the
     // device is still loading a saved opt-out. A drag supersedes only
-    // the saved location, not subsequent changes to the two switches.
+    // the saved location, not subsequent changes to the switches.
     static final class Entries {
         private Object ticket;
         private int owner=-1,flags=HIDE_HANDLE|HIDE_DOTS;

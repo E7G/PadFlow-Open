@@ -164,6 +164,15 @@ final class FullCaption {
 
     private int sheet=-1,railTask=-1;
 
+    private boolean gridActive;
+    void overview(boolean visible) {
+        if (visible==gridActive) return;
+        gridActive=visible;
+        if (hideInOverview()) setCover(OverviewGate.Cover.GRID,visible);
+    }
+
+    private boolean hideInOverview() { return entries.hidden(SideRail.HIDE_IN_OVERVIEW); }
+
     // Observe even non-resizable Chooser tasks before the caption gate.
     // Visibility, not focus, owns the cover while a dialog is being dragged.
     private void coverFrom(RunningTaskInfo info,boolean removed) {
@@ -184,6 +193,7 @@ final class FullCaption {
     }
 
     void coverNewWindow(TaskWindow w) {
+        if (gridActive && hideInOverview()) w.cover(OverviewGate.Cover.GRID,true);
         if (sheet>=0) w.cover(OverviewGate.Cover.SHARE,true);
     }
 
@@ -311,9 +321,11 @@ final class FullCaption {
             Object request=entries.begin(uid);
             Messenger callback=new Messenger(new Handler(shell.getLooper(),m->{
                 try {
+                    boolean oldGrid=hideInOverview();
                     boolean oldHandle=entries.hidden(SideRail.HIDE_HANDLE);
                     int oldPosition=slots.rail.position();
                     if (!entries.receive(request,m.sendingUid,m.what,m.arg1,m.arg2,slots.rail)) return true;
+                    if (oldGrid!=hideInOverview() && gridActive) setCover(OverviewGate.Cover.GRID,hideInOverview());
                     boolean hidden=entries.hidden(SideRail.HIDE_DOTS);
                     if (hideDots!=hidden) {
                         hideDots=hidden;

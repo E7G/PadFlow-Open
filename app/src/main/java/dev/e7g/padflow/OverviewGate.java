@@ -21,6 +21,29 @@ final class OverviewGate {
         boolean active() { return owners!=0; }
     }
 
+    // Trebuchet enters the live grid well before its state transition.
+    // The handler that paused and the actual grid own independent holds.
+    static final class GridHold {
+        private java.lang.ref.WeakReference<Object> swipe;
+        private boolean overview;
+
+        boolean pause(Object handler) {
+            if (handler!=null) swipe=new java.lang.ref.WeakReference<>(handler);
+            return visible();
+        }
+        boolean finish(Object handler) {
+            if (swipe!=null && swipe.get()==handler) swipe=null;
+            return visible();
+        }
+        boolean state(boolean active) {
+            overview=active;
+            return visible();
+        }
+        void reset() { overview=false; swipe=null; }
+        boolean owns(Object handler) { return swipe!=null && swipe.get()==handler; }
+        private boolean visible() { return overview || (swipe!=null && swipe.get()!=null); }
+    }
+
     static boolean omitCard(int mode,int display) {
         return mode==5 && (display==0 || display==-1);
     }

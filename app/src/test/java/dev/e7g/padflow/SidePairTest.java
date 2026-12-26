@@ -61,7 +61,7 @@ public class SidePairTest {
     }
 
     @Test public void flagsAreIndependent() {
-        for (int i=-1;i<6;i++) assertEquals(i>=0 && i<=3,SideRail.validFlags(i));
+        for (int i=-1;i<10;i++) assertEquals(i>=0 && i<8,SideRail.validFlags(i));
     }
 
     @Test public void stalePanelNeedsANewBoundClickWithoutExtendingTheOriginalOffer() {

@@ -26,7 +26,7 @@ import java.util.ArrayList;
 
 /** No exported command channel: a launch is always an explicit user selection. */
 public class Picker extends Activity {
-    /** Stores bounded rail placement and two visual preferences. No system settings. */
+    /** Stores bounded rail placement and visual preferences. No system settings. */
     public static final class RailStore extends android.content.BroadcastReceiver {
         // Main looper only. No Activity or task references. An app restart
         // gets a fresh mailbox on the next settings visit.
@@ -155,12 +155,14 @@ public class Picker extends Activity {
     private void preferences() {
         var prefs=getSharedPreferences("sidebar",MODE_PRIVATE);
         int flags=prefs.getInt("hidden",0);
-        boolean[] show={(flags&SideRail.HIDE_HANDLE)==0,(flags&SideRail.HIDE_DOTS)==0};
+        boolean[] show={(flags&SideRail.HIDE_HANDLE)==0,(flags&SideRail.HIDE_DOTS)==0,
+                (flags&SideRail.HIDE_IN_OVERVIEW)==0};
         new android.app.AlertDialog.Builder(this).setTitle("小窗入口")
-                .setMultiChoiceItems(new String[]{"显示侧边栏","显示全屏应用顶部三点"},show,
+                .setMultiChoiceItems(new String[]{"显示侧边栏","显示全屏应用顶部三点","任务视图中保留悬浮小窗"},show,
                         (dlg,index,on)->show[index]=on)
                 .setPositiveButton("完成",(dlg,which)->{
-                    int hidden=(show[0] ? 0 : SideRail.HIDE_HANDLE)|(show[1] ? 0 : SideRail.HIDE_DOTS);
+                    int hidden=(show[0] ? 0 : SideRail.HIDE_HANDLE)|(show[1] ? 0 : SideRail.HIDE_DOTS)|
+                            (show[2] ? 0 : SideRail.HIDE_IN_OVERVIEW);
                     prefs.edit().putInt("hidden",hidden).apply();
                     RailStore.update(hidden);
                 })

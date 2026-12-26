@@ -25,6 +25,48 @@ final class OverviewEntry {
     private static final int ID=View.generateViewId();
     private static final int MENU_ID=View.generateViewId();
     private static boolean menuInstalled;
+    private static final OverviewGate.GridHold gridHold=new OverviewGate.GridHold();
+
+    static void clearGrid(android.content.Context context) {
+        gridHold.reset();
+        CornerRelay.grid(context,false);
+    }
+
+    private static void installGridPause(ClassLoader loader,Class<?> grid) {
+        Class<?> swipe=findClass(QUICK+"AbsSwipeUpHandler",loader);
+        XC_MethodHook end=new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!gridHold.owns(p.thisObject)) return;
+                android.content.Context app=android.app.AndroidAppHelper.currentApplication();
+                boolean visible=gridHold.finish(p.thisObject);
+                if (app!=null) CornerRelay.grid(app,visible);
+            }
+        };
+        // Install cleanup first. Replacement gestures cannot release another
+        // handler's hold and ordinary quick switches never acquire one.
+        findAndHookMethod(swipe,"invalidateHandlerWithLauncher",end);
+        // onGestureCancelled starts the return animation. Wait for its
+        // actual invalidation instead of exposing windows over a moving card.
+        findAndHookMethod(QUICK+"AbsSwipeUpHandler$2",loader,"onMotionPauseDetected",new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || android.os.Looper.myLooper()!=android.os.Looper.getMainLooper()) return;
+                try {
+                    Object handler=getObjectField(p.thisObject,"this$0");
+                    if (!getBooleanField(handler,"mGestureStarted") ||
+                            !getBooleanField(handler,"mHasMotionEverBeenPaused") ||
+                            getBooleanField(handler,"mIsSwipeForSplit") ||
+                            !(getObjectField(handler,"mRecentsView") instanceof View view) ||
+                            !grid.isInstance(view) || !view.isAttachedToWindow() ||
+                            view.getDisplay()==null || view.getDisplay().getDisplayId()!=0 ||
+                            view.getWindowVisibility()!=View.VISIBLE) return;
+                    Object state=getObjectField(handler,"mGestureState");
+                    if (state==null || callMethod(state,"getEndTarget")!=null ||
+                            (boolean)callMethod(state,"isHandlingAtomicEvent")) return;
+                    CornerRelay.grid(view.getContext(),gridHold.pause(handler));
+                } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
+            }
+        });
+    }
 
     // Trebuchet creates and measures the app menu for each showing. Use
     // its themed row and orientation policy, not an overlay on every card.
@@ -199,18 +241,20 @@ final class OverviewEntry {
                 Object next=p.args[0];
                 boolean active=next==overview || next==modalState || next==split;
                 if (active || !"onStateTransitionStart".equals(p.method.getName()))
-                    CornerRelay.grid(view.getContext(),active && view.getWindowVisibility()==View.VISIBLE);
+                    CornerRelay.grid(view.getContext(),gridHold.state(active && view.getWindowVisibility()==View.VISIBLE));
             }
         };
         Class<?> parent=findClass(QUICK+"views.RecentsView",loader);
         findAndHookMethod(parent,"onWindowVisibilityChanged",int.class,new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (grid.isInstance(p.thisObject) && (int)p.args[0]!=View.VISIBLE)
-                    CornerRelay.grid(((View)p.thisObject).getContext(),false);
+                    clearGrid(((View)p.thisObject).getContext());
             }
         });
         findAndHookMethod(grid,"onStateTransitionComplete",state,watch);
         findAndHookMethod(grid,"onStateTransitionStart",state,watch);
+        try { installGridPause(loader,grid); }
+        catch (Throwable unavailable) { ShellEntry.report(unavailable); }
 
         // Filter the local layout plan BEFORE page counts and binding. Do
         // not mutate the cached list, pooled views, split groups or WM tasks.
@@ -329,7 +373,7 @@ final class OverviewEntry {
                     android.view.Display display=host.getDisplay();
                     if (display!=null && display.getDisplayId()==0) {
                         RemoteDock.clear();
-                        CornerRelay.grid(host,false);
+                        clearGrid(host);
                     }
                 }
             });

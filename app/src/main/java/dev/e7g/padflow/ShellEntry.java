@@ -119,7 +119,6 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             if (!w.update(info,handoff.arrivals,relay.ticket)) drop(id);
                             else {
                                 w.acceptHint(relay.ticket);
-                                if (gridVisible) w.cover(OverviewGate.Cover.GRID,true);
                                 if (caption!=null) caption.coverNewWindow(w);
                             }
                         } catch (Throwable failure) {
@@ -275,13 +274,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         });
     }
 
-    private boolean gridVisible;
     private void overview(boolean active) {
-        gridVisible=active;
-        for (int i=windows.size()-1;i>=0;i--) {
-            try { windows.valueAt(i).cover(OverviewGate.Cover.GRID,active); }
-            catch (Throwable failure) { report(failure); }
-        }
+        if (caption!=null) caption.overview(active);
     }
 
     private void displayChanged() {

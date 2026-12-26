@@ -4,6 +4,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void pauseHandsOffToRealOverviewWithoutAnUncoveredFrame() {
+        OverviewGate.GridHold h=new OverviewGate.GridHold();
+        Object owner=new Object();
+        assertFalse(h.state(false));
+        assertTrue(h.pause(owner));
+        assertTrue(h.state(false));
+        assertTrue(h.state(true));
+        assertTrue(h.finish(owner));
+        assertFalse(h.state(false));
+    }
+
+    @Test public void cancelledOrReplacedPauseReleasesOnlyTheMatchingOwner() {
+        OverviewGate.GridHold h=new OverviewGate.GridHold();
+        Object a=new Object(),b=new Object();
+        assertTrue(h.pause(a));
+        assertTrue(h.pause(b));
+        assertTrue(h.finish(a));
+        assertTrue(h.owns(b));
+        assertFalse(h.finish(b));
+        assertTrue(h.state(true));
+        assertTrue(h.pause(a));
+        h.reset();
+        assertFalse(h.owns(a));
+        assertFalse(h.finish(a));
+    }
+
     @Test public void onlyFreeformOnDefaultOrUnassignedDisplay() {
         for (int mode=0;mode<=6;mode++) {
             assertEquals(mode==5,OverviewGate.omitCard(mode,0));
