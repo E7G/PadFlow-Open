@@ -29,7 +29,6 @@ final class RecentFreeform implements View.OnClickListener {
     private OverviewEntry.Chip originChip;
     private CardBridge early;
     private boolean finishing;
-    private boolean homeCleanupScheduled;
     private static int coverReports;
     private OverviewEntry.Chip serialChip;
     private LiftSnapshot serialTile;
@@ -204,47 +203,10 @@ final class RecentFreeform implements View.OnClickListener {
                     callMethod(manager,"getState")==recents,callMethod(manager,"getCurrentStableState")==recents,
                     (boolean)callMethod(overview,"isSplitSelectionActive"),OverviewEntry.isModal(overview),
                     (boolean)callMethod(overview,"isGestureActive"));
-            // The freeform root can become focused one or two launcher
-            // traversals after Quickstep's finish callback.  The stock
-            // callback may then re-apply OVERVIEW and leave the task grid as
-            // a visible background behind the new window.  OS4 clears that
-            // stale launcher surface after the root is accepted.  Schedule a
-            // bounded post-launch receipt so a late state write cannot
-            // resurrect the grid, while a failed launch still keeps the
-            // normal Overview rollback.
-            if (launch!=null && !homeCleanupScheduled) {
-                homeCleanupScheduled=true;
-                settleLauncherHome(manager,grid,launch.task);
-            }
-            // Once WM has confirmed the exact task as a visible freeform
-            // root, the remaining Recents animation is only launcher chrome.
-            // OS4 leaves the overview surface immediately at this point;
-            // keeping it interactive makes the task-view grid flash above
-            // the newly opened window and lets a second gesture hit Recents.
-            // This proof is stricter than a launch receipt and does not run
-            // for a failed or still-fullscreen start.
-            if (launch!=null && focusedFreeform(launch.task)) {
-                // Focus can precede the first app buffer. Keep the same
-                // corner cover as the slower launcher callback below.
-                if (side==1 && source==null && selection==RemoteDock.selection()) {
-                    try { RemoteDock.pin(launch,OverviewEntry.cover(card)); }
-                    catch (Throwable unavailable) { ShellEntry.report(unavailable); }
-                }
-                Object normal=getStaticObjectField(states,"NORMAL");
-                cutOverviewTail(manager,normal);
-                finishLauncherHome(manager,overview);
-                if (callMethod(manager,"getState")==normal &&
-                        callMethod(manager,"getCurrentStableState")==normal)
-                    ShellEntry.liftPhase(19);
-                return;
-            }
-            // Once the exact task is already the focused freeform root, the
-            // remaining Overview animation is only launcher chrome.  Do not
-            // leave the task-view grid interactive over the newly opened
-            // window; finish the launcher state immediately on the clover
-            // swipe path.  Before this proof, retain the normal gate below.
-            if (action==OverviewGate.Grid.UNSETTLED && side>=0 && source==null &&
-                    launch!=null && focusedFreeform(launch.task)) action=OverviewGate.Grid.LEAVE;
+            // This callback already owns a successful task-id launch. A
+            // synchronous focus query cannot tell whether the user opened
+            // another Overview. Only finish this selection's stable grid
+            // or wait for its own animation, never poll on later frames.
             if (action==OverviewGate.Grid.KEEP) return;
             if (wait!=null) {
                 if (!wait.accept(now,manager,getIntField(getObjectField(manager,"mConfig"),"changeId"),
@@ -277,13 +239,8 @@ final class RecentFreeform implements View.OnClickListener {
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
-    /**
-     * The freeform root is already visible and focused at this point. The
-     * remaining AnimatorSet is launcher chrome only; cancel it before the
-     * non-animated NORMAL state write so Overview cannot paint one more task
-     * grid frame above the newly opened window. Failed launches never call
-     * this helper and retain the normal rollback animation.
-     */
+    // The launch succeeded and its own Overview is stable. Drop only
+    // remaining launcher chrome before the non-animated NORMAL write.
     private static void cutOverviewTail(Object manager,Object normal) {
         try {
             Object config=getObjectField(manager,"mConfig");
@@ -298,8 +255,7 @@ final class RecentFreeform implements View.OnClickListener {
     }
 
     /**
-     * HyperOS/BetterYAMF clears the launcher-owned Overview properties after
-     * the freeform root is confirmed.  A plain goToState(NORMAL) can leave a
+     * After the successful task launch, a plain goToState(NORMAL) can leave a
      * stale RecentsView alpha/freeze flag alive for one more traversal, which
      * is the task-grid flash seen above the new window.  Run the stock state
      * reapplication and hide only the already-finished Overview view; this is
@@ -323,45 +279,6 @@ final class RecentFreeform implements View.OnClickListener {
         // This hides only the view, not its launcher window. No
         // onWindowVisibilityChanged receipt follows a forced Home cut.
         OverviewEntry.clearGrid(recents.getContext());
-    }
-
-    /**
-     * Re-apply the BetterYAMF/HyperOS home cleanup only while this exact task
-     * is already the visible freeform root.  The short bounded retry covers
-     * the WM/Launcher ordering on clover without disabling a later, explicit
-     * invocation of Recents.
-     */
-    private static void settleLauncherHome(Object manager,View grid,int task) {
-        final long[] delays={0,16,48,96,180,320,560};
-        for (long delay:delays) {
-            if (!grid.postDelayed(()->{
-                try {
-                    if (!grid.isAttachedToWindow() || !focusedFreeform(task)) return;
-                    Class<?> states=findClass("com.android.launcher3.LauncherState",
-                            grid.getContext().getClassLoader());
-                    Object normal=getStaticObjectField(states,"NORMAL");
-                    Object recents=getStaticObjectField(states,"OVERVIEW");
-                    Object state=callMethod(manager,"getState");
-                    Object stable=callMethod(manager,"getCurrentStableState");
-                    if ((boolean)callMethod(grid,"isGestureActive")) return;
-                    if (state==recents || stable==recents || grid.isShown() ||
-                            grid.getVisibility()!=View.INVISIBLE) {
-                        cutOverviewTail(manager,normal);
-                        finishLauncherHome(manager,grid);
-                    }
-                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
-            },delay)) break;
-        }
-    }
-
-    private static boolean focusedFreeform(int task) {
-        try {
-            Object service=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
-            Object root=callMethod(service,"getFocusedRootTaskInfo");
-            return root!=null && getIntField(root,"taskId")==task &&
-                    getIntField(root,"displayId")==0 && getIntField(root,"windowingMode")==5 &&
-                    getBooleanField(root,"isVisible");
-        } catch (Throwable unavailable) { return false; }
     }
 
     // Quickstep writes mState at animation start, mCurrentStableState at
