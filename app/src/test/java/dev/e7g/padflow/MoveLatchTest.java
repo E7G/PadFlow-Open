@@ -8,6 +8,43 @@ public class MoveLatchTest {
     static final long MS=1_000_000L,F=3000*MS;
     final MoveLatch latch=new MoveLatch();
 
+    @Test public void miniBypassNeedsAFreshMoveFromThisGesture() {
+        MoveLatch.Grab grab=new MoveLatch.Grab();
+        assertFalse(grab.take(F,F));
+        grab.begin(F,60);
+        assertFalse(grab.take(F,F-1));
+        assertFalse(grab.take(F,F+1));
+        assertFalse(grab.take(F+17*MS,F));
+        assertTrue(grab.take(F+17*MS,F+MS));
+        assertFalse(grab.take(F+24*MS,F+24*MS));
+        assertFalse(grab.take(F+25*MS,F+17*MS));
+        assertTrue(grab.take(F+25*MS,F+25*MS));
+        grab.clear();
+        assertFalse(grab.take(F+50*MS,F+50*MS));
+    }
+
+    @Test public void miniGrabEndsEvenWithAContinuousStream() {
+        MoveLatch.Grab grab=new MoveLatch.Grab();
+        long end=F+EdgeSlots.Advance.HOLD*MS;
+        grab.begin(F,60);
+        for (long n=F;n<end;n+=10*MS) assertTrue(grab.take(n,n));
+        assertFalse(grab.take(end,end));
+        assertFalse(grab.active(F+MS));
+        grab.begin(end,60);
+        assertTrue(grab.take(end,end));
+    }
+
+    @Test public void unsupportedClockKeepsNormalSampling() {
+        MoveLatch.Grab grab=new MoveLatch.Grab();
+        for (float hz:new float[]{0,58,62,90,120,Float.NaN}) {
+            grab.begin(F,hz);
+            assertFalse(grab.take(F,F));
+        }
+        grab.begin(F,60);
+        assertFalse(grab.take(F-1,F-1));
+        assertFalse(grab.active(F));
+    }
+
     private long plan(long id,long elapsed,long budget) {
         return latch.plan(id,F,F+elapsed,F+budget,F+48*MS,MoveLatch.MAX_WAIT_NS);
     }

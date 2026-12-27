@@ -67,6 +67,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean barWait;
     private boolean tracking;
     private final MoveLatch latch=new MoveLatch();
+    private final MoveLatch.Grab miniGrab=new MoveLatch.Grab();
     private final MoveSample samples=new MoveSample();
     // Use the same Shell looper as input, without waiting behind a view
     // traversal barrier. Other callbacks keep their original ordering.
@@ -3089,8 +3090,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 borrowedDrag=titleFinger && drawn==Motion.Mode.MINI && !lastFocused &&
                         m.visualMode()==Motion.Mode.MINI && (e.getFlags()&3)==0 &&
                         view==header ? slots.borrow(m,SystemClock.elapsedRealtime()) : null;
-                if (borrowedDrag!=null) ShellEntry.liftPhase(50);
-                else order=focus(titleFinger);
+                if (borrowedDrag!=null) {
+                    ShellEntry.liftPhase(50);
+                    miniGrab.begin(e.getEventTimeNanos(),context.getDisplay().getRefreshRate());
+                } else order=focus(titleFinger);
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
@@ -3210,6 +3213,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         !finishTitleFocus()) titleDrop.clear();
                 if (tracking) velocity.sample(e.getEventTime(),x,y);
                 if (directTouch && dragged) {
+                    if (borrowedDrag!=null) {
+                        ShellEntry.liftPhase(55);
+                        if (moveBorrowedMini(e.getEventTimeNanos())) return false;
+                    }
                     samples.add(e.getEventTimeNanos(),m.x,m.y);
                     latch.input();
                     if (latch.lifting() && titleStart.active()) {
@@ -3429,9 +3436,32 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return m.mode==Motion.Mode.MINI ? steadyMini() : simpleMove();
     }
 
+    // The mini and its touch surface already share a parent. During
+    // OPEN, do not make a fresh finger position wait for a layout pass
+    // followed by another delayed sample. Never touch an armed timeline.
+    private boolean moveBorrowedMini(long event) {
+        if (latch.armed() || !pending.isEmpty() || entry.active() || barPose!=null ||
+                (borrowedDrag.finished && !borrowedDrag.landed) ||
+                !steadyMini() || !task.isValid() || !miniGrab.take(System.nanoTime(),event)) return false;
+        latch.reset();
+        samples.reset();
+        frame.setPosition(task,m.x,m.y).apply();
+        miniFrames++;
+        ShellEntry.liftPhase(56);
+        return true;
+    }
+
     private boolean lateMove(Choreographer.FrameData pulse) {
         if (!directTouch) return false;
         if (latch.armed()) motionQueue.removeCallbacks(publishMove);
+        // A stale or coalesced sample still gets the ordinary frame.
+        // Do not arm a delay that can later replay a pre-grab position.
+        if (borrowedDrag!=null && miniGrab.active(System.nanoTime())) {
+            latch.reset();
+            samples.reset();
+            ShellEntry.liftPhase(57);
+            return false;
+        }
         if (!latch.needsCatchUp() && dragged && !TitleDrop.target(lastZone) && !pullTarget.withdrawing() &&
                 canSampleMove()) {
             long now=System.nanoTime();
@@ -4104,6 +4134,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         samples.reset();
         directTouch=false;
         borrowedDrag=null;
+        miniGrab.clear();
         velocity.clear(); tracking=false; source=null; lastZone=-1;
         if (header!=null) {
             header.pressTitle(false);

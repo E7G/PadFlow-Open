@@ -2,6 +2,36 @@ package dev.e7g.padflow;
 
 /** A one-use ticket for one preferred timeline. No FrameData escapes its callback. */
 final class MoveLatch {
+    // A real grab of a mini already translating during another OPEN.
+    // Keep no coordinates, timer or frame ticket. A burst may update the
+    // model many times; only a fresh sample may bypass the next pulse.
+    static final class Grab {
+        private long down=-1,last=-1;
+
+        void begin(long event,float hz) {
+            down=event>=0 && hz>=59 && hz<=61 ? event : -1;
+            last=-1;
+        }
+
+        boolean active(long now) {
+            if (down<0) return false;
+            if (now<down || now-down>=EdgeSlots.Advance.HOLD*1_000_000L) {
+                clear();
+                return false;
+            }
+            return true;
+        }
+
+        boolean take(long now,long event) {
+            if (!active(now) || event<down || event>now || now-event>16_000_000L ||
+                    (last>=0 && (event<=last || now-last<8_000_000L))) return false;
+            last=now;
+            return true;
+        }
+
+        void clear() { down=last=-1; }
+    }
+
     static final long WAIT_NS=10_000_000L;
     static final long MAX_WAIT_NS=12_000_000L;
     private static final long RESERVE_NS=5_000_000L;
