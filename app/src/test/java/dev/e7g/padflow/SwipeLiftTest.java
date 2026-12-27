@@ -1320,6 +1320,40 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void cancelBlendsTheSubmittedBoundsNotTheResetDisplacement() {
+        for (boolean wide:new boolean[]{false,true}) {
+            float w=wide ? 224 : 192,h=277;
+            float width=wide ? 1890 : 1168,height=wide ? 1140 : 1867;
+            var p=new SwipeLift.CancelPose(100,760,1037,w,h);
+            float previous=h;
+            for (int i=0;i<160;i++) {
+                float x=212-i,y=19-i*.1f;
+                assertTrue(p.sample(100+i,x,y,width,height));
+                float visible=height*p.scale*(1-p.crop.trim);
+                assertEquals(w+(width-w)*p.phase,width*p.scale*(1-2*p.crop.inset),.002);
+                assertEquals(760+(x-760)*p.phase,x+p.dx+width*p.scale*p.crop.inset,.002);
+                assertEquals(1037+(y-1037)*p.phase,y+p.dy,.002);
+                assertTrue(visible>=previous-.001 && visible-previous<16);
+                if (i==0) assertEquals(h,visible,.001);
+                previous=visible;
+            }
+            assertEquals(height,previous,1);
+            assertFalse(p.sample(260,0,0,width,height));
+        }
+    }
+
+    @Test public void cancelDoesNotRestartOnRepeatedFrameOrBadGeometry() {
+        var p=new SwipeLift.CancelPose(100,760,1037,192,277);
+        assertTrue(p.sample(97,0,0,1200,1920));
+        assertEquals(0,p.phase,0);
+        assertTrue(p.sample(180,0,0,1200,1920));
+        assertTrue(p.sample(176,0,0,1200,1920));
+        assertEquals(.5f,p.phase,0);
+        assertFalse(p.sample(190,0,0,0,1920));
+        assertFalse(p.sample(190,Float.NaN,0,1200,1920));
+        assertFalse(p.sample(75,0,0,1200,1920));
+    }
+
     @Test public void uprightInsetsOnlyInsideConfirmedRightReachSettle() {
         for (int i=0;i<7;i++) {
             SwipeLift s=uprightHold(869,1280);

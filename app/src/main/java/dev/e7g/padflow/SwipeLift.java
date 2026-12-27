@@ -469,6 +469,37 @@ final class SwipeLift {
         return t*t*(3-2*t);
     }
 
+    // The host resets displacement to zero synchronously on ACTION_CANCEL.
+    // Ease from the last submitted screen rectangle into its moving return
+    // pose. A uniform scale plus the minimum crop avoids stretching the app.
+    static final class CancelPose {
+        static final int MS=160;
+        final DockCrop crop=new DockCrop();
+        final float x,y,w,h;
+        final long start;
+        float phase,scale,dx,dy;
+
+        CancelPose(long start,float x,float y,float w,float h) {
+            this.start=start; this.x=x; this.y=y; this.w=w; this.h=h;
+        }
+
+        boolean sample(long now,float left,float top,float width,float height) {
+            if (now>=start+MS || now<start-24 || !(width>0 && height>0 && w>0 && h>0) ||
+                    !Float.isFinite(x+y+w+h+left+top+width+height)) return false;
+            float u=Math.max(0,(now-start)/(float)MS);
+            phase=Math.max(phase,u*u*(3-2*u));
+            float rest=1-phase;
+            float sx=phase+rest*w/width,sy=phase+rest*h/height;
+            scale=Math.max(sx,sy);
+            if (!(scale>0 && Float.isFinite(scale))) return false;
+            crop.inset=.5f*(1-sx/scale);
+            crop.trim=1-sy/scale;
+            dx=(x-left)*rest-width*scale*crop.inset;
+            dy=(y-top)*rest;
+            return Float.isFinite(dx+dy);
+        }
+    }
+
     // A diagonal already shrinking into a task, not a straight overview,
     // split, edge grab, horizontal switch or a full-screen animation.
     boolean stackedPreview(int rotation) {

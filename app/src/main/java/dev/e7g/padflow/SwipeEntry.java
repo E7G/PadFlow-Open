@@ -87,6 +87,81 @@ final class SwipeEntry {
     private Matrix matrix,modified;
     private Rect crop;
     private StackReceipt stack,stackReturn;
+    private final RectF compactBox=new RectF();
+    private Object compactTarget;
+    private CancelReturn cancelTail;
+
+    // Keep no MotionEvent, screenshot or second animator. Only the original
+    // simulator can ease this task, and only on its own transaction writes.
+    private final class CancelReturn implements Runnable {
+        final Object source=simulator,target=compactTarget,owner=handler;
+        final Object controller=getObjectField(owner,"mRecentsAnimationController");
+        final View host=root;
+        final int orientation=rotation,id=task;
+        final Matrix transform=matrix,backup=new Matrix();
+        final Rect clip=crop;
+        final LiveClip narrow=new LiveClip();
+        final SwipeLift.CancelPose pose=new SwipeLift.CancelPose(SystemClock.uptimeMillis(),
+                compactBox.left,compactBox.top,compactBox.width(),compactBox.height());
+        final int radius=Math.round(12*host.getResources().getDisplayMetrics().density);
+        boolean active;
+        int bufferWidth;
+
+        void before(Object app) {
+            if (active) return;
+            if (app!=target || !host.isAttachedToWindow() || host.getDisplay()==null ||
+                    host.getDisplay().getRotation()!=orientation || clip.isEmpty() ||
+                    !transform.isAffine() || controller!=getObjectField(owner,"mRecentsAnimationController") ||
+                    getIntField(app,"taskId")!=id ||
+                    !(getObjectField(app,"leash") instanceof SurfaceControl leash) || !leash.isValid() ||
+                    getObjectField(source,"mMatrix")!=transform || getObjectField(source,"mTmpCropRect")!=clip) {
+                run(); return;
+            }
+            mapped.set(clip);
+            if (!transform.mapRect(mapped) || !pose.sample(
+                    android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                    mapped.left,mapped.top,mapped.width(),mapped.height())) { run(); return; }
+            backup.set(transform);
+            bufferWidth=clip.width();
+            active=true;
+            narrow.apply(clip,transform,mapped,pose.crop,1);
+            transform.postScale(pose.scale,pose.scale,mapped.left,mapped.top);
+            transform.postTranslate(pose.dx,pose.dy);
+        }
+
+        float corner(float original) {
+            float factor=pose.scale*mapped.width()/bufferWidth;
+            if (!(factor>.001f && Float.isFinite(factor+original))) return original;
+            float r=Math.min(clip.width()*.25f,radius/factor);
+            return original+(r-original)*(1-pose.phase);
+        }
+
+        void restorePose() {
+            if (!active) return;
+            active=false;
+            narrow.restore();
+            transform.set(backup);
+        }
+
+        @Override public void run() {
+            if (cancelTail!=this) return;
+            restorePose();
+            main.removeCallbacks(this);
+            cancelTail=null;
+        }
+    }
+
+    private void prepareReturn(MotionEvent event) {
+        if (!QUICK_GUIDE || compactTarget==null || finishing || !valid() ||
+                event.getPointerCount()!=1 || event.getDownTime()!=down ||
+                !lift.stackedPreview(rotation) || compactBox.isEmpty() ||
+                android.animation.ValueAnimator.getDurationScale()!=1 ||
+                getObjectField(consumer,"mInteractionHandler")!=handler ||
+                callMethod(gesture,"getEndTarget")!=null) return;
+        CancelReturn tail=new CancelReturn();
+        if (tail.controller!=null && tail.controller==getObjectField(overview,"mRecentsAnimationController") &&
+                main.postDelayed(tail,SwipeLift.CancelPose.MS+40)) cancelTail=tail;
+    }
 
     // Restore the borrowed rank with the first expanded pose, not while
     // the last compact grip is still wholly behind the stationary window.
@@ -133,7 +208,8 @@ final class SwipeEntry {
         if (stackReturn!=null) stackReturn.run();
         stackReturn=stack;
         stack=null;
-        if (stackReturn!=null && !main.postDelayed(stackReturn,96)) stackReturn.run();
+        int timeout=cancelTail!=null ? SwipeLift.CancelPose.MS+40 : 96;
+        if (stackReturn!=null && !main.postDelayed(stackReturn,timeout)) stackReturn.run();
     }
 
     private void endStack() {
@@ -534,6 +610,11 @@ final class SwipeEntry {
         });
         findAndHookMethod(Q+"util.TaskViewSimulator",loader,"getCurrentCornerRadius",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()==main.getLooper() && cancelTail!=null && cancelTail.active &&
+                        p.thisObject==cancelTail.source && !p.hasThrowable() && p.getResult() instanceof Float value) {
+                    p.setResult(cancelTail.corner(value));
+                    return;
+                }
                 // Buffer-space radius, only inside the matching live-tile write.
                 if (modified!=null && p.thisObject==writing && Looper.myLooper()==main.getLooper() &&
                         !p.hasThrowable() && p.getResult() instanceof Float radius)
@@ -547,6 +628,11 @@ final class SwipeEntry {
                 if (modified!=null || Looper.myLooper()!=main.getLooper()) return;
                 try {
                     if (simulator==null) {
+                        if (cancelTail!=null && p.thisObject==cancelTail.source) {
+                            try { cancelTail.before(p.args[1]); }
+                            catch (RuntimeException | LinkageError unavailable) { cancelTail.run(); }
+                            return;
+                        }
                         heldCard.before(p.thisObject,p.args[1]);
                         return;
                     }
@@ -593,9 +679,21 @@ final class SwipeEntry {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()!=main.getLooper()) return;
                 heldCard.after(p.thisObject);
-                if (stackReturn!=null && stackReturn.rank>=0) stackReturn.restoreFrame(p);
+                if (cancelTail!=null && p.thisObject==cancelTail.source) {
+                    cancelTail.restorePose();
+                    if (p.hasThrowable()) cancelTail.run();
+                }
+                if (stackReturn!=null && stackReturn.rank>=0 &&
+                        (cancelTail==null || cancelTail.pose.phase>=.56f)) stackReturn.restoreFrame(p);
                 if (stack!=null && finishing && lift.returnedToGrid()) stack.restoreFrame(p);
                 if (modified!=null && writing==p.thisObject) {
+                    if (QUICK_GUIDE && !finishing && p.thisObject==simulator) {
+                        compactTarget=null;
+                        if (!p.hasThrowable() && lift.stackedPreview(rotation)) {
+                            compactBox.set(crop);
+                            if (modified.mapRect(compactBox)) compactTarget=p.args[1];
+                        }
+                    }
                     restore();
                     if (p.hasThrowable()) lift.rejectWrite();
                     if (QUICK_GUIDE && !finishing && p.thisObject==simulator) {
@@ -1092,6 +1190,7 @@ final class SwipeEntry {
     private void observe(Object owner,MotionEvent e) {
         int a=e.getActionMasked();
         if (a==MotionEvent.ACTION_DOWN) {
+            if (cancelTail!=null) cancelTail.run();
             if (stackReturn!=null) stackReturn.run();
             RemoteDock.clear();
             heldCard.interrupt();
@@ -1112,7 +1211,10 @@ final class SwipeEntry {
             return;
         }
         if (owner!=consumer) return;
-        if (a==MotionEvent.ACTION_CANCEL && stack!=null) awaitReturn();
+        if (a==MotionEvent.ACTION_CANCEL) {
+            prepareReturn(e);
+            if (stack!=null) awaitReturn();
+        }
         if (e.getPointerCount()!=1 || e.getDownTime()!=down ||
                 (a!=MotionEvent.ACTION_MOVE && a!=MotionEvent.ACTION_UP)) { clear(); return; }
         lastX=e.getRawX(); lastY=e.getRawY();
@@ -1695,6 +1797,7 @@ final class SwipeEntry {
     }
 
     void interrupt(View touched) {
+        if (cancelTail!=null) cancelTail.run();
         RemoteDock.clear();
         heldCard.interrupt();
         snapshot.reset();
@@ -1915,6 +2018,7 @@ final class SwipeEntry {
         restore();
         lift.clear();
         endScope=consumer=handler=gesture=simulator=tile=null;
+        compactTarget=null;
         tileMatrix=null; tileCrop=null;
         root=overview=card=null;
         chip=null; matrix=null; crop=null;
