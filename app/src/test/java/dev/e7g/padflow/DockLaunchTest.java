@@ -29,6 +29,20 @@ public class DockLaunchTest {
             assertFalse(DockLaunch.keepsTile(other,false));
     }
 
+    @Test public void leftTileMustMatchBothGeometryAndOriginalSide() {
+        DockLaunch wide=new DockLaunch(73,0,1920,1200,1.75f,601,156,718,888,1,1000);
+        DockLaunch tall=new DockLaunch(73,0,1200,1920,1.75f,241,443,718,1033,0,1000);
+        assertTrue(wide.replaceSplash(73,1,1920,1200,0,1030,true));
+        assertTrue(tall.coverSlot(73,0,1200,1920,0,1280));
+        assertFalse(tall.coverSlot(73,0,1200,1920,1,1080));
+        assertFalse(tall.coverSlot(73,0,1200,1920,0,1281));
+        assertFalse(wide.coverSlot(73,1,1920,1200,-1,1080));
+        assertFalse(wide.coverSlot(73,1,1920,1200,1,1080));
+        assertFalse(DockLaunch.coverBounds(0,0,1200,1920,22,70,192,277));
+        assertFalse(DockLaunch.coverBounds(0,0,1200,1920,987,70,192,277));
+        assertFalse(DockLaunch.coverBounds(2,0,1200,1920,987,70,192,277));
+    }
+
     @Test public void temporaryTargetIsBoundToOneLiveLandscapeSlot() {
         assertTrue(right.coverSlot(73,1,1920,1200,1,1000));
         assertTrue(right.coverSlot(73,1,1920,1200,1,1280));
@@ -53,13 +67,13 @@ public class DockLaunchTest {
     }
 
     @Test public void bothOwnersMustStillMatchTheSameVisibleCrop() {
-        assertTrue(DockLaunch.coverBounds(0,1200,1920,987,70,192,277));
-        assertFalse(DockLaunch.coverBounds(0,1200,1920,987,70,224,277));
-        assertFalse(DockLaunch.coverBounds(0,1200,1920,987,70,192,276));
-        assertFalse(DockLaunch.coverBounds(0,1200,1920,21,70,192,277));
-        assertFalse(DockLaunch.coverBounds(2,1200,1920,987,70,192,277));
-        assertFalse(DockLaunch.coverBounds(0,1200,1921,987,70,192,277));
-        assertFalse(DockLaunch.coverBounds(3,1920,1200,1675,70,224,277));
+        assertTrue(DockLaunch.coverBounds(1,0,1200,1920,987,70,192,277));
+        assertFalse(DockLaunch.coverBounds(1,0,1200,1920,987,70,224,277));
+        assertFalse(DockLaunch.coverBounds(1,0,1200,1920,987,70,192,276));
+        assertFalse(DockLaunch.coverBounds(1,0,1200,1920,21,70,192,277));
+        assertFalse(DockLaunch.coverBounds(1,2,1200,1920,987,70,192,277));
+        assertFalse(DockLaunch.coverBounds(1,0,1200,1921,987,70,192,277));
+        assertFalse(DockLaunch.coverBounds(1,3,1920,1200,1675,70,224,277));
     }
 
     @Test public void neverReuseCoverForAnotherPathOrGeometry() {

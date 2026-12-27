@@ -34,7 +34,7 @@ public class CornerTicketTest {
             RecentLanding landing=new RecentLanding();
             ticket.offer(7,1,100,110,true);
             assertTrue(ticket.deliver(7,110,115,landing));
-            assertTrue(ticket.pressed(7,100,120,170,170,end));
+            assertTrue(ticket.pressedAt(1,7,100,120,170,170,end,-1));
             var first=ticket.claimPress(7,landing,180,180);
             assertEquals(120,first.down());
             assertEquals(end==160?160:-1,first.centerUp());
@@ -71,37 +71,53 @@ public class CornerTicketTest {
             CornerTicket ticket=new CornerTicket();
             RecentLanding window=new RecentLanding();
             ticket.offer(7,1,1100,1105,true);
-            if (early) assertTrue(ticket.pressed(7,1100,123,1150,150));
+            if (early) assertTrue(ticket.pressedAt(1,7,1100,123,1150,150,-1,-1));
             assertTrue(ticket.deliver(7,1170,1171,window));
-            if (!early) assertTrue(ticket.pressed(7,1100,190,1200,200));
-            assertFalse(ticket.pressed(7,1100,195,1200,200));
+            if (!early) assertTrue(ticket.pressedAt(1,7,1100,190,1200,200,-1,-1));
+            assertFalse(ticket.pressedAt(1,7,1100,195,1200,200,-1,-1));
             assertEquals(-1,ticket.claimPress(7,new RecentLanding(),1300,300).down());
             assertEquals(early?123:190,ticket.claimPress(7,window,1300,300).down());
             assertEquals(-1,ticket.claimPress(7,window,1301,301).down());
-            assertFalse(ticket.pressed(7,1100,302,1303,303));
+            assertFalse(ticket.pressedAt(1,7,1100,302,1303,303,-1,-1));
+        }
+    }
+
+    @Test public void wrongCornerCannotConsumeOrRedirectPendingContact() {
+        for (int side=0;side<=1;side++) {
+            CornerTicket ticket=new CornerTicket();
+            RecentLanding owner=new RecentLanding();
+            ticket.offer(7,side,100,100,true);
+            assertTrue(ticket.deliver(7,110,110,owner));
+            Runnable notify=()->{};
+            assertTrue(ticket.awaitPress(7,owner,190,190,notify));
+            assertFalse(ticket.pressedAt(1-side,7,100,160,220,220,210,210));
+            assertFalse(ticket.pressedAt(-1,7,100,160,220,220,210,210));
+            assertTrue(ticket.pressedAt(side,7,100,160,220,220,210,210));
+            assertEquals(new CornerTicket.Press(160,210,side),ticket.claimPress(7,owner,230,230,notify));
+            assertFalse(ticket.pressedAt(side,7,100,160,233,233,210,210));
         }
     }
 
     @Test public void tileReceiptsAreBoundedAndCannotCrossLaunches() {
         RecentLanding window=new RecentLanding();
         hints.offer(7,1,100,100,false);
-        assertFalse(hints.pressed(7,100,150,170,170));
+        assertFalse(hints.pressedAt(1,7,100,150,170,170,-1,-1));
         hints.offer(7,0,200,200,true);
-        assertFalse(hints.pressed(7,200,250,270,270));
+        assertFalse(hints.pressedAt(1,7,200,250,270,270,-1,-1));
         hints.offer(7,1,300,300,true);
-        assertFalse(hints.pressed(8,300,310,340,340));
-        assertFalse(hints.pressed(7,299,310,340,340));
-        assertFalse(hints.pressed(7,300,350,340,340));
-        assertFalse(hints.pressed(7,300,299,340,340));
-        assertFalse(hints.pressed(7,300,500,621,621));
-        assertTrue(hints.pressed(7,300,310,340,340));
+        assertFalse(hints.pressedAt(1,8,300,310,340,340,-1,-1));
+        assertFalse(hints.pressedAt(1,7,299,310,340,340,-1,-1));
+        assertFalse(hints.pressedAt(1,7,300,350,340,340,-1,-1));
+        assertFalse(hints.pressedAt(1,7,300,299,340,340,-1,-1));
+        assertFalse(hints.pressedAt(1,7,300,500,621,621,-1,-1));
+        assertTrue(hints.pressedAt(1,7,300,310,340,340,-1,-1));
         assertTrue(hints.deliver(7,341,341,window));
         hints.offer(7,1,350,350,true);
         assertTrue(hints.deliver(7,353,355,new RecentLanding()));
         assertEquals(-1,hints.claimPress(7,window,400,400).down());
         hints.offer(8,1,500,500,true);
         assertTrue(hints.deliver(8,503,505,window));
-        assertTrue(hints.pressed(8,500,530,540,540));
+        assertTrue(hints.pressedAt(1,8,500,530,540,540,-1,-1));
         assertEquals(-1,hints.claimPress(8,window,851,851).down());
     }
 
@@ -156,14 +172,14 @@ public class CornerTicketTest {
         RecentLanding owner=crossed();
         Runnable post=()->{};
         assertTrue(hints.awaitPress(7,owner,1175,442,post));
-        assertFalse(hints.pressed(7,1000,382,1250,517,512));
-        assertFalse(hints.pressed(7,1000,382,1250,517,512,511));
-        assertFalse(hints.pressed(7,1000,382,1250,517,-1,518));
-        assertFalse(hints.pressed(7,1000,382,1250,517,-1,484));
-        assertFalse(hints.pressed(7,1000,443,1250,517,-1,512));
-        assertFalse(hints.pressed(7,1000,330,1250,517,-1,512));
-        assertTrue(hints.pressed(7,1000,382,1250,517,-1,512));
-        assertEquals(new CornerTicket.Press(382,-1),hints.claimPress(7,owner,1251,518,post));
+        assertFalse(hints.pressedAt(1,7,1000,382,1250,517,512,-1));
+        assertFalse(hints.pressedAt(1,7,1000,382,1250,517,512,511));
+        assertFalse(hints.pressedAt(1,7,1000,382,1250,517,-1,518));
+        assertFalse(hints.pressedAt(1,7,1000,382,1250,517,-1,484));
+        assertFalse(hints.pressedAt(1,7,1000,443,1250,517,-1,512));
+        assertFalse(hints.pressedAt(1,7,1000,330,1250,517,-1,512));
+        assertTrue(hints.pressedAt(1,7,1000,382,1250,517,-1,512));
+        assertEquals(new CornerTicket.Press(382,-1,1),hints.claimPress(7,owner,1251,518,post));
         assertEquals(CornerTicket.Press.NONE,hints.claimPress(7,owner,1252,519,post));
     }
 
@@ -175,10 +191,10 @@ public class CornerTicketTest {
             assertTrue(h.deliver(7,1070,1075,owner));
             Runnable post=()->{};
             assertTrue(h.awaitPress(7,owner,1150,450,post));
-            assertFalse(h.pressed(7,1000,415,1279,579,574,574));
-            assertFalse(h.pressed(7,1000,415,1278,579,574,574));
-            assertFalse(h.pressed(7,1000,415,1279,578,574,574));
-            assertTrue(h.pressed(7,1000,415,1246,546,546,546));
+            assertFalse(h.pressedAt(1,7,1000,415,1279,579,574,574));
+            assertFalse(h.pressedAt(1,7,1000,415,1278,579,574,574));
+            assertFalse(h.pressedAt(1,7,1000,415,1279,578,574,574));
+            assertTrue(h.pressedAt(1,7,1000,415,1246,546,546,546));
             assertEquals(lag<=32 ? 415 : -1,
                     h.claimPress(7,owner,1246+lag,546+lag,post).down());
         }
@@ -197,12 +213,12 @@ public class CornerTicketTest {
         Runnable post=()->calls[0]++;
         assertTrue(hints.awaitPress(7,owner,1180,780,post));
         assertFalse(hints.awaitPress(7,owner,1181,781,post));
-        assertFalse(hints.pressed(7,1000,781,1190,790)); // a new DOWN
-        assertFalse(hints.pressed(7,1000,735,1179,790));
-        assertFalse(hints.pressed(7,1000,735,1190,779));
+        assertFalse(hints.pressedAt(1,7,1000,781,1190,790,-1,-1)); // a new DOWN
+        assertFalse(hints.pressedAt(1,7,1000,735,1179,790,-1,-1));
+        assertFalse(hints.pressedAt(1,7,1000,735,1190,779,-1,-1));
         assertEquals(0,calls[0]);
-        assertTrue(hints.pressed(7,1000,735,1190,790));
-        assertFalse(hints.pressed(7,1000,735,1192,792));
+        assertTrue(hints.pressedAt(1,7,1000,735,1190,790,-1,-1));
+        assertFalse(hints.pressedAt(1,7,1000,735,1192,792,-1,-1));
         assertEquals(1,calls[0]);
         assertEquals(-1,hints.claimPress(7,owner,1195,795).down());
         assertEquals(-1,hints.claimPress(7,owner,1195,795,()->{}).down());
@@ -215,14 +231,14 @@ public class CornerTicketTest {
         RecentLanding owner=crossed();
         Runnable post=()->{};
         assertTrue(hints.awaitPress(7,owner,1180,780,post));
-        assertFalse(hints.pressed(7,1000,730,1245,840));
-        assertFalse(hints.pressed(7,1000,730,1240,845));
-        assertTrue(hints.pressed(7,1000,730,1240,840));
+        assertFalse(hints.pressedAt(1,7,1000,730,1245,840,-1,-1));
+        assertFalse(hints.pressedAt(1,7,1000,730,1240,845,-1,-1));
+        assertTrue(hints.pressedAt(1,7,1000,730,1240,840,-1,-1));
         assertEquals(-1,hints.claimPress(7,owner,1245,845,post).down());
         hints.offer(8,1,1500,1505,true);
         assertTrue(hints.deliver(8,1520,1530,owner));
         assertTrue(hints.awaitPress(8,owner,1790,1390,post));
-        assertFalse(hints.pressed(8,1500,1362,1821,1421));
+        assertFalse(hints.pressedAt(1,8,1500,1362,1821,1421,-1,-1));
     }
 
     @Test public void aNewTaskOrNativePressWinsEvenAfterPosting() {
@@ -232,17 +248,17 @@ public class CornerTicketTest {
         assertFalse(hints.awaitPress(7,new RecentLanding(),1180,780,post));
         assertTrue(hints.awaitPress(7,owner,1180,780,post));
         hints.cancelWait(()->{});
-        assertTrue(hints.pressed(7,1000,730,1190,790));
+        assertTrue(hints.pressedAt(1,7,1000,730,1190,790,-1,-1));
         hints.cancelWait(post);
         assertEquals(-1,hints.claimPress(7,owner,1191,791,post).down());
-        assertFalse(hints.pressed(7,1000,730,1192,792));
+        assertFalse(hints.pressedAt(1,7,1000,730,1192,792,-1,-1));
         hints.offer(7,1,1300,1305,true);
         assertTrue(hints.deliver(7,1310,1320,owner));
         assertTrue(hints.awaitPress(7,owner,1390,990,post));
         hints.offer(7,1,1400,1402,true);
         assertTrue(hints.deliver(7,1410,1420,owner));
-        assertFalse(hints.pressed(7,1300,975,1421,1021));
-        assertTrue(hints.pressed(7,1400,1018,1422,1022));
+        assertFalse(hints.pressedAt(1,7,1300,975,1421,1021,-1,-1));
+        assertTrue(hints.pressedAt(1,7,1400,1018,1422,1022,-1,-1));
         assertFalse(hints.awaitPress(7,owner,1423,1023,post));
         assertEquals(-1,hints.claimPress(7,owner,1423,1023,post).down());
         assertEquals(1018,hints.claimPress(7,owner,1424,1024).down());

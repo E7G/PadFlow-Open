@@ -122,7 +122,7 @@ final class RecentFreeform implements View.OnClickListener {
                 if (side>=0 && source==null) ShellEntry.liftPhase(3);
                 finish();
             };
-            if (side==1 && source==null && v instanceof OverviewEntry.Chip item &&
+            if (DockLaunch.isCorner(side) && source==null && v instanceof OverviewEntry.Chip item &&
                     item.card==card && item.snapshot!=null) {
                 serialChip=item;
                 serialTile=item.snapshot;
@@ -173,7 +173,7 @@ final class RecentFreeform implements View.OnClickListener {
                 callMethod(overview,"finishRecentsAnimation",true,false,(Runnable)this::open);
                 // Do not compete with the task launch for the window manager.
                 // A synchronous finish has already passed this opportunity.
-                if (host==null && side==1 && source==null && "clover".equals(android.os.Build.DEVICE)) {
+                if (host==null && DockLaunch.isCorner(side) && source==null && "clover".equals(android.os.Build.DEVICE)) {
                     try {
                         LiftSnapshot tile=OverviewEntry.cover(card);
                         if (tile!=null) tile.prepareInput(this,task);
@@ -234,7 +234,7 @@ final class RecentFreeform implements View.OnClickListener {
                 if (callMethod(manager,"getState")==normal &&
                         callMethod(manager,"getCurrentStableState")==normal) {
                     ShellEntry.liftPhase(19);
-                    if (side==1 && launch!=null && selection==RemoteDock.selection()) {
+                    if (DockLaunch.isCorner(side) && launch!=null && selection==RemoteDock.selection()) {
                         LiftSnapshot tile=OverviewEntry.cover(card);
                         if (tile!=null) tile.listen(this,launch);
                     }
@@ -332,7 +332,7 @@ final class RecentFreeform implements View.OnClickListener {
                 // clover TaskView.launchWithoutAnimation also suppresses
                 // the WM starting window when Quickstep supplies the cover.
                 // Only change this request, never global splash policy.
-                if (side==1 && source==null && android.os.Build.VERSION.SDK_INT==37 &&
+                if (DockLaunch.isCorner(side) && source==null && android.os.Build.VERSION.SDK_INT==37 &&
                         "clover".equals(android.os.Build.DEVICE)) {
                     try {
                         LiftSnapshot tile=OverviewEntry.cover(card);
@@ -342,7 +342,7 @@ final class RecentFreeform implements View.OnClickListener {
                         if (tile==null && serialTile!=null && serialChip.card==card &&
                                 launch.coverSlot(task,orientation,width,height,side,SystemClock.elapsedRealtime()) &&
                                 !(boolean)callMethod(overview,"isGestureActive") &&
-                                serialTile.recoverStatic(serialChip,task,start,launch)) {
+                                serialTile.recoverStatic(serialChip,task,side,start,launch)) {
                             tile=serialTile;
                             if (coverReports++<4)
                                 android.util.Log.d("PadFlowLift","serial cover realigned");
@@ -356,7 +356,7 @@ final class RecentFreeform implements View.OnClickListener {
                     } catch (RuntimeException | LinkageError unavailable) { /* stock launch */ }
                 }
                 worker.execute(()->submit(launch,manager,options,main,context));
-                if (side==1 && source==null) OverviewEntry.openingCorner(selection);
+                if (DockLaunch.isCorner(side) && source==null) OverviewEntry.openingCorner(selection);
                 RemoteDock.preview(launch,originChip,source,early);
                 return;
             }

@@ -1464,7 +1464,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!coverQueued) return;
         coverQueued=false;
         try {
-            if (!nativeContact && rotation==coverRotation && atCoverSlot() &&
+            if (!nativeContact && rotation==coverRotation && atCoverSlot(coverPress) &&
                     SystemClock.uptimeMillis()-coverPress.down()<=400 &&
                     arrivingSide<0 && !arrival.active() && !miniTap.pending() &&
                     m.mode==Motion.Mode.MINI && drawn==Motion.Mode.MINI && arrivalReady() &&
@@ -1474,15 +1474,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
     }
 
-    private boolean atCoverSlot() {
-        return DockLaunch.coverBounds(rotation,m.displayWidth,m.displayHeight,
+    private boolean atCoverSlot(CornerTicket.Press first) {
+        return DockLaunch.coverBounds(first.side(),rotation,m.displayWidth,m.displayHeight,
                 m.x,m.y,m.w*m.scale,m.h*m.scale);
     }
 
     // The launcher never requests fullscreen. A second, physical contact
     // on this task can use the first tap only at the original corner.
     private void joinCover(CornerTicket.Press first,float x,float y) {
-        if (first.centerUp()<0 || !atCoverSlot() || !arrivalReady() || menu!=null ||
+        if (first.centerUp()<0 || !atCoverSlot(first) || !arrivalReady() || menu!=null ||
                 m.mode!=Motion.Mode.MINI || slots.keyboardTop()!=Integer.MAX_VALUE ||
                 m.slotUser!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId")) return;
         if (miniTap.joinCover(first,x-(m.x+m.w*m.scale*.5f),y-(m.y+m.h*m.scale*.5f)) &&
@@ -1492,7 +1492,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void adoptCover(CornerTicket.Press first) {
         long down=first.down();
         if (down<0 || nativeContact || arrival.active() || arrivalQueued || miniTap.pending() ||
-                !arrivalReady() || !atCoverSlot() || m.slotUser!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId") ||
+                !arrivalReady() || !atCoverSlot(first) || m.slotUser!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId") ||
                 slots.keyboardTop()!=Integer.MAX_VALUE) return;
         coverRotation=rotation;
         coverPress=first;
@@ -1961,7 +1961,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // edge in Shell's own finish transaction instead of replaying
             // a second animation from the ordinary centered bounds.
             if (!m.reserveCorner(side)) { discardArrival(); return; }
-            CornerTicket.Press first=side==1 && arrivingSide==1
+            CornerTicket.Press first=DockLaunch.isCorner(side) && arrivingSide==side
                     ? finishCover(ticket,info.taskId) : CornerTicket.Press.NONE;
             if (arrival.active() && !arrival.dragging()) joinCover(first,arrival.x,arrival.y);
             arrivalLanded(side);

@@ -483,7 +483,8 @@ final class SwipeEntry {
         findAndHookMethod(dispatch,"run",new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()!=main.getLooper() || !snapshot.observing()) return;
-                if (!finishing || !lift.reachClock() || !lift.waitForLanding() ||
+                if (!finishing || !lift.waitForLanding() ||
+                        !(lift.reachClock() || (greenReach && lift.settledLeft(task,rotation))) ||
                         serialController==null || chip==null || chip.snapshot!=snapshot) return;
                 try {
                     Object owner=getObjectField(p.thisObject,"f$0");
@@ -669,6 +670,12 @@ final class SwipeEntry {
                         captureSettled=QUICK_GUIDE && greenReach && lift.reachClock() &&
                                 lift.waitForLanding() && !startup.serial(true);
                         ShellEntry.liftPhase(28);
+                    } else if (stack==null && QUICK_GUIDE && greenReach && !startup.serial(true) &&
+                            lift.settledLeft(task,rotation) &&
+                            android.animation.ValueAnimator.getDurationScale()==1) {
+                        // No right-column preview here. captureOwner still
+                        // requires this controller's pending single-task request.
+                        captureSettled=true;
                     }
                     endStack();
                     forgetSnap();

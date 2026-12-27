@@ -752,6 +752,13 @@ final class SwipeLift {
         reachPaced=true;
     }
 
+    // The left lane has no pre-settle projection clock. Its actual
+    // Quickstep settle is the earliest point to consider a host capture.
+    boolean settledLeft(int task,int rotation) {
+        return settled && leftTarget() && quickReach() && following && canBridge(task) &&
+                landingMs==SHORT_MS && reachLane(rotation);
+    }
+
     boolean reachClock() { return reachPaced && recents; }
     boolean heldUpright() { return portraitHold; }
 

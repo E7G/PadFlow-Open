@@ -8,8 +8,8 @@ final class CornerTicket {
     private boolean swipe;
     private int coverTask=-1;
     private RecentLanding recipient;
-    record Press(long down,long centerUp) {
-        static final Press NONE=new Press(-1,-1);
+    record Press(long down,long centerUp,int side) {
+        static final Press NONE=new Press(-1,-1,-1);
     }
     private long tap=-1,centerUp=-1;
     // A tap already held across the fade can finish later than an
@@ -47,17 +47,9 @@ final class CornerTicket {
 
     // The launcher only acknowledges a completed tap on its own pinned
     // tile. No MotionEvent, arbitrary command or app content crosses IPC.
-    boolean pressed(int task,long stamp,long time,long now,long uptime) {
-        return pressed(task,stamp,time,now,uptime,-1);
-    }
-
-    boolean pressed(int task,long stamp,long time,long now,long uptime,long end) {
-        return pressed(task,stamp,time,now,uptime,end,-1);
-    }
-
-    synchronized boolean pressed(int task,long stamp,long time,long now,long uptime,long end,
-                                 long drained) {
-        if (task<0 || task!=coverTask || issued!=stamp || tap>=0 ||
+    synchronized boolean pressedAt(int side,int task,long stamp,long time,long now,long uptime,
+                                   long end,long drained) {
+        if (side!=corner || task<0 || task!=coverTask || issued!=stamp || tap>=0 ||
                 now<issued || now-issued>320 || time<0 || time>uptime ||
                 uptime-time>Math.min(240,now-issued)) return false;
         // Missing or inconsistent completion timing can only be a single.
@@ -84,7 +76,7 @@ final class CornerTicket {
         boolean valid=wake==null || withinGrace(now,uptime,drainedUp);
         retire();
         return valid && tap>=0 && uptime>=tap && uptime-tap<=320 &&
-                now>=issued && now-issued<=480 ? new Press(tap,centerUp) : Press.NONE;
+                now>=issued && now-issued<=480 ? new Press(tap,centerUp,corner) : Press.NONE;
     }
 
     synchronized void offer(int task,int side,long time,long now) {
@@ -95,7 +87,7 @@ final class CornerTicket {
         if (task<0 || (side!=0 && side!=1) || time<0 || time<=issued ||
                 time>now || now-time>MAX_AGE) return;
         issued=time; id=task; corner=side; swipe=lifted;
-        coverTask=lifted && side==1 ? task : -1;
+        coverTask=lifted ? task : -1;
         recipient=null;
         wake=null;
         tap=centerUp=drainedUp=-1;

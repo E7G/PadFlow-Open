@@ -55,14 +55,14 @@ public class MiniTapTest {
     @Test public void completedCoverPairsOnlyOnTheFirstNativeUp() {
         assertTrue(MiniTap.centered(64,0));
         assertFalse(MiniTap.centered(64,1));
-        var first=new CornerTicket.Press(100,140);
+        var first=new CornerTicket.Press(100,140,1);
         a.down(299,299,0,0);
         assertTrue(a.joinCover(first,34,0));
         assertFalse(a.joinCover(first,0,0));
         assertTrue(a.up(330,0,0));
         assertFalse(a.pending());
         a.down(350,350,0,0);
-        assertFalse(a.joinCover(new CornerTicket.Press(300,320),0,0));
+        assertFalse(a.joinCover(new CornerTicket.Press(300,320,1),0,0));
     }
 
     @Test public void coverCannotBypassOrderTimeOrDistance() {
@@ -71,7 +71,7 @@ public class MiniTapTest {
             MiniTap tap=new MiniTap(g,i==7?65:100);
             if (i==0) new MiniTap(g,100).down(160,160,0,0);
             tap.down(i==1?300:210,i==2?100:210,0,0);
-            var first=new CornerTicket.Press(100,i==3?-1:i==4?211:180);
+            var first=new CornerTicket.Press(100,i==3?-1:i==4?211:180,1);
             assertFalse(tap.joinCover(first,i==5?35:i==6?Float.NaN:0,0));
             assertFalse(tap.up(320,0,0));
         }
@@ -79,7 +79,7 @@ public class MiniTapTest {
 
     @Test public void coverPairCancelCannotBecomeFull() {
         a.down(200,200,0,0);
-        assertTrue(a.joinCover(new CornerTicket.Press(100,150),0,0));
+        assertTrue(a.joinCover(new CornerTicket.Press(100,150,1),0,0));
         a.clear();
         assertFalse(a.up(230,0,0));
         assertFalse(a.pending());
@@ -408,7 +408,7 @@ public class MiniTapTest {
             assertTrue(hold.start(1,m,180,0,1787,209));
             if (upFirst) hold.track(180,205,0,1787,209,14,true);
             assertTrue(m.reserveCorner(1));
-            assertTrue(taps.joinCover(new CornerTicket.Press(50,75),
+            assertTrue(taps.joinCover(new CornerTicket.Press(50,75,1),
                     hold.x-(m.x+m.w*m.scale*.5f),hold.y-(m.y+m.h*m.scale*.5f)));
             if (!upFirst) hold.track(180,215,0,1787,209,14,true);
             assertEquals(Result.FULL,hold.transfer(m,220));

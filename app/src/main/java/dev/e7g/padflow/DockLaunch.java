@@ -99,7 +99,7 @@ final class DockLaunch {
         return !expanding && !fromCard && toScale<1 && now>=issued && now-issued<=COVER_MS;
     }
 
-    // Only measured right-corner slots on the primary display. Never
+    // Only measured corner slots on the primary display. Never
     // infer orientation from aspect ratio (reverse rotations differ).
     static final int COVER_HEIGHT=277;
     static int coverWidth(int turn,float sw,float sh) {
@@ -108,15 +108,18 @@ final class DockLaunch {
         return 0;
     }
 
-    static boolean coverBounds(int turn,float sw,float sh,float x,float y,float w,float h) {
+    static boolean isCorner(int side) { return side==0 || side==1; }
+
+    static boolean coverBounds(int side,int turn,float sw,float sh,float x,float y,float w,float h) {
         int expected=coverWidth(turn,sw,sh);
-        return expected!=0 && Math.round(x)==sw-21-expected && Math.round(y)==70 &&
+        return expected!=0 && isCorner(side) && Math.round(x)==(side==0 ? 21 : sw-21-expected) &&
+                Math.round(y)==70 &&
                 Math.round(w)==expected && Math.round(h)==COVER_HEIGHT;
     }
 
     boolean coverSlot(int id,int turn,int sw,int sh,int side,long now) {
-        return id==task && task>=0 && side==1 && rotation==turn && freshForCover(now) &&
-                coverBounds(turn,sw,sh,toX,toY,width*toScale,height*toScale);
+        return id==task && task>=0 && rotation==turn && freshForCover(now) &&
+                coverBounds(side,turn,sw,sh,toX,toY,width*toScale,height*toScale);
     }
 
     // Quickstep can omit a second starting surface only for a fresh

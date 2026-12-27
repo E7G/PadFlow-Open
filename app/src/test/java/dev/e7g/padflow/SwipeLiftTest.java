@@ -21,6 +21,25 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void leftHostCreditNeedsTheRealSettleAndDoesNotEnableProjection() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            s.releaseAt(x,1280,292,false,false);
+            s.destination(true);
+            assertFalse(s.settledLeft(42,0));
+            assertTrue(s.settle(42,true,420));
+            assertFalse(s.settledLeft(43,0));
+            assertFalse(s.settledLeft(42,2));
+            assertEquals(x==331,s.settledLeft(42,0));
+            assertFalse(s.reachClock());
+            assertEquals(x==331?0:1,s.take(42,true,421));
+            assertEquals(x==331,s.settledLeft(42,0));
+            s.clear();
+            assertFalse(s.settledLeft(42,0));
+        }
+    }
+
     @Test public void portraitDiagonalCreditsTravelBeforeTheBandInBothDirections() {
         for (int dx:new int[]{-269,269}) for (int y:new int[]{980,1280})
             for (boolean early:new boolean[]{true,false}) {

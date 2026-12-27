@@ -205,7 +205,8 @@ final class CornerRelay extends BroadcastReceiver {
                 return;
             }
             if (intent.hasExtra("tileTap")) {
-                if (ticket.pressed(intent.getIntExtra("task",-1),intent.getLongExtra("time",-1),
+                if (ticket.pressedAt(intent.getIntExtra("corner",-1),intent.getIntExtra("task",-1),
+                        intent.getLongExtra("time",-1),
                         intent.getLongExtra("tileTap",-1),SystemClock.elapsedRealtime(),SystemClock.uptimeMillis(),
                         intent.getLongExtra("tileCenterUp",-1),intent.getLongExtra("tileDrainedUp",-1)))
                     tile(3);

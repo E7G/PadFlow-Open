@@ -52,7 +52,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     // Wait only for a switch the same gesture already requested. If it
     // never produces a usable entry, keep Quickstep's original overload.
     boolean queueSwitch(Object overview,Runnable callback) {
-        if (side!=1 || draw==null || finish!=callback || transfer!=null) return false;
+        if (!DockLaunch.isCorner(side) || draw==null || finish!=callback || transfer!=null) return false;
         try {
             Object controller=getObjectField(overview,"mRecentsAnimationController");
             Object container=selected(overview,controller,true);
@@ -111,7 +111,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     }
 
     void observeDraw(Runnable callback) {
-        if (side!=1 || card==null || owns || draw!=null || pinned!=null ||
+        if (!DockLaunch.isCorner(side) || card==null || owns || draw!=null || pinned!=null ||
                 !root.isHardwareAccelerated()) return;
         finish=callback;
         draw=new LiftBarrier.Draw(SystemClock.uptimeMillis());
@@ -151,7 +151,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private static int corrected;
 
     void observeSerial(long start,long generation) {
-        if (card!=null && side==1 && DockLaunch.coverWidth(rotation,width,height)>0) {
+        if (card!=null && DockLaunch.isCorner(side) && DockLaunch.coverWidth(rotation,width,height)>0) {
             serialStart=start;
             serialGeneration=generation;
         }
@@ -317,7 +317,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (root==null || !root.isAttachedToWindow() || root.getDisplay()==null ||
                 root.getDisplay().getDisplayId()!=0 || root.getDisplay().getRotation()!=rotation ||
                 root.getWidth()!=width || root.getHeight()!=height ||
-                side!=1 || DockLaunch.coverWidth(rotation,width,height)==0) return false;
+                !DockLaunch.isCorner(side) || DockLaunch.coverWidth(rotation,width,height)==0) return false;
         root.getLocationOnScreen(origin);
         return origin[0]==0 && origin[1]==0;
     }
@@ -387,7 +387,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                             CornerRelay.tile(2);
                             long center=MiniTap.centered(event.getX()-w*.5f,event.getY()-h*.5f)
                                     ? event.getEventTime() : -1;
-                            CornerRelay.send(ctx,launch.task,1,true,launch.issued,event.getDownTime(),
+                            CornerRelay.send(ctx,launch.task,side,true,launch.issued,event.getDownTime(),
                                     center,contact.draining() ? event.getEventTime() : -1);
                         }
                     }
@@ -524,13 +524,13 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     // No new switch, start or input target. Reuse only the serial owner's
     // already visible static image if the host left both clips unowned.
-    boolean recoverStatic(OverviewEntry.Chip item,int task,long start,DockLaunch launch) {
+    boolean recoverStatic(OverviewEntry.Chip item,int task,int corner,long start,DockLaunch launch) {
         long remaining=LiftBarrier.remaining(id,task,start,SystemClock.uptimeMillis(),
                 card!=null || item.snapshot!=null || item.bridge!=null || item.drag.moving());
         if (remaining==0 || !item.gate.boundTo(task) || !item.isAttachedToWindow() ||
                 item.getParent()!=item.card || item.card.getClipBounds()!=null ||
                 item.card.getAnimation()!=null || !RemoteDock.current(launch)) return false;
-        watch(item,task,1,remaining);
+        watch(item,task,corner,remaining);
         if (item.snapshot!=this) return false;
         boolean ready=false;
         try {
