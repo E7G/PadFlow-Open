@@ -185,7 +185,36 @@ final class EdgeSlots {
         final Motion peer;
         final float next;
         final Room above;
-        boolean held;
+        boolean held,finished,landed;
+        Advance owner;
+        private Runnable onFinish;
+
+        boolean observe(Runnable signal) {
+            if (finished || onFinish!=null || owner==null || signal==null) return false;
+            onFinish=signal;
+            return true;
+        }
+
+        void detach() { onFinish=null; }
+
+        // Observers only enqueue work. Never reorder a task from inside
+        // the layout or before the entire column has been resolved.
+        void finish(boolean committed) {
+            finished=true;
+            landed=committed;
+            Runnable signal=onFinish;
+            detach();
+            if (signal!=null) signal.run();
+        }
+
+        // The finger stopped a projected shift. A tap (unlike a drag)
+        // rejoins the same column, never the old, still reserved slot.
+        void releaseTap() {
+            if (!finished && held && owner!=null) {
+                held=false;
+                peer.projectedY=next;
+            }
+        }
 
         Room(Motion peer,float next,Room above) {
             this.peer=peer; this.next=next; this.above=above;
@@ -311,6 +340,7 @@ final class EdgeSlots {
         room=null;
         arriving=null;
         for (Room r=chain;r!=null;r=r.above) {
+            r.finish(false);
             if (r.peer==removed) removed.projectedY=removed.slotTop;
             else if (!r.held) r.peer.returnToSlot();
         }
@@ -318,13 +348,16 @@ final class EdgeSlots {
 
     // Starting another TO_FRONT here would finish the incoming
     // recents animation before its owner can commit the new corner.
-    boolean lending(Motion peer,long now) {
+    Room borrow(Motion peer,long now) {
         Advance hint=advance;
-        if (hint==null || now<hint.stage.at() || now-hint.stage.at()>Advance.HOLD) return false;
-        for (Room r=room;r!=null;r=r.above) if (r.peer==peer)
-            return !r.held && peer.mode==Motion.Mode.MINI && peer.slotUser==hint.stage.user() &&
-                    peer.slotRotation==hint.stage.rotation() && visible.contains(peer);
-        return false;
+        if (hint==null || now<hint.stage.at() || now-hint.stage.at()>Advance.HOLD) return null;
+        for (Room r=room;r!=null;r=r.above) if (r.peer==peer && !r.held &&
+                peer.mode==Motion.Mode.MINI && peer.slotUser==hint.stage.user() &&
+                peer.slotRotation==hint.stage.rotation() && visible.contains(peer)) {
+            r.owner=hint;
+            return r;
+        }
+        return null;
     }
 
     // A grab owns just this pose. Its reservation and those of the other
@@ -363,7 +396,10 @@ final class EdgeSlots {
                 return;
             }
         }
-        for (Room r=room;r!=null;r=r.above) r.peer.shiftMini(r.next);
+        for (Room r=room;r!=null;r=r.above) {
+            r.peer.shiftMini(r.next);
+            r.finish(true);
+        }
         room=null;
         arriving=null;
     }

@@ -160,6 +160,7 @@ final class MiniTap {
         return false;
     }
     boolean pending() { return up>=0; }
+    boolean latest() { return pending() && group.current==this; }
     long deadline() { return pending() ? down+WINDOW_MS : -1; }
     void interrupt() { group.interrupt(); clear(); }
 }

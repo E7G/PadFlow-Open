@@ -12,6 +12,18 @@ public class MiniTapTest {
         tap.down(down,down,100,90);
         assertFalse(tap.up(up,100,90));
     }
+    @Test public void aNewContactRevokesAnyDelayedFocus() {
+        tap(a,100,145);
+        assertTrue(a.latest());
+        b.down(180,180,50,50);
+        assertTrue(a.pending());
+        assertFalse(a.latest());
+        assertFalse(b.latest());
+        assertFalse(b.up(200,50,50));
+        assertTrue(b.latest());
+        b.clear();
+        assertFalse(a.latest());
+    }
     @Test public void feedbackUsesInputTimeAndExpiresWithoutUp() {
         MiniTap.Press press=new MiniTap.Press();
         assertFalse(press.visible(0));

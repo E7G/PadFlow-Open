@@ -73,7 +73,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final Handler motionQueue=Handler.createAsync(Looper.myLooper());
 
     private final Runnable publishMove=this::publishMove;
-    private boolean directTouch,borrowedDrag;
+    private boolean directTouch;
+    private EdgeSlots.Room borrowedDrag,borrowedTap;
     private int miniFrames;
     private static int miniReports;
     private float downX,downY;
@@ -123,9 +124,62 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final RecentLanding landing=new RecentLanding();
     private final Runnable recentCorner=this::land;
     private final MiniTap miniTap;
-    private final Runnable restoreMini=()-> {
-        if (allowSingleTap()) toggleCompact();
-    };
+    private final Runnable restoreMini=this::restoreTappedMini;
+    private void wakeTappedMini() {
+        if (handler.post(restoreMini)) {
+            handler.removeCallbacks(expireTapWait);
+            ShellEntry.liftPhase(52);
+        }
+    }
+
+    private final Runnable expireTapWait=this::restoreTappedMini;
+    private void restoreTappedMini() {
+        EdgeSlots.Room loan=borrowedTap;
+        if (loan!=null) loan.detach();
+        borrowedTap=null;
+        if (!allowSingleTap()) return;
+        if (loan!=null && miniTap.latest()) {
+            // The time limit only cancels the focus request. A timeout
+            // never authorizes a reorder, nor does a provisional adoption.
+            long age=SystemClock.uptimeMillis()-miniTap.deadline();
+            if (age>=0 && age<RecentLanding.Stage.TTL) {
+                if (!loan.finished && loan.observe(this::wakeTappedMini)) {
+                    if (handler.postAtTime(expireTapWait,miniTap.deadline()+RecentLanding.Stage.TTL)) {
+                        borrowedTap=loan;
+                        ShellEntry.liftPhase(53);
+                        return;
+                    }
+                    loan.detach();
+                }
+                if (loan.landed) selectAfterLanding(loan.owner);
+            }
+        }
+        if (loan!=null) ShellEntry.liftPhase(54);
+        toggleCompact();
+    }
+
+    // Only move an existing, visible, independent mini above the exact
+    // incoming root. A TO_FRONT transition would reset its leash to the
+    // normal bounds before the tap animation even starts.
+    private void selectAfterLanding(EdgeSlots.Advance owner) {
+        try {
+            TaskWindow front=group.get(owner.id());
+            int displayRotation=context.getDisplay().getRotation();
+            int user=m.slotUser;
+            if (front==null || front==this || !owner.token().equals(front.token) ||
+                    group.get(currentInfo.taskId)!=this || !OrderWriter.supported(organizer) ||
+                    user!=owner.stage().user() || rotation!=owner.stage().rotation() ||
+                    rotation!=front.rotation || rotation!=displayRotation ||
+                    slots.keyboardTop()!=Integer.MAX_VALUE || !pending.isEmpty() || entry.active() ||
+                    drawn!=Motion.Mode.MINI || front.m.mode!=Motion.Mode.MINI ||
+                    lastFocused || !front.lastFocused || !aboveRecents(user) || !front.aboveRecents(user) ||
+                    !liveBounds(false) || !front.liveBounds(true)) return;
+            Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            callMethod(wct,"reorder",token,true);
+            callMethod(organizer,"applyTransaction",wct);
+            ShellEntry.liftPhase(51);
+        } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
+    }
     private boolean allowSingleTap() {
         return miniTap.pending() && m.mode==Motion.Mode.MINI && source==null;
     }
@@ -3034,8 +3088,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // Only a real tap should select it instead of the new task.
                 borrowedDrag=titleFinger && drawn==Motion.Mode.MINI && !lastFocused &&
                         m.visualMode()==Motion.Mode.MINI && (e.getFlags()&3)==0 &&
-                        slots.lending(m,SystemClock.elapsedRealtime());
-                if (borrowedDrag) ShellEntry.liftPhase(50);
+                        view==header ? slots.borrow(m,SystemClock.elapsedRealtime()) : null;
+                if (borrowedDrag!=null) ShellEntry.liftPhase(50);
                 else order=focus(titleFinger);
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
@@ -3173,8 +3227,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             } else if (a==MotionEvent.ACTION_UP) {
                 if (!dragged && viewport.resizing()) { recover(); return false; }
                 if (!dragged && (grip==Motion.Grip.MOVE || m.mode==Motion.Mode.MINI)) {
-                    if (borrowedDrag && m.mode==Motion.Mode.MINI && !lastFocused && !locked() &&
-                            task.isValid() && getBooleanField(currentInfo,"isVisible")) focus(false);
+                    EdgeSlots.Room loan=borrowedDrag;
                     recycle();
                     if (m.mode==Motion.Mode.NORMAL && e.getDownTime()==dismissedDown) {
                         recover();
@@ -3183,9 +3236,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     if (m.mode==Motion.Mode.MINI) {
                         if (miniTap.up(e.getEventTime(),x,y)) {
                             finish(Motion.Action.FULL);
-                        } else if (miniTap.pending() && miniTap.deadline()<=SystemClock.uptimeMillis()) {
-                            toggleCompact();
                         } else {
+                            if (loan!=null && miniTap.pending()) {
+                                loan.releaseTap();
+                                borrowedTap=loan;
+                            }
+                            if (miniTap.pending() && miniTap.deadline()<=SystemClock.uptimeMillis()) {
+                                restoreTappedMini();
+                                return false;
+                            }
                             if (miniTap.pending()) handler.postAtTime(restoreMini,miniTap.deadline());
                             if (ValueAnimator.areAnimatorsEnabled()) m.resumeMini(System.nanoTime());
                             request();
@@ -3356,7 +3415,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean steadyMini() {
-        return (lastFocused || borrowedDrag) && tracking && source==header && header!=null &&
+        return (lastFocused || borrowedDrag!=null) && tracking && source==header && header!=null &&
                 grip==Motion.Grip.MOVE &&
                 drawn==Motion.Mode.MINI && lastZone==Motion.FREE && m.miniTranslationOnly() &&
                 transformed && m.w==bounds.width() && m.h==bounds.height() &&
@@ -4043,7 +4102,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (latch.armed()) motionQueue.removeCallbacks(publishMove);
         latch.reset();
         samples.reset();
-        directTouch=borrowedDrag=false;
+        directTouch=false;
+        borrowedDrag=null;
         velocity.clear(); tracking=false; source=null; lastZone=-1;
         if (header!=null) {
             header.pressTitle(false);
@@ -4069,6 +4129,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void cancelTapCallbacks() {
+        if (borrowedTap!=null) {
+            borrowedTap.detach();
+            borrowedTap=null;
+            handler.removeCallbacks(expireTapWait);
+        }
         cancelCover();
         if (header!=null) header.releaseMiniPress();
         if (arrivalQueued) handler.removeCallbacks(maximizeArrival);

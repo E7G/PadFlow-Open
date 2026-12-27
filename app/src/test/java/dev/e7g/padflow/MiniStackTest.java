@@ -197,33 +197,113 @@ public class MiniStackTest {
         Object token=new Object();
         RecentLanding.Stage stage=landing(0,1);
         EdgeSlots.Advance hint=new EdgeSlots.Advance(42,token,stage);
-        assertFalse(slots.lending(top,140));
+        assertNull(slots.borrow(top,140));
         assertTrue(slots.predictRoom(hint,0,false));
-        assertFalse(slots.lending(next,180));
-        assertFalse(slots.lending(top,139));
-        assertTrue(slots.lending(bottom,241));
+        assertNull(slots.borrow(next,180));
+        assertNull(slots.borrow(top,139));
+        assertNotNull(slots.borrow(bottom,241));
         bottom.step(110_000_000L);
         bottom.beginMove(false);
-        assertFalse(slots.lending(bottom,242));
-        assertTrue(slots.lending(top,242));
+        assertNull(slots.borrow(bottom,242));
+        assertNotNull(slots.borrow(top,242));
         assertNotNull(slots.settleRoom(hint,268));
-        assertTrue(slots.lending(top,268));
-        assertFalse(slots.lending(top,269+EdgeSlots.Advance.HOLD));
+        assertNotNull(slots.borrow(top,268));
+        assertNull(slots.borrow(top,269+EdgeSlots.Advance.HOLD));
         assertTrue(slots.adoptRoom(42,token,next,new RecentLanding.Stage(stage.user(),0,
                 stage.width(),stage.height(),1,332)));
-        assertFalse(slots.lending(top,333));
+        assertNull(slots.borrow(top,333));
         arrive(next,top,1);
         assertEquals(TOP,next.slotTop,.01);
         assertTrue(top.slotTop>TOP);
+    }
+
+    @Test public void tapRejoinsTheProjectionButCannotCommitTheColumn() {
+        for (int rot=0;rot<2;rot++) {
+            Motion a=parked(rot,1),b=parked(rot,1),c=new Motion(1.75f,slots);
+            settle(a);
+            float before=a.slotTop;
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(rot,1));
+            assertTrue(slots.predictRoom(hint,0,false));
+            a.step(110_000_000L);
+            float target=a.projectedY;
+            var tap=slots.borrow(a,250);
+            assertNotNull(tap);
+            a.beginMove(false);
+            assertEquals(before,a.projectedY,0);
+            assertNotNull(slots.settleRoom(hint,282));
+            tap.releaseTap();
+            assertEquals(target,a.projectedY,0);
+            assertEquals(before,a.slotTop,0);
+            assertFalse(tap.finished);
+            a.resumeMini(180_000_000L);
+            a.step(220_000_000L);
+            assertTrue(a.y>before);
+            assertTrue(slots.adoptRoom(42,hint.token(),c,new RecentLanding.Stage(
+                    0,rot,(int)b.w,(int)b.h,1,451)));
+            assertFalse(tap.finished);
+            arrive(c,b,1);
+            assertTrue(tap.finished && tap.landed);
+            assertEquals(target,a.slotTop,0);
+            assertEquals(TOP,c.slotTop,0);
+            assertTrue(b.slotTop>TOP && b.slotTop<a.slotTop);
+            a.hide(); b.hide(); c.hide();
+        }
+    }
+
+    @Test public void abortedTapCannotMoveAnotherPreviewOrClaimFocus() {
+        Motion a=parked(0,1);
+        var hint=new EdgeSlots.Advance(42,new Object(),landing(0,1));
+        assertTrue(slots.predictRoom(hint,0,false));
+        var tap=slots.borrow(a,200);
+        a.beginMove(false);
+        slots.expireRoom(hint);
+        assertTrue(tap.finished);
+        assertFalse(tap.landed);
+        tap.releaseTap();
+        assertEquals(TOP,a.projectedY,0);
+        assertTrue(slots.predictRoom(hint,0,false));
+        var fresh=slots.borrow(a,205);
+        assertNotSame(fresh,tap);
+        a.beginMove(false);
+        tap.releaseTap();
+        assertTrue(fresh.held);
+        assertEquals(TOP,a.projectedY,0);
+    }
+
+    @Test public void wakeOnceOnlyOnRealResolutionOrRollback() {
+        for (int step=0;step<3;step++) {
+            Motion a=parked(0,1),c=new Motion(1.75f,slots);
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(0,1));
+            assertTrue(slots.predictRoom(hint,0,false));
+            var tap=slots.borrow(a,200);
+            a.beginMove(false);
+            tap.releaseTap();
+            int[] signals={0};
+            assertTrue(tap.observe(()->signals[0]++));
+            assertFalse(tap.observe(()->fail("replaced")));
+            assertNotNull(slots.settleRoom(hint,255));
+            assertTrue(slots.adoptRoom(42,hint.token(),c,new RecentLanding.Stage(
+                    0,0,(int)a.w,(int)a.h,1,341)));
+            assertEquals(0,signals[0]);
+            if (step==2) tap.detach();
+            if (step==1) slots.cancelRoom(c);
+            else arrive(c,a,1);
+            slots.cancelRoom(c);
+            assertEquals(step==2 ? 0 : 1,signals[0]);
+            assertTrue(tap.finished);
+            assertEquals(step!=1,tap.landed);
+            assertFalse(tap.observe(()->fail("stale")));
+            a.hide(); c.hide();
+        }
     }
 
     @Test public void lostAdvanceCannotSuppressLaterFocus() {
         Motion p=parked(1,1);
         EdgeSlots.Advance hint=new EdgeSlots.Advance(42,new Object(),landing(1,1));
         assertTrue(slots.predictRoom(hint,0,false));
-        assertTrue(slots.lending(p,220));
+        assertNotNull(slots.borrow(p,220));
         slots.expireRoom(hint);
-        assertFalse(slots.lending(p,221));
+        assertNull(slots.borrow(p,221));
     }
 
     @Test public void expiredPreviewDoesNotPullAHeldPeerOrAReplacement() {
