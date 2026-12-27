@@ -2,6 +2,31 @@ package dev.e7g.padflow;
 
 /** No titles, message data, intents or device identifiers retained. */
 final class EntryPolicy {
+    // One main-loop dispatch, one context. This only controls the
+    // presentation of buttons, never the authorization of a click.
+    static final class HeaderPass<C,R> {
+        private final C context;
+        private final java.util.ArrayList<R> rows=new java.util.ArrayList<>(4);
+        private Boolean visible;
+
+        HeaderPass(C context) { this.context=context; }
+
+        boolean offer(C owner,R row) {
+            if (owner!=context || rows.size()>=8 || visible!=null) return false;
+            rows.add(row);
+            return true;
+        }
+
+        int size() { return rows.size(); }
+        R row(int index) { return rows.get(index); }
+
+        boolean display(C owner,java.util.function.Predicate<C> check) {
+            if (owner!=context) return false;
+            if (visible==null) visible=check.test(owner);
+            return visible;
+        }
+    }
+
     // A retained notification may be opened again. Suppress rapid taps
     // across a rebind without a timer or retaining a notification object.
     static final class RowTap {

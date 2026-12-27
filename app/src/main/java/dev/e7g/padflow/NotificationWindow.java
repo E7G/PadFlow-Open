@@ -89,17 +89,31 @@ final class NotificationWindow {
 
     private static final String QUEUED="dev.e7g.padflow.rowPending";
 
-    // Several wrappers can rebind in a single RemoteViews update. Defer until
-    // the expanded child and wrapper have both been assigned. No polling.
+    // Keep per-row coalescing. Share only the display check within
+    // one bounded UI callback, never a notification or click decision.
+    private static EntryPolicy.HeaderPass<Context,View> pending;
     private static void scheduleRow(View row) {
-        if (!row.isAttachedToWindow() || getAdditionalInstanceField(row,QUEUED)!=null) return;
+        if (Looper.myLooper()!=Looper.getMainLooper() || !row.isAttachedToWindow() ||
+                getAdditionalInstanceField(row,QUEUED)!=null) return;
+        Context ctx=row.getContext();
+        if (pending==null || !pending.offer(ctx,row)) {
+            var pass=new EntryPolicy.HeaderPass<Context,View>(ctx);
+            pass.offer(ctx,row);
+            if (!row.post(()->flush(pass))) return;
+            pending=pass;
+        }
         setAdditionalInstanceField(row,QUEUED,Boolean.TRUE);
-        if (!row.post(()->{
+    }
+
+    private static void flush(EntryPolicy.HeaderPass<Context,View> pass) {
+        if (pending==pass) pending=null;
+        for (int i=0;i<pass.size();i++) {
+            View row=pass.row(i);
             removeAdditionalInstanceField(row,QUEUED);
-            if (!row.isAttachedToWindow()) return;
-            try { bindRow(row); }
-            catch (Throwable unavailable) { /* host layout no longer matches */ }
-        })) removeAdditionalInstanceField(row,QUEUED);
+            if (!row.isAttachedToWindow()) continue;
+            try { bindRow(row,pass); }
+            catch (Throwable unavailable) { /* isolate incompatible rows */ }
+        }
     }
 
     private static boolean within(View child,View parent) {
@@ -129,12 +143,12 @@ final class NotificationWindow {
         return entry instanceof StatusBarNotification item ? item : null;
     }
 
-    private static void bindRow(View row) {
+    private static void bindRow(View row,EntryPolicy.HeaderPass<Context,View> pass) {
         RelativeLayout header=expandedHeader(row);
         if (header==null) return;
         ActionButton button=existing(header);
         StatusBarNotification item=current(row,false);
-        PendingIntent action=target(row.getContext(),item);
+        PendingIntent action=target(row.getContext(),item,pass);
         if (action==null) {
             if (button!=null) button.clear();
             return;
@@ -233,18 +247,26 @@ final class NotificationWindow {
         });
     }
 
-    static PendingIntent target(Context ctx,Object current) {
+    private static boolean unlocked(Context ctx) {
         KeyguardManager keys=ctx.getSystemService(KeyguardManager.class);
         ActivityManager am=ctx.getSystemService(ActivityManager.class);
-        if (keys==null || am==null || am.getLockTaskModeState()!=ActivityManager.LOCK_TASK_MODE_NONE ||
-                !(current instanceof StatusBarNotification item)) return null;
+        return keys!=null && am!=null && !keys.isKeyguardLocked() && !keys.isDeviceLocked() &&
+                am.getLockTaskModeState()==ActivityManager.LOCK_TASK_MODE_NONE;
+    }
+
+    static PendingIntent target(Context ctx,Object current) {
+        return target(ctx,current,null);
+    }
+
+    private static PendingIntent target(Context ctx,Object current,EntryPolicy.HeaderPass<Context,View> pass) {
+        if (!(current instanceof StatusBarNotification item)) return null;
         Notification notice=item.getNotification();
         PendingIntent action=notice.contentIntent;
         if (action==null || !item.getPackageName().equals(action.getCreatorPackage())) return null;
         return EntryPolicy.notification(Process.myUserHandle().equals(item.getUser()),
                 item.getUid(),action.getCreatorUid(),action.isActivity(),notice.fullScreenIntent!=null,
                 (notice.flags&Notification.FLAG_GROUP_SUMMARY)!=0,
-                !keys.isKeyguardLocked() && !keys.isDeviceLocked()) ? action : null;
+                pass==null ? unlocked(ctx) : pass.display(ctx,NotificationWindow::unlocked)) ? action : null;
     }
 
     @android.annotation.SuppressLint("DiscouragedApi")

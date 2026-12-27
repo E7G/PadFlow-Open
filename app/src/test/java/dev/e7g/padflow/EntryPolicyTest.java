@@ -4,6 +4,37 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void headerPassIsBoundedOrderedAndContextLocal() {
+        String ctx=new String("shade");
+        var pass=new EntryPolicy.HeaderPass<String,Integer>(ctx);
+        assertFalse(pass.offer(new String("shade"),99));
+        for(int i=0;i<8;i++) assertTrue(pass.offer(ctx,i));
+        assertFalse(pass.offer(ctx,8));
+        int[] reads={0};
+        assertEquals(8,pass.size());
+        for(int i=0;i<8;i++) {
+            assertEquals(i,pass.row(i).intValue());
+            assertTrue(pass.display(ctx,c->++reads[0]==1));
+        }
+        assertFalse(pass.display(new String("shade"),c->true));
+        assertEquals(1,reads[0]);
+    }
+
+    @Test public void lockDecisionsDoNotCrossDispatchesOrAuthorizeOtherRows() {
+        Object ctx=new Object();
+        var first=new EntryPolicy.HeaderPass<Object,Integer>(ctx);
+        assertTrue(first.offer(ctx,1));
+        boolean shown=first.display(ctx,c->true);
+        assertTrue(shown);
+        assertFalse(first.offer(ctx,2));
+        assertFalse(EntryPolicy.notification(true,10101,10102,true,false,false,shown));
+        assertFalse(EntryPolicy.notification(true,10101,10101,true,false,true,shown));
+        var locked=new EntryPolicy.HeaderPass<Object,Integer>(ctx);
+        assertFalse(locked.display(ctx,c->false));
+        assertFalse(locked.display(ctx,c->{throw new AssertionError();}));
+        assertTrue(new EntryPolicy.HeaderPass<Object,Integer>(ctx).display(ctx,c->true));
+    }
+
     @Test public void notificationKeyAloneCannotAuthorizeAnotherIntent() {
         Object a=new Object();
         assertTrue(EntryPolicy.RowTap.matches("a",new String("a"),a,a));
