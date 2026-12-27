@@ -3296,6 +3296,38 @@ public class SwipeLiftTest {
         g.destination(true);
     }
 
+    @Test public void movingSnapAbsorbsOnlyTheReleasedEdgeAtItsNewLimit() {
+        for (int side=0;side<2;side++) {
+            SwipeLift s=docked(side);
+            int edge=1-side;
+            assertEquals(edge,s.takeRecoil(23,210,side==1?.03f:0,side==0?.03f:0));
+            s.release(220,true);
+            s.destination(true);
+            int x=edge==0 ? 21 : 979,goal=edge==0 ? 0 : 1000;
+            assertEquals(118,s.alignPage(23,327,222,1,false));
+            assertEquals(-1,s.clampedRecoil(23,270,edge,goal,x,21,979));
+            assertEquals(118,s.alignSettle(23,327,223,1));
+            assertEquals(edge,s.clampedRecoil(23,270,edge,goal,x,21,979));
+            assertEquals(-1,s.clampedRecoil(23,270,side,goal,x,21,979));
+            assertEquals(-1,s.clampedRecoil(23,270,edge,goal,x+1,21,979));
+            assertEquals(-1,s.clampedRecoil(23,270,edge,x,x,21,979));
+            assertEquals(-1,s.clampedRecoil(23,270,edge,500,x,21,979));
+            assertEquals(-1,s.clampedRecoil(24,270,edge,goal,x,21,979));
+            assertEquals(-1,s.clampedRecoil(23,339,edge,goal,x,21,979));
+            s.destination(false);
+            assertEquals(-1,s.clampedRecoil(23,280,edge,goal,x,21,979));
+        }
+    }
+
+    @Test public void movingSnapWithoutOurReleaseCannotFinishAnEdge() {
+        SwipeLift s=docked(1);
+        s.release(220,true);
+        s.destination(true);
+        assertEquals(118,s.alignPage(23,327,222,1,false));
+        assertEquals(118,s.alignSettle(23,327,223,1));
+        assertEquals(-1,s.clampedRecoil(23,270,0,0,21,21,979));
+    }
+
     @Test public void zeroTravelStretchFadesOnlyDuringSecondHalf() {
         for(int side=0;side<2;side++) {
             stretch(side);

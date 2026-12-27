@@ -458,10 +458,34 @@ final class SwipeEntry {
         drawHook=true;
     }
 
+    private volatile boolean touched;
+
+    // Link just the module classes verified during clover's first task bind.
+    // No View, resource, host type or task is created on this worker.
+    private void linkCards() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            long start=SystemClock.uptimeMillis();
+            ClassLoader loader=SwipeEntry.class.getClassLoader();
+            String own=SwipeEntry.class.getName();
+            String prefix=own.substring(0,own.lastIndexOf('.')+1);
+            for (String name:new String[]{"TaskDrag","RecentFreeform","OverviewEntry$Chip"}) {
+                if (touched || SystemClock.uptimeMillis()-start>=40) return;
+                Class.forName(prefix+name,true,loader);
+            }
+            android.util.Log.d("PadFlowLift","card types ready ms="+(SystemClock.uptimeMillis()-start));
+        } catch (ClassNotFoundException | RuntimeException | LinkageError ignored) {}
+    }
+
     void install(ClassLoader loader) {
         Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
         if (QUICK_GUIDE) {
+            main.postDelayed(()->{
+                if (touched) return;
+                try { new Thread(this::linkCards,"PadFlow-cards").start(); }
+                catch (RuntimeException | LinkageError ignored) {}
+            },2500);
             newTask=getStaticObjectField(recentsTarget.getClass(),"NEW_TASK");
             groupedPeer=findClassIfExists(Q+"views.GroupedTaskView",loader);
             desktopPeer=findClassIfExists(Q+"views.DesktopTaskView",loader);
@@ -939,13 +963,13 @@ final class SwipeEntry {
     private android.widget.OverScroller returning;
     private EdgeEffect startLeft,startRight;
     private int returnEnd;
-    private EdgeEffect releasedEdge,tail;
+    private EdgeEffect releasedEdge,tail,snapStretch;
     private float previousDistance;
     private boolean reportedTail;
 
     private void forgetSnap() {
         returning=null;
-        startLeft=startRight=tail=null;
+        startLeft=startRight=tail=snapStretch=null;
     }
 
     private void rememberSnap() {
@@ -957,16 +981,18 @@ final class SwipeEntry {
                     !getBooleanField(overview,"mIsPageInTransition")) return;
             android.widget.OverScroller scroll=(android.widget.OverScroller)callMethod(overview,"getScroller");
             if (scroll.isFinished() || (int)callMethod(scroll,"getDuration")!=lift.pageDuration()) return;
-            if (scroll.getCurrX()==scroll.getFinalX()) {
+            boolean stationary=scroll.getCurrX()==scroll.getFinalX();
+            if (stationary || !left.isFinished() || !right.isFinished() ||
+                    left.getDistance()!=0 || right.getDistance()!=0) {
                 EdgeEffect active=lift.corner==0 ? right : left;
                 EdgeEffect idle=lift.corner==0 ? left : right;
                 if (releasedEdge!=active || active.isFinished() || !idle.isFinished() ||
-                        idle.getDistance()!=0 || overview.getScrollX()!=scroll.getFinalX()) return;
+                        idle.getDistance()!=0 || overview.getScrollX()!=scroll.getCurrX()) return;
                 previousDistance=active.getDistance();
                 if (!(previousDistance>0 && previousDistance<=1)) return;
-                tail=active;
-            } else if (!left.isFinished() || !right.isFinished() ||
-                    left.getDistance()!=0 || right.getDistance()!=0) return;
+                if (stationary) tail=active;
+                else snapStretch=active;
+            }
             returnEnd=scroll.getFinalX();
             startLeft=left; startRight=right;
             returning=scroll;
@@ -982,7 +1008,7 @@ final class SwipeEntry {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()!=main.getLooper() || returning==null || p.thisObject!=overview) return;
                 android.widget.OverScroller scroll=returning;
-                EdgeEffect left=startLeft,right=startRight;
+                EdgeEffect left=startLeft,right=startRight,stretch=snapStretch;
                 boolean stationary=tail!=null;
                 forgetSnap();
                 if (stationary) return;
@@ -994,13 +1020,21 @@ final class SwipeEntry {
                             getObjectField(overview,"mEdgeGlowRight")!=right ||
                             !getBooleanField(overview,"mIsPageInTransition") ||
                             getBooleanField(overview,"mIsBeingDragged") || !sameRelease()) return;
-                    int edge=lift.absorbedEdge((int)callMethod(gesture,"getTopRunningTaskId"),
-                            SystemClock.uptimeMillis(),!left.isFinished(),!right.isFinished());
+                    int id=(int)callMethod(gesture,"getTopRunningTaskId");
+                    long now=SystemClock.uptimeMillis();
+                    int edge;
+                    if (stretch!=null) {
+                        if (stretch!=releasedEdge || stretch.isFinished() ||
+                                !(stretch==left ? right : left).isFinished()) return;
+                        edge=lift.clampedRecoil(id,now,stretch==left ? 0 : 1,returnEnd,
+                                overview.getScrollX(),getIntField(overview,"mMinScroll"),
+                                getIntField(overview,"mMaxScroll"));
+                    } else edge=lift.absorbedEdge(id,now,!left.isFinished(),!right.isFinished());
                     if (edge<0) return;
                     (edge==0 ? left : right).finish();
                     if (!reportedReturn) {
                         reportedReturn=true;
-                        android.util.Log.d("PadFlowLift","return edge");
+                        android.util.Log.d("PadFlowLift",stretch==null ? "return edge" : "clamped recoil");
                     }
                 } catch (Throwable unavailable) { /* retain native return */ }
             }
@@ -1190,6 +1224,7 @@ final class SwipeEntry {
     private void observe(Object owner,MotionEvent e) {
         int a=e.getActionMasked();
         if (a==MotionEvent.ACTION_DOWN) {
+            if (!touched) touched=true;
             if (cancelTail!=null) cancelTail.run();
             if (stackReturn!=null) stackReturn.run();
             RemoteDock.clear();

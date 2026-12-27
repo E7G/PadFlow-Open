@@ -1421,6 +1421,18 @@ final class SwipeLift {
         return edge==corner ? edge : -1;
     }
 
+    // During a moving snap the grid limits can change. Quickstep clamps
+    // the View, aborts the scroller at its old target and absorbs velocity
+    // into the same stretch we already released. Only consume that second
+    // impulse, inside the original landing, never an in-range page turn.
+    int clampedRecoil(int task,long now,int edge,int target,int actual,int min,int max) {
+        if (!canBridge(task) || !timed || !paged || !recoiling || settled ||
+                now<upAt || now-upAt>landingMs || min>max || edge!=1-corner) return -1;
+        if (edge==0 && actual==min && target<min) return 0;
+        if (edge==1 && actual==max && target>max) return 1;
+        return -1;
+    }
+
     // The pager can snap to its *current* X while a previously released
     // stretch still moves the grid behind the live tile. Attenuate only
     // that stretch in the second half of the landing. A negative result
