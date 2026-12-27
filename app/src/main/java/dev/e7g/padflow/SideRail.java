@@ -28,6 +28,12 @@ final class SideRail {
         return Math.max(0,Math.min(width,height))/48f;
     }
 
+    // 32 cache entries, at most 36 KiB of additional ARGB pixels each.
+    // Never stretch a prepared tile across a density or bounds change.
+    static boolean tileFits(int edge,int width,int height) {
+        return edge>0 && edge<=96 && width==edge && height==edge;
+    }
+
     // One bounded dialog buffer for both panel widths. Retain the original
     // window sizing on small displays, large densities and low-RAM devices.
     record Host(int width,int height,int inset) {

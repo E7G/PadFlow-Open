@@ -18,6 +18,16 @@ public class SideRailTest {
         assertEquals(0,SideRail.columnStart(40,48));
     }
 
+    @Test public void rowArtworkIsNeverResampledOrUnbounded() {
+        for (int edge=1;edge<=96;edge++) {
+            assertTrue(SideRail.tileFits(edge,edge,edge));
+            assertFalse(SideRail.tileFits(edge,edge-1,edge));
+            assertFalse(SideRail.tileFits(edge,edge,edge+1));
+        }
+        for (int n:new int[]{Integer.MIN_VALUE,0,97,Integer.MAX_VALUE})
+            assertFalse(SideRail.tileFits(n,n,n));
+    }
+
     @Test public void previewMaskScalesToTheSameCornersAtHandoff() {
         for (int edge:new int[]{48,60,72,84,96,144}) {
             float unit=SideRail.iconUnit(edge,edge);

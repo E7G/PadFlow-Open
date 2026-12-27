@@ -112,6 +112,59 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         } finally { cpu.recycle(); }
     }
 
+    // Only static, density-resolved row artwork. A launch still uses
+    // the original drawable and the exact same identity checks as before.
+    record Art(Drawable source,Bitmap pixels) {
+        private static boolean fixed(Drawable d) {
+            if (d==null || d.isStateful() || d.isAutoMirrored() ||
+                    d instanceof android.graphics.drawable.Animatable) return false;
+            Class<?> type=d.getClass();
+            if (type==android.graphics.drawable.AdaptiveIconDrawable.class) {
+                var layers=(android.graphics.drawable.AdaptiveIconDrawable)d;
+                return fixed(layers.getBackground()) && fixed(layers.getForeground());
+            }
+            return type==android.graphics.drawable.BitmapDrawable.class ||
+                    type==android.graphics.drawable.ColorDrawable.class ||
+                    type==android.graphics.drawable.VectorDrawable.class;
+        }
+
+        // Existing picker loader, before publishing to the UI. Some
+        // hardware-only drawables cannot draw into a software canvas.
+        static Art load(Drawable icon,int edge,android.content.res.Resources res) {
+            if (!SideRail.tileFits(edge,edge,edge)) return new Art(icon,null);
+            Bitmap tile=null;
+            try {
+                if (!fixed(icon) || icon.getConstantState()==null) return new Art(icon,null);
+                Drawable copy=icon.getConstantState().newDrawable(res).mutate();
+                if (copy==icon) return new Art(icon,null);
+                copy.setBounds(0,0,edge,edge);
+                tile=Bitmap.createBitmap(edge,edge,Bitmap.Config.ARGB_8888);
+                Canvas canvas=new Canvas(tile);
+                copy.draw(canvas);
+                // Anti-alias the outside edge once, not a new path clip
+                // for each hardware draw of each visible row.
+                var mask=new android.graphics.Path();
+                RoundedIcon.shape(mask,copy.getBounds());
+                mask.toggleInverseFillType();
+                var erase=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                erase.setBlendMode(android.graphics.BlendMode.CLEAR);
+                canvas.drawPath(mask,erase);
+                tile.prepareToDraw();
+                return new Art(icon,tile);
+            } catch (RuntimeException unsupported) {
+                if (tile!=null) tile.recycle();
+                return new Art(icon,null);
+            }
+        }
+
+        boolean draw(Canvas canvas,Drawable bound,android.graphics.Rect box) {
+            if (pixels==null || source!=bound ||
+                    !SideRail.tileFits(pixels.getWidth(),box.width(),box.height())) return false;
+            canvas.drawBitmap(pixels,null,box,null);
+            return true;
+        }
+    }
+
     // Each owner gets its own mask. Cache only geometry, never artwork
     // or pixels. The drawing thread can reuse it until the bounds change.
     static class RoundedIcon extends android.graphics.drawable.DrawableWrapper {
@@ -121,6 +174,10 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
 
         @Override protected void onBoundsChange(android.graphics.Rect bounds) {
             super.onBoundsChange(bounds);
+            shape(mask,bounds);
+        }
+
+        private static void shape(android.graphics.Path mask,android.graphics.Rect bounds) {
             mask.rewind();
             float unit=SideRail.iconUnit(bounds.width(),bounds.height());
             if (unit>0) mask.addRoundRect(bounds.left+unit,bounds.top+unit,

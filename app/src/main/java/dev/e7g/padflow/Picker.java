@@ -70,8 +70,12 @@ public class Picker extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService loader=
             java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"PadFlow-picker"));
-    private final android.util.LruCache<ComponentName,android.graphics.drawable.Drawable> icons=
+    private final android.util.LruCache<ComponentName,SideSurface.Art> icons=
             new android.util.LruCache<>(32);
+    private android.graphics.drawable.Drawable original(ComponentName app) {
+        var art=icons.get(app);
+        return art==null ? null : art.source();
+    }
     private final SideTap.Plate<android.graphics.Bitmap> plate=new SideTap.Plate<>();
     private boolean warmRequested;
 
@@ -497,11 +501,25 @@ public class Picker extends Activity {
         button.setContentDescription(name);
         button.setTooltipText(name);
         button.setFilterTouchesWhenObscured(true);
-        button.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x337b91bf),
-                panel(convertButton ? (night ? 0xff293b57 : 0xffe3eeff)
-                        : action==Tool.ALL ? (night ? 0xff393a41 : 0xffebedf2) : 0,16),
-                panel(0xffffffff,16)));
+        if (action==Tool.ALL || action==Tool.FOLD) {
+            // These controls disappear in their own click callback. A patterned
+            // ripple can outlive the hidden node and resume on the next fold.
+            // A stateful fill keeps touch, keyboard and hover feedback without
+            // leaving a render-thread animator attached to the hidden button.
+            boolean all=action==Tool.ALL;
+            int idle=all ? (night ? 0xff393a41 : 0xffebedf2) : 0;
+            int active=all ? (night ? 0xff465374 : 0xffcddcf6) : 0x407b91bf;
+            var tile=panel(idle,16);
+            tile.setColor(new android.content.res.ColorStateList(new int[][]{
+                    {android.R.attr.state_pressed}, {android.R.attr.state_focused},
+                    {android.R.attr.state_hovered}, {}},new int[]{active,active,active,idle}));
+            button.setBackground(tile);
+        } else {
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x337b91bf),
+                    panel(convertButton ? (night ? 0xff293b57 : 0xffe3eeff) : 0,16),
+                    panel(0xffffffff,16)));
+        }
         return button;
     }
 
@@ -1007,6 +1025,13 @@ public class Picker extends Activity {
             baseline=24-(pen.ascent()+pen.descent())*.5f;
         }
 
+        private SideSurface.Art prepared;
+
+        void bind(SideSurface.Art art) {
+            prepared=art;
+            setDrawable(art==null ? null : art.source());
+        }
+
         void mark(String initial,boolean pin) {
             if (pinned==pin && letter.equals(initial)) return;
             letter=initial;
@@ -1016,7 +1041,8 @@ public class Picker extends Activity {
 
         @Override public void draw(android.graphics.Canvas canvas) {
             boolean loading=getDrawable()==null;
-            if (!loading) super.draw(canvas);
+            if (!loading && (prepared==null || !prepared.draw(canvas,getDrawable(),getBounds())))
+                super.draw(canvas);
             if (!loading && !pinned) return;
             Rect b=getBounds();
             int save=canvas.save();
@@ -1194,7 +1220,7 @@ public class Picker extends Activity {
                     !icon.contact.mayWarm(down,android.os.SystemClock.uptimeMillis()) ||
                     icon.selected(list)<0 || getDisplay()==null ||
                     !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
-            var image=icons.get((ComponentName)icon.getTag());
+            var image=original((ComponentName)icon.getTag());
             if (image==null || image!=boundIcon(icon)) return;
             int w,h;
             if (pair) {
@@ -1294,23 +1320,24 @@ public class Picker extends Activity {
         var load=row.load;
         boolean schedule=load.bind(cached==null ? app : null);
         if (cached==null) {
-            row.tile.setDrawable(null);
+            row.tile.bind(null);
             if (!schedule) return;
             loader.execute(()->{
                 ComponentName request=load.take();
                 if (request==null || isDestroyed()) return;
                 try {
                     var icon=getPackageManager().getActivityIcon(request);
+                    var art=SideSurface.Art.load(icon,dp(48),getResources());
                     runOnUiThread(()->{
                         if (isDestroyed() || isFinishing() || !request.equals(row.getTag())) return;
                         icon.setBounds(0,0,dp(48),dp(48));
-                        icons.put(request,icon);
+                        icons.put(request,art);
                         warmPlate();
-                        row.tile.setDrawable(icon);
+                        row.tile.bind(art);
                     });
                 } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
             });
-        } else row.tile.setDrawable(cached);
+        } else row.tile.bind(cached);
     }
 
     // One attached, non-interactive preview per drag. No overlay permission,
@@ -1354,7 +1381,7 @@ public class Picker extends Activity {
 
         private void takeUpload(View source,Object owner,boolean pair) {
             if (!early || press==null || !press.take(android.os.SystemClock.uptimeMillis(),
-                    source,icons.get((ComponentName)source.getTag()),owner) ||
+                    source,original((ComponentName)source.getTag()),owner) ||
                     !upload.prepared(target.width(),target.height(),dp(52),dp(2),dp(22),pair)) return;
             surface=upload;
             heldUpload=true;
@@ -1390,7 +1417,7 @@ public class Picker extends Activity {
                 takeUpload(source,list,false);
             discardHost();
             FrameLayout root=reserved ? (FrameLayout)popup.getContentView() : new FrameLayout(Picker.this);
-            var cached=icons.get((ComponentName)source.getTag());
+            var cached=original((ComponentName)source.getTag());
             var shape=SideSurface.background(dp(2),dp(22));
             int width=area.width(),height=area.height();
             if (path!=null) {
@@ -1455,7 +1482,7 @@ public class Picker extends Activity {
         boolean prepareTap(ComponentName app,TextView row) {
             if (arrivals==null || sender<0 || !app.equals(row.getTag()) || !row.isHardwareAccelerated() ||
                     !android.animation.ValueAnimator.areAnimatorsEnabled() || target.isEmpty()) return false;
-            var cached=icons.get(app);
+            var cached=original(app);
             if (cached==null || cached.getConstantState()==null ||
                     cached!=boundIcon(row)) return false;
             int size=cached.getBounds().width();
@@ -1825,6 +1852,14 @@ public class Picker extends Activity {
                     setSelectionFromTop(target.position(),target.offset());
                     super.layoutChildren();
                 }
+            }
+            if (android.os.Trace.isEnabled()) {
+                int ready=0;
+                for (int i=0;i<getChildCount();i++) {
+                    if (getChildAt(i) instanceof IconRow r && r.tile.prepared!=null &&
+                            r.tile.prepared.pixels()!=null) ready++;
+                }
+                android.os.Trace.setCounter("PadFlow.preparedRows",ready);
             }
             if (panelReports++<8)
                 android.util.Log.d("PadFlowSide","panel folded="+compact+" retry="+retry+
