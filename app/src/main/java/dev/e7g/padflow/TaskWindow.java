@@ -1599,7 +1599,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             standby=candidate;
             candidate=null;
             ShellEntry.liftPhase(17);
-            if (ValueAnimator.areAnimatorsEnabled() && slots.stageRoom(m,stage))
+            if (ValueAnimator.areAnimatorsEnabled() && slots.stageRoom(m,stage,System.nanoTime()))
                 ShellEntry.liftPhase(24);
         } catch (RuntimeException | LinkageError unavailable) {
             // The ordinary visible install is independent of this preparation.

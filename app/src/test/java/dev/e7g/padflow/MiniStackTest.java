@@ -60,12 +60,159 @@ public class MiniStackTest {
         return p;
     }
 
+    private void arrive(Motion fresh,Motion first,int side) {
+        fresh.w=first.w; fresh.h=first.h; fresh.slotRotation=first.slotRotation;
+        layout(fresh,first.slotRotation==0);
+        assertTrue(fresh.reserveCorner(side));
+    }
+
+    @Test public void thirdArrivalRunsBothPeersOnOneClockAndCommitsInOrder() {
+        for (int r=0;r<=1;r++) for (int side=0;side<=1;side++) {
+            Motion lower=parked(r,side),upper=parked(r,side),fresh=new Motion(1.75f,slots);
+            settle(lower);
+            float pitch=lower.slotTop-TOP;
+            frames=0;
+            assertTrue(slots.stageRoom(fresh,landing(r,side),13_000_000L));
+            assertEquals(2,frames);
+            assertEquals(TOP,upper.slotTop,0);
+            assertEquals(TOP+pitch,lower.slotTop,.01);
+            assertNotNull(upper.roomTrack());
+            assertNotNull(lower.roomTrack());
+            for (int i=1;i<=11;i++) {
+                upper.step(13_000_000L+i*16_666_667L);
+                lower.step(13_000_000L+i*16_666_667L);
+                assertEquals(upper.y+pitch,lower.y,.01);
+                if (i==5) {
+                    assertTrue(upper.y>TOP && upper.y<TOP+pitch);
+                    arrive(fresh,upper,side);
+                    assertEquals(TOP,fresh.y,.01);
+                    assertEquals(TOP+pitch,upper.slotTop,.01);
+                    assertEquals(TOP+2*pitch,lower.slotTop,.01);
+                }
+            }
+            slots.cancelRoom(fresh);
+            assertEquals(2,frames);
+            settle(lower); settle(upper);
+            lower.hide(); upper.hide(); fresh.hide();
+        }
+    }
+
+    @Test public void previewConsumesOnlyTheMissingPartOfTheGap() {
+        Motion lower=parked(1,1),upper=parked(1,1),fresh=new Motion(1.75f,slots);
+        settle(lower);
+        float pitch=lower.slotTop-TOP;
+        moveRight(lower,539);
+        float before=lower.slotTop;
+        assertEquals(539,Math.round(before));
+        frames=0;
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
+        assertEquals(before,lower.slotTop,0);
+        assertEquals(TOP+2*pitch,lower.projectedY,.01);
+        assertEquals(2,frames);
+        upper.step(64_000_000L); lower.step(64_000_000L);
+        assertTrue(lower.y>before && lower.y<lower.projectedY);
+        slots.cancelRoom(fresh);
+        assertEquals(4,frames);
+        settle(upper); settle(lower);
+        assertEquals(TOP,upper.y,0);
+        assertEquals(before,lower.y,0);
+        moveRight(lower,720);
+        float far=lower.slotTop;
+        assertEquals(720,Math.round(far));
+        frames=0;
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
+        assertEquals(1,frames);
+        assertFalse(lower.animating());
+        arrive(fresh,upper,1);
+        assertEquals(far,lower.slotTop,0);
+    }
+
+    @Test public void thirdArrivalDoesNotStartHalfOfABlockedShift() {
+        Motion lower=parked(1,1),upper=parked(1,1),fresh=new Motion(1.75f,slots);
+        settle(lower);
+        frames=0;
+        lower.canShift=()->false;
+        assertFalse(slots.stageRoom(fresh,landing(1,1),0));
+        lower.canShift=()->true;
+        lower.slotUser=10;
+        assertFalse(slots.stageRoom(fresh,landing(1,1),0));
+        lower.slotUser=0;
+        lower.slotRotation=0;
+        assertFalse(slots.stageRoom(fresh,landing(1,1),0));
+        assertEquals(0,frames);
+        assertEquals(TOP,upper.projectedY,0);
+        assertFalse(upper.animating());
+    }
+
+    @Test public void holdingEitherPeerDoesNotStealTheCornerOrReplayItsMotionOnAbort() {
+        for (int action=0;action<4;action++) {
+            Motion lower=parked(0,1),upper=parked(0,1),fresh=new Motion(1.75f,slots);
+            settle(lower);
+            float pitch=lower.slotTop-TOP;
+            assertTrue(slots.stageRoom(fresh,landing(0,1),0));
+            upper.step(100_000_000L); lower.step(100_000_000L);
+            Motion held=(action%2==0) ? lower : upper;
+            Motion other=held==lower ? upper : lower;
+            float touch=held.y;
+            held.beginMove(false);
+            held.canShift=()->false;
+            if (action<2) {
+                arrive(fresh,upper,1);
+                assertEquals(TOP,fresh.y,0);
+                assertEquals(TOP+pitch,upper.slotTop,.01);
+                assertEquals(TOP+2*pitch,lower.slotTop,.01);
+            } else {
+                slots.cancelRoom(fresh);
+                assertEquals(TOP,upper.slotTop,0);
+                assertEquals(TOP+pitch,lower.slotTop,.01);
+            }
+            settle(other);
+            assertFalse(held.animating());
+            assertEquals(touch,held.y,0);
+            held.drag(Motion.Grip.MOVE,0,55);
+            assertEquals(touch+55,held.y,.01);
+            lower.hide(); upper.hide(); fresh.hide();
+        }
+    }
+
+    @Test public void lostPeerOrDifferentLandingRevokesEveryPreview() {
+        for (int action=0;action<3;action++) {
+            Motion lower=parked(1,1),upper=parked(1,1),fresh=new Motion(1.75f,slots);
+            settle(lower);
+            float original=lower.slotTop;
+            assertTrue(slots.stageRoom(fresh,landing(1,1),0));
+            upper.step(75_000_000L); lower.step(75_000_000L);
+            if (action==0) upper.hide();
+            if (action==1) layout(upper,true);
+            if (action==2) arrive(fresh,upper,0);
+            slots.cancelRoom(fresh);
+            settle(lower);
+            assertEquals(original,lower.y,.01);
+            if (action==2) { settle(upper); assertEquals(TOP,upper.y,.01); }
+            lower.hide(); upper.hide(); fresh.hide();
+        }
+    }
+
+    @Test public void fullColumnKeepsAllReservationsAndUsesOrdinaryPlacement() {
+        Motion a=parked(1,1),b=parked(1,1);
+        settle(a);
+        Motion c=parked(1,1);
+        settle(a); settle(b);
+        Motion fresh=new Motion(1.75f,slots);
+        frames=0;
+        assertFalse(slots.stageRoom(fresh,landing(1,1),0));
+        assertEquals(0,frames);
+        arrive(fresh,c,1);
+        assertFalse(fresh.slotRightEdge);
+        assertEquals(TOP,c.y,0);
+    }
+
     @Test public void appearedWindowAndMiniShareOneSpringUntilRealDock() {
         for (int r=0;r<=1;r++) for (int side=0;side<=1;side++) {
             Motion old=parked(r,side),fresh=new Motion(1.75f,slots);
             frames=0;
-            assertTrue(slots.stageRoom(fresh,landing(r,side)));
-            assertFalse(slots.stageRoom(fresh,landing(r,side)));
+            assertTrue(slots.stageRoom(fresh,landing(r,side),0));
+            assertFalse(slots.stageRoom(fresh,landing(r,side),0));
             assertEquals(TOP,old.slotTop,0);
             old.step(70_000_000L);
             assertTrue(old.y>TOP && old.y<old.projectedY);
@@ -87,7 +234,7 @@ public class MiniStackTest {
 
     @Test public void abortedLaunchReversesFromSampleNotDestination() {
         Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
-        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
         old.step(80_000_000L);
         float mid=old.y;
         slots.cancelRoom(old);
@@ -106,7 +253,7 @@ public class MiniStackTest {
         for(int action=0;action<3;action++) {
             Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
             frames=0;
-            assertTrue(slots.stageRoom(fresh,landing(1,1)));
+            assertTrue(slots.stageRoom(fresh,landing(1,1),0));
             old.step(65_000_000L);
             if (action==0) old.begin();
             if (action==1) layout(old,true);
@@ -122,22 +269,22 @@ public class MiniStackTest {
 
     @Test public void noAdvanceForBusyWrongSideUserRotationOrKeyboard() {
         Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
-        assertFalse(slots.stageRoom(fresh,landing(1,0)));
-        assertFalse(slots.stageRoom(fresh,landing(0,1)));
+        assertFalse(slots.stageRoom(fresh,landing(1,0),0));
+        assertFalse(slots.stageRoom(fresh,landing(0,1),0));
         old.slotUser=10;
-        assertFalse(slots.stageRoom(fresh,landing(1,1)));
+        assertFalse(slots.stageRoom(fresh,landing(1,1),0));
         old.slotUser=0;
         old.canShift=()->false;
-        assertFalse(slots.stageRoom(fresh,landing(1,1)));
+        assertFalse(slots.stageRoom(fresh,landing(1,1),0));
         old.canShift=()->true;
         slots.keyboard(700);
-        assertFalse(slots.stageRoom(fresh,landing(1,1)));
+        assertFalse(slots.stageRoom(fresh,landing(1,1),0));
         assertEquals(0,frames);
     }
 
     @Test public void keyboardRevokesStageBeforeReprojection() {
         Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
-        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
         old.step(50_000_000L);
         slots.keyboard(600);
         slots.cancelRoom(fresh);
@@ -150,7 +297,7 @@ public class MiniStackTest {
     @Test public void busyOpenDoesNotSpendTheEntireShiftOnTheNextFrame() {
         for(int r=0;r<=1;r++) {
             Motion p=parked(r,1),fresh=new Motion(1.75f,slots);
-            assertTrue(slots.stageRoom(fresh,landing(r,1)));
+            assertTrue(slots.stageRoom(fresh,landing(r,1),0));
             float step=p.projectedY-p.y,prior=p.y;
             for(int time:new int[]{16,68,85,102,118,135,152,169,186,201}) {
                 if (time==102) {
@@ -170,7 +317,7 @@ public class MiniStackTest {
 
     @Test public void lateRoomPulseStillEndsAtOriginalDeadline() {
         Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
-        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
         p.stepFrame(145_000_000L);
         float first=p.y;
         assertTrue(first>TOP && first<p.projectedY);
@@ -187,7 +334,7 @@ public class MiniStackTest {
     @Test public void peerTrackReclaimsOnlySubmittedTranslation() {
         Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
         assertNull(p.roomTrack());
-        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
         Motion.Linked track=p.roomTrack();
         assertNotNull(track);
         assertTrue(track.vertical);
@@ -218,7 +365,7 @@ public class MiniStackTest {
 
     @Test public void cancelStopsWriterBeforeReversingAndNeverReplaysItsFrame() {
         Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
-        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
         Motion.Linked track=p.roomTrack();
         float[] y={TOP};
         p.endRoom=()->p.reclaim(track);
@@ -235,7 +382,7 @@ public class MiniStackTest {
 
     @Test public void matchingDockDoesNotInterruptOrRestartWorker() {
         Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
-        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
         Motion.Linked track=p.roomTrack();
         float[] y={TOP};
         for(int i=1;i<=12;i++) {
@@ -258,7 +405,7 @@ public class MiniStackTest {
     @Test public void fingerTakesPositionNotTheIncomingCorner() {
         for (int r=0;r<=1;r++) {
             Motion p=parked(r,1),fresh=new Motion(1.75f,slots);
-            assertTrue(slots.stageRoom(fresh,landing(r,1)));
+            assertTrue(slots.stageRoom(fresh,landing(r,1),0));
             Motion.Linked lease=p.roomTrack();
             assertTrue(lease.submit(150_000_000L,x->{}));
             p.reclaim(lease);
@@ -287,7 +434,7 @@ public class MiniStackTest {
 
     @Test public void replacementLayoutAfterPeerDownCannotClaimOldSlot() {
         Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
-        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        assertTrue(slots.stageRoom(fresh,landing(1,1),0));
         p.step(140_000_000L);
         p.begin();
         p.canShift=()->false;

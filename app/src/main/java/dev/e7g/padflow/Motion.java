@@ -539,10 +539,11 @@ final class Motion {
         slotShifted.run();
     }
 
-    void previewRoom(float next) {
+    void previewRoom(float next,long now) {
         roomPulse=0;
         roomFraction=0;
         projectedY=next;
+        resumeMini(now);
         slotShifted.run();
     }
 

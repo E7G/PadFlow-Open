@@ -177,73 +177,112 @@ final class EdgeSlots {
     int keyboardTop() { return imeTop; }
     private boolean stacksDirty=true;
 
-    // A clover swipe can spend several frames between Shell appearance and
-    // OPEN finish. Lend the next position to one idle mini during that gap.
-    // Keep the real reservation until the incoming task actually docks.
-    private record Room(Motion incoming,Motion peer,boolean right,float next) {}
-    private Room room;
-    private boolean heldRoom;
+    // OPEN can outlast several frames of the landing. Preview only the
+    // displaced prefix of a top-aligned column. Keep every real reservation
+    // until the matching task actually docks. The chain is bottom first.
+    private static final class Room {
+        final Motion peer;
+        final float next;
+        final Room above;
+        boolean held;
 
-    boolean stageRoom(Motion incoming,RecentLanding.Stage stage) {
-        if (room!=null || imeTop!=Integer.MAX_VALUE || occupied.size()!=1 ||
-                visible.size()!=1 || incoming.mode!=Motion.Mode.NORMAL) return false;
-        Motion p=occupied.get(0);
+        Room(Motion peer,float next,Room above) {
+            this.peer=peer; this.next=next; this.above=above;
+        }
+    }
+    private Room room;
+    private Motion arriving;
+
+    boolean stageRoom(Motion incoming,RecentLanding.Stage stage,long now) {
+        int n=occupied.size();
+        if (room!=null || imeTop!=Integer.MAX_VALUE || n==0 ||
+                visible.size()!=n || incoming.mode!=Motion.Mode.NORMAL) return false;
+        Motion first=occupied.get(n-1);
         boolean right=stage.side()==1;
-        float gap=6*p.density,first=p.top+2*gap;
-        float next=first+p.h*p.slotScale+gap;
-        if (p==incoming || p!=visible.get(0) || p.slotUser!=stage.user() ||
-                p.slotRotation!=stage.rotation() || p.slotRightEdge!=right ||
-                p.density!=incoming.density || p.w!=stage.width() || p.h!=stage.height() ||
-                p.displayWidth!=(stage.rotation()==1 ? 1920 : 1200) ||
-                p.displayHeight!=(stage.rotation()==1 ? 1200 : 1920) ||
-                !p.miniTranslationOnly() || p.y!=first || p.slotTop!=first ||
-                p.projectedY!=first || p.projectedScale!=p.slotScale ||
-                p.slotScale!=p.scale || p.x!=p.projectedX ||
-                next+p.h*p.scale>p.bottom-2*gap || p.canShift==null ||
-                p.slotShifted==null || !p.canShift.getAsBoolean()) return false;
-        heldRoom=false;
-        room=new Room(incoming,p,right,next);
-        p.previewRoom(next);
+        float gap=6*first.density,top=first.top+2*gap;
+        if (first.slotTop!=top || rail.blocks(first,right,first.slotLeft,first.slotRight)) return false;
+        float next=top;
+        Room chain=null;
+        for (int i=n-1;i>=0;i--) {
+            Motion p=occupied.get(i);
+            if (p==incoming || !visible.contains(p) || p.slotUser!=stage.user() ||
+                    p.slotRotation!=stage.rotation() || p.slotRightEdge!=right ||
+                    p.density!=incoming.density || p.w!=stage.width() || p.h!=stage.height() ||
+                    p.displayWidth!=(stage.rotation()==1 ? 1920 : 1200) ||
+                    p.displayHeight!=(stage.rotation()==1 ? 1200 : 1920) ||
+                    !sameLayout(first,p) || p.slotScale!=first.slotScale ||
+                    !p.miniTranslationOnly() || p.y!=p.slotTop || p.projectedY!=p.slotTop ||
+                    p.projectedScale!=p.slotScale || p.slotScale!=p.scale || p.x!=p.projectedX)
+                return false;
+            // As in MiniStack.push, consume any gap before displacing a
+            // lower neighbour. Never preview half a blocked column.
+            float height=p.h*p.slotScale;
+            next=next+height+gap;
+            if (next<=p.slotTop+.01f) break;
+            if (next+height>p.bottom-2*gap || p.canShift==null || p.slotShifted==null ||
+                    !p.canShift.getAsBoolean()) return false;
+            chain=new Room(p,next,chain);
+        }
+        if (chain==null) return false;
+        arriving=incoming;
+        room=chain;
+        for (Room r=chain;r!=null;r=r.above) r.peer.previewRoom(r.next,now);
         return true;
     }
 
     void cancelRoom(Motion incoming) {
-        if (room==null || room.incoming!=incoming) return;
-        Motion p=room.peer;
-        room=null;
-        if (!heldRoom) p.returnToSlot();
+        if (room!=null && arriving==incoming) rollback(null);
     }
 
-    // A grab owns the pose, not the arriving app's corner. Until the
-    // finger chooses a new slot, keep the staged destination for the
-    // matching OPEN only. Cancellation must not animate over a real drag.
+    private void rollback(Motion removed) {
+        Room chain=room;
+        room=null;
+        arriving=null;
+        for (Room r=chain;r!=null;r=r.above) {
+            if (r.peer==removed) removed.projectedY=removed.slotTop;
+            else if (!r.held) r.peer.returnToSlot();
+        }
+    }
+
+    // A grab owns just this pose. Its reservation and those of the other
+    // peers still belong to the pending OPEN until the finger chooses a slot.
     void grabbed(Motion m) {
-        if (room!=null && room.peer==m) {
-            heldRoom=true;
+        for (Room r=room;r!=null;r=r.above) if (r.peer==m) {
+            r.held=true;
             m.projectedY=m.slotTop;
+            return;
         }
     }
 
     private void unstage(Motion m) {
-        if (room!=null && room.peer==m) {
-            room=null;
-            m.projectedY=m.slotTop;
+        for (Room r=room;r!=null;r=r.above) if (r.peer==m) {
+            rollback(m);
+            return;
         }
     }
 
     private void resolveRoom(Motion m,boolean right,float requested,boolean active) {
-        Room r=room;
-        if (r==null) return;
-        Motion p=r.peer;
-        if (m==p) { unstage(p); return; }
-        if (active && m==r.incoming && m.mode==Motion.Mode.MINI && r.right==right &&
-                p.slotUser==m.slotUser && p.slotRotation==m.slotRotation && sameLayout(p,m) &&
-                p.w==m.w && p.h==m.h && m.scale==p.slotScale && requested==p.slotTop &&
-                p.projectedY==(heldRoom ? p.slotTop : r.next) &&
-                !rail.blocks(m,right,p.slotLeft,p.slotRight)) {
-            room=null;
-            p.shiftMini(r.next);
-        } else cancelRoom(r.incoming);
+        if (room==null) return;
+        if (!active || m!=arriving || m.mode!=Motion.Mode.MINI) {
+            rollback(m);
+            return;
+        }
+        // Validate all peers before committing any. The ordering is unchanged.
+        for (Room r=room;r!=null;r=r.above) {
+            Motion p=r.peer;
+            if (p.slotRightEdge!=right || p.slotUser!=m.slotUser ||
+                    p.slotRotation!=m.slotRotation || !sameLayout(p,m) ||
+                    p.w!=m.w || p.h!=m.h || m.scale!=p.slotScale ||
+                    (r.above==null && requested!=p.slotTop) ||
+                    p.projectedY!=(r.held ? p.slotTop : r.next) ||
+                    rail.blocks(m,right,p.slotLeft,p.slotRight)) {
+                rollback(null);
+                return;
+            }
+        }
+        for (Room r=room;r!=null;r=r.above) r.peer.shiftMini(r.next);
+        room=null;
+        arriving=null;
     }
 
     void forget(Motion m) {
@@ -258,7 +297,7 @@ final class EdgeSlots {
 
     void keyboard(int top) {
         if (imeTop==top) return;
-        if (room!=null) cancelRoom(room.incoming);
+        if (room!=null) rollback(null);
         imeTop=top;
         project(null,keyboardChanged==null);
         if (keyboardChanged!=null) keyboardChanged.run();
