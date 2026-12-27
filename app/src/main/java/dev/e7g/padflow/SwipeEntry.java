@@ -747,11 +747,12 @@ final class SwipeEntry {
                     mapped.set(clip);
                     if (!transform.mapRect(mapped)) return;
                     dirty=false;
-                    long clock=lift.paced() || lift.reachClock()
+                    long clock=lift.paced() || lift.reachClock() || lift.leftClock()
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
-                    if ((greenReach || lift.heldUpright()) && lift.reachClock() && lift.releaseAge(clock)<=32 &&
+                    if ((lift.leftClock() || ((greenReach || lift.heldUpright()) && lift.reachClock())) &&
+                            lift.releaseAge(clock)<=32 &&
                             android.os.Trace.isEnabled()) {
                         android.os.Trace.setCounter("PadFlow.liftAge",lift.releaseAge(clock));
                         android.os.Trace.setCounter("PadFlow.rollIn",lift.carryPermille());
@@ -1487,7 +1488,8 @@ final class SwipeEntry {
                 if (shortTrip && covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
                 if (QUICK_GUIDE) {
                     float speed=android.animation.ValueAnimator.getDurationScale();
-                    if (shortTrip) {
+                    if (shortTrip && lift.leftTarget()) lift.paceLeft(rotation,hz,speed,green);
+                    else if (shortTrip) {
                         lift.paceReach(rotation,hz,speed);
                         lift.tuneReach(SystemClock.uptimeMillis(),green);
                     } else lift.paceHeldReach(rotation,hz,speed,SystemClock.uptimeMillis(),green);

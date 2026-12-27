@@ -1797,6 +1797,78 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void pacedLeftKeepsOneClockAndTheOriginalLandingDeadline() {
+        SwipeLift s=leftRelease();
+        s.paceLeft(1,60,1,true);
+        assertFalse(s.leftClock());
+        s.destination(true);
+        assertTrue(s.leftClock());
+        assertFalse(s.reachClock());
+        assertEquals(118,s.alignPage(23,330,296,1,false));
+        assertEquals(118,s.alignSettle(23,330,300,1));
+        assertTrue(s.watchOpening());
+        assertTrue(s.mergeReleaseInsets(23,1));
+        assertFalse(s.mergeReleaseInsets(23,0));
+        assertFalse(s.mergeReleaseInsets(24,1));
+        assertTrue(s.needsOpeningFrame(23,302));
+        assertFalse(s.needsOpeningFrame(23,315));
+        float prev=0;
+        for (int i=0;i<=118;i++) {
+            assertTrue(s.project(23,0,0,1920,1200,290+i));
+            float v=s.tx;
+            if (i>0) {
+                assertTrue(v<=prev);
+                assertFalse(s.needsOpeningFrame(23,305));
+                assertTrue(s.project(23,0,0,1920,1200,289+i));
+                assertEquals(v,s.tx,0);
+            }
+            prev=v;
+            assertFalse(s.canCommitReach(23,290+i));
+        }
+        assertEquals(21,prev+s.crop.pad,1);
+        assertTrue(s.settle(23,true,409));
+        assertTrue(s.canStageLeft(23,410,1,true));
+        assertFalse(s.mergeReleaseInsets(23,1));
+        s.clear();
+        assertFalse(s.leftClock());
+    }
+
+    @Test public void leftClockRejectsUnconfirmedOrIncompatibleGestures() {
+        for (int n=0;n<8;n++) {
+            SwipeLift s=n==6 ? releasedReach() : leftRelease();
+            if (n==4) s.rejectWrite();
+            s.paceLeft(n==1?3:1,n==2?90:60,n==3?0:1,n!=0);
+            s.destination(n!=5);
+            s.alignPage(23,330,296,1,n==7);
+            s.alignSettle(23,330,300,1);
+            assertEquals(n==7,s.leftClock());
+            assertFalse(s.needsOpeningFrame(23,305));
+            assertFalse(s.mergeReleaseInsets(23,1));
+            s.destination(false);
+            assertFalse(s.leftClock());
+        }
+    }
+
+    @Test public void portraitLeftClockNeverReusesARightProjection() {
+        SwipeLift s=portraitStroke(600,331,1280,true);
+        s.pause(true);
+        assertTrue(s.project(42,0,0,1200,1920,244));
+        s.releaseAt(331,1280,290,false,false);
+        s.paceLeft(0,60,1,true);
+        s.destination(true);
+        s.alignPage(42,330,298,1,false);
+        s.alignSettle(42,330,300,1);
+        assertTrue(s.leftClock());
+        assertTrue(s.mergeReleaseInsets(42,0));
+        assertFalse(s.mergeReleaseInsets(42,1));
+        assertFalse(s.needsOpeningFrame(41,302));
+        assertFalse(s.mergeReleaseInsets(42,2));
+        assertFalse(s.reachClock());
+        s.destination(false);
+        assertFalse(s.needsOpeningFrame(42,305));
+        assertFalse(s.mergeReleaseInsets(42,0));
+    }
+
     @Test public void leftPreparationNeedsBothClocksAndALiveEndPose() {
         for (boolean page:new boolean[]{false,true}) for (boolean settle:new boolean[]{false,true}) {
             SwipeLift s=leftRelease();

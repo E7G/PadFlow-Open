@@ -566,8 +566,8 @@ final class SwipeLift {
                 canBridge(task) && rightReach() && waitForLanding();
     }
 
-    // Unlike the rightward projection, the left pose comes from the
-    // ordinary host clock. Only overlap the static switch after a real
+    // Even with frame pacing, left never borrows a pre-settle cover.
+    // Only overlap the static switch after a real
     // end pose AND settle, never because the nominal time has elapsed.
     boolean canStageLeft(int task,long now,int rotation,boolean green) {
         return green && recentDock(now) && settledLeft(task,rotation) &&
@@ -615,13 +615,14 @@ final class SwipeLift {
     // A single next-frame opportunity. A real projection (from either
     // simulator) wins. Never move a paused, canceled or superseded task.
     boolean watchOpening() {
-        return reachClock() && (portraitHold || landingMs<SHORT_MS);
+        return leftClock() || reachClock() && (portraitHold || landingMs<SHORT_MS);
     }
 
     boolean needsOpeningFrame(int task,long frame) {
         boolean held=portraitHold && reachClock() && projectedReach && canBridge(task) &&
                 !settled && !taken && rightReach() && waitForLanding();
-        return timed && paged && (held || rapidReach(task)) && reachFrame==upAt &&
+        boolean left=leftClock() && canBridge(task) && !settled && !taken;
+        return timed && paged && (left || held || rapidReach(task)) && reachFrame==upAt &&
                 frame>upAt && frame-upAt<=24;
     }
 
@@ -670,6 +671,22 @@ final class SwipeLift {
                 drawn>=0 && drawn>=upAt && drawn-upAt<=34 && dockPose>=upAt+SHORT_MS &&
                 coldReach(task,now,rotation,true);
     }
+
+    // A stationary left diagonal needs the same frame time in both
+    // simulators, but no rightward grip correction, early staging or
+    // shorter deadline. Only use a real compact MOVE before this UP.
+    private boolean leftPaced;
+    void paceLeft(int rotation,float hz,float scale,boolean green) {
+        if (!green || !released || recents || settled || !leftTarget() || !quick || !following ||
+                !compactHold || coverage!=1 || mix!=1 || !ready(upAt) || rolling ||
+                landingMs!=SHORT_MS || upAt-begun>365 || currentReach()<.999f ||
+                density!=1.75f || Math.abs(origin-width*.5f)>56*density || !reachLane(rotation) ||
+                !(hz>=59 && hz<=61) || scale!=1) return;
+        reachFrame=upAt;
+        leftPaced=true;
+    }
+
+    boolean leftClock() { return leftPaced && recents && leftTarget(); }
 
     void paceReach(int rotation,float hz,float scale) {
         if (!released || recents || settled || !projectedReach ||
@@ -776,8 +793,9 @@ final class SwipeLift {
     // Stash and state both rebuild the entire taskbar layout. On upright
     // clover require the actual pager AND settle receipts before batching.
     boolean mergeReleaseInsets(int task,int rotation) {
-        return timed && !settled && !taken && canBridge(task) && reachClock() &&
-                rightReach() && reachLane(rotation) && (rotation==1 || paged);
+        if (!timed || settled || taken || !canBridge(task) || !reachLane(rotation)) return false;
+        if (leftClock()) return paged;
+        return reachClock() && rightReach() && (rotation==1 || paged);
     }
 
     boolean fadePeers() { return reachable && corner>=0 && following; }
@@ -855,7 +873,7 @@ final class SwipeLift {
     void clear() {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
-        reachPaced=portraitHold=false;
+        leftPaced=reachPaced=portraitHold=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -988,6 +1006,12 @@ final class SwipeLift {
     // both simulators. Reach uses a distance budget; the unrelated
     // 96 ms edge path still peaks at 1/80 of its travel per ms.
     private float progress(long now) {
+        if (leftClock()) {
+            // 118 ms, 22 ms ramps. Peak speed is 1/96 of the trip
+            // per ms instead of 1.5/118 on the unpaced smoothstep.
+            reachFrame=Math.max(reachFrame,now);
+            return ramped(reachFrame-upAt,SHORT_MS,SHORT_MS-96,0);
+        }
         if (reachClock()) {
             // Quickstep and its live-tile simulator may submit the same
             // timestamp. Never spend the same step twice.
@@ -1113,7 +1137,7 @@ final class SwipeLift {
         if (!(scale>0 && Float.isFinite(scale+tx+ty))) return false;
         if (!released && corner>=0 && strength==1 && approach==1 && now>=stillSince)
             compactHold=true;
-        if (landing==1) dockPose=now;
+        if (landing==1) dockPose=leftClock() ? reachFrame : now;
         return true;
     }
 
