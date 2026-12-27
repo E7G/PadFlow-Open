@@ -1320,6 +1320,27 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void uprightInsetsOnlyInsideConfirmedRightReachSettle() {
+        for (int i=0;i<7;i++) {
+            SwipeLift s=uprightHold(869,1280);
+            s.releaseAt(869,1280,448,false,false);
+            s.paceHeldReach(0,60,1,451,i!=1);
+            s.destination(i!=2);
+            assertFalse(s.mergeReleaseInsets(42,0));
+            s.alignPage(42,330,454,1,i==3);
+            assertFalse(s.mergeReleaseInsets(42,0));
+            s.alignSettle(42,330,458,i==4 ? 0 : 1);
+            if (i==5) s.destination(false);
+            if (i==6) s.settle(42,true,660);
+            assertEquals("case "+i,i==0,s.mergeReleaseInsets(42,0));
+            assertFalse(s.mergeReleaseInsets(41,0));
+            for (int rotation=1;rotation<=3;rotation++)
+                assertFalse(s.mergeReleaseInsets(42,rotation));
+            s.clear();
+            assertFalse(s.mergeReleaseInsets(42,0));
+        }
+    }
+
     @Test public void uprightHoldStartsFromSubmittedGripAndUsesOneClock() {
         int last=118;
         for (int up=366;up<=580;up++) {

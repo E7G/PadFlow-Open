@@ -722,6 +722,14 @@ final class SwipeLift {
     }
 
     boolean reachClock() { return reachPaced && recents; }
+    boolean heldUpright() { return portraitHold; }
+
+    // Stash and state both rebuild the entire taskbar layout. On upright
+    // clover require the actual pager AND settle receipts before batching.
+    boolean mergeReleaseInsets(int task,int rotation) {
+        return timed && !settled && !taken && canBridge(task) && reachClock() &&
+                fadePeers() && reachLane(rotation) && (rotation==1 || paged);
+    }
 
     boolean fadePeers() { return reachable && corner==1 && following; }
 

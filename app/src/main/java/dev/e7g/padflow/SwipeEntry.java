@@ -568,7 +568,7 @@ final class SwipeEntry {
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
-                    if (greenReach && lift.reachClock() && lift.releaseAge(clock)<=32 &&
+                    if ((greenReach || lift.heldUpright()) && lift.reachClock() && lift.releaseAge(clock)<=32 &&
                             android.os.Trace.isEnabled()) {
                         android.os.Trace.setCounter("PadFlow.liftAge",lift.releaseAge(clock));
                         android.os.Trace.setCounter("PadFlow.rollIn",lift.carryPermille());
@@ -1005,9 +1005,7 @@ final class SwipeEntry {
                     if (duration!=original) {
                         p.args[2]=duration;
                         rememberSnap();
-                        if (insetUpdate!=null && endScope!=null && lift.reachClock() &&
-                                lift.fadePeers() && rotation==1 &&
-                                LiftCue.compactLane(lift.width,lift.height,lift.radius))
+                        if (insetUpdate!=null && endScope!=null && lift.mergeReleaseInsets(task,rotation))
                             insets.begin(p);
                         if (QUICK_GUIDE && lift.watchOpening()) {
                             if (android.os.Trace.isEnabled())
