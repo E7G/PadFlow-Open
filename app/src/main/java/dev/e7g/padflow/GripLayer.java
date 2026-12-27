@@ -13,7 +13,7 @@ import static de.robv.android.xposed.XposedHelpers.*;
 final class GripLayer extends View implements Choreographer.VsyncCallback {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float d;
-    private final TaskWindow owner;
+    private TaskWindow owner;
     private final boolean lower;
     private final int span,barSpan,barHeight,cornerHeight;
     private Motion.Grip hover,pressedCorner;
@@ -103,17 +103,40 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         return Math.max(1,Math.min((int)taskHeight,Math.round(w*taskHeight/taskWidth)));
     }
 
-    private void sizeHost(int w,int h) {
-        if (width==w && height==h) return;
+    // A spare never receives a Motion, a visible parent or an active
+    // touch region. Only the matching real opening can arm it.
+    private boolean inert;
+    void prepareMini(RecentLanding.Stage size) {
+        if (lower || width!=0 || motion!=null) throw new IllegalStateException();
+        mode=Motion.Mode.MINI;
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int w=Math.min(size.width(),Math.round(156*d));
+        sizeHost(w,compactHeight(w,size.width(),size.height()),true);
+    }
+
+    void adoptMini(TaskWindow window,SurfaceControl.Transaction tx) {
+        if (!inert || motion!=null || layer==null || !layer.isValid())
+            throw new IllegalStateException();
+        sizeHost(width,height,false);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        owner=window;
+        tx.reparent(layer,window.layerTask());
+    }
+
+    boolean inert() { return inert; }
+
+    private void sizeHost(int w,int h,boolean disabled) {
+        if (width==w && height==h && inert==disabled) return;
         WindowManager.LayoutParams lp=new WindowManager.LayoutParams(w,h,
                 WindowManager.LayoutParams.TYPE_APPLICATION,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL |
+                (disabled ? WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : 0) |
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
         lp.setTitle("PadFlow");
         if (width==0) callMethod(host,"setView",this,lp);
         else callMethod(host,"relayout",lp);
-        width=w; height=h;
+        width=w; height=h; inert=disabled;
     }
 
     void layoutFor(Motion m, SurfaceControl.Transaction tx,Motion.Mode visual) {
@@ -130,7 +153,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int h=compact ? compactHeight(w,m.w,m.h) :
                 lower ? cornerHeight : Math.round(24*d);
         if (visual==Motion.Mode.TAB) w=h=m.bubble.size;
-        sizeHost(w,h);
+        sizeHost(w,h,false);
         if (lower && strip.update(visibleWidth,span,barSpan)) {
             Region hit=new Region(0,0,strip.corner,h);
             hit.union(new Rect(w-strip.corner,0,w,h));

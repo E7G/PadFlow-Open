@@ -67,6 +67,19 @@ final class RecentLanding {
         }
     }
 
+    // One spare after a second same-column landing. This does not extend
+    // the incoming task's much shorter Stage deadline.
+    record Reserve(Stage size) {
+        static final int DELAY=520, TTL=10000;
+        boolean accepts(Stage target,long now) {
+            return target!=null && size.side==1 && target.side==1 &&
+                    size.user==target.user && size.rotation==target.rotation &&
+                    size.width==target.width && size.height==target.height &&
+                    size.at<=target.at && target.at<=now && now-size.at<TTL &&
+                    now-target.at<=Stage.TTL;
+        }
+    }
+
     Stage stage(int uid,int rotation,int sw,int sh,float density,long now) {
         if (!lifted() || visible || now<deadline-1600 || now>deadline-1600+120) return null;
         return geometry(uid,rotation,sw,sh,density,side,now);

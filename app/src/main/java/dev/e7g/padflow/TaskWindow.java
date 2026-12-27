@@ -621,6 +621,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     void displayChanged() {
         if (closed || header==null || handler.getLooper()!=Looper.myLooper()) return;
+        discardReserve();
         if (driver!=null) { stopDriver(); request(); }
         hideCaption();
         opening=false;
@@ -841,6 +842,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // Size the hidden input host before the CHANGE. Otherwise the
             // first visible mini frame still carries a 133x42 header buffer.
             boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
+            if (mounting!=null && arrivingSide>=0) ShellEntry.liftPhase(66);
             header.layoutFor(m,frame,prepare ? Motion.Mode.MINI : visual);
             if (mounting!=null && arrivingSide>=0) ShellEntry.liftPhase(13);
             if (mounting!=null && !prepare && visual==Motion.Mode.NORMAL)
@@ -1609,6 +1611,111 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             header.releaseMiniPress();
     }
 
+    // Created only for a second right-hand mini. No global cache, no
+    // task snapshots and no polling while the user is moving a window.
+    private MiniReserve reserve;
+
+    private void discardReserve() {
+        if (reserve!=null) reserve.clear();
+    }
+
+    private boolean quietMini(int user,int r) {
+        return idle() && drawn==Motion.Mode.MINI && m.miniTranslationOnly() &&
+                m.dockedRight() && m.slotUser==user && rotation==r && !exiting &&
+                !landing.pending() && !cover.active() && !miniTap.pending() &&
+                driver==null && menu==null && barTransition==null && !viewport.adjusted &&
+                currentInfo!=null && getBooleanField(currentInfo,"isVisible");
+    }
+
+    private void miniCommitted() {
+        layers.landed(this);
+        if (group.size()!=2 || !focusedMini() || !m.dockedRight() ||
+                !"clover".equals(android.os.Build.DEVICE) || m.density!=1.75f) return;
+        for (int i=0;i<2;i++) group.valueAt(i).discardReserve();
+        reserve=new MiniReserve();
+        if (!handler.postDelayed(reserve,RecentLanding.Reserve.DELAY)) reserve=null;
+    }
+
+    private final class MiniReserve implements Runnable,android.os.MessageQueue.IdleHandler {
+        final long start=SystemClock.elapsedRealtime();
+        final Runnable expire=this::clear;
+        RecentLanding.Reserve key;
+        Configuration config;
+        GripLayer spare;
+
+        @Override public void run() {
+            if (reserve!=this) return;
+            if (handler.postDelayed(expire,RecentLanding.Reserve.TTL))
+                Looper.myQueue().addIdleHandler(this);
+            else clear();
+        }
+
+        @Override public boolean queueIdle() {
+            boolean ready=false;
+            try {
+                long now=SystemClock.elapsedRealtime();
+                int currentRotation=context.getDisplay().getRotation();
+                if (reserve!=this || now-start>900 || group.size()!=2 || !lastFocused ||
+                        !quietMini(m.slotUser,rotation) || rotation!=currentRotation ||
+                        group.get(currentInfo.taskId)!=TaskWindow.this ||
+                        !group.valueAt(group.valueAt(0)==TaskWindow.this ? 1 : 0)
+                                .quietMini(m.slotUser,rotation) ||
+                        slots.keyboardTop()!=Integer.MAX_VALUE || locked() ||
+                        context.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked())
+                    return false;
+                RecentLanding.Stage size=RecentLanding.geometry(m.slotUser,rotation,
+                        Math.round(m.displayWidth),Math.round(m.displayHeight),m.density,1,now);
+                if (size==null || bounds.width()!=size.width() || bounds.height()!=size.height())
+                    return false;
+                config=new Configuration(context.getResources().getConfiguration());
+                key=new RecentLanding.Reserve(size);
+                ShellEntry.liftPhase(61);
+                spare=new GripLayer(context,TaskWindow.this,false);
+                spare.prepareMini(size);
+                ShellEntry.liftPhase(62);
+                ready=true;
+            } catch (RuntimeException | LinkageError unavailable) {
+                // A failed speculation must never detach the real mini.
+            } finally {
+                if (!ready) clear();
+            }
+            return false;
+        }
+
+        GripLayer take(TaskWindow next,RecentLanding.Stage size) {
+            if (spare==null || closed || header==null || !task.isValid() ||
+                    next.context!=context || next.handler.getLooper()!=handler.getLooper() ||
+                    !key.accepts(size,SystemClock.elapsedRealtime()) ||
+                    !config.equals(context.getResources().getConfiguration()) ||
+                    m.slotUser!=size.user() || rotation!=size.rotation() || !compactCandidate() ||
+                    !getBooleanField(currentInfo,"isVisible")) return null;
+            GripLayer result=spare;
+            spare=null;
+            clear();
+            return result;
+        }
+
+        void clear() {
+            handler.removeCallbacks(this);
+            handler.removeCallbacks(expire);
+            handler.getLooper().getQueue().removeIdleHandler(this);
+            if (reserve==this) reserve=null;
+            if (spare!=null) { spare.release(); spare=null; }
+        }
+    }
+
+    private GripLayer borrowMini(RecentLanding.Stage stage) {
+        if (group.size()!=3 || stage.side()!=1) return null;
+        for (int i=0;i<3;i++) {
+            TaskWindow w=group.valueAt(i);
+            if (w!=this && w.reserve!=null) {
+                GripLayer spare=w.reserve.take(this,stage);
+                if (spare!=null) return spare;
+            }
+        }
+        return null;
+    }
+
     private GripLayer standby;
     private RecentLanding.Stage stagedSize;
     private final Runnable prime=this::primeHeader, expirePrime=this::clearStandby;
@@ -1623,6 +1730,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         header.updateDots(info.taskDescription,night,focused);
         if (mounting!=null) mounting.mounting(info,token,rotation,bounds,SideArrival.TOP_HOST);
         footer=new GripLayer(context,this,true);
+        if (arrivingSide>=0) ShellEntry.liftPhase(65);
     }
 
     // Do not hold up onTaskAppeared. A matching hint can arrive while
@@ -1643,11 +1751,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     getIntField(layout,"mHeight"),m.density,SystemClock.elapsedRealtime());
             if (stage==null) return;
             ShellEntry.liftPhase(16);
-            // Allocate the hidden parent and host only. Attaching a View here
-            // queues a traversal and input registration on the same Shell
-            // thread that must process visibility. First visible layout will
-            // setView once, after takeStandby validates the actual bounds.
-            candidate=new GripLayer(context,this,false);
+            // Never call setView here: it would compete with the first
+            // visibility callback. A spare is still hidden and non-touchable.
+            candidate=borrowMini(stage);
+            if (candidate==null) candidate=new GripLayer(context,this,false);
+            else ShellEntry.liftPhase(63);
             if (closed || header!=null || !handler.postDelayed(expirePrime,RecentLanding.Stage.TTL))
                 return;
             stagedSize=stage;
@@ -1675,6 +1783,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         GripLayer result=standby;
         standby=null; stagedSize=null;
         ShellEntry.liftPhase(18);
+        if (result.inert()) {
+            try {
+                result.adoptMini(this,frame);
+                ShellEntry.liftPhase(64);
+            } catch (RuntimeException | LinkageError unavailable) {
+                result.release();
+                return null;
+            }
+        }
         return result;
     }
 
@@ -1850,7 +1967,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             arrivalLanded(side);
             if (group.size()>1) {
                 try {
-                    finish.addTransactionCommittedListener(handler::post,()->layers.landed(this));
+                    finish.addTransactionCommittedListener(handler::post,this::miniCommitted);
                 } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
             }
             request();
@@ -4262,6 +4379,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void releaseGrips() {
+        discardReserve();
         clearStandby();
         veil.release();
         if (bubbleHit.clear()) bubbleEdge.changed(bubbleHit);

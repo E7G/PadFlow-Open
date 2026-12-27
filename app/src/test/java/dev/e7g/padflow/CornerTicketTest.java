@@ -6,6 +6,26 @@ import static dev.e7g.padflow.MotionTest.*;
 import static dev.e7g.padflow.Motion.Grip.MOVE;
 
 public class CornerTicketTest {
+    @Test public void reserveDoesNotRenewTheIncomingStage() {
+        RecentLanding.Reserve r=new RecentLanding.Reserve(new RecentLanding.Stage(0,1,718,888,1,100));
+        RecentLanding.Stage incoming=new RecentLanding.Stage(0,1,718,888,1,9800);
+        assertTrue(r.accepts(incoming,10040));
+        assertFalse(r.accepts(incoming,10041));
+        assertFalse(r.accepts(incoming,9799));
+        assertFalse(r.accepts(new RecentLanding.Stage(0,1,718,888,1,99),200));
+        assertFalse(r.accepts(new RecentLanding.Stage(0,1,718,888,1,10080),10100));
+    }
+
+    @Test public void reserveCannotCrossUserSideRotationOrBounds() {
+        RecentLanding.Reserve r=new RecentLanding.Reserve(new RecentLanding.Stage(0,1,718,888,1,100));
+        assertFalse(r.accepts(null,201));
+        assertFalse(r.accepts(new RecentLanding.Stage(10,1,718,888,1,200),201));
+        assertFalse(r.accepts(new RecentLanding.Stage(0,0,718,888,1,200),201));
+        assertFalse(r.accepts(new RecentLanding.Stage(0,1,719,888,1,200),201));
+        assertFalse(r.accepts(new RecentLanding.Stage(0,1,718,889,1,200),201));
+        assertFalse(r.accepts(new RecentLanding.Stage(0,1,718,888,0,200),201));
+    }
+
     private final CornerTicket hints=new CornerTicket();
 
     @Test public void centralReleaseIsOptionalValidatedAndSingleUse() {
