@@ -854,13 +854,21 @@ public class Picker extends Activity {
                             row.setEllipsize(android.text.TextUtils.TruncateAt.END);
                             row.setTextSize(side ? 16 : 18);
                         }
-                        row.setGravity(side && compact ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
+                        // Set the new padding FIRST: it drops the old TextView layout.
+                        // Gravity and text would otherwise reshape the same label at
+                        // the previous width before ListView measures the new row.
+                        int start=compact ? 0 : dp(8);
+                        if (old==null || row.getPaddingStart()!=start) {
+                            row.setPaddingRelative(start,0,0,0);
+                            if (side) row.setCompoundDrawablePadding(compact ? 0 : dp(12));
+                            row.setMinHeight(dp(compact ? 60 : 58));
+                            row.setGravity(compact ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
+                        }
                         Entry item=getItem(i);
                         boolean pinned=side && pins.contains(item.pinKey);
                         row.setContentDescription(SideRail.description(item.name,pinned,compact));
-                        row.setText(compact ? "" : item.name);
-                        row.setMinHeight(dp(compact ? 60 : 58));
-                        row.setPaddingRelative(dp(compact ? 0 : 8),0,0,0);
+                        String label=compact ? "" : item.name;
+                        if (!label.contentEquals(row.getText())) row.setText(label);
                         if (row instanceof IconRow iconRow) {
                             iconRow.tile.mark(item.initial,pinned);
                             icon(iconRow,item.component);
@@ -1317,8 +1325,6 @@ public class Picker extends Activity {
     }
 
     private void icon(IconRow row,ComponentName app) {
-        // The same icon binding may have changed from a glyph to a labelled row.
-        row.setCompoundDrawablePadding(compact ? 0 : dp(12));
         if (app.equals(row.getTag()) || loader.isShutdown()) return;
         if (row.isClickable() && row.getTag()!=null) {
             // A posted View click belongs only to its original binding.
