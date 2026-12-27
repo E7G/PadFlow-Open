@@ -1797,6 +1797,114 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void leftSpeedUsesOnlyTheConfirmedLandscapeGrip() {
+        for (int i=0;i<7;i++) {
+            SwipeLift s=leftRelease();
+            if (i==0) s.rejectWrite();
+            s.paceLeft(i==1?0:1,i==2?90:60,i==3?.5f:1,i!=4);
+            s.tuneLeft(i==5?289:i==6?307:300);
+            assertEquals(118,s.landingMs());
+        }
+        SwipeLift s=leftRelease();
+        s.paceLeft(1,60,1,true);
+        s.tuneLeft(294);
+        assertEquals(102,s.landingMs());
+        s.destination(true);
+        assertFalse(s.paced());
+        assertEquals(96,s.alignPage(23,300,299,1,false));
+        assertEquals(96,s.alignSettle(23,300,300,1));
+        assertFalse(s.canOverlap(23,390));
+        assertTrue(s.project(23,0,0,1920,1200,391));
+        assertFalse(s.canStageLeft(23,391,1,true));
+        assertTrue(s.settle(23,true,391));
+        assertFalse(s.canStageLeft(23,391,1,true));
+        assertTrue(s.project(23,0,0,1920,1200,392));
+        assertTrue(s.canStageLeft(23,393,1,true));
+        assertFalse(s.canStageLeft(23,393,1,false));
+        s.rejectWrite();
+        assertFalse(s.canStageLeft(23,393,1,true));
+    }
+
+    @Test public void leftShortStrokeKeepsVelocityBoundAndDoesNotRewind() {
+        SwipeLift s=leftRelease();
+        s.paceLeft(1,60,1,true);
+        s.tuneLeft(306);
+        s.destination(true);
+        s.alignPage(23,300,307,1,false);
+        assertEquals(102,s.pageDuration());
+        s.alignSettle(23,300,307,1);
+        assertTrue(s.project(23,0,0,1920,1200,290));
+        float start=s.tx,prev=start;
+        for (int i=1;i<=102;i++) {
+            assertTrue(s.project(23,0,0,1920,1200,290+i));
+            float x=s.tx;
+            assertTrue(x<=prev);
+            assertTrue(prev-x<=(start+s.crop.pad-21)/96+.001f);
+            assertTrue(s.project(23,0,0,1920,1200,289+i));
+            assertEquals(x,s.tx,0);
+            prev=x;
+        }
+        assertEquals(21,prev+s.crop.pad,1);
+        s.destination(false);
+        assertFalse(s.leftClock());
+        assertEquals(SwipeLift.LANDING_MS,s.pageDuration());
+        assertFalse(s.canBridge(23));
+    }
+
+    @Test public void leftQuietUpOnlyNudgeKeepsTheSubmittedGripNotTheUpCoordinates() {
+        for (int i=0;i<6;i++) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,1080));
+            s.reachable(960,0);
+            s.project(23,0,0,1920,1200,0);
+            s.move(662,732,175);
+            s.pause(true);
+            assertTrue(s.project(23,0,0,1920,1200,226));
+            float x=s.tx,y=s.ty;
+            if (i==1) s.rejectWrite();
+            if (i==2) s.move(672,748,271);
+            long up=i==3?236:298;
+            s.releaseAt(i==4?960:672,748,up,false,false,i!=5);
+            s.paceLeft(1,60,1,true);
+            s.tuneLeft(up+5);
+            s.destination(true);
+            assertEquals(i==0,s.leftClock());
+            if (i==0) {
+                assertTrue(s.project(23,0,0,1920,1200,up));
+                assertEquals(x,s.tx,.001f);
+                assertEquals(y,s.ty,.001f);
+                assertTrue(s.landingMs()<118);
+                s.destination(false);
+                assertFalse(s.canBridge(23));
+            }
+            if (i==4) assertFalse(s.canBridge(23));
+        }
+    }
+
+    @Test public void leftLongerTripTapersAndBoundsALateFirstStep() {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,1080));
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(672,748,175);
+        s.pause(true);
+        assertTrue(s.project(23,0,0,1920,1200,263));
+        float start=s.tx;
+        s.releaseAt(672,748,298,false,false);
+        s.paceLeft(1,60,1,true);
+        s.tuneLeft(304);
+        assertTrue(s.landingMs()>102 && s.landingMs()<118);
+        s.destination(true);
+        s.alignPage(23,300,307,1,false);
+        s.alignSettle(23,300,308,1);
+        assertTrue(s.pageDuration()>=96 && s.pageDuration()<=s.landingMs());
+        assertTrue(s.project(23,0,0,1920,1200,330));
+        assertEquals(.20f,(start-s.tx)/(start+s.crop.pad-21),.001f);
+        assertTrue(s.project(23,0,0,1920,1200,298+s.landingMs()));
+        assertEquals(21,s.tx+s.crop.pad,1);
+        assertFalse(s.canCommitReach(23,417));
+    }
+
     @Test public void pacedLeftKeepsOneClockAndTheOriginalLandingDeadline() {
         SwipeLift s=leftRelease();
         s.paceLeft(1,60,1,true);

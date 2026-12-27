@@ -538,7 +538,7 @@ final class SwipeLift {
     private float reachLeft,reachTop;
     private boolean projectedReach,quietReach,guardHeld;
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
-    void rejectWrite() { dockPose=-1; projectedReach=compactHold=false; }
+    void rejectWrite() { dockPose=-1; projectedReach=compactHold=leftReleaseGrip=false; }
     // An already docked clover tile may request ONE render-commit callback
     // before settle. Never qualify a moving tile by its wall clock alone.
     boolean canCommitReach(int task,long now) {
@@ -587,7 +587,7 @@ final class SwipeLift {
     private float reachStep(float target) {
         float remaining=1-target;
         if (remaining>=.5f && target-reachProgress>.20f && timed && paged &&
-                projectedReach && !settled && !taken) {
+                (projectedReach || fastLeft()) && !settled && !taken) {
             float extra=(target-reachProgress-.20f)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
         }
@@ -673,12 +673,15 @@ final class SwipeLift {
     }
 
     // A stationary left diagonal needs the same frame time in both
-    // simulators, but no rightward grip correction, early staging or
-    // shorter deadline. Only use a real compact MOVE before this UP.
-    private boolean leftPaced;
+    // simulators, but no rightward grip correction or early staging.
+    // Only use a real compact MOVE before this UP.
+    private boolean leftPaced,leftReleaseGrip;
+    // The real UP can retire a quiet MOVE (6 dp slop), even with the
+    // same green destination. This fact affects motion only, not dwell.
+    private boolean leftGripReady() { return compactHold || leftReleaseGrip; }
     void paceLeft(int rotation,float hz,float scale,boolean green) {
         if (!green || !released || recents || settled || !leftTarget() || !quick || !following ||
-                !compactHold || coverage!=1 || mix!=1 || !ready(upAt) || rolling ||
+                !leftGripReady() || coverage!=1 || mix!=1 || !ready(upAt) || rolling ||
                 landingMs!=SHORT_MS || upAt-begun>365 || currentReach()<.999f ||
                 density!=1.75f || Math.abs(origin-width*.5f)>56*density || !reachLane(rotation) ||
                 !(hz>=59 && hz<=61) || scale!=1) return;
@@ -687,6 +690,30 @@ final class SwipeLift {
     }
 
     boolean leftClock() { return leftPaced && recents && leftTarget(); }
+
+    // The left lane does not use the right-hand projection guard. Measure
+    // its own last accepted MOVE, and never invent one from the UP.
+    private float lastLeftX,lastLeftY;
+    void tuneLeft(long now) {
+        long elapsed=upAt-begun;
+        if (!leftPaced || recents || settled || taken || !leftTarget() || !leftGripReady() ||
+                landingMs!=SHORT_MS || !LiftCue.compactLane(width,height,radius) ||
+                now<upAt || now-upAt>16 || elapsed<190 || elapsed>=350) return;
+        float endX=LiftDock.left(0,width,density,crop.width);
+        float endY=LiftDock.top(height,density);
+        float u=LiftDock.grip(x,anchorX,crop.width,width);
+        float v=LiftDock.grip(y,anchorY,crop.height,height);
+        if (!(lastLeftX>=endX && lastLeftY>=endY && u>=endX && v>=endY) ||
+                !closeProjection(u-lastLeftX,v-lastLeftY,false)) return;
+        float distance=(float)Math.hypot(Math.max(lastLeftX,u)-endX,Math.max(lastLeftY,v)-endY);
+        // Keep the full 96 ms cruise even on a very short trip. Remove
+        // ramp time only; neither clock can select the 96 ms edge path.
+        landingMs=Math.max(102,releaseDuration(distance,Math.min(1,(350-elapsed)/45f),radius));
+    }
+
+    private boolean fastLeft() {
+        return leftClock() && landingMs<SHORT_MS;
+    }
 
     void paceReach(int rotation,float hz,float scale) {
         if (!released || recents || settled || !projectedReach ||
@@ -784,7 +811,7 @@ final class SwipeLift {
     // Quickstep settle is the earliest point to consider a host capture.
     boolean settledLeft(int task,int rotation) {
         return settled && leftTarget() && quickReach() && following && canBridge(task) &&
-                landingMs==SHORT_MS && reachLane(rotation);
+                (landingMs==SHORT_MS || fastLeft()) && reachLane(rotation);
     }
 
     boolean reachClock() { return reachPaced && recents; }
@@ -873,7 +900,7 @@ final class SwipeLift {
     void clear() {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
-        leftPaced=reachPaced=portraitHold=false;
+        leftPaced=leftReleaseGrip=reachPaced=portraitHold=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -1007,10 +1034,13 @@ final class SwipeLift {
     // 96 ms edge path still peaks at 1/80 of its travel per ms.
     private float progress(long now) {
         if (leftClock()) {
-            // 118 ms, 22 ms ramps. Peak speed is 1/96 of the trip
-            // per ms instead of 1.5/118 on the unpaced smoothstep.
-            reachFrame=Math.max(reachFrame,now);
-            return ramped(reachFrame-upAt,SHORT_MS,SHORT_MS-96,0);
+            // Both simulators can write in one frame. Do not charge a
+            // late step twice, or replay it at an earlier timestamp.
+            if (now<=reachFrame) return reachProgress;
+            reachFrame=now;
+            float target=ramped(now-upAt,landingMs,landingMs-96,0);
+            reachProgress=fastLeft() ? reachStep(target) : target;
+            return reachProgress;
         }
         if (reachClock()) {
             // Quickstep and its live-tile simulator may submit the same
@@ -1083,6 +1113,12 @@ final class SwipeLift {
         if (released && recents && corner>=0 && Float.isFinite(portraitStart))
             leftGrip=portraitStart;
         float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
+        if (leftReleaseGrip && leftClock() && approach==1 && strength==1) {
+            // Interpolate from the last submitted tile, not an UP-only
+            // coordinate. Never do this on an overview veto or a return.
+            leftGrip=lastLeftX;
+            topGrip=lastLeftY;
+        }
         // A compact MOVE can project slightly past the eventual UP.
         // Keep the last grip on retreating axes only, never a different
         // destination. The real UP still controls eligibility and timing.
@@ -1135,8 +1171,13 @@ final class SwipeLift {
             crop.trim*=remaining;
         }
         if (!(scale>0 && Float.isFinite(scale+tx+ty))) return false;
-        if (!released && corner>=0 && strength==1 && approach==1 && now>=stillSince)
+        if (!released && corner>=0 && strength==1 && approach==1 && now>=stillSince) {
             compactHold=true;
+            if (corner==0) {
+                lastLeftX=leftGrip;
+                lastLeftY=topGrip;
+            }
+        }
         if (landing==1) dockPose=leftClock() ? reachFrame : now;
         return true;
     }
@@ -1360,12 +1401,19 @@ final class SwipeLift {
         }
         // Check the real UP before a quiet release restores the last MOVE.
         boolean flush=covered && portraitFlush && sameGrip(px,py);
+        boolean quietLeft=greenLeft && side==0 && !held && !rolling && quick && compactHold &&
+                elapsed>=stillMs() && ready(time) && closeStep(px,py) &&
+                LiftCue.compactLane(width,height,radius);
         move(px,py,time,time,greenLeft);
         if (!live()) return false;
         held=held && corner==side && mix==1 && (stillSince==time || pin==Pin.RIM);
         if (held) { x=fromX; y=fromY; }
         portraitRelease=(flush && corner==side) || (held && pin==Pin.RIM);
         finishRelease(time,close && side==corner && (held || stationary(time)));
+        leftReleaseGrip=quietLeft && corner==0 && !rolling && landingMs==SHORT_MS &&
+                currentReach()==1 && closeProjection(
+                LiftDock.grip(x,anchorX,crop.width,width)-lastLeftX,
+                LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false);
         // The projected tile stays at its last MOVE for an UP-only roll.
         // Keep its outgoing speed instead of accelerating from rest again.
         if (!held && rolling && side==1 && corner==1 && elapsed>0 && elapsed<=64 &&
@@ -1438,7 +1486,7 @@ final class SwipeLift {
     int alignPage(int task,int duration,long now,float animatorScale,boolean immediate) {
         if (immediate || paged || !alignable(task,duration,now,animatorScale)) return duration;
         paged=true;
-        if (rapidReach(task) && now-upAt<=16) {
+        if ((rapidReach(task) || fastLeft()) && now-upAt<=16) {
             // A 96 ms cruise needs room to submit its tail. Discount
             // only the minimum ramp (6 ms), then taper to zero as the
             // two ramps grow. A wider trip must not ALSO finish the

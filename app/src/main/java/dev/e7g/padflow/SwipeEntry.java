@@ -1488,8 +1488,10 @@ final class SwipeEntry {
                 if (shortTrip && covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
                 if (QUICK_GUIDE) {
                     float speed=android.animation.ValueAnimator.getDurationScale();
-                    if (shortTrip && lift.leftTarget()) lift.paceLeft(rotation,hz,speed,green);
-                    else if (shortTrip) {
+                    if (shortTrip && lift.leftTarget()) {
+                        lift.paceLeft(rotation,hz,speed,green);
+                        lift.tuneLeft(SystemClock.uptimeMillis());
+                    } else if (shortTrip) {
                         lift.paceReach(rotation,hz,speed);
                         lift.tuneReach(SystemClock.uptimeMillis(),green);
                     } else lift.paceHeldReach(rotation,hz,speed,SystemClock.uptimeMillis(),green);
@@ -1855,6 +1857,12 @@ final class SwipeEntry {
                         serialController!=null && android.animation.ValueAnimator.getDurationScale()==1 &&
                         getObjectField(handler,"mRecentsAnimationController")==serialController &&
                         (!startup.serial(true) || coldReady(now))) {
+                    // A first left drop has now passed coldReady, including
+                    // the post-settle geometry commit. Join only a STILL
+                    // pending capture; never retain or replay an old image.
+                    if (startup.coldCandidate() && coldFrame!=null && lift.leftClock() &&
+                            lift.canStageLeft(task,now,rotation,greenReach))
+                        captureSettled=true;
                     prepare(now,false);
                     if (preparation!=null) frameStatus=coldFrame!=null ? "cold-committed" : "landed";
                 }
