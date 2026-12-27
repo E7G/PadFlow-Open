@@ -24,6 +24,17 @@ public class LiftBarrierTest {
         }
     }
 
+    @Test public void captureRequiresTheSameSoleRunningTask() {
+        assertTrue(LiftBarrier.Transfer.single(73,new int[]{73},false));
+        assertFalse(LiftBarrier.Transfer.single(73,new int[]{73},true));
+        assertFalse(LiftBarrier.Transfer.single(73,new int[]{74},false));
+        assertFalse(LiftBarrier.Transfer.single(-1,new int[]{-1},false));
+        assertFalse(LiftBarrier.Transfer.single(73,null,false));
+        assertFalse(LiftBarrier.Transfer.single(73,new int[0],false));
+        assertFalse(LiftBarrier.Transfer.single(73,new int[]{73,74},false));
+        assertFalse(LiftBarrier.Transfer.single(73,new int[]{73,73},false));
+    }
+
     @Test public void onlyWaitForAnOutstandingSingleCapture() {
         for (int mask=0;mask<8;mask++) assertEquals(mask==1,
                 LiftBarrier.Transfer.waiting((mask&1)!=0,(mask&2)!=0,(mask&4)!=0));

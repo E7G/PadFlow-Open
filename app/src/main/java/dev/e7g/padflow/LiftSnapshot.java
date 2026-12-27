@@ -32,16 +32,16 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private Runnable finish;
     private LiftBarrier.Draw draw;
 
-    interface ColumnOwner { boolean current(Object controller,boolean start); }
-    private final ColumnOwner columnOwner;
+    interface CaptureOwner { boolean current(Object controller,boolean start); }
+    private final CaptureOwner captureOwner;
     private Switch transfer;
 
-    LiftSnapshot(ColumnOwner columnOwner) {
-        this.columnOwner=columnOwner;
+    LiftSnapshot(CaptureOwner captureOwner) {
+        this.captureOwner=captureOwner;
     }
 
     private Object selected(Object overview,Object controller,boolean start) {
-        if (!columnOwner.current(controller,start) || card==null || pinned!=null || chip.snapshot!=this ||
+        if (!captureOwner.current(controller,start) || card==null || pinned!=null || chip.snapshot!=this ||
                 staleCard() || callMethod(card,"getRecentsView")!=overview ||
                 callMethod(overview,"getRunningTaskView")!=card ||
                 callMethod(overview,"getRecentsAnimationController")!=controller) return null;

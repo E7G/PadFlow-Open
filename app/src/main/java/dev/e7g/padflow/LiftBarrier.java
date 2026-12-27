@@ -75,6 +75,13 @@ final class LiftBarrier implements Runnable {
             return task>=0 && id==task && generation==current && now>=start && now-start<=150;
         }
 
+        // Match GestureState.getRunningTaskIds for this exact capture.
+        // A solitary thumbnail is not evidence of a solitary running task.
+        static boolean single(int expected,int[] running,boolean split) {
+            return !split && expected>=0 && running!=null && running.length==1 &&
+                    running[0]==expected;
+        }
+
         static boolean waiting(boolean requested,boolean completed,boolean split) {
             return requested && !completed && !split;
         }

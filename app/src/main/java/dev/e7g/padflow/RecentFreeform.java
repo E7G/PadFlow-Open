@@ -128,7 +128,12 @@ final class RecentFreeform implements View.OnClickListener {
                 serialTile=item.snapshot;
                 if (android.os.Build.VERSION.SDK_INT==37 && "clover".equals(android.os.Build.DEVICE))
                     serialTile.observeSerial(start,generation);
-                if (SwipeEntry.proofAvailable()) serialTile.observeDraw(drawn);
+                if (SwipeEntry.proofAvailable()) {
+                    serialTile.observeDraw(drawn);
+                    // A ready chip takes the direct path instead of prepare().
+                    // Join only its pending host capture, never a prior result.
+                    if (serialTile.queueSwitch(overview,drawn)) return;
+                }
             }
             callMethod(overview,"switchToScreenshot",drawn);
             if (!finishing && source!=null && originChip!=null && side<0 &&

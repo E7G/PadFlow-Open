@@ -32,21 +32,24 @@ final class SwipeEntry {
     private int retries,samples;
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
-    private boolean columnSettled;
-    private final LiftSnapshot snapshot=new LiftSnapshot(this::columnSwitch);
+    private boolean captureSettled;
+    private final LiftSnapshot snapshot=new LiftSnapshot(this::captureOwner);
     private int captureRequested,captureCompleted;
 
-    private boolean columnSwitch(Object controller,boolean start) {
-        if (!columnSettled || captureRequested==0 || captureCompleted==0 || controller==null ||
+    private boolean captureOwner(Object controller,boolean start) {
+        if (!captureSettled || captureRequested==0 || captureCompleted==0 || controller==null ||
                 controller!=serialController || releaseGeneration!=RemoteDock.generation() ||
                 !finishing || handler==null || !sameRelease() ||
                 (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
                 getObjectField(handler,"mRecentsAnimationController")!=controller ||
                 android.animation.ValueAnimator.getDurationScale()!=1) return false;
+        boolean split=getBooleanField(handler,"mIsSwipeForSplit");
+        if (!LiftBarrier.Transfer.single(task,(int[])callMethod(gesture,"getRunningTaskIds",split),split))
+            return false;
         if (!start) return true;
         Object state=getObjectField(handler,"mStateCallback");
         return LiftBarrier.Transfer.waiting((boolean)callMethod(state,"hasStates",captureRequested),
-                (boolean)callMethod(state,"hasStates",captureCompleted),getBooleanField(handler,"mIsSwipeForSplit"));
+                (boolean)callMethod(state,"hasStates",captureCompleted),split);
     }
 
     // The host posts this on main after its own UI_HELPER_EXECUTOR job
@@ -59,7 +62,7 @@ final class SwipeEntry {
         if (findField(dispatch,"f$0").getType()!=swipe) return;
         findAndHookMethod(dispatch,"run",new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (!columnSettled || handler==null || Looper.myLooper()!=main.getLooper()) return;
+                if (!captureSettled || handler==null || Looper.myLooper()!=main.getLooper()) return;
                 try {
                     if (getObjectField(p.thisObject,"f$0")!=handler) return;
                     ShellEntry.liftPhase(46);
@@ -660,8 +663,11 @@ final class SwipeEntry {
                             lift.corner==1 && lift.canBridge(task) && stack.rank==0 &&
                             android.animation.ValueAnimator.getDurationScale()==1) {
                         stack.landed=true;
-                        columnSettled=QUICK_GUIDE && greenReach && stack.column &&
-                                lift.reachClock() && lift.waitForLanding() && !startup.serial(true);
+                        // Quickstep also starts the capture when no previous
+                        // mini needs to move. Keep the column gate for room
+                        // making, not for the already requested thumbnail.
+                        captureSettled=QUICK_GUIDE && greenReach && lift.reachClock() &&
+                                lift.waitForLanding() && !startup.serial(true);
                         ShellEntry.liftPhase(28);
                     }
                     endStack();
@@ -2094,7 +2100,7 @@ final class SwipeEntry {
         restoreButtons();
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
-        columnSettled=greenReach=overlapQueued=awaitingSettle=false;
+        captureSettled=greenReach=overlapQueued=awaitingSettle=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; serialController=null; attempted=false;
