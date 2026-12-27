@@ -27,6 +27,90 @@ final class OverviewEntry {
     private static boolean menuInstalled;
     private static final OverviewGate.GridHold gridHold=new OverviewGate.GridHold();
 
+    private static TaskbarRefresh refresh;
+
+    static void openingCorner(long selection) {
+        if (refresh!=null && android.os.Looper.myLooper()==android.os.Looper.getMainLooper())
+            refresh.gate.arm(selection,SystemClock.uptimeMillis());
+    }
+
+    // The controller's listener is just a request to re-read the current
+    // model. Do not intercept list invalidation, callbacks with data, or
+    // requests from Overview. Superseding the owner must not lose a refresh.
+    private static final class TaskbarRefresh extends XC_MethodHook implements Runnable {
+        final OverviewGate.BarRefresh gate=new OverviewGate.BarRefresh();
+        final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+        private Object pending;
+
+        void install(ClassLoader loader) {
+            Class<?> controller=findClass("com.android.launcher3.taskbar.TaskbarRecentAppsController",loader);
+            Class<?> listener=findClass(controller.getName()+"$recentTasksChangedListener$1",loader);
+            findField(listener,"this$0");
+            findField(controller,"recentTasksChangedListener");
+            findField(controller,"controllers");
+            findField(controller,"recentsModel");
+            findAndHookMethod(controller,"onDestroy",new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (pending!=null && getObjectField(pending,"this$0")==p.thisObject) cancel();
+                }
+            });
+            findAndHookMethod(listener,"onRecentTasksChanged",this);
+            refresh=this;
+        }
+
+        private static boolean active(Object listener) {
+            Object controller=getObjectField(listener,"this$0");
+            if (getObjectField(controller,"recentTasksChangedListener")!=listener) return false;
+            Object controllers=getObjectField(controller,"controllers");
+            if (controllers==null || !(getObjectField(controllers,"taskbarActivityContext")
+                    instanceof android.content.Context context) || context.getDisplay()==null ||
+                    context.getDisplay().getDisplayId()!=0) return false;
+            Object model=getObjectField(controller,"recentsModel");
+            return getObjectField(model,"recentTasksChangedListeners") instanceof java.util.Collection<?> listeners &&
+                    listeners.contains(listener);
+        }
+
+        @Override protected void beforeHookedMethod(MethodHookParam p) {
+            if (android.os.Looper.myLooper()!=main.getLooper()) return;
+            long now=SystemClock.uptimeMillis(),id=RemoteDock.selection();
+            if (!gate.accepts(id,now)) {
+                // If the deadline message is behind this fresh callback,
+                // let the host refresh now, not twice.
+                if (pending==p.thisObject) cancel();
+                return;
+            }
+            if (pending!=null && pending!=p.thisObject) return;
+            try {
+                if (!active(p.thisObject)) return;
+                if (pending==null) {
+                    long due=gate.reserve(id,now);
+                    if (due<0) return;
+                    if (!main.postAtTime(this,due)) { gate.reset(); return; }
+                    pending=p.thisObject;
+                    ShellEntry.liftPhase(58);
+                } else ShellEntry.liftPhase(59);
+                p.setResult(null);
+            } catch (RuntimeException | LinkageError unsupported) { /* keep the host callback */ }
+        }
+
+        private void cancel() {
+            main.removeCallbacks(this);
+            gate.reset();
+            pending=null;
+        }
+
+        @Override public void run() {
+            Object listener=pending;
+            pending=null;
+            gate.reset();
+            try {
+                if (listener==null || !active(listener)) return;
+                ShellEntry.liftPhase(60);
+                callMethod(listener,"onRecentTasksChanged");
+            } catch (Throwable failure) { ShellEntry.report(failure); }
+        }
+    }
+
     static void clearGrid(android.content.Context context) {
         gridHold.reset();
         CornerRelay.grid(context,false);
@@ -295,6 +379,8 @@ final class OverviewEntry {
         canEnter.setAccessible(true);
         shortcuts.setAccessible(true);
         if ("clover".equals(android.os.Build.DEVICE)) {
+            try { new TaskbarRefresh().install(loader); }
+            catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             try { installOverview(loader); }
             catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             try { installSwitch(loader); installSwitchReceipt(loader); }

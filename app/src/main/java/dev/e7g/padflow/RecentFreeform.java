@@ -351,6 +351,7 @@ final class RecentFreeform implements View.OnClickListener {
                     } catch (RuntimeException | LinkageError unavailable) { /* stock launch */ }
                 }
                 worker.execute(()->submit(launch,manager,options,main,context));
+                if (side==1 && source==null) OverviewEntry.openingCorner(selection);
                 RemoteDock.preview(launch,originChip,source,early);
                 return;
             }

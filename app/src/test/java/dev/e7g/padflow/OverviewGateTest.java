@@ -4,6 +4,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void barRefreshHasOneFixedDeadlineForTheBurst() {
+        OverviewGate.BarRefresh gate=new OverviewGate.BarRefresh();
+        assertFalse(gate.accepts(0,0));
+        gate.arm(4,200);
+        assertEquals(313,gate.reserve(4,217));
+        assertTrue(gate.accepts(4,312));
+        assertEquals(-1,gate.reserve(4,312));
+        assertFalse(gate.accepts(4,313));
+        assertFalse(gate.accepts(4,350));
+    }
+
+    @Test public void lateTaskbarRequestCannotExtendTheLandingWindow() {
+        OverviewGate.BarRefresh gate=new OverviewGate.BarRefresh();
+        gate.arm(6,1000);
+        assertFalse(gate.accepts(6,999));
+        assertEquals(1160,gate.reserve(6,1144));
+        assertFalse(gate.accepts(6,1160));
+        gate.reset();
+        assertFalse(gate.accepts(6,1145));
+    }
+
+    @Test public void nextSelectionNeverInheritsAPendingCallback() {
+        OverviewGate.BarRefresh gate=new OverviewGate.BarRefresh();
+        gate.arm(8,20);
+        assertEquals(-1,gate.reserve(9,25));
+        assertEquals(126,gate.reserve(8,30));
+        gate.arm(9,40);
+        assertFalse(gate.accepts(9,41));
+        assertFalse(gate.accepts(8,126));
+        gate.reset();
+        gate.arm(9,140);
+        assertEquals(243,gate.reserve(9,147));
+    }
+
     @Test public void previewRankOnlyForClosingFullscreenRoot() {
         assertEquals(8,OverviewGate.previewRank(3,1,4,1,1,0,0,0,false));
         assertEquals(6,OverviewGate.previewRank(2,0,4,1,1,10,10,0,false));

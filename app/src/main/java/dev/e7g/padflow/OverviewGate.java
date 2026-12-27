@@ -44,6 +44,30 @@ final class OverviewGate {
         private boolean visible() { return overview || (swipe!=null && swipe.get()!=null); }
     }
 
+    // Only the taskbar's passive refresh, after the model has already
+    // invalidated its own list. No task data, no sliding debounce.
+    static final class BarRefresh {
+        private long selection,armed=-1,due=-1;
+
+        void arm(long id,long now) {
+            if (due>=0) return; // Never extend a pending reload for another gesture.
+            selection=id;
+            armed=now;
+        }
+
+        boolean accepts(long id,long now) {
+            return armed>=0 && id==selection && now>=armed && now-armed<160 &&
+                    (due<0 || now<due);
+        }
+
+        long reserve(long id,long now) {
+            if (!accepts(id,now) || due>=0) return -1;
+            return due=Math.min(armed+160,now+96);
+        }
+
+        void reset() { armed=due=-1; }
+    }
+
     static boolean omitCard(int mode,int display) {
         return mode==5 && (display==0 || display==-1);
     }
