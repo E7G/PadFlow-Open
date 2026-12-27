@@ -20,6 +20,8 @@ import android.service.notification.StatusBarNotification;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.ViewGroup;
+import android.widget.RelativeLayout;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -63,101 +65,162 @@ final class NotificationWindow {
         try { new HeadsUpPull(handoff).install(loader); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         String row="com.android.systemui.statusbar.notification.row.";
-        hook(findClass(row+"NotificationInfo",loader));
-        Class<?> conversation=findClassIfExists(row+"NotificationConversationInfo",loader);
-        if (conversation!=null) hook(conversation);
-        hookRow(findClass(row+"ExpandableNotificationRow",loader));
-        hookStack(findClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",loader));
-    }
-
-    private static void hookStack(Class<?> stack) {
-        try {
-            XposedBridge.hookAllMethods(stack,"onViewAdded",new XC_MethodHook(){
-                @Override protected void afterHookedMethod(MethodHookParam p) {
-                    for (Object arg:p.args)
-                        if (arg instanceof View view && view.getClass().getName().contains("ExpandableNotificationRow"))
-                            scheduleRow(view);
-                }
-            });
-        } catch (Throwable unavailable) { /* host-specific stack API */ }
-    }
-
-    private static void scheduleRow(View view) {
-        view.post(()->bindRow(view));
-        view.postDelayed(()->bindRow(view),120);
-        view.postDelayed(()->bindRow(view),360);
-        view.postDelayed(()->bindRow(view),800);
-    }
-
-    /** Android 17 clover binds ordinary expanded rows without creating the
-     * legacy NotificationInfo panel. Attach the same action to the real
-     * notification header as a fallback, after the row has its adapter. */
-    private static void hookRow(Class<?> row) {
-        findField(row,"mEntryAdapter");
-        for (String name:new String[]{"setEntry","setEntryAdapter","onNotificationUpdated","onContentUpdated"}) {
-            try {
-                XposedBridge.hookAllMethods(row,name,new XC_MethodHook(){
-                    @Override protected void afterHookedMethod(MethodHookParam p) {
-                        if (p.hasThrowable() || !(p.thisObject instanceof View view)) return;
-                        scheduleRow(view);
-                    }
-                });
-            } catch (Throwable unavailable) { /* optional host method */ }
+        for (String panel:new String[]{"NotificationInfo","NotificationConversationInfo"}) {
+            try { hook(findClass(row+panel,loader)); }
+            catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         }
+        Class<?> owner=findClass(row+"ExpandableNotificationRow",loader);
+        Class<?> content=findClass(row+"NotificationContentView",loader);
+        Class<?> wrapper=findClass(row+"wrapper.NotificationHeaderViewWrapper",loader);
+        XC_MethodHook update=new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable()) return;
+                Object candidate=p.thisObject;
+                if (content.isInstance(candidate)) candidate=getObjectField(candidate,"mContainingNotification");
+                else if (wrapper.isInstance(candidate)) candidate=p.args.length==0 ? null : p.args[0];
+                if (owner.isInstance(candidate)) scheduleRow((View)candidate);
+            }
+        };
+        for (String method:new String[]{"onAttachedToWindow","setEntryAdapter","setOnKeyguard","setUserExpanded"})
+            XposedBridge.hookAllMethods(owner,method,update);
+        XposedBridge.hookAllMethods(content,"setExpandedChild",update);
+        XposedBridge.hookAllMethods(wrapper,"onContentUpdated",update);
+    }
+
+    private static final String QUEUED="dev.e7g.padflow.rowPending";
+
+    // Several wrappers can rebind in a single RemoteViews update. Defer until
+    // the expanded child and wrapper have both been assigned. No polling.
+    private static void scheduleRow(View row) {
+        if (!row.isAttachedToWindow() || getAdditionalInstanceField(row,QUEUED)!=null) return;
+        setAdditionalInstanceField(row,QUEUED,Boolean.TRUE);
+        if (!row.post(()->{
+            removeAdditionalInstanceField(row,QUEUED);
+            if (!row.isAttachedToWindow()) return;
+            try { bindRow(row); }
+            catch (Throwable unavailable) { /* host layout no longer matches */ }
+        })) removeAdditionalInstanceField(row,QUEUED);
+    }
+
+    private static boolean within(View child,View parent) {
+        for (View v=child;v!=null;v=v.getParent() instanceof View next ? next : null)
+            if (v==parent) return true;
+        return false;
+    }
+
+    // A row can contain a whole group. Never search the shade, group
+    // descendants, public content or the pinned heads-up layout for a header.
+    private static RelativeLayout expandedHeader(View row) {
+        Object layout=getObjectField(row,"mPrivateLayout");
+        if (!(layout instanceof View view) || getObjectField(layout,"mContainingNotification")!=row ||
+                !within(view,row)) return null;
+        Object wrapper=getObjectField(layout,"mExpandedWrapper");
+        if (wrapper==null || !(getObjectField(layout,"mExpandedChild") instanceof View child) ||
+                child.getParent()!=layout || getObjectField(wrapper,"mView")!=child ||
+                !(getObjectField(wrapper,"mNotificationHeader") instanceof RelativeLayout header) ||
+                !within(header,child)) return null;
+        return header;
+    }
+
+    private static StatusBarNotification current(View owner,boolean panel) {
+        Object source=panel ? owner : getObjectField(owner,"mEntryAdapter");
+        if (source==null) return null;
+        Object entry=panel ? getObjectField(source,"mSbn") : callMethod(source,"getSbn");
+        return entry instanceof StatusBarNotification item ? item : null;
     }
 
     private static void bindRow(View row) {
-        try {
-            if (!row.isAttachedToWindow() || row.getDisplay()==null) return;
-            Object adapter=getObjectField(row,"mEntryAdapter");
-            if (adapter==null) return;
-            PendingIntent action=target(row.getContext(),callMethod(adapter,"getSbn"));
-            if (action==null) return;
-            Context ctx=row.getContext();
-            int id=ctx.getResources().getIdentifier("notification_header","id","android");
-            if (id==0) id=ctx.getResources().getIdentifier("notification_header","id","com.android.systemui");
-            View found=id==0 ? null : row.findViewById(id);
-            if (found==null && row.getRootView()!=null) found=row.getRootView().findViewById(id);
-            if (!(found instanceof android.view.ViewGroup header)) return;
-            Button button=header.findViewWithTag("dev.e7g.padflow.notification");
-            if (button==null) {
-                button=new Button(ctx,null,android.R.attr.borderlessButtonStyle);
-                button.setTag("dev.e7g.padflow.notification");
-                button.setText("小窗");
-                button.setContentDescription("在小窗中打开通知");
-                button.setSingleLine();
-                button.setMinWidth(0); button.setMinimumWidth(0);
-                button.setPadding(0,0,0,0);
-                button.setGravity(Gravity.CENTER);
-                button.setFilterTouchesWhenObscured(true);
-                int side=Math.round(48*ctx.getResources().getDisplayMetrics().density);
-                android.view.ViewGroup.LayoutParams lp;
-                if (header instanceof android.widget.RelativeLayout) {
-                    android.widget.RelativeLayout.LayoutParams relative=
-                            new android.widget.RelativeLayout.LayoutParams(side,side);
-                    int expand=ctx.getResources().getIdentifier("expand_button","id","android");
-                    if (expand==0) expand=ctx.getResources().getIdentifier("expand_button","id","com.android.systemui");
-                    if (expand!=0) relative.addRule(android.widget.RelativeLayout.LEFT_OF,expand);
-                    relative.addRule(android.widget.RelativeLayout.CENTER_VERTICAL);
-                    lp=relative;
-                } else lp=new android.view.ViewGroup.LayoutParams(side,side);
-                header.addView(button,lp);
-            }
-            Button current=button;
-            current.setVisibility(View.VISIBLE);
-            current.setEnabled(true);
-            current.setOnClickListener(v->{
+        RelativeLayout header=expandedHeader(row);
+        if (header==null) return;
+        ActionButton button=existing(header);
+        StatusBarNotification item=current(row,false);
+        PendingIntent action=target(row.getContext(),item);
+        if (action==null) {
+            if (button!=null) button.clear();
+            return;
+        }
+        if (button==null) {
+            if (!(callMethod(header,"getExpandButton") instanceof View expand) ||
+                    expand.getParent()!=header || expand.getId()==View.NO_ID ||
+                    !(callMethod(header,"getTopLineView") instanceof View line) ||
+                    line.getParent()!=header || !(line.getLayoutParams() instanceof RelativeLayout.LayoutParams top) ||
+                    !anchored(top,header,expand.getId())) return;
+            button=new ActionButton(row.getContext());
+            button.setId(View.generateViewId());
+            RelativeLayout.LayoutParams lp=new RelativeLayout.LayoutParams(button.side,button.side);
+            lp.addRule(RelativeLayout.START_OF,expand.getId());
+            lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            header.addView(button,lp);
+            // RelativeLayout follows START_OF through GONE anchors, so a
+            // revoked action hands its space back to the original top line.
+            top.addRule(RelativeLayout.START_OF,button.getId());
+            line.setLayoutParams(top);
+        }
+        button.bind(row,false,item,action);
+    }
+
+    // After a layout pass resolveRules has moved START_OF into the
+    // physical rule and zeroed the logical slot. Never infer an anchor
+    // from position or assume the end of a row is always on the right.
+    private static boolean anchored(RelativeLayout.LayoutParams top,View header,int expand) {
+        int start=top.getRule(RelativeLayout.START_OF);
+        if (start!=0) return start==expand;
+        int rule=header.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL ?
+                RelativeLayout.RIGHT_OF : RelativeLayout.LEFT_OF;
+        return top.getRule(rule)==expand;
+    }
+
+    private static ActionButton existing(ViewGroup parent) {
+        for (int i=0;i<parent.getChildCount();i++)
+            if (parent.getChildAt(i) instanceof ActionButton button) return button;
+        return null;
+    }
+
+    @android.annotation.SuppressLint("AppCompatCustomView")
+    private static final class ActionButton extends Button {
+        final int side;
+        final EntryPolicy.RowTap tap=new EntryPolicy.RowTap();
+        ActionButton(Context ctx) {
+            super(ctx,null,android.R.attr.borderlessButtonStyle);
+            setText("小窗");
+            setContentDescription("在小窗中打开通知");
+            setSingleLine();
+            setMinWidth(0);
+            setMinimumWidth(0);
+            setPadding(0,0,0,0);
+            setGravity(Gravity.CENTER);
+            setFilterTouchesWhenObscured(true);
+            side=Math.round(48*ctx.getResources().getDisplayMetrics().density);
+        }
+
+        void clear() {
+            setOnClickListener(null);
+            setVisibility(GONE);
+        }
+
+        void bind(View owner,boolean panel,StatusBarNotification item,PendingIntent action) {
+            String key=item.getKey();
+            setVisibility(VISIBLE);
+            setOnClickListener(v->{
                 try {
-                    PendingIntent latest=target(ctx,callMethod(getObjectField(row,"mEntryAdapter"),"getSbn"));
-                    if (latest==null || !latest.equals(action)) return;
-                    v.setEnabled(false);
-                    prepare(v,v.getHeight(),null).send(ctx,latest);
+                    if (!isShown() || getDisplay()==null || getDisplay().getDisplayId()!=0 ||
+                            !within(this,owner)) return;
+                    if (!panel && (expandedHeader(owner)!=getParent() ||
+                            callMethod(owner,"getShowingLayout")!=getObjectField(owner,"mPrivateLayout"))) return;
+                    StatusBarNotification latest=current(owner,panel);
+                    PendingIntent checked=target(getContext(),latest);
+                    if (latest==null || !EntryPolicy.RowTap.matches(key,latest.getKey(),action,checked)) {
+                        clear();
+                        if (!panel) scheduleRow(owner);
+                        return;
+                    }
+                    if (!tap.take(SystemClock.uptimeMillis())) return;
+                    prepare(this,getHeight(),null).send(getContext(),checked);
                 } catch (Throwable unavailable) {
-                    v.setEnabled(true);
-                    Toast.makeText(ctx,"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(),"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
                 }
             });
-        } catch (Throwable unavailable) { /* row was recycled or host changed */ }
+        }
     }
 
     private static void hook(Class<?> info) {
@@ -168,10 +231,6 @@ final class NotificationWindow {
                 try { bind(panel); } catch (Throwable failure) { ShellEntry.report(failure); }
             }
         });
-    }
-
-    private static PendingIntent target(LinearLayout panel) {
-        return target(panel.getContext(),getObjectField(panel,"mSbn"));
     }
 
     static PendingIntent target(Context ctx,Object current) {
@@ -194,25 +253,16 @@ final class NotificationWindow {
         int id=ctx.getResources().getIdentifier("info","id","com.android.systemui");
         View settings=id==0 ? null : panel.findViewById(id);
         if (settings==null || !(settings.getParent() instanceof android.view.ViewGroup header)) return;
-        Button button=header.findViewWithTag("dev.e7g.padflow.notification");
-        if (button!=null) {
-            button.setVisibility(View.GONE);
-            button.setOnClickListener(null);
+        ActionButton button=existing(header);
+        StatusBarNotification item=current(panel,true);
+        PendingIntent action=target(ctx,item);
+        if (action==null) {
+            if (button!=null) button.clear();
+            return;
         }
-        PendingIntent action=target(panel);
-        if (action==null) return;
         if (button==null) {
-            button=new Button(ctx,null,android.R.attr.borderlessButtonStyle);
-            button.setTag("dev.e7g.padflow.notification");
-            button.setText("小窗");
-            button.setContentDescription("在小窗中打开通知");
-            button.setSingleLine();
-            button.setMinWidth(0);
-            button.setMinimumWidth(0);
-            button.setPadding(0,0,0,0);
-            button.setGravity(Gravity.CENTER);
-            button.setFilterTouchesWhenObscured(true);
-            int side=Math.round(48*ctx.getResources().getDisplayMetrics().density);
+            button=new ActionButton(ctx);
+            int side=button.side;
             android.view.ViewGroup.LayoutParams lp;
             if (header instanceof LinearLayout linear) {
                 lp=new LinearLayout.LayoutParams(side,side);
@@ -230,19 +280,7 @@ final class NotificationWindow {
             }
             header.addView(button,Math.min(header.getChildCount(),header.indexOfChild(settings)+1),lp);
         }
-        button.setVisibility(View.VISIBLE);
-        button.setEnabled(true);
-        button.setOnClickListener(v->{
-            try {
-                if (!v.isShown() || v.getDisplay()==null || v.getDisplay().getDisplayId()!=0 ||
-                        !action.equals(target(panel))) return;
-                v.setEnabled(false);
-                prepare(v,v.getHeight(),null).send(v.getContext(),action);
-            } catch (Throwable unavailable) {
-                v.setEnabled(true);
-                Toast.makeText(ctx,"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
-            }
-        });
+        button.bind(panel,true,item,action);
     }
 
     record Launch(Rect destination,Bundle options,SideBridge.Pull pull) {

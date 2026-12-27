@@ -4,6 +4,31 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EntryPolicyTest {
+    @Test public void notificationKeyAloneCannotAuthorizeAnotherIntent() {
+        Object a=new Object();
+        assertTrue(EntryPolicy.RowTap.matches("a",new String("a"),a,a));
+        assertFalse(EntryPolicy.RowTap.matches("a","a",a,new Object()));
+        assertFalse(EntryPolicy.RowTap.matches("a","a",a,null));
+        assertFalse(EntryPolicy.RowTap.matches("a","a",null,null));
+    }
+
+    @Test public void sharedActionCannotAuthorizeAnotherRow() {
+        Object a=new Object();
+        assertFalse(EntryPolicy.RowTap.matches("a","b",a,a));
+        assertFalse(EntryPolicy.RowTap.matches("a",null,a,a));
+        assertFalse(EntryPolicy.RowTap.matches(null,null,a,a));
+    }
+
+    @Test public void debounceStaysLocalAndNeverDisablesRetainedItem() {
+        EntryPolicy.RowTap first=new EntryPolicy.RowTap(),second=new EntryPolicy.RowTap();
+        assertTrue(first.take(0));
+        assertTrue(second.take(1));
+        assertFalse(first.take(499));
+        assertTrue(first.take(500));
+        assertFalse(first.take(500));
+        assertTrue(first.take(1600));
+    }
+
     @Test public void catchingAReboundStartsAtTheCurrentDrawing() {
         for (int ms:new int[]{0,16,48,100,159,250,282}) {
             float shift=30*EntryPolicy.Rebound.position(ms);

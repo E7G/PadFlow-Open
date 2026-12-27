@@ -2,6 +2,20 @@ package dev.e7g.padflow;
 
 /** No titles, message data, intents or device identifiers retained. */
 final class EntryPolicy {
+    // A retained notification may be opened again. Suppress rapid taps
+    // across a rebind without a timer or retaining a notification object.
+    static final class RowTap {
+        private long next;
+        static boolean matches(String bound,String live,Object expected,Object actual) {
+            return bound!=null && bound.equals(live) && expected!=null && expected.equals(actual);
+        }
+        boolean take(long now) {
+            if (now<next) return false;
+            next=now+500;
+            return true;
+        }
+    }
+
     // Travel is never paused. Only the outgoing opacity clock can wait
     // for the exact opening transaction, not for an app's first buffer.
     static final class Reveal {
