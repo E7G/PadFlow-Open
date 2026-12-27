@@ -32,6 +32,84 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private Runnable finish;
     private LiftBarrier.Draw draw;
 
+    interface ColumnOwner { boolean current(Object controller,boolean start); }
+    private final ColumnOwner columnOwner;
+    private Switch transfer;
+
+    LiftSnapshot(ColumnOwner columnOwner) {
+        this.columnOwner=columnOwner;
+    }
+
+    private Object selected(Object overview,Object controller,boolean start) {
+        if (!columnOwner.current(controller,start) || card==null || pinned!=null || chip.snapshot!=this ||
+                staleCard() || callMethod(card,"getRecentsView")!=overview ||
+                callMethod(overview,"getRunningTaskView")!=card ||
+                callMethod(overview,"getRecentsAnimationController")!=controller) return null;
+        java.util.List<?> tasks=(java.util.List<?>)callMethod(card,"getTaskContainers");
+        return tasks.size()==1 && RecentFreeform.eligible(tasks.get(0))==id ? tasks.get(0) : null;
+    }
+
+    // Wait only for a switch the same gesture already requested. If it
+    // never produces a usable entry, keep Quickstep's original overload.
+    boolean queueSwitch(Object overview,Runnable callback) {
+        if (side!=1 || draw==null || finish!=callback || transfer!=null) return false;
+        try {
+            Object controller=getObjectField(overview,"mRecentsAnimationController");
+            Object container=selected(overview,controller,true);
+            if (container==null) return false;
+            findMethodExact(findClass("com.android.quickstep.views.RecentsView",card.getClass().getClassLoader()),
+                    "switchToScreenshot",java.util.HashMap.class,Runnable.class);
+            Switch job=new Switch(overview,controller,container,callback);
+            if (!job.main.postDelayed(job,LiftBarrier.Transfer.WAIT)) return false;
+            transfer=job;
+            ShellEntry.liftPhase(45);
+            return true;
+        } catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
+
+    void captured(Object cache) {
+        if (transfer==null) return;
+        Object entry=cache instanceof java.util.HashMap<?,?> entries && entries.size()==1
+                ? entries.get(id) : null;
+        // Same null check as RecentsViewUtils. Keep no entry, pixel data,
+        // screenshot or cache reference beyond this host callback.
+        transfer.deliver(entry!=null && callMethod(entry,"getThumbnail")!=null ? entry : null);
+    }
+
+    private final class Switch implements Runnable {
+        final LiftBarrier.Transfer job=new LiftBarrier.Transfer(id,RemoteDock.generation(),SystemClock.uptimeMillis());
+        final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+        final Object overview,controller,container;
+        final Runnable callback;
+
+        Switch(Object overview,Object controller,Object container,Runnable callback) {
+            this.overview=overview; this.controller=controller;
+            this.container=container; this.callback=callback;
+        }
+
+        @Override public void run() { deliver(null); }
+
+        void deliver(Object entry) {
+            if (transfer!=this) return;
+            transfer=null;
+            main.removeCallbacks(this);
+            try {
+                if (!job.take(id,RemoteDock.generation(),SystemClock.uptimeMillis()) ||
+                        finish!=callback || selected(overview,controller,false)!=container) return;
+                if (entry==null) {
+                    ShellEntry.liftPhase(48);
+                    callMethod(overview,"switchToScreenshot",callback);
+                } else {
+                    java.util.HashMap<Integer,Object> map=new java.util.HashMap<>(1);
+                    map.put(id,entry);
+                    ShellEntry.liftPhase(47);
+                    callMethod(overview,"switchToScreenshot",map,callback);
+                    ShellEntry.liftPhase(49);
+                }
+            } catch (RuntimeException | LinkageError unsupported) { ShellEntry.report(unsupported); }
+        }
+    }
+
     void observeDraw(Runnable callback) {
         if (side!=1 || card==null || owns || draw!=null || pinned!=null ||
                 !root.isHardwareAccelerated()) return;
@@ -631,6 +709,8 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     private void release(boolean faded) {
         if (card==null) return;
+        if (transfer!=null) transfer.main.removeCallbacks(transfer);
+        transfer=null;
         LiftBarrier.Draw pending=draw;
         draw=null; finish=null;
         Runnable wake=alignmentCommit;

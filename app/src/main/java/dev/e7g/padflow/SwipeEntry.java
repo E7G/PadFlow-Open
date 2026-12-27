@@ -32,7 +32,45 @@ final class SwipeEntry {
     private int retries,samples;
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
-    private final LiftSnapshot snapshot=new LiftSnapshot();
+    private boolean columnSettled;
+    private final LiftSnapshot snapshot=new LiftSnapshot(this::columnSwitch);
+    private int captureRequested,captureCompleted;
+
+    private boolean columnSwitch(Object controller,boolean start) {
+        if (!columnSettled || captureRequested==0 || captureCompleted==0 || controller==null ||
+                controller!=serialController || releaseGeneration!=RemoteDock.generation() ||
+                !finishing || handler==null || !sameRelease() ||
+                (int)callMethod(gesture,"getTopRunningTaskId")!=task ||
+                getObjectField(handler,"mRecentsAnimationController")!=controller ||
+                android.animation.ValueAnimator.getDurationScale()!=1) return false;
+        if (!start) return true;
+        Object state=getObjectField(handler,"mStateCallback");
+        return LiftBarrier.Transfer.waiting((boolean)callMethod(state,"hasStates",captureRequested),
+                (boolean)callMethod(state,"hasStates",captureCompleted),getBooleanField(handler,"mIsSwipeForSplit"));
+    }
+
+    // The host posts this on main after its own UI_HELPER_EXECUTOR job
+    // and may clear the cache in the original method. Do not suppress it.
+    private void observeCapture(Class<?> swipe) {
+        int request=getStaticIntField(swipe,"STATE_CAPTURE_SCREENSHOT");
+        int completed=getStaticIntField(swipe,"STATE_SCREENSHOT_CAPTURED");
+        // Observe the posted Runnable, not its inlinable private callee.
+        Class<?> dispatch=findClass(swipe.getName()+"$$ExternalSyntheticLambda63",swipe.getClassLoader());
+        if (findField(dispatch,"f$0").getType()!=swipe) return;
+        findAndHookMethod(dispatch,"run",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!columnSettled || handler==null || Looper.myLooper()!=main.getLooper()) return;
+                try {
+                    if (getObjectField(p.thisObject,"f$0")!=handler) return;
+                    ShellEntry.liftPhase(46);
+                    snapshot.captured(getObjectField(handler,"mTaskSnapshotCache"));
+                } catch (Throwable unsupported) { /* keep the host path */ }
+            }
+        });
+        captureRequested=request;
+        captureCompleted=completed;
+    }
+
     private View landingRoot;
     private final java.util.ArrayList<OverviewEntry.Chip> buttons=new java.util.ArrayList<>();
     private int avoidedFades,buttonReports;
@@ -491,6 +529,8 @@ final class SwipeEntry {
             newTask=getStaticObjectField(recentsTarget.getClass(),"NEW_TASK");
             groupedPeer=findClassIfExists(Q+"views.GroupedTaskView",loader);
             desktopPeer=findClassIfExists(Q+"views.DesktopTaskView",loader);
+            try { observeCapture(swipe); }
+            catch (Throwable missing) { /* keep normal screenshot switch */ }
             try { installDrawProof(loader); }
             catch (Throwable missing) { /* keep both host deferrals */ }
             try { guardSwitchCleanup(swipe,loader); }
@@ -620,6 +660,8 @@ final class SwipeEntry {
                             lift.corner==1 && lift.canBridge(task) && stack.rank==0 &&
                             android.animation.ValueAnimator.getDurationScale()==1) {
                         stack.landed=true;
+                        columnSettled=QUICK_GUIDE && greenReach && stack.column &&
+                                lift.reachClock() && lift.waitForLanding() && !startup.serial(true);
                         ShellEntry.liftPhase(28);
                     }
                     endStack();
@@ -1734,7 +1776,8 @@ final class SwipeEntry {
             scheduleCheck(receipt);
         };
         if (drawHook && lift.reachClock()) snapshot.observeDraw(drawn);
-        callMethod(overview,"switchToScreenshot",drawn);
+        if (earlyCover || !snapshot.queueSwitch(overview,drawn))
+            callMethod(overview,"switchToScreenshot",drawn);
         receipt.submitted(SystemClock.uptimeMillis());
         // Only the ordinary path is already inside check(). An early
         // switch must never remove a reentrant settle notification.
@@ -2051,7 +2094,7 @@ final class SwipeEntry {
         restoreButtons();
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
-        greenReach=overlapQueued=awaitingSettle=false;
+        columnSettled=greenReach=overlapQueued=awaitingSettle=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; serialController=null; attempted=false;

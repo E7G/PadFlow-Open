@@ -191,6 +191,41 @@ public class MiniStackTest {
         }
     }
 
+    @Test public void onlyTheMovingPeersCanBorrowADragBeforeAppearance() {
+        Motion bottom=parked(0,1),top=parked(0,1),next=new Motion(1.75f,slots);
+        settle(bottom);
+        Object token=new Object();
+        RecentLanding.Stage stage=landing(0,1);
+        EdgeSlots.Advance hint=new EdgeSlots.Advance(42,token,stage);
+        assertFalse(slots.lending(top,140));
+        assertTrue(slots.predictRoom(hint,0,false));
+        assertFalse(slots.lending(next,180));
+        assertFalse(slots.lending(top,139));
+        assertTrue(slots.lending(bottom,241));
+        bottom.step(110_000_000L);
+        bottom.beginMove(false);
+        assertFalse(slots.lending(bottom,242));
+        assertTrue(slots.lending(top,242));
+        assertNotNull(slots.settleRoom(hint,268));
+        assertTrue(slots.lending(top,268));
+        assertFalse(slots.lending(top,269+EdgeSlots.Advance.HOLD));
+        assertTrue(slots.adoptRoom(42,token,next,new RecentLanding.Stage(stage.user(),0,
+                stage.width(),stage.height(),1,332)));
+        assertFalse(slots.lending(top,333));
+        arrive(next,top,1);
+        assertEquals(TOP,next.slotTop,.01);
+        assertTrue(top.slotTop>TOP);
+    }
+
+    @Test public void lostAdvanceCannotSuppressLaterFocus() {
+        Motion p=parked(1,1);
+        EdgeSlots.Advance hint=new EdgeSlots.Advance(42,new Object(),landing(1,1));
+        assertTrue(slots.predictRoom(hint,0,false));
+        assertTrue(slots.lending(p,220));
+        slots.expireRoom(hint);
+        assertFalse(slots.lending(p,221));
+    }
+
     @Test public void expiredPreviewDoesNotPullAHeldPeerOrAReplacement() {
         Motion p=parked(0,1);
         Object token=new Object();

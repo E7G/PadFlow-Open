@@ -69,7 +69,7 @@ final class RecentFreeform implements View.OnClickListener {
         if (task>=0) OverviewEntry.stage(256,"freeform eligible");
         return task<0 ? null : new RecentFreeform(card,overview,container,task);
     }
-    private static int eligible(Object container) {
+    static int eligible(Object container) {
         Object item=callMethod(container,"getTask");
         if (!getBooleanField(item,"isDockable") || getBooleanField(item,"isLocked")) {
             OverviewEntry.stage(512,"locked or not dockable");

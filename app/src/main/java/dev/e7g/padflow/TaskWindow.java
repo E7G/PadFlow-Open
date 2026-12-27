@@ -73,7 +73,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final Handler motionQueue=Handler.createAsync(Looper.myLooper());
 
     private final Runnable publishMove=this::publishMove;
-    private boolean directTouch;
+    private boolean directTouch,borrowedDrag;
     private int miniFrames;
     private static int miniReports;
     private float downX,downY;
@@ -3029,7 +3029,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (titleFinger && view==header && driver!=null && releasePicker!=null &&
                         previewToken!=null && driver.track==m.horizontal() && canPositionLinked())
                     stopDriver();
-                order=focus(titleFinger);
+                // This finger already owns the mini input surface. During
+                // a pending corner launch, moving it needs no WM reorder.
+                // Only a real tap should select it instead of the new task.
+                borrowedDrag=titleFinger && drawn==Motion.Mode.MINI && !lastFocused &&
+                        m.visualMode()==Motion.Mode.MINI && (e.getFlags()&3)==0 &&
+                        slots.lending(m,SystemClock.elapsedRealtime());
+                if (borrowedDrag) ShellEntry.liftPhase(50);
+                else order=focus(titleFinger);
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
@@ -3166,6 +3173,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             } else if (a==MotionEvent.ACTION_UP) {
                 if (!dragged && viewport.resizing()) { recover(); return false; }
                 if (!dragged && (grip==Motion.Grip.MOVE || m.mode==Motion.Mode.MINI)) {
+                    if (borrowedDrag && m.mode==Motion.Mode.MINI && !lastFocused && !locked() &&
+                            task.isValid() && getBooleanField(currentInfo,"isVisible")) focus(false);
                     recycle();
                     if (m.mode==Motion.Mode.NORMAL && e.getDownTime()==dismissedDown) {
                         recover();
@@ -3347,7 +3356,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean steadyMini() {
-        return lastFocused && tracking && source==header && header!=null && grip==Motion.Grip.MOVE &&
+        return (lastFocused || borrowedDrag) && tracking && source==header && header!=null &&
+                grip==Motion.Grip.MOVE &&
                 drawn==Motion.Mode.MINI && lastZone==Motion.FREE && m.miniTranslationOnly() &&
                 transformed && m.w==bounds.width() && m.h==bounds.height() &&
                 viewport.sy==m.scale && viewport.height==m.h && !viewport.adjusted &&
@@ -4033,7 +4043,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (latch.armed()) motionQueue.removeCallbacks(publishMove);
         latch.reset();
         samples.reset();
-        directTouch=false;
+        directTouch=borrowedDrag=false;
         velocity.clear(); tracking=false; source=null; lastZone=-1;
         if (header!=null) {
             header.pressTitle(false);

@@ -316,6 +316,17 @@ final class EdgeSlots {
         }
     }
 
+    // Starting another TO_FRONT here would finish the incoming
+    // recents animation before its owner can commit the new corner.
+    boolean lending(Motion peer,long now) {
+        Advance hint=advance;
+        if (hint==null || now<hint.stage.at() || now-hint.stage.at()>Advance.HOLD) return false;
+        for (Room r=room;r!=null;r=r.above) if (r.peer==peer)
+            return !r.held && peer.mode==Motion.Mode.MINI && peer.slotUser==hint.stage.user() &&
+                    peer.slotRotation==hint.stage.rotation() && visible.contains(peer);
+        return false;
+    }
+
     // A grab owns just this pose. Its reservation and those of the other
     // peers still belong to the pending OPEN until the finger chooses a slot.
     void grabbed(Motion m) {

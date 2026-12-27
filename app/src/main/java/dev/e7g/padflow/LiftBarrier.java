@@ -57,6 +57,29 @@ final class LiftBarrier implements Runnable {
                 Startup.current(release,generation,controller,current);
     }
 
+    // One main-thread rendezvous, not a launch receipt. The result is
+    // consumed inside the callback; this ticket never owns image data.
+    static final class Transfer {
+        static final int WAIT=40;
+        private final long generation,start;
+        private final int task;
+        private boolean done;
+
+        Transfer(int task,long generation,long start) {
+            this.task=task; this.generation=generation; this.start=start;
+        }
+
+        boolean take(int id,long current,long now) {
+            if (done) return false;
+            done=true;
+            return task>=0 && id==task && generation==current && now>=start && now-start<=150;
+        }
+
+        static boolean waiting(boolean requested,boolean completed,boolean split) {
+            return requested && !completed && !split;
+        }
+    }
+
     // Per static switch. A frame commit alone cannot end the wait:
     // require the same host handler to have observed its first draw.
     static final class Draw implements Runnable {

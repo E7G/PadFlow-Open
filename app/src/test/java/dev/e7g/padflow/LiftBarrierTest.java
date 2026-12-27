@@ -7,6 +7,28 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class LiftBarrierTest {
+    @Test public void hostReceiptOrFallbackNeverBoth() {
+        for (int age:new int[]{0,20,LiftBarrier.Transfer.WAIT,150}) {
+            LiftBarrier.Transfer job=new LiftBarrier.Transfer(45,7,100);
+            assertTrue(job.take(45,7,100+age));
+            assertFalse(job.take(45,7,100+age));
+            assertFalse(job.take(45,7,101+age));
+        }
+    }
+
+    @Test public void releasedOrReboundOwnerCannotPublishAnOldResult() {
+        for (int i=0;i<5;i++) {
+            LiftBarrier.Transfer job=new LiftBarrier.Transfer(i==0?-1:45,7,90);
+            assertFalse(job.take(i==1?46:45,i==2?8:7,i==3?241:i==4?89:125));
+            assertFalse(job.take(45,7,130));
+        }
+    }
+
+    @Test public void onlyWaitForAnOutstandingSingleCapture() {
+        for (int mask=0;mask<8;mask++) assertEquals(mask==1,
+                LiftBarrier.Transfer.waiting((mask&1)!=0,(mask&2)!=0,(mask&4)!=0));
+    }
+
     @Test public void onlySecondHostDrawMayUseTheCommitOnce() {
         Object frame=new Object();
         for (boolean early:new boolean[]{true,false}) {
