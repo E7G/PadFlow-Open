@@ -17,6 +17,17 @@ final class SideRail {
     void park() { top=-1; parked=true; }
     void clear() { top=-1; parked=false; }
 
+    // The compound drawable is placed at logical START by TextView,
+    // independent of text gravity. Match the centred controls to one pixel.
+    static int columnStart(int width,int icon) {
+        return icon>0 && width>icon ? (width-icon)/2 : 0;
+    }
+
+    // Same 48-unit tile in the list, the drag preview and the uploaded texture.
+    static float iconUnit(int width,int height) {
+        return Math.max(0,Math.min(width,height))/48f;
+    }
+
     // One bounded dialog buffer for both panel widths. Retain the original
     // window sizing on small displays, large densities and low-RAM devices.
     record Host(int width,int height,int inset) {

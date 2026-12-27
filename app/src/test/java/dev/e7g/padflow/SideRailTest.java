@@ -4,6 +4,33 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideRailTest {
+    @Test public void compactColumnCentresTheStartDrawableWithoutShrinkingTheRow() {
+        for (int dpi=120;dpi<=640;dpi++) {
+            float d=dpi/160f;
+            int width=Math.round(72*d),icon=Math.round(48*d);
+            int start=SideRail.columnStart(width,icon);
+            int rtl=width-start-icon;
+            assertTrue(Math.abs(start-rtl)<=1);
+            assertTrue(start>=SideRail.Reveal.inset(Math.round(24*d)));
+            assertTrue(start>Math.round(8*d)); // rebind when switching to labelled rows
+        }
+        assertEquals(21,SideRail.columnStart(126,84));
+        assertEquals(0,SideRail.columnStart(40,48));
+    }
+
+    @Test public void previewMaskScalesToTheSameCornersAtHandoff() {
+        for (int edge:new int[]{48,60,72,84,96,144}) {
+            float unit=SideRail.iconUnit(edge,edge);
+            int texture=Math.round(52*unit);
+            float ratio=edge/(float)texture;
+            float uploaded=SideRail.iconUnit(texture,texture);
+            assertEquals(edge-2*unit,(texture-2*uploaded)*ratio,.001f);
+            assertEquals(14*unit,14*uploaded*ratio,.001f);
+        }
+        assertEquals(0,SideRail.iconUnit(0,84),0);
+        assertEquals(1.75f,SideRail.iconUnit(84,100),0);
+    }
+
     @Test public void prepVisitsEachHiddenControlOnlyOnce() {
         SideRail.Prep prep=new SideRail.Prep();
         assertEquals(0,prep.take(100,true));

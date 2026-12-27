@@ -594,10 +594,7 @@ public class Picker extends Activity {
     private int sender=-1;
     private boolean horizontal,fromLeft;
     private int dp(int units) { return Math.round(getResources().getDisplayMetrics().density*units); }
-    // HyperOS uses a slightly wider compact rail than the old 72 dp strip.
-    // Keep the hit target and icon column centered so a fast inward pull does
-    // not land on the neighbouring app row.
-    private int compactWidth() { return dp(80); }
+    private int compactWidth() { return dp(72); }
     @android.annotation.SuppressLint("RtlHardcoded") // Match the physical handle edge in both layouts.
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -791,7 +788,9 @@ public class Picker extends Activity {
             if (ime>0 && side) discardHost();
             boolean tight=ime>0 || getResources().getConfiguration().screenHeightDp<400;
             if (compact) {
-                v.setPadding(dp(8),dp(12),dp(8),dp(12));
+                // Keep the whole row touchable. Its icon, not the list,
+                // is inset so the touch target survives the narrower panel.
+                v.setPadding(0,dp(12),0,dp(12));
                 return i;
             }
             intro.setVisibility(tight ? View.GONE : View.VISIBLE);
@@ -857,7 +856,7 @@ public class Picker extends Activity {
                         // Set the new padding FIRST: it drops the old TextView layout.
                         // Gravity and text would otherwise reshape the same label at
                         // the previous width before ListView measures the new row.
-                        int start=compact ? 0 : dp(8);
+                        int start=compact ? SideRail.columnStart(compactWidth(),dp(48)) : dp(8);
                         if (old==null || row.getPaddingStart()!=start) {
                             row.setPaddingRelative(start,0,0,0);
                             if (side) row.setCompoundDrawablePadding(compact ? 0 : dp(12));
@@ -990,11 +989,9 @@ public class Picker extends Activity {
 
     // One 48 dp compound drawable per recycled row. Resolving an icon
     // invalidates the slot, not the layout of every row in the list.
-    static final class RailIcon extends android.graphics.drawable.DrawableWrapper {
+    static final class RailIcon extends SideSurface.RoundedIcon {
         private final android.graphics.Paint pen=new android.graphics.Paint(
                 android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Path clipPath=new android.graphics.Path();
-        private final android.graphics.RectF clipBounds=new android.graphics.RectF();
         private final boolean dark;
         private final float baseline;
         private String letter="";
@@ -1019,27 +1016,7 @@ public class Picker extends Activity {
 
         @Override public void draw(android.graphics.Canvas canvas) {
             boolean loading=getDrawable()==null;
-            if (!loading) {
-                // Legacy activity icons are often square. The HyperOS rail
-                // clips the artwork to the same rounded tile as its loading
-                // placeholder; otherwise a square icon flashes while the
-                // drawable is being rebound or during the drag preview.
-                int clip=canvas.save();
-                Rect b=getBounds();
-                // The placeholder is drawn in a 48-unit space below. Keep
-                // the loaded-artwork radius in that same space instead of
-                // using a raw pixel radius: on clover's 280 dpi display a
-                // literal 14 px radius is visibly much squarer than the
-                // loading tile and produces a corner pop during rebinding.
-                clipBounds.set(b.left+1,b.top+1,b.right-1,b.bottom-1);
-                float radius=Math.min(b.width(),b.height())*14f/48f;
-                clipPath.reset();
-                clipPath.addRoundRect(clipBounds,radius,radius,
-                        android.graphics.Path.Direction.CW);
-                canvas.clipPath(clipPath,android.graphics.Region.Op.INTERSECT);
-                super.draw(canvas);
-                canvas.restoreToCount(clip);
-            }
+            if (!loading) super.draw(canvas);
             if (!loading && !pinned) return;
             Rect b=getBounds();
             int save=canvas.save();
@@ -1070,28 +1047,6 @@ public class Picker extends Activity {
                 canvas.drawRoundRect(-3.5f,0,3.5f,1.5f,1,1,pen);
                 canvas.drawRoundRect(-.75f,1,.75f,5,.75f,.75f,pen);
             }
-            canvas.restoreToCount(save);
-        }
-    }
-
-    /** Clip the transient sidebar launch icon without changing its intrinsic size. */
-    static final class RoundedIcon extends android.graphics.drawable.DrawableWrapper {
-        private final float radius;
-        private final android.graphics.Path clipPath=new android.graphics.Path();
-        private final android.graphics.RectF clipBounds=new android.graphics.RectF();
-        RoundedIcon(android.graphics.drawable.Drawable icon,float radius) {
-            super(icon);
-            this.radius=radius;
-        }
-        @Override public void draw(android.graphics.Canvas canvas) {
-            Rect b=getBounds();
-            int save=canvas.save();
-            clipBounds.set(b);
-            clipPath.reset();
-            clipPath.addRoundRect(clipBounds,radius,radius,
-                    android.graphics.Path.Direction.CW);
-            canvas.clipPath(clipPath,android.graphics.Region.Op.INTERSECT);
-            super.draw(canvas);
             canvas.restoreToCount(save);
         }
     }
@@ -1473,13 +1428,16 @@ public class Picker extends Activity {
             if (iconRect==null) hint.setText("松手打开小窗");
             if (cached!=null && cached.getConstantState()!=null) {
                 var icon=cached.getConstantState().newDrawable(getResources()).mutate();
-                icon=new RoundedIcon(icon,dp(14));
+                icon=new SideSurface.RoundedIcon(icon);
                 if (iconRect==null) {
                     icon.setBounds(0,0,dp(52),dp(52));
                     hint.setCompoundDrawables(null,icon,null,null);
                     hint.setCompoundDrawablePadding(dp(10));
                 } else {
                     emblem=new ImageView(Picker.this);
+                    // Use the same square bounds as the uploaded artwork,
+                    // regardless of the source drawable's intrinsic density.
+                    emblem.setScaleType(ImageView.ScaleType.FIT_XY);
                     emblem.setImageDrawable(icon);
                 }
             }
