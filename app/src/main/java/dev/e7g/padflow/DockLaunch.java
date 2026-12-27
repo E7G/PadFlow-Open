@@ -94,8 +94,9 @@ final class DockLaunch {
 
     boolean fresh(long now) { return now>=issued && now-issued<=80; }
 
+    static final int COVER_MS=280;
     boolean freshForCover(long now) {
-        return !expanding && !fromCard && toScale<1 && now>=issued && now-issued<=280;
+        return !expanding && !fromCard && toScale<1 && now>=issued && now-issued<=COVER_MS;
     }
 
     // Only measured right-corner slots on the primary display. Never
@@ -139,10 +140,13 @@ final class DockLaunch {
         boolean active() { return down>=0 && !done; }
 
         // Fade finished during a press. The real task is above this tile.
-        // Only finish the original stream, never extend the input timeout.
-        long drain(long now) {
-            if (!active() || draining>=0 || now<last || now-down>=180) return 0;
-            long wait=Math.min(32,180-(now-down));
+        // Let that stream finish, within BOTH the original tap and launch
+        // budgets. Never start a new DOWN or renew the deadline on MOVE.
+        boolean draining() { return draining>=0; }
+        long drain(long now,long launchAge) {
+            if (!active() || draining() || now<last || now-down>=180 ||
+                    launchAge<0 || launchAge>=COVER_MS) return 0;
+            long wait=Math.min(COVER_MS-launchAge,180-(now-down));
             draining=now+wait;
             return wait;
         }

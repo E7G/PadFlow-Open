@@ -107,20 +107,20 @@ public class CornerTicketTest {
 
     @Test public void fadeOnlyDrainsAnExistingPressOnce() {
         DockLaunch.Contact c=new DockLaunch.Contact();
-        assertEquals(0,c.drain(100));
+        assertEquals(0,c.drain(100,248));
         c.receive(0,120,120,0,60,50,224,277,12);
-        assertEquals(0,c.drain(119));
-        assertEquals(32,c.drain(190));
-        assertEquals(0,c.drain(195));
+        assertEquals(0,c.drain(119,248));
+        assertEquals(32,c.drain(190,248));
+        assertEquals(0,c.drain(195,248));
         assertTrue(c.receive(1,120,222,0,60,50,224,277,12));
-        assertEquals(0,c.drain(224));
+        assertEquals(0,c.drain(224,248));
     }
 
     @Test public void fadeCannotExtendTheTapOrAcquireAnotherStream() {
         for (int action:new int[]{0,1,2,3,5}) {
             DockLaunch.Contact c=new DockLaunch.Contact();
             c.receive(0,120,120,0,60,50,224,277,12);
-            assertEquals(32,c.drain(190));
+            assertEquals(32,c.drain(190,248));
             assertFalse(c.receive(action,120,action==1 ? 223 : 202,0,
                     action==2 ? 98 : 60,50,224,277,12));
             assertFalse(c.active());
@@ -128,8 +128,60 @@ public class CornerTicketTest {
         }
         DockLaunch.Contact old=new DockLaunch.Contact();
         old.receive(0,120,120,0,60,50,224,277,12);
-        assertEquals(11,old.drain(289));
+        assertEquals(11,old.drain(289,248));
         assertFalse(old.receive(1,120,301,0,60,50,224,277,12));
+    }
+
+    @Test public void heldAcrossFadeKeepsItsOwnDeadlineAndCannotRenew() {
+        DockLaunch.Contact c=new DockLaunch.Contact();
+        c.receive(0,382,382,0,100,110,224,277,12);
+        assertEquals(92,c.drain(455,188));
+        assertTrue(c.draining());
+        assertFalse(c.receive(2,382,510,0,101,110,224,277,12));
+        assertEquals(0,c.drain(511,211));
+        assertTrue(c.receive(1,382,512,0,101,110,224,277,12));
+        assertFalse(c.receive(0,515,515,0,101,110,224,277,12));
+    }
+
+    @Test public void drainIsBoundedByPressAndLaunchEvenAtTheBoundary() {
+        for (int age:new int[]{-1,80,260,280,281}) {
+            DockLaunch.Contact c=new DockLaunch.Contact();
+            c.receive(0,200,200,0,60,50,224,277,12);
+            assertEquals(age==80 ? 105 : age==260 ? 20 : 0,c.drain(275,age));
+            assertEquals(age==80 || age==260,c.draining());
+        }
+    }
+
+    @Test public void onlyFreshCompletedDrainCanBridgeLongerThanOrdinaryGrace() {
+        RecentLanding owner=crossed();
+        Runnable post=()->{};
+        assertTrue(hints.awaitPress(7,owner,1175,442,post));
+        assertFalse(hints.pressed(7,1000,382,1250,517,512));
+        assertFalse(hints.pressed(7,1000,382,1250,517,512,511));
+        assertFalse(hints.pressed(7,1000,382,1250,517,-1,518));
+        assertFalse(hints.pressed(7,1000,382,1250,517,-1,484));
+        assertFalse(hints.pressed(7,1000,443,1250,517,-1,512));
+        assertFalse(hints.pressed(7,1000,330,1250,517,-1,512));
+        assertTrue(hints.pressed(7,1000,382,1250,517,-1,512));
+        assertEquals(new CornerTicket.Press(382,-1),hints.claimPress(7,owner,1251,518,post));
+        assertEquals(CornerTicket.Press.NONE,hints.claimPress(7,owner,1252,519,post));
+    }
+
+    @Test public void heldReceiptBoundsApplyAtClaimToo() {
+        for (int lag:new int[]{0,1,32,33}) {
+            CornerTicket h=new CornerTicket();
+            RecentLanding owner=new RecentLanding();
+            h.offer(7,1,1000,1005,true);
+            assertTrue(h.deliver(7,1070,1075,owner));
+            Runnable post=()->{};
+            assertTrue(h.awaitPress(7,owner,1150,450,post));
+            assertFalse(h.pressed(7,1000,415,1279,579,574,574));
+            assertFalse(h.pressed(7,1000,415,1278,579,574,574));
+            assertFalse(h.pressed(7,1000,415,1279,578,574,574));
+            assertTrue(h.pressed(7,1000,415,1246,546,546,546));
+            assertEquals(lag<=32 ? 415 : -1,
+                    h.claimPress(7,owner,1246+lag,546+lag,post).down());
+        }
     }
 
     private RecentLanding crossed() {

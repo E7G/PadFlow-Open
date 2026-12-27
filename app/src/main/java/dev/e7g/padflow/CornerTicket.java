@@ -12,9 +12,10 @@ final class CornerTicket {
         static final Press NONE=new Press(-1,-1);
     }
     private long tap=-1,centerUp=-1;
-    // A DOWN on the launcher can outlive Shell's finish transaction by
-    // a frame. Only wake the original owner; never keep its window alive.
-    private static final int GRACE=64;
+    // A tap already held across the fade can finish later than an
+    // ordinary queued receipt. A late UP must itself be recent.
+    private static final int GRACE=64, HELD=128;
+    private long drainedUp=-1;
     private long finished,cutoff;
     private java.lang.ref.WeakReference<Runnable> wake;
 
@@ -27,8 +28,11 @@ final class CornerTicket {
         return true;
     }
 
-    private boolean withinGrace(long now,long uptime) {
-        return now>=finished && now-finished<=GRACE && uptime>=cutoff && uptime-cutoff<=GRACE;
+    private boolean withinGrace(long now,long uptime,long release) {
+        if (now<finished || uptime<cutoff) return false;
+        if (now-finished<=GRACE && uptime-cutoff<=GRACE) return true;
+        return release>=cutoff && release<=uptime && uptime-release<=32 &&
+                now-finished<=HELD && uptime-cutoff<=HELD && now-issued<=320;
     }
 
     synchronized void cancelWait(Runnable post) {
@@ -47,7 +51,12 @@ final class CornerTicket {
         return pressed(task,stamp,time,now,uptime,-1);
     }
 
-    synchronized boolean pressed(int task,long stamp,long time,long now,long uptime,long end) {
+    boolean pressed(int task,long stamp,long time,long now,long uptime,long end) {
+        return pressed(task,stamp,time,now,uptime,end,-1);
+    }
+
+    synchronized boolean pressed(int task,long stamp,long time,long now,long uptime,long end,
+                                 long drained) {
         if (task<0 || task!=coverTask || issued!=stamp || tap>=0 ||
                 now<issued || now-issued>320 || time<0 || time>uptime ||
                 uptime-time>Math.min(240,now-issued)) return false;
@@ -55,8 +64,10 @@ final class CornerTicket {
         long proof=end>=time && end<=uptime && end-time<=180 ? end : -1;
         if (wake!=null) {
             Runnable post=wake.get();
-            if (post==null || time>cutoff || !withinGrace(now,uptime)) return false;
-            tap=time; centerUp=proof;
+            if (drained>=0 && (drained<time || drained>uptime || drained-time>180 ||
+                    (end>=0 && drained!=end))) return false;
+            if (post==null || time>cutoff || !withinGrace(now,uptime,drained)) return false;
+            tap=time; centerUp=proof; drainedUp=drained;
             // This callback only posts to the owning Shell queue.
             post.run();
         } else { tap=time; centerUp=proof; }
@@ -70,7 +81,7 @@ final class CornerTicket {
     synchronized Press claimPress(int task,RecentLanding owner,long now,long uptime,Runnable post) {
         if (task<0 || task!=coverTask || owner==null || owner!=recipient) return Press.NONE;
         if (wake==null ? post!=null : post==null || wake.get()!=post) return Press.NONE;
-        boolean valid=wake==null || withinGrace(now,uptime);
+        boolean valid=wake==null || withinGrace(now,uptime,drainedUp);
         retire();
         return valid && tap>=0 && uptime>=tap && uptime-tap<=320 &&
                 now>=issued && now-issued<=480 ? new Press(tap,centerUp) : Press.NONE;
@@ -87,7 +98,7 @@ final class CornerTicket {
         coverTask=lifted && side==1 ? task : -1;
         recipient=null;
         wake=null;
-        tap=centerUp=-1;
+        tap=centerUp=drainedUp=-1;
     }
 
     synchronized boolean deliver(int task,long appeared,long now,RecentLanding landing) {

@@ -387,11 +387,16 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                             CornerRelay.tile(2);
                             long center=MiniTap.centered(event.getX()-w*.5f,event.getY()-h*.5f)
                                     ? event.getEventTime() : -1;
-                            CornerRelay.send(ctx,launch.task,1,true,launch.issued,event.getDownTime(),center);
+                            CornerRelay.send(ctx,launch.task,1,true,launch.issued,event.getDownTime(),
+                                    center,contact.draining() ? event.getEventTime() : -1);
                         }
                     }
                     v.setBackgroundColor(contact.active() ? 0x20ffffff : 0);
                 } catch (RuntimeException | LinkageError stale) { contact.cancel(); }
+                // Do not tear down the channel inside dispatchTouchEvent.
+                // The original deadline remains armed if posting fails.
+                if (press==contact && contact.draining() && !contact.active() && root!=null)
+                    root.post(releasePress);
                 return true;
             });
             callMethod(input,"setView",face,params(w,h,detached));
@@ -475,8 +480,12 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             if (listening && press!=null && press.active() && inputSlot() &&
                     launch.freshForCover(SystemClock.elapsedRealtime()) &&
                     !staleCard() && !staleTile()) {
-                long wait=press.drain(SystemClock.uptimeMillis());
+                long wait=press.drain(SystemClock.uptimeMillis(),
+                        SystemClock.elapsedRealtime()-launch.issued);
                 if (wait>0 && root.postDelayed(releasePress,wait)) {
+                    // Replace the idle timeout only after scheduling the
+                    // bounded completion of an existing finger stream.
+                    root.removeCallbacks(retire);
                     CornerRelay.tile(11);
                     return;
                 }
