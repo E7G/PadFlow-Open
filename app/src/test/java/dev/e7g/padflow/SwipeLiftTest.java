@@ -303,6 +303,83 @@ public class SwipeLiftTest {
         assertEquals(y,50+s.ty,.01);
     }
 
+    @Test public void leftRollStartsFromTheSubmittedTileEvenAtTheSlopeSeam() {
+        for (int dx:new int[]{16,20}) {
+            SwipeLift s=rolling(-1);
+            if (dx==20) {
+                s.move(652,740,270);
+                assertTrue(s.project(23,0,0,1920,1200,275));
+            }
+            float x=s.tx+s.crop.pad,y=s.ty;
+            s.releaseAt(672-dx-14,dx==20?730:726,295,false,false,true);
+            s.paceLeft(1,60,1,true);
+            s.tuneLeft(300);
+            s.destination(true);
+            assertTrue(s.leftClock());
+            assertFalse(s.reachClock());
+            assertTrue(s.landingMs()<118);
+            assertTrue(s.carryPermille()>0);
+            s.alignPage(23,300,301,1,false);
+            s.alignSettle(23,300,302,1);
+            assertTrue(s.project(23,100,50,1600,1000,295));
+            assertEquals(x,100+s.tx+s.crop.pad,.01);
+            assertEquals(y,50+s.ty,.01);
+            assertFalse(s.canCommitReach(23,295+s.landingMs()));
+            s.destination(false);
+            assertFalse(s.canBridge(23));
+            assertFalse(s.leftClock());
+        }
+    }
+
+    @Test public void leftRollCarriesOnlyBoundedSpeedWithoutSkippingSettle() {
+        int last=501;
+        for (int dt=1;dt<=64;dt++) {
+            SwipeLift s=rolling(-1);
+            int up=265+dt;
+            s.releaseAt(642,726,up,false,false,true);
+            s.paceLeft(1,60,1,true);
+            s.tuneLeft(up+4);
+            s.destination(true);
+            assertTrue(s.carryPermille()>0 && s.carryPermille()<=last);
+            last=s.carryPermille();
+            s.alignPage(23,300,up+6,1,false);
+            s.alignSettle(23,300,up+7,1);
+            float start=s.ty,prev=start;
+            int end=up+s.landingMs();
+            for (int i=up;i<=end;i++) {
+                assertTrue(s.project(23,0,0,1920,1200,i));
+                if (i==up) assertEquals(start,s.ty,.01);
+                if (i==up+1) assertTrue(start-s.ty>.1f);
+                assertTrue(s.ty<=prev && prev-s.ty<=(start-70)/96+.01f);
+                prev=s.ty;
+                assertFalse(s.canStageLeft(23,i,1,true));
+            }
+            assertEquals(70,s.ty,.01);
+            assertTrue(s.settle(23,true,end));
+            assertTrue(s.canStageLeft(23,end,1,true));
+            assertFalse(s.coldLeft(23,end,1));
+            s.clear();
+            assertEquals(0,s.carryPermille());
+        }
+    }
+
+    @Test public void leftRollNeverBorrowsSpeedAcrossInvalidMovesOrTiming() {
+        for (int i=0;i<9;i++) {
+            SwipeLift s=rolling(-1);
+            if (i==0) s.rejectWrite();
+            if (i==1) s.move(642,726,280);
+            int up=i==2?265:i==3?330:295;
+            s.releaseAt(i==4?960:642,i==5?739:726,up,false,false,i!=6);
+            s.paceLeft(1,i==7?90:60,1,true);
+            s.tuneLeft(up+(i==8?17:4));
+            s.destination(true);
+            assertEquals(0,s.carryPermille());
+            boolean canceled=i==4 || i==5;
+            assertEquals("case "+i,canceled?SwipeLift.LANDING_MS:SwipeLift.SHORT_MS,s.landingMs());
+            assertEquals("case "+i,!canceled,s.canBridge(23));
+        }
+    }
+
     @Test public void continuedDiagonalKeepsItsLastProjectedGripAcrossRelease() {
         SwipeLift s=rolling(1);
         float x=s.tx+s.crop.pad,y=s.ty;
@@ -1820,6 +1897,8 @@ public class SwipeLiftTest {
         assertFalse(s.canStageLeft(23,391,1,true));
         assertTrue(s.project(23,0,0,1920,1200,392));
         assertTrue(s.canStageLeft(23,393,1,true));
+        assertTrue(s.coldLeft(23,393,1));
+        assertFalse(s.coldLeft(24,393,1));
         assertFalse(s.canStageLeft(23,393,1,false));
         s.rejectWrite();
         assertFalse(s.canStageLeft(23,393,1,true));

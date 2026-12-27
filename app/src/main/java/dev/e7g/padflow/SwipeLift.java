@@ -395,7 +395,8 @@ final class SwipeLift {
         // Selection tolerates the last fraction of the smoothstep, but
         // project() needs an exact compact pose to keep the visible grip.
         // Snap only after acquisition; never change the input hit test.
-        if (corner==1 && quick && following && lane>=.999f &&
+        if ((corner==1 || (corner==0 && LiftCue.compactLane(width,height,radius))) &&
+                quick && following && lane>=.999f &&
                 centralStroke(origin,width,height,density)) return 1;
         return lane;
     }
@@ -574,6 +575,13 @@ final class SwipeLift {
                 dockPose>=upAt+landingMs;
     }
 
+    // A first rolling drop can lose the prepared cover between commit
+    // and draw. Let Quickstep finish binding, then use the ordinary
+    // ready-chip path with its one-shot serial realignment instead.
+    boolean coldLeft(int task,long now,int rotation) {
+        return !rolling && canStageLeft(task,now,rotation,true);
+    }
+
     // Keep the edge-only pre-settle shortcuts independent of this clock.
     private boolean reachPaced,portraitHold;
     private long reachFrame;
@@ -681,7 +689,8 @@ final class SwipeLift {
     private boolean leftGripReady() { return compactHold || leftReleaseGrip; }
     void paceLeft(int rotation,float hz,float scale,boolean green) {
         if (!green || !released || recents || settled || !leftTarget() || !quick || !following ||
-                !leftGripReady() || coverage!=1 || mix!=1 || !ready(upAt) || rolling ||
+                !leftGripReady() || coverage!=1 || mix!=1 || !ready(upAt) ||
+                (rolling && !leftReleaseGrip) ||
                 landingMs!=SHORT_MS || upAt-begun>365 || currentReach()<.999f ||
                 density!=1.75f || Math.abs(origin-width*.5f)>56*density || !reachLane(rotation) ||
                 !(hz>=59 && hz<=61) || scale!=1) return;
@@ -709,6 +718,7 @@ final class SwipeLift {
         // Keep the full 96 ms cruise even on a very short trip. Remove
         // ramp time only; neither clock can select the 96 ms edge path.
         landingMs=Math.max(102,releaseDuration(distance,Math.min(1,(350-elapsed)/45f),radius));
+        carryRelease(distance);
     }
 
     private boolean fastLeft() {
@@ -745,6 +755,10 @@ final class SwipeLift {
         float travel=(float)Math.hypot(endX-left,top-endY);
         extendedReach=travel>620;
         landingMs=releaseDuration(travel,t,radius);
+        carryRelease(travel);
+    }
+
+    private void carryRelease(float travel) {
         if (releaseSpeed>0 && travel>0)
             rollIn=Math.min(.5f,releaseSpeed*cruiseMs()/travel);
     }
@@ -1038,7 +1052,7 @@ final class SwipeLift {
             // late step twice, or replay it at an earlier timestamp.
             if (now<=reachFrame) return reachProgress;
             reachFrame=now;
-            float target=ramped(now-upAt,landingMs,landingMs-96,0);
+            float target=ramped(now-upAt,landingMs,landingMs-96,rollIn);
             reachProgress=fastLeft() ? reachStep(target) : target;
             return reachProgress;
         }
@@ -1401,23 +1415,28 @@ final class SwipeLift {
         }
         // Check the real UP before a quiet release restores the last MOVE.
         boolean flush=covered && portraitFlush && sameGrip(px,py);
-        boolean quietLeft=greenLeft && side==0 && !held && !rolling && quick && compactHold &&
-                elapsed>=stillMs() && ready(time) && closeStep(px,py) &&
-                LiftCue.compactLane(width,height,radius);
+        // Save the projected grip eligibility before UP can reset the
+        // 6 dp quiet radius. A rolling UP must move outward on BOTH axes
+        // from a real, fully acquired MOVE, not from a previous roll.
+        boolean leftMove=greenLeft && side==0 && !held && !rolling && quick && compactHold &&
+                ready(time) && closeStep(px,py) && LiftCue.compactLane(width,height,radius);
+        boolean outward=elapsed>0 && elapsed<=64 && py<fromY &&
+                (side==0 ? px<fromX : px>fromX);
         move(px,py,time,time,greenLeft);
         if (!live()) return false;
         held=held && corner==side && mix==1 && (stillSince==time || pin==Pin.RIM);
         if (held) { x=fromX; y=fromY; }
         portraitRelease=(flush && corner==side) || (held && pin==Pin.RIM);
         finishRelease(time,close && side==corner && (held || stationary(time)));
-        leftReleaseGrip=quietLeft && corner==0 && !rolling && landingMs==SHORT_MS &&
+        leftReleaseGrip=leftMove && corner==0 && (rolling ? outward : elapsed>=stillMs()) &&
+                landingMs==SHORT_MS &&
                 currentReach()==1 && closeProjection(
                 LiftDock.grip(x,anchorX,crop.width,width)-lastLeftX,
                 LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false);
         // The projected tile stays at its last MOVE for an UP-only roll.
         // Keep its outgoing speed instead of accelerating from rest again.
-        if (!held && rolling && side==1 && corner==1 && elapsed>0 && elapsed<=64 &&
-                px>fromX && py<fromY && closeProjection(px-fromX,py-fromY,false))
+        if (!held && rolling && outward && (leftReleaseGrip || (side==1 && corner==1)) &&
+                closeProjection(px-fromX,py-fromY,false))
             releaseSpeed=(float)Math.hypot(px-fromX,py-fromY)/elapsed;
         // The real UP still selects the target and clock. This is not a hold.
         if (!held && corner>=0 && side==corner && mix==1 && landingMs==LANDING_MS)

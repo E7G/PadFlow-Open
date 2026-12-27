@@ -1680,7 +1680,7 @@ final class SwipeEntry {
             return false;
         if (greenReach) {
             if (!lift.coldReach(task,now,rotation,true) &&
-                    !lift.canStageLeft(task,now,rotation,true)) return false;
+                    !lift.coldLeft(task,now,rotation)) return false;
         } else {
             long draw=hint.landingDraw(root);
             if (!lift.coldLanding(task,now,rotation,draw)) return false;
