@@ -404,7 +404,7 @@ final class SwipeLift {
     // A finger still moving up can therefore leave a corner it already
     // earned. Keep only a small continuation from the last real hit.
     // Never expand initial acquisition or accumulate slop across MOVEs.
-    private float trackReach(float px,float py,long time,boolean greenSplit) {
+    private float trackReach(float px,float py,long time,boolean greenLeft) {
         boolean continued=rolling;
         rolling=false;
         if (!reachable) return 0;
@@ -419,11 +419,11 @@ final class SwipeLift {
             if (dx*dx+dy*dy<=limit*limit) {
                 // A small correction between two samples outside the
                 // full lane used to restart dwell just before release.
-                // Split may keep a *painted*, still authorized choice, not
+                // The left lane may keep a *painted*, still authorized choice, not
                 // acquire one. Measure from the peak, never the last fix.
                 float sign=corner==1 ? 1 : -1;
                 float out=sign*px;
-                if (continued && (corner==1 || (greenSplit && ready(time)))) {
+                if (continued && (corner==1 || (greenLeft && ready(time)))) {
                     float slack=2*density;
                     rolling=sign*dx>=0 && dy<=0 && out>=rollOut-slack && py<=rollTop+slack;
                     rollOut=Math.max(rollOut,out);
@@ -524,13 +524,13 @@ final class SwipeLift {
     boolean quickReach() { return quick && waitForLanding(); }
     int dwellMs() { return quick ? 52 : DWELL_MS; }
     private int stillMs() { return quick ? 64 : STILL_MS; }
-    boolean split() { return reachable && corner==0; }
+    boolean leftTarget() { return reachable && corner==0; }
     // A short drag is still travelling when the early snapshot is taken.
     // Keep the overview owner through settle, even on a warm launcher.
     boolean waitForLanding() {
         if (!reachable || corner<0) return false;
         float side=corner==0 ? x : width-x;
-        return split() || side*side+y*y>radius*radius;
+        return leftTarget() || side*side+y*y>radius*radius;
     }
     // A final transform alone is not a settle receipt. Only the static
     // preparation can overlap settle, never the actual task request.
@@ -543,15 +543,15 @@ final class SwipeLift {
     // before settle. Never qualify a moving tile by its wall clock alone.
     boolean canCommitReach(int task,long now) {
         return quick && reachClock() && !settled && !taken && timed && paged &&
-                canBridge(task) && fadePeers() && waitForLanding() && projectedReach &&
+                canBridge(task) && rightReach() && waitForLanding() && projectedReach &&
                 LiftCue.compactLane(width,height,radius) && dockPose>=upAt+landingMs &&
                 now>=dockPose && now-dockPose<=24 && now-upAt<=landingMs+40;
     }
 
     // Only the final redraw of an already settled right-hand projection.
-    // A return, split or rejected surface write must stay with Quickstep.
+    // A return, left drop or rejected surface write must stay with Quickstep.
     boolean keepDockLayer(int task,int rotation,long frame,long now) {
-        return settled && timed && paged && fadePeers() && waitForLanding() &&
+        return settled && timed && paged && rightReach() && waitForLanding() &&
                 canBridge(task) && reachLane(rotation) && dockPose==frame &&
                 frame>=upAt+landingMs && now>=frame && now-frame<=48 &&
                 now-upAt<=landingMs+240;
@@ -559,7 +559,7 @@ final class SwipeLift {
 
     boolean canStageReach(int task,long now) {
         return settled && !taken && timed && paged && (landingMs==SHORT_MS || reachClock()) &&
-                canBridge(task) && fadePeers() && waitForLanding() &&
+                canBridge(task) && rightReach() && waitForLanding() &&
                 dockPose>=0 && now>=dockPose && now-dockPose<=40;
     }
 
@@ -594,7 +594,7 @@ final class SwipeLift {
 
     private boolean rapidReach(int task) {
         return reachClock() && canBridge(task) && !settled && !taken &&
-                landingMs<SHORT_MS && projectedReach && fadePeers() && waitForLanding();
+                landingMs<SHORT_MS && projectedReach && rightReach() && waitForLanding();
     }
 
     private float releaseSpeed,rollIn;
@@ -609,7 +609,7 @@ final class SwipeLift {
 
     boolean needsOpeningFrame(int task,long frame) {
         boolean held=portraitHold && reachClock() && projectedReach && canBridge(task) &&
-                !settled && !taken && fadePeers() && waitForLanding();
+                !settled && !taken && rightReach() && waitForLanding();
         return timed && paged && (held || rapidReach(task)) && reachFrame==upAt &&
                 frame>upAt && frame-upAt<=24;
     }
@@ -662,7 +662,7 @@ final class SwipeLift {
 
     void paceReach(int rotation,float hz,float scale) {
         if (!released || recents || settled || !projectedReach ||
-                landingMs!=SHORT_MS || !fadePeers() || !waitForLanding() ||
+                landingMs!=SHORT_MS || !rightReach() || !waitForLanding() ||
                 !(hz>=59 && hz<=61) || scale!=1) return;
         if (!reachLane(rotation)) return;
         reachFrame=upAt;
@@ -674,7 +674,7 @@ final class SwipeLift {
     void tuneReach(long now,boolean greenDrawn) {
         long duration=upAt-begun;
         if (!reachPaced || recents || settled || taken || !greenDrawn || !projectedReach ||
-                !quick || !fadePeers() || !ready(upAt) || mix!=1 || coverage!=1 ||
+                !quick || !rightReach() || !ready(upAt) || mix!=1 || coverage!=1 ||
                 !LiftCue.compactLane(width,height,radius) || !(currentReach()>=.999f) ||
                 now<upAt || now-upAt>16 || duration<190 || duration>=350) return;
         float t=Math.min(1,(350-duration)/45f);
@@ -733,7 +733,7 @@ final class SwipeLift {
         long duration=upAt-begun;
         if (!released || recents || settled || taken || reachPaced || !quietReach ||
                 !projectedReach || landingMs!=LANDING_MS || duration<=365 || !greenDrawn ||
-                !fadePeers() || !waitForLanding() || !ready(upAt) || coverage!=1 || mix!=1 ||
+                !rightReach() || !waitForLanding() || !ready(upAt) || coverage!=1 || mix!=1 ||
                 !(currentReach()>=.999f) || !(hz>=59 && hz<=61) || scale!=1 ||
                 now<upAt || now-upAt>16) return;
         if (LiftCue.portraitLane(width,height,radius,rotation)) {
@@ -759,15 +759,17 @@ final class SwipeLift {
     // clover require the actual pager AND settle receipts before batching.
     boolean mergeReleaseInsets(int task,int rotation) {
         return timed && !settled && !taken && canBridge(task) && reachClock() &&
-                fadePeers() && reachLane(rotation) && (rotation==1 || paged);
+                rightReach() && reachLane(rotation) && (rotation==1 || paged);
     }
 
-    boolean fadePeers() { return reachable && corner==1 && following; }
+    boolean fadePeers() { return reachable && corner>=0 && following; }
+    // The projected clock and early cover are calibrated for rightward motion only.
+    boolean rightReach() { return corner==1 && fadePeers(); }
 
     // Only quiet the other cards. The running task and split picker
     // retain their own transforms. No timer: retract on the same MOVE.
     float peerAlpha(boolean confirmed) {
-        if (!reachable || !anchored || x<=width*.5f || mix<=0) return 1;
+        if (!reachable || !anchored || mix<=0) return 1;
         if (fadePeers() && (confirmed || released)) return released && recents ? 0 : .015f;
         if (released) return 1;
         return approachAlpha(currentReach()*mix);
@@ -871,7 +873,7 @@ final class SwipeLift {
         return move(px,py,time,lastMove,false);
     }
 
-    boolean move(float px,float py,long time,long lastMove,boolean greenSplit) {
+    boolean move(float px,float py,long time,long lastMove,boolean greenLeft) {
         if (!live() || released) return false;
         portraitFlush=portraitRim=false;
         if (!Float.isFinite(px) || !Float.isFinite(py) || px<0 || py<0 || px>=width || py>=height) {
@@ -880,7 +882,7 @@ final class SwipeLift {
         quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS && closeStep(px,py);
         original=false;
-        float lane=trackReach(px,py,time,greenSplit);
+        float lane=trackReach(px,py,time,greenLeft);
         x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.
@@ -1286,7 +1288,7 @@ final class SwipeLift {
         return releaseAt(px,py,time,close,covered,false);
     }
 
-    boolean releaseAt(float px,float py,long time,boolean close,boolean covered,boolean greenSplit) {
+    boolean releaseAt(float px,float py,long time,boolean close,boolean covered,boolean greenLeft) {
         if (!live() || released) return false;
         int side=corner;
         float fromX=x,fromY=y;
@@ -1316,7 +1318,7 @@ final class SwipeLift {
         }
         // Check the real UP before a quiet release restores the last MOVE.
         boolean flush=covered && portraitFlush && sameGrip(px,py);
-        move(px,py,time,time,greenSplit);
+        move(px,py,time,time,greenLeft);
         if (!live()) return false;
         held=held && corner==side && mix==1 && (stillSince==time || pin==Pin.RIM);
         if (held) { x=fromX; y=fromY; }

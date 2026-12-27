@@ -695,18 +695,6 @@ final class OverviewEntry {
                     shortcut(card) instanceof RecentFreeform;
         }
 
-        boolean selectSplit(int original) {
-            if (!isAttachedToWindow() || single(card)!=original || !swipeReady(original)) return false;
-            Object grid=callMethod(card,"getRecentsView");
-            List<?> tasks=(List<?>)callMethod(card,"getTaskContainers");
-            if (grid==null || tasks.size()!=1 || RecentFreeform.action(card,grid,tasks.get(0))==null ||
-                    !gate.acceptSwipe(original,0,busy(),SystemClock.uptimeMillis())) return false;
-            Object reason=getStaticObjectField(findClass("com.android.launcher3.logging.StatsLogManager$LauncherEvent",
-                    card.getClass().getClassLoader()),"LAUNCHER_OVERVIEW_ACTIONS_SPLIT");
-            callMethod(grid,"initiateSplitSelect",tasks.get(0),0,reason);
-            return true;
-        }
-
         boolean launchSwipe(int original,int corner,LiftSnapshot cover,boolean prepared) {
             if (!isAttachedToWindow() || single(card)!=original || !swipeReady(original)) return false;
             View.OnClickListener click=shortcut(card);

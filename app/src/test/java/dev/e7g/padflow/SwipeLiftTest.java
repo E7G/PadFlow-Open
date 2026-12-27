@@ -27,7 +27,7 @@ public class SwipeLiftTest {
                 int x=600+dx;
                 SwipeLift s=portraitStroke(600,x,y,early);
                 assertEquals(dx<0?0:1,s.corner);
-                assertEquals(dx<0,s.split());
+                assertEquals(dx<0,s.leftTarget());
                 assertTrue(s.waitForLanding());
                 assertEquals(244,s.pauseDue());
                 assertTrue(s.canAskPause(244));
@@ -37,6 +37,12 @@ public class SwipeLiftTest {
                 s.releaseAt(x,y,292,false,false);
                 assertEquals(118,s.landingMs());
                 assertEquals(dx<0?0:1,s.corner);
+                s.destination(true);
+                assertTrue(s.canBridge(42));
+                assertEquals(-1,s.take(42,true,300));
+                assertTrue(s.settle(42,true,420));
+                assertEquals(dx<0?0:1,s.take(42,true,421));
+                assertEquals(-1,s.take(42,true,422));
             }
     }
 
@@ -117,7 +123,7 @@ public class SwipeLiftTest {
         assertTrue(SwipeLift.changeDepth(.015f,.35f,false));
     }
 
-    @Test public void onlyConfirmedRightLandingCanHideTheGridPeers() {
+    @Test public void onlyConfirmedCornerLandingCanHideTheGridPeers() {
         for (boolean paused:new boolean[]{false,true})
             for (int x:new int[]{590,960,1330}) {
                 SwipeLift s=new SwipeLift();
@@ -130,7 +136,7 @@ public class SwipeLiftTest {
                 s.releaseAt(x,600,290,false,false);
                 assertTrue(s.peerAlpha(true)>0);
                 s.destination(true);
-                assertEquals(paused && x==1330 ? 0 : 1,s.peerAlpha(true),0);
+                assertEquals(paused && x!=960 ? 0 : 1,s.peerAlpha(true),0);
                 s.destination(false);
                 assertEquals(1,s.peerAlpha(true),0);
             }
@@ -147,7 +153,7 @@ public class SwipeLiftTest {
         assertEquals(1,SwipeLift.peerScale(s.peerAlpha(false)),0);
     }
 
-    @Test public void peersRecoverOnRetreatSplitAndSystemVeto() {
+    @Test public void peersRecoverOnRetreatLeftAndSystemVeto() {
         SwipeLift s=portraitStroke(600,869,1280,false);
         s.pause(true);
         assertTrue(s.ready(260));
@@ -155,8 +161,8 @@ public class SwipeLiftTest {
         s.move(600,1200,280);
         assertEquals(1f,s.peerAlpha(false),0);
         s.move(331,1200,310);
-        assertTrue(s.split());
-        assertEquals(1f,s.peerAlpha(true),0);
+        assertTrue(s.leftTarget());
+        assertEquals(.015f,s.peerAlpha(true),0);
         s.move(869,1200,380);
         s.releaseAt(869,1200,500,false,false);
         assertEquals(.015f,s.peerAlpha(false),0);
@@ -211,7 +217,7 @@ public class SwipeLiftTest {
             assertTrue(s.move(x,748,175));
             assertTrue(s.project(23,0,0,1920,1200,180));
             assertEquals(sign>0 ? 1 : 0,s.corner);
-            assertEquals(sign<0,s.split());
+            assertEquals(sign<0,s.leftTarget());
             assertFalse(s.ready(284));
             s.pause(true);
             assertFalse(s.ready(226));
@@ -243,7 +249,7 @@ public class SwipeLiftTest {
             assertFalse(s.releaseAt(end,726,295,false,false));
             assertEquals(sign>0?1:0,s.corner);
             s.destination(true);
-            assertEquals(sign<0,s.split());
+            assertEquals(sign<0,s.leftTarget());
             s.destination(false);
             assertEquals(-1,s.corner);
 
@@ -306,21 +312,21 @@ public class SwipeLiftTest {
         assertEquals(1,s.corner);
     }
 
-    @Test public void greenSplitKeepsItsDwellAcrossOnePixelReturnAtUp() {
+    @Test public void greenLeftKeepsItsDwellAcrossOnePixelReturnAtUp() {
         SwipeLift s=rolling(-1);
         assertFalse(s.move(641,727,280));
         assertTrue(s.ready(384));
         s.releaseAt(642,728,384,false,false,true);
-        assertTrue(s.split());
+        assertTrue(s.leftTarget());
         s.destination(true);
-        assertTrue(s.split());
-        assertFalse(s.fadePeers());
+        assertTrue(s.leftTarget());
+        assertTrue(s.fadePeers());
         assertFalse(s.reachClock());
         s.destination(false);
         assertEquals(-1,s.corner);
     }
 
-    @Test public void splitJitterCannotWalkOrSurviveRetreatOnEitherAxis() {
+    @Test public void leftJitterCannotWalkOrSurviveRetreatOnEitherAxis() {
         for (int axis=0;axis<2;axis++) {
             SwipeLift s=rolling(-1);
             // Keep all four samples outside the ordinary acquisition lane.
@@ -338,7 +344,7 @@ public class SwipeLiftTest {
         assertEquals(-1,s.corner);
     }
 
-    @Test public void splitJitterRequiresCurrentPaintAndHostPause() {
+    @Test public void leftJitterRequiresCurrentPaintAndHostPause() {
         for (int mode=0;mode<3;mode++) {
             SwipeLift s=rolling(-1);
             assertFalse(s.move(641,727,280));
@@ -353,7 +359,7 @@ public class SwipeLiftTest {
         }
     }
 
-    @Test public void correctionsCannotWalkFromThePeakOrCarryOverToSplit() {
+    @Test public void correctionsCannotWalkFromThePeakOrCarryOverToLeft() {
         SwipeLift s=rolling(1);
         assertFalse(s.move(1279,727,280));
         assertFalse(s.move(1278,728,283));
@@ -623,10 +629,11 @@ public class SwipeLiftTest {
             s.project(23,0,0,1920,1200,0);
             s.move(960+dir*370,600,205);
             assertEquals(dir<0?0:1,s.corner);
-            assertEquals(dir<0,s.split());
+            assertEquals(dir<0,s.leftTarget());
             assertTrue(s.quickReach());
             assertTrue(s.waitForLanding());
-            assertEquals(dir>0,s.fadePeers());
+            assertTrue(s.fadePeers());
+            assertEquals(dir>0,s.rightReach());
             assertEquals(269,s.pauseDue());
             assertFalse(s.ready(290));
             s.pause(true);
@@ -878,7 +885,7 @@ public class SwipeLiftTest {
         assertFalse(s.reachClock());
     }
 
-    @Test public void unsupportedReachAndSplitRetainOriginalTiming() {
+    @Test public void unsupportedReachAndLeftRetainOriginalTiming() {
         for (int[] params:new int[][]{{1,90,1},{1,58,1},{3,60,1},{1,60,0},{1,60,2}}) {
             SwipeLift s=releasedReach();
             s.paceReach(params[0],params[1],params[2]);
@@ -891,7 +898,7 @@ public class SwipeLiftTest {
         s.releaseAt(331,1280,290,false,false);
         s.paceReach(0,60,1);
         s.destination(true);
-        assertTrue(s.split());
+        assertTrue(s.leftTarget());
         assertFalse(s.reachClock());
     }
 
@@ -1557,7 +1564,7 @@ public class SwipeLiftTest {
         assertFalse(s.canBridge(23));
     }
 
-    @Test public void projectedGripCorrectionDoesNotAffectSplitOrVeto() {
+    @Test public void projectedGripCorrectionDoesNotAffectLeftOrVeto() {
         for (int x:new int[]{331,869}) {
             SwipeLift s=portraitStroke(600,x,1266,true);
             s.pause(true);
@@ -1567,7 +1574,7 @@ public class SwipeLiftTest {
             if (x==331) s.destination(true);
             assertTrue(s.project(42,0,0,1200,1920,x==331?292:306));
             assertEquals(previous+(x==331 ? 14 : 0),s.ty,.01);
-            if (x==331) assertTrue(s.split());
+            if (x==331) assertTrue(s.leftTarget());
             s.destination(false);
             assertFalse(s.canBridge(42));
             assertFalse(s.project(42,0,0,1200,1920,460));
@@ -1738,7 +1745,7 @@ public class SwipeLiftTest {
         }
     }
 
-    @Test public void portraitStagingNeverAppliesToSplitOrACancelledDestination() {
+    @Test public void portraitStagingNeverAppliesToLeftOrACancelledDestination() {
         for (int x:new int[]{331,869}) {
             SwipeLift s=portraitStroke(600,x,1280,true);
             s.pause(true);

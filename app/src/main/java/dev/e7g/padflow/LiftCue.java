@@ -94,13 +94,13 @@ final class LiftCue {
     // The first drawable frame may already be inside a corner. Give
     // direction even then, without falsely advertising a successful drop.
     String action() {
-        if (landing()) return side==0 ? "选择分屏应用" : "打开小窗";
-        if (phase==READY) return side==0 ? "松手分屏" : "松手开小窗";
+        if (landing()) return "打开小窗";
+        if (phase==READY) return "松手开小窗";
         if (phase==HOLD && firstHold==side)
-            return side==0 ? "向左分屏 · 稍停" : "向右小窗 · 稍停";
-        if (phase==HOLD) return side==0 ? "分屏·稍作停留" : "小窗·稍作停留";
-        if (phase==NONE) return "左滑分屏 · 右滑小窗";
-        return side==0 ? "向左分屏" : "向右小窗";
+            return side==0 ? "向左小窗 · 稍停" : "向右小窗 · 稍停";
+        if (phase==HOLD) return "小窗·稍作停留";
+        if (phase==NONE) return "左滑小窗 · 右滑小窗";
+        return side==0 ? "向左小窗" : "向右小窗";
     }
 
     float splitWeight() {

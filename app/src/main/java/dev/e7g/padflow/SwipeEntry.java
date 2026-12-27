@@ -1459,19 +1459,19 @@ final class SwipeEntry {
     }
 
     private void update(long time,boolean up) {
-        boolean greenSplit=QUICK_GUIDE && signalled && lift.split() && hint.readyFor(0);
+        boolean greenLeft=QUICK_GUIDE && signalled && lift.leftTarget() && hint.readyFor(0);
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             boolean close=hint.nearDock(lift);
             boolean original=lift.hasOriginal();
             boolean covered=close && hint.covers(lift,lastX,lastY);
-            boolean held=lift.releaseAt(lastX,lastY,time,close,covered,greenSplit);
+            boolean held=lift.releaseAt(lastX,lastY,time,close,covered,greenLeft);
             // A retreat to the grid can still be completely behind the
             // window at UP. Restore only once the host pose takes over.
-            if (lift.split()) endStack();
+            if (lift.leftTarget()) endStack();
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
             boolean green=signalled && hint.readyFor(lift.corner);
-            if ((shortTrip || (QUICK_GUIDE && green && lift.fadePeers())) &&
+            if ((shortTrip || (QUICK_GUIDE && green && lift.rightReach())) &&
                     root!=null && root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
                 float hz=root.getDisplay().getRefreshRate();
                 if (shortTrip && covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
@@ -1512,7 +1512,7 @@ final class SwipeEntry {
             main.postDelayed(idle,1550);
             return;
         }
-        boolean change=lift.move(lastX,lastY,time,preview.lastMove(),greenSplit);
+        boolean change=lift.move(lastX,lastY,time,preview.lastMove(),greenLeft);
         if (!lift.live()) { clear(); return; }
         if (change) {
             releasedEdge=null;
@@ -1863,12 +1863,6 @@ final class SwipeEntry {
             int destination=lift.take(task,ready,now);
             if (destination>=0) {
                 OverviewEntry.Chip target=chip;
-                if (lift.split()) {
-                    if (preparation!=null || !target.selectSplit(task)) { reject("split"); return; }
-                    if (samples<=14) android.util.Log.d("PadFlowLift","split selection requested");
-                    clear();
-                    return;
-                }
                 main.removeCallbacks(idle);
                 main.postDelayed(idle,560);
                 LiftBarrier accepted=preparation;

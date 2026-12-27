@@ -180,11 +180,10 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             tint(Color.WHITE,.83f+.17f*amount);
             p.setStrokeWidth(r*.018f);
             c.drawRoundRect(x-r*.096f,y-r*.112f,x+r*.096f,y+r*.112f,r*.033f,r*.033f,p);
-            if (i==0) c.drawLine(x,y-r*.10f,x,y+r*.10f,p);
-            else c.drawLine(x-r*.026f,y-r*.068f,x+r*.026f,y-r*.068f,p);
+            c.drawLine(x-r*.026f,y-r*.068f,x+r*.026f,y-r*.068f,p);
             p.setStyle(Paint.Style.FILL);
             p.setTextSize(r*.128f);
-            c.drawText(i==0 ? "分屏" : "小窗",x,y+r*.294f,p);
+            c.drawText("小窗",x,y+r*.294f,p);
             if (selected) cues|=cue.phase==LiftCue.READY ? 4 : 2;
         }
         // Keep the action readable when the task or finger covers the corner.
@@ -213,7 +212,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         if (cue.phase==LiftCue.NONE) cues|=1;
         float cx=width*.5f,cy=r*.62f;
         if (upright && room==1 && cue.phase==LiftCue.NONE) {
-            label(c,cx-LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,"向左分屏",opacity,false);
+            label(c,cx-LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,"向左小窗",opacity,false);
             label(c,cx+LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,"向右小窗",opacity,false);
             recordGuide();
             recordBoth();
@@ -227,7 +226,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             int sign=cue.side==0 ? -1 : 1;
             if (other>0) {
                 label(c,cx-sign*LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,
-                        sign<0 ? "向右小窗" : "向左分屏",opacity*other,false);
+                        sign<0 ? "向右小窗" : "向左小窗",opacity*other,false);
                 recordBoth();
                 if (!queued) { queued=true; root.postOnAnimation(this); }
             } else bothStart=-1;
@@ -246,7 +245,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                 if (opposite>0) {
                     boolean left=cue.side==0;
                     direction(c,cx+(left ? LiftCue.LABEL_OFFSET : -LiftCue.LABEL_OFFSET),
-                            left ? "向右小窗" : "向左分屏",opacity*opposite);
+                            left ? "向右小窗" : "向左小窗",opacity*opposite);
                     recordBoth();
                     if (opposite>split && !queued) {
                         queued=true;
@@ -261,7 +260,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                 return;
             }
             if (split>0) {
-                direction(c,cx-LiftCue.LABEL_OFFSET,"向左分屏",opacity*split);
+                direction(c,cx-LiftCue.LABEL_OFFSET,"向左小窗",opacity*split);
                 direction(c,cx+LiftCue.LABEL_OFFSET,"向右小窗",opacity*split);
                 if (split>=1) { recordGuide(); recordBoth(); return; }
                 opacity*=1-split;
