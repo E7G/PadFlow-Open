@@ -307,7 +307,9 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                                 event.getPointerId(0),event.getX(),event.getY(),w,h,slop)) {
                             v.performClick();
                             CornerRelay.tile(2);
-                            CornerRelay.send(ctx,launch.task,1,true,launch.issued,event.getDownTime());
+                            long center=MiniTap.centered(event.getX()-w*.5f,event.getY()-h*.5f)
+                                    ? event.getEventTime() : -1;
+                            CornerRelay.send(ctx,launch.task,1,true,launch.issued,event.getDownTime(),center);
                         }
                     }
                     v.setBackgroundColor(contact.active() ? 0x20ffffff : 0);

@@ -8,7 +8,10 @@ final class CornerTicket {
     private boolean swipe;
     private int coverTask=-1;
     private RecentLanding recipient;
-    private long tap=-1;
+    record Press(long down,long centerUp) {
+        static final Press NONE=new Press(-1,-1);
+    }
+    private long tap=-1,centerUp=-1;
     // A DOWN on the launcher can outlive Shell's finish transaction by
     // a frame. Only wake the original owner; never keep its window alive.
     private static final int GRACE=64;
@@ -40,31 +43,37 @@ final class CornerTicket {
 
     // The launcher only acknowledges a completed tap on its own pinned
     // tile. No MotionEvent, arbitrary command or app content crosses IPC.
-    synchronized boolean pressed(int task,long stamp,long time,long now,long uptime) {
+    boolean pressed(int task,long stamp,long time,long now,long uptime) {
+        return pressed(task,stamp,time,now,uptime,-1);
+    }
+
+    synchronized boolean pressed(int task,long stamp,long time,long now,long uptime,long end) {
         if (task<0 || task!=coverTask || issued!=stamp || tap>=0 ||
                 now<issued || now-issued>320 || time<0 || time>uptime ||
                 uptime-time>Math.min(240,now-issued)) return false;
+        // Missing or inconsistent completion timing can only be a single.
+        long proof=end>=time && end<=uptime && end-time<=180 ? end : -1;
         if (wake!=null) {
             Runnable post=wake.get();
             if (post==null || time>cutoff || !withinGrace(now,uptime)) return false;
-            tap=time;
+            tap=time; centerUp=proof;
             // This callback only posts to the owning Shell queue.
             post.run();
-        } else tap=time;
+        } else { tap=time; centerUp=proof; }
         return true;
     }
 
-    synchronized long claimPress(int task,RecentLanding owner,long now,long uptime) {
+    synchronized Press claimPress(int task,RecentLanding owner,long now,long uptime) {
         return claimPress(task,owner,now,uptime,null);
     }
 
-    synchronized long claimPress(int task,RecentLanding owner,long now,long uptime,Runnable post) {
-        if (task<0 || task!=coverTask || owner==null || owner!=recipient) return -1;
-        if (wake==null ? post!=null : post==null || wake.get()!=post) return -1;
+    synchronized Press claimPress(int task,RecentLanding owner,long now,long uptime,Runnable post) {
+        if (task<0 || task!=coverTask || owner==null || owner!=recipient) return Press.NONE;
+        if (wake==null ? post!=null : post==null || wake.get()!=post) return Press.NONE;
         boolean valid=wake==null || withinGrace(now,uptime);
         retire();
         return valid && tap>=0 && uptime>=tap && uptime-tap<=320 &&
-                now>=issued && now-issued<=480 ? tap : -1;
+                now>=issued && now-issued<=480 ? new Press(tap,centerUp) : Press.NONE;
     }
 
     synchronized void offer(int task,int side,long time,long now) {
@@ -78,7 +87,7 @@ final class CornerTicket {
         coverTask=lifted && side==1 ? task : -1;
         recipient=null;
         wake=null;
-        tap=-1;
+        tap=centerUp=-1;
     }
 
     synchronized boolean deliver(int task,long appeared,long now,RecentLanding landing) {

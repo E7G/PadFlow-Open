@@ -99,7 +99,9 @@ final class MiniTap {
 
     static final class Group {
         private MiniTap current;
+        private long serial;
         void interrupt() {
+            serial++;
             if (current!=null && !current.pending()) current.clear();
             current=null;
         }
@@ -110,7 +112,29 @@ final class MiniTap {
     private long down=-1,gesture=-1,up=-1;
     private boolean second;
 
-    MiniTap(Group group,int slop) { this.group=group; this.slop=slop; }
+    private final long opened;
+    MiniTap(Group group,int slop) {
+        this.group=group;
+        this.slop=slop;
+        opened=group.serial;
+    }
+
+    // Only a completed central tap crosses the launcher/Shell boundary.
+    // No coordinates or events leave the owner. Reserve the whole possible
+    // first radius plus two pixels of rounding from Android's distance limit.
+    private static final int CENTER=64;
+    static boolean centered(float dx,float dy) { return dx*dx+dy*dy<=CENTER*CENTER; }
+
+    boolean joinCover(CornerTicket.Press first,float dx,float dy) {
+        int range=slop-CENTER-2;
+        if (group.current!=this || group.serial!=opened+1 || pending() || second ||
+                first.down()<0 || first.centerUp()<first.down() || first.centerUp()>down ||
+                gesture<=first.down() || down-first.down()>=WINDOW_MS ||
+                range<0 || !(dx*dx+dy*dy<=range*range)) return false;
+        // Only arm the native recognizer. It still needs an undragged UP.
+        second=true;
+        return true;
+    }
     void clear() {
         if (group.current==this) group.current=null;
         down=gesture=up=-1;

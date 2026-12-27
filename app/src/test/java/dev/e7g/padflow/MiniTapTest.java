@@ -40,6 +40,39 @@ public class MiniTapTest {
         assertTrue(press.clear());
     }
 
+    @Test public void completedCoverPairsOnlyOnTheFirstNativeUp() {
+        assertTrue(MiniTap.centered(64,0));
+        assertFalse(MiniTap.centered(64,1));
+        var first=new CornerTicket.Press(100,140);
+        a.down(299,299,0,0);
+        assertTrue(a.joinCover(first,34,0));
+        assertFalse(a.joinCover(first,0,0));
+        assertTrue(a.up(330,0,0));
+        assertFalse(a.pending());
+        a.down(350,350,0,0);
+        assertFalse(a.joinCover(new CornerTicket.Press(300,320),0,0));
+    }
+
+    @Test public void coverCannotBypassOrderTimeOrDistance() {
+        for (int i=0;i<8;i++) {
+            MiniTap.Group g=new MiniTap.Group();
+            MiniTap tap=new MiniTap(g,i==7?65:100);
+            if (i==0) new MiniTap(g,100).down(160,160,0,0);
+            tap.down(i==1?300:210,i==2?100:210,0,0);
+            var first=new CornerTicket.Press(100,i==3?-1:i==4?211:180);
+            assertFalse(tap.joinCover(first,i==5?35:i==6?Float.NaN:0,0));
+            assertFalse(tap.up(320,0,0));
+        }
+    }
+
+    @Test public void coverPairCancelCannotBecomeFull() {
+        a.down(200,200,0,0);
+        assertTrue(a.joinCover(new CornerTicket.Press(100,150),0,0));
+        a.clear();
+        assertFalse(a.up(230,0,0));
+        assertFalse(a.pending());
+    }
+
     private static Motion opening() {
         Motion m=new Motion(1.75f,new EdgeSlots());
         m.sync(0,49,1920,1102,718,888,601,156,1920,1200);
@@ -352,6 +385,23 @@ public class MiniTapTest {
                 b.down(130,130,100,90);
                 assertTrue(b.up(140,100,90));
             }
+        }
+    }
+
+    @Test public void coverAndNativePairMayFinishInEitherLandingOrder() {
+        for (boolean upFirst:new boolean[]{true,false}) {
+            Motion m=opening();
+            MiniTap taps=new MiniTap(new MiniTap.Group(),100);
+            MiniTap.Arrival hold=new MiniTap.Arrival(taps);
+            assertTrue(hold.start(1,m,180,0,1787,209));
+            if (upFirst) hold.track(180,205,0,1787,209,14,true);
+            assertTrue(m.reserveCorner(1));
+            assertTrue(taps.joinCover(new CornerTicket.Press(50,75),
+                    hold.x-(m.x+m.w*m.scale*.5f),hold.y-(m.y+m.h*m.scale*.5f)));
+            if (!upFirst) hold.track(180,215,0,1787,209,14,true);
+            assertEquals(Result.FULL,hold.transfer(m,220));
+            assertFalse(taps.pending());
+            assertEquals(Result.NONE,hold.transfer(m,221));
         }
     }
 

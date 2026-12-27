@@ -1363,7 +1363,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // One verified launcher tap may precede the first visible input host.
     // Only consume it after the actual task wins its requested corner.
     private boolean nativeContact,coverQueued;
-    private long coverDown;
+    private CornerTicket.Press coverPress=CornerTicket.Press.NONE;
     private int coverRotation;
     private final Runnable restoreCover=this::restoreCover;
 
@@ -1379,24 +1379,24 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         private void accept() {
             if (this!=coverWait) return;
             coverWait=null;
-            long down=ticket.claimPress(id,landing,SystemClock.elapsedRealtime(),
+            CornerTicket.Press first=ticket.claimPress(id,landing,SystemClock.elapsedRealtime(),
                     SystemClock.uptimeMillis(),this);
-            if (down<0 || closed || currentInfo==null || currentInfo.taskId!=id ||
+            if (first.down()<0 || closed || currentInfo==null || currentInfo.taskId!=id ||
                     m.mode!=Motion.Mode.MINI || arrivingSide>=0 || menu!=null) return;
             CornerRelay.tile(10);
-            adoptCover(down);
+            adoptCover(first);
         }
     }
     private CoverWait coverWait;
 
-    private long finishCover(CornerTicket ticket,int id) {
+    private CornerTicket.Press finishCover(CornerTicket ticket,int id) {
         long now=SystemClock.elapsedRealtime(),uptime=SystemClock.uptimeMillis();
         if (!nativeContact && !arrival.active() && coverWait==null) {
             CoverWait pendingTap=new CoverWait(ticket,id);
             if (ticket.awaitPress(id,landing,now,uptime,pendingTap)) {
                 coverWait=pendingTap;
                 CornerRelay.tile(9);
-                return -1;
+                return CornerTicket.Press.NONE;
             }
         }
         return ticket.claimPress(id,landing,now,uptime);
@@ -1407,7 +1407,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         coverQueued=false;
         try {
             if (!nativeContact && rotation==coverRotation && atCoverSlot() &&
-                    SystemClock.uptimeMillis()-coverDown<=400 &&
+                    SystemClock.uptimeMillis()-coverPress.down()<=400 &&
                     arrivingSide<0 && !arrival.active() && !miniTap.pending() &&
                     m.mode==Motion.Mode.MINI && drawn==Motion.Mode.MINI && arrivalReady() &&
                     menu==null && slots.keyboardTop()==Integer.MAX_VALUE && liveBounds(true) &&
@@ -1421,12 +1421,23 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 m.x,m.y,m.w*m.scale,m.h*m.scale);
     }
 
-    private void adoptCover(long down) {
+    // The launcher never requests fullscreen. A second, physical contact
+    // on this task can use the first tap only at the original corner.
+    private void joinCover(CornerTicket.Press first,float x,float y) {
+        if (first.centerUp()<0 || !atCoverSlot() || !arrivalReady() || menu!=null ||
+                m.mode!=Motion.Mode.MINI || slots.keyboardTop()!=Integer.MAX_VALUE ||
+                m.slotUser!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId")) return;
+        if (miniTap.joinCover(first,x-(m.x+m.w*m.scale*.5f),y-(m.y+m.h*m.scale*.5f)) &&
+                android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.coverPair",1);
+    }
+
+    private void adoptCover(CornerTicket.Press first) {
+        long down=first.down();
         if (down<0 || nativeContact || arrival.active() || arrivalQueued || miniTap.pending() ||
                 !arrivalReady() || !atCoverSlot() || m.slotUser!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId") ||
                 slots.keyboardTop()!=Integer.MAX_VALUE) return;
         coverRotation=rotation;
-        coverDown=down;
+        coverPress=first;
         coverQueued=handler.postAtTime(restoreCover,down+MiniTap.WINDOW_MS);
         if (coverQueued) {
             // Continue the launcher's acknowledgement on the real mini.
@@ -1524,7 +1535,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void arrivalContact(GripLayer view,MotionEvent e) {
         int action=e.getActionMasked();
-        if (view!=header || !arrivalReady() || e.getPointerCount()!=1 ||
+        if (view!=header || !arrivalReady() || e.getPointerCount()!=1 || (e.getFlags()&3)!=0 ||
                 !e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) ||
                 e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER) {
             arrival.clear();
@@ -1771,7 +1782,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // edge in Shell's own finish transaction instead of replaying
             // a second animation from the ordinary centered bounds.
             if (!m.reserveCorner(side)) { discardArrival(); return; }
-            long down=side==1 && arrivingSide==1 ? finishCover(ticket,info.taskId) : -1;
+            CornerTicket.Press first=side==1 && arrivingSide==1
+                    ? finishCover(ticket,info.taskId) : CornerTicket.Press.NONE;
+            if (arrival.active() && !arrival.dragging()) joinCover(first,arrival.x,arrival.y);
             arrivalLanded(side);
             if (group.size()>1) {
                 try {
@@ -1779,7 +1792,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
             }
             request();
-            if (down>=0) adoptCover(down);
+            if (first.down()>=0) adoptCover(first);
         }
         // A focus/reorder transition can overwrite an unchanged compact task.
         // Only append to a simple matching finish; Shell alone submits it.
@@ -2939,7 +2952,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed || entry.active() || header==null) return false;
         OpenFocus.Dispatch order=null;
         try {
+            CornerTicket.Press first=CornerTicket.Press.NONE;
             if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                if (!nativeContact && coverQueued && rotation==coverRotation && view==header &&
+                        e.getPointerCount()==1 && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+                        e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER && (e.getFlags()&3)==0)
+                    first=coverPress;
                 nativeContact=true;
                 cancelCover();
             }
@@ -2981,9 +2999,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     recover();
                 if (closed || header==null) return false;
                 cancelTapCallbacks();
-                if (m.visualMode()==Motion.Mode.MINI)
+                if (m.visualMode()==Motion.Mode.MINI) {
                     miniTap.down(e.getEventTime(),e.getDownTime(),e.getRawX(),e.getRawY());
-                else miniTap.interrupt();
+                    joinCover(first,e.getRawX(),e.getRawY());
+                } else miniTap.interrupt();
                 beginGrip(view,startGrip);
                 downX=e.getRawX(); downY=e.getRawY();
                 if (!Float.isFinite(downX) || !Float.isFinite(downY)) { recover(); return false; }
@@ -3863,6 +3882,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (header!=null) header.releaseMiniPress();
         }
         coverQueued=false;
+        coverPress=CornerTicket.Press.NONE;
     }
 
     private void cancelTapCallbacks() {

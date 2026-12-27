@@ -148,6 +148,10 @@ final class CornerRelay extends BroadcastReceiver {
     }
 
     static void send(Context context,int id,int corner,boolean swipe,long issued,long down) {
+        send(context,id,corner,swipe,issued,down,-1);
+    }
+
+    static void send(Context context,int id,int corner,boolean swipe,long issued,long down,long centerUp) {
         try {
             Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
                     .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
@@ -155,6 +159,7 @@ final class CornerRelay extends BroadcastReceiver {
                     .putExtra("swipe",swipe)
                     .putExtra("time",issued);
             if (down>=0) hint.putExtra("tileTap",down);
+            if (centerUp>=0) hint.putExtra("tileCenterUp",centerUp);
             context.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic()
                     .setShareIdentityEnabled(true).toBundle());
         } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
@@ -192,7 +197,8 @@ final class CornerRelay extends BroadcastReceiver {
             }
             if (intent.hasExtra("tileTap")) {
                 if (ticket.pressed(intent.getIntExtra("task",-1),intent.getLongExtra("time",-1),
-                        intent.getLongExtra("tileTap",-1),SystemClock.elapsedRealtime(),SystemClock.uptimeMillis()))
+                        intent.getLongExtra("tileTap",-1),SystemClock.elapsedRealtime(),SystemClock.uptimeMillis(),
+                        intent.getLongExtra("tileCenterUp",-1)))
                     tile(3);
                 return;
             }
