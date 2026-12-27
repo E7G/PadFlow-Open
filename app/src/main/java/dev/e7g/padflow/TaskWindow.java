@@ -2530,7 +2530,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // The reorder requested on DOWN can arrive after OPEN finished.
     // A same-bounds CHANGE can still reset the leash at BOTH ends.
-    void reorderGrab(RunningTaskInfo info,Object change,SurfaceControl.Transaction tx,boolean end) {
+    Point reorderGrab(RunningTaskInfo info,Object change,SurfaceControl.Transaction tx,boolean end) {
         boolean mini=source!=null && source==header && grip==Motion.Grip.MOVE &&
                 !closed && drawn==Motion.Mode.MINI && m.miniTranslationOnly() &&
                 pending.isEmpty() && !commit && !entry.active() && !viewport.adjusted &&
@@ -2539,9 +2539,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if ((!mini && grabbed==null && previewToken==null && sidebarSent<0) || tx==null ||
                 !token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
                 callMethod(change,"getParent")!=null ||
-                (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation")) return;
+                (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation")) return null;
         Rect original=(Rect)callMethod(change,"getStartAbsBounds");
-        if (original==null || !original.equals(callMethod(change,"getEndAbsBounds"))) return;
+        if (original==null || !original.equals(callMethod(change,"getEndAbsBounds"))) return null;
         if (mini) {
             // Keep the last held mini pose through both transactions of
             // an isolated same-bounds CHANGE. Never force visibility or focus.
@@ -2552,22 +2552,23 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 tx.setScale(task,m.scale,m.scale).setPosition(task,m.x,m.y);
                 TaskCurve.apply(tx,task,m.bufferRadius(false));
                 ShellEntry.liftPhase(end ? 27 : 26);
+                if (!end) return new Point(Math.round(m.x),Math.round(m.y));
             }
-            return;
+            return null;
         }
         if (grabbed==null && previewToken==null && correctSidebarOrigin(original)) {
             tx.setPosition(task,slideTo.left,slideTo.top);
             if (previewEvents++<20) android.util.Log.d("PadFlowPlace",end ?
                     "pair repair end" : "pair repair start");
-            return;
+            return null;
         }
-        if (!bounds.equals(original)) return;
+        if (!bounds.equals(original)) return null;
         if (grabbed==null) {
             if (returnedPose()) {
                 tx.setPosition(task,m.x,m.y);
                 previewEvent(end ? "retain end" : "retain start");
             }
-            return;
+            return null;
         }
 
         boolean saved=preserveGrab(tx,end ? "front end" : "front start");
@@ -2577,6 +2578,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (saved && !dragged) settledGrab=grabbed;
             grabbed=null;
         }
+        return null;
     }
 
     private boolean validGrab() {
@@ -3469,12 +3471,115 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Only a verified resting parent can travel without a grip/layout
     // update. Keep the animation transaction separate from the Shell one.
-    private boolean driveRoom() {
+    private boolean eligibleRoom() {
         if (driver!=null || scheduled || source!=null || commit || closed || header==null ||
                 !pending.isEmpty() || drawn!=Motion.Mode.MINI || !transformed ||
                 viewport.adjusted || imeCrop!=0 || offsetX!=0 || offsetY!=0 ||
                 barTransition!=null || leadAlpha || landing.pending() || pullTarget.active() ||
                 !bubbleHit.empty() || veil.visible() || veil.moving() || !task.isValid()) return false;
+        return true;
+    }
+
+    // A single animation-thread callback and a single SurfaceFlinger
+    // transaction per pulse. Never pool the input or lifecycle of the peers.
+    static boolean driveColumn(SparseArray<TaskWindow> windows,EdgeSlots.Room chain) {
+        int n=0;
+        for (EdgeSlots.Room r=chain;r!=null;r=r.above) n++;
+        if (n<2 || n>Motion.Linked.Column.MAX || !ValueAnimator.areAnimatorsEnabled()) return false;
+        TaskWindow[] owners=new TaskWindow[n];
+        SlideDriver[] drivers=new SlideDriver[n];
+        Motion.Linked[] tracks=new Motion.Linked[n];
+        Handler animator=null;
+        boolean posted=false;
+        try {
+            int i=0;
+            for (EdgeSlots.Room r=chain;r!=null;r=r.above,i++) {
+                for (int k=0;k<windows.size();k++) {
+                    TaskWindow w=windows.valueAt(k);
+                    if (w.m==r.peer) { owners[i]=w; break; }
+                }
+                TaskWindow w=owners[i];
+                if (w==null || w.handler.getLooper()!=Looper.myLooper() || !w.eligibleRoom()) return false;
+                Handler h=ShellEntry.animationHandler(w.decor);
+                if (h==null || h.getLooper()==Looper.myLooper() || h.getLooper()==Looper.getMainLooper() ||
+                        (animator!=null && h.getLooper()!=animator.getLooper())) return false;
+                animator=h;
+                tracks[i]=w.m.roomTrack();
+                if (tracks[i]==null) return false;
+            }
+            ColumnDriver group=new ColumnDriver(tracks,drivers);
+            for (int k=0;k<n;k++) {
+                TaskWindow w=owners[k];
+                SlideDriver d=new SlideDriver(tracks[k],w.task,w.m.x,w.handler,w::slideReturned);
+                drivers[k]=w.driver=d;
+                if (!w.handler.postDelayed(d.returnToShell,232)) return false;
+            }
+            posted=animator.post(group);
+            return posted;
+        } catch (RuntimeException | LinkageError unavailable) { return false; }
+        finally {
+            if (!posted) for (int k=0;k<n;k++) if (drivers[k]!=null) {
+                owners[k].driver=null;
+                drivers[k].shell.removeCallbacks(drivers[k].returnToShell);
+                drivers[k].transaction.close();
+            }
+        }
+    }
+
+    private static final class ColumnDriver implements Runnable,Choreographer.VsyncCallback,
+            Motion.Linked.Column.Batch {
+        final Motion.Linked.Column column;
+        final SlideDriver[] drivers;
+        private Choreographer clock;
+        private long id;
+
+        ColumnDriver(Motion.Linked[] tracks,SlideDriver[] drivers) {
+            column=new Motion.Linked.Column(tracks);
+            this.drivers=drivers;
+        }
+
+        @Override public void run() {
+            try {
+                clock=Choreographer.getInstance();
+                clock.postVsyncCallback(this);
+            } catch (RuntimeException | LinkageError unavailable) { finish(); }
+        }
+
+        @Override public void onVsync(Choreographer.FrameData pulse) {
+            try {
+                id=pulse.getPreferredFrameTimeline().getVsyncId();
+                if (id>=0 && column.submit(pulse.getFrameTimeNanos(),this)) {
+                    clock.postVsyncCallback(this);
+                    return;
+                }
+            } catch (RuntimeException | LinkageError unavailable) { /* resume at last applied pose */ }
+            finish();
+        }
+
+        private void finish() {
+            for (SlideDriver d:drivers) d.shell.post(d.returnToShell);
+        }
+
+        @Override public void positions(int active,float[] y) {
+            // Revocation closes that driver's transaction. Borrow only
+            // from a still-locked live member, never from a fixed leader.
+            SurfaceControl.Transaction tx=drivers[Integer.numberOfTrailingZeros(active)].transaction;
+            for (int k=0;k<drivers.length;k++) if ((active & (1<<k))!=0 &&
+                    !drivers[k].task.isValid()) throw new IllegalStateException("task gone");
+            tx.setFrameTimeline(id);
+            for (int k=0;k<drivers.length;k++) if ((active & (1<<k))!=0) {
+                SlideDriver d=drivers[k];
+                tx.setPosition(d.task,d.fixed,y[k]);
+            }
+            tx.apply();
+            long now=System.nanoTime();
+            for (int k=0;k<drivers.length;k++) if ((active & (1<<k))!=0) drivers[k].record(now);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.column",active);
+        }
+    }
+
+    private boolean driveRoom() {
+        if (!eligibleRoom()) return false;
         Motion.Linked track=m.roomTrack();
         if (track==null) return false;
         try {
@@ -3620,6 +3725,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             else transaction.setPosition(task,x,fixed).apply();
             long now=System.nanoTime();
             if (watch) receipt.sent(now);
+            record(now);
+        }
+
+        private void record(long now) {
             if (count++>0) longest=Math.max(longest,now-last);
             last=now;
         }

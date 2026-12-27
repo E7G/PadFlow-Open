@@ -46,6 +46,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             return;
         }
         if (!UI.equals(p.packageName)) return;
+        slots.driveColumn=chain->TaskWindow.driveColumn(windows,chain);
         if ("clover".equals(Build.DEVICE)) {
             try { installRecentsFocus(p.classLoader); }
             catch (Throwable missing) { report(missing); }

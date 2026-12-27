@@ -180,7 +180,8 @@ final class EdgeSlots {
     // OPEN can outlast several frames of the landing. Preview only the
     // displaced prefix of a top-aligned column. Keep every real reservation
     // until the matching task actually docks. The chain is bottom first.
-    private static final class Room {
+    java.util.function.Predicate<Room> driveColumn;
+    static final class Room {
         final Motion peer;
         final float next;
         final Room above;
@@ -294,6 +295,8 @@ final class EdgeSlots {
         arriving=incoming;
         room=chain;
         for (Room r=chain;r!=null;r=r.above) r.peer.previewRoom(r.next,now);
+        if (chain.above==null || driveColumn==null || !driveColumn.test(chain))
+            for (Room r=chain;r!=null;r=r.above) r.peer.slotShifted.run();
         return true;
     }
 

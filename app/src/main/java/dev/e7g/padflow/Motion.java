@@ -544,7 +544,6 @@ final class Motion {
         roomFraction=0;
         projectedY=next;
         resumeMini(now);
-        slotShifted.run();
     }
 
     void shiftMini(float y) {
@@ -992,6 +991,60 @@ final class Motion {
             void sent(long now) { sent=now; }
             boolean pending(int positions,long now) {
                 return positions==2 && sent>0 && now-sent>=28_000_000L && !committed;
+            }
+        }
+
+        // Built from fresh vertical leases on Shell, then owned by exactly
+        // one animator. Shell only ever reclaims one lease at a time.
+        static final class Column {
+            interface Batch { void positions(int active,float[] y); }
+            static final int MAX=4;
+            private final Linked[] peers;
+            private final float[] y;
+            private long pulse;
+            private float fraction;
+
+            Column(Linked[] tracks) {
+                if (tracks.length<2 || tracks.length>MAX) throw new IllegalArgumentException();
+                peers=tracks.clone();
+                y=new float[peers.length];
+                pulse=peers[0].startNs;
+                for (int i=0;i<peers.length;i++) {
+                    Linked p=peers[i];
+                    if (!p.vertical || p.startNs!=pulse || p.durationNs!=peers[0].durationNs ||
+                            p.retired || p.linkedPulse!=Long.MIN_VALUE) throw new IllegalArgumentException();
+                    for (int k=0;k<i;k++) if (p==peers[k]) throw new IllegalArgumentException();
+                }
+            }
+
+            boolean submit(long now,Batch writer) {
+                return fraction<1 && lock(0,0,now,writer);
+            }
+
+            // Bounded bottom-first locks protect the physical apply and its
+            // publication together. A re-grab drops only that member.
+            private boolean lock(int i,int mask,long now,Batch writer) {
+                if (i<peers.length) {
+                    Linked p=peers[i];
+                    synchronized (p) {
+                        return lock(i+1,p.retired ? mask : mask | (1<<i),now,writer);
+                    }
+                }
+                if (mask==0) return false;
+                if (now<=pulse) return true;
+                float f=roomStep(now-peers[0].startNs,peers[0].durationNs,fraction);
+                for (int k=0;k<peers.length;k++) if ((mask & (1<<k))!=0) {
+                    Linked p=peers[k];
+                    y[k]=f>=1 ? p.to : p.from+(p.to-p.from)*f;
+                }
+                writer.positions(mask,y);
+                for (int k=0;k<peers.length;k++) if ((mask & (1<<k))!=0) {
+                    peers[k].fraction=f;
+                    peers[k].linkedPulse=now;
+                }
+                pulse=now;
+                fraction=f;
+                return f<1;
             }
         }
 

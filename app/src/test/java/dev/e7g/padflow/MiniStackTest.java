@@ -481,6 +481,78 @@ public class MiniStackTest {
         assertEquals(TOP,p.y,0);
     }
 
+    @Test public void pairPostsOnceAndLeaderCanLeaveBeforeTheLastPulse() {
+        Motion low=parked(0,1),high=parked(0,1);
+        settle(low);
+        float pitch=low.y-high.y;
+        frames=0;
+        slots.driveColumn=chain->{
+            assertSame(low,chain.peer);
+            assertSame(high,chain.above.peer);
+            assertNull(chain.above.above);
+            return true;
+        };
+        assertTrue(slots.stageRoom(new Motion(1.75f,slots),landing(0,1),0));
+        assertEquals(0,frames);
+        Motion.Linked a=low.roomTrack(),b=high.roomTrack();
+        Motion.Linked.Column pair=new Motion.Linked.Column(new Motion.Linked[]{a,b});
+        float[] pose=new float[2];
+        assertTrue(pair.submit(0,(mask,y)->fail()));
+        assertTrue(pair.submit(33_000_000L,(mask,y)->{
+            assertEquals(3,mask);
+            assertEquals(pitch,y[0]-y[1],.01f);
+            assertTrue(y[1]>TOP);
+            System.arraycopy(y,0,pose,0,2);
+        }));
+        assertTrue(pair.submit(33_000_000L,(mask,y)->fail()));
+        low.reclaim(a);
+        assertEquals(pose[0],low.y,0);
+        assertFalse(pair.submit(200_000_000L,(mask,y)->{
+            assertEquals(2,mask);
+            assertEquals(high.projectedY,y[1],0);
+        }));
+        high.reclaim(b);
+        assertFalse(high.animating());
+        assertEquals(pose[0],low.y,0);
+        assertFalse(pair.submit(233_000_000L,(mask,y)->fail()));
+    }
+
+    @Test public void failedGroupWritePublishesNeitherPeer() {
+        Motion low=parked(1,1),high=parked(1,1);
+        settle(low);
+        frames=0;
+        slots.driveColumn=chain->false;
+        assertTrue(slots.stageRoom(new Motion(1.75f,slots),landing(1,1),0));
+        assertEquals(2,frames);
+        Motion.Linked a=low.roomTrack(),b=high.roomTrack();
+        Motion.Linked.Column pair=new Motion.Linked.Column(new Motion.Linked[]{a,b});
+        float[] pose=new float[2];
+        assertTrue(pair.submit(20_000_000L,(mask,y)->System.arraycopy(y,0,pose,0,2)));
+        try {
+            pair.submit(70_000_000L,(mask,y)->{throw new IllegalStateException();});
+            fail();
+        } catch (IllegalStateException expected) {}
+        high.reclaim(b);
+        low.reclaim(a);
+        assertEquals(pose[0],low.y,0);
+        assertEquals(pose[1],high.y,0);
+        assertFalse(pair.submit(85_000_000L,(mask,y)->fail()));
+    }
+
+    @Test public void columnRejectsReusedOrUnrelatedTracks() {
+        Motion p=parked(1,1);
+        assertTrue(slots.stageRoom(new Motion(1.75f,slots),landing(1,1),0));
+        Motion.Linked a=p.roomTrack(),b=p.roomTrack();
+        Motion.Linked x=new Motion.Linked(0,200_000_000L,60,0,10);
+        assertTrue(a.submit(16_000_000L,y->{}));
+        for (Motion.Linked invalid:new Motion.Linked[]{b,x,a}) {
+            try {
+                new Motion.Linked.Column(new Motion.Linked[]{b,invalid});
+                fail();
+            } catch (IllegalArgumentException expected) {}
+        }
+    }
+
     @Test public void peerTrackReclaimsOnlySubmittedTranslation() {
         Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
         assertNull(p.roomTrack());

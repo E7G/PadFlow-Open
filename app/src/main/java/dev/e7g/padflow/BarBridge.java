@@ -95,16 +95,17 @@ final class BarBridge {
                 owner.arrivals.observeAnimator(p.thisObject);
                 if (!owner.available()) return;
                 scope=null;
+                Point held=null;
+                try { held=owner.reorderGrab(p.args[1],(SurfaceControl.Transaction)p.args[2]); }
+                catch (Throwable failure) { ShellEntry.report(failure); }
                 try {
                     owner.preserveCovers((SurfaceControl.Transaction)p.args[2]);
-                    Object copy=owner.sidebarChange(p.args[1],null);
+                    Object copy=owner.sidebarChange(p.args[1],null,held);
                     if (copy!=null) {
                         p.setObjectExtra("pfSideOriginal",p.args[1]);
                         p.args[1]=copy;
                     }
                 } catch (Throwable failure) { ShellEntry.report(failure); }
-                try { owner.reorderGrab(p.args[1],(SurfaceControl.Transaction)p.args[2]); }
-                catch (Throwable failure) { ShellEntry.report(failure); }
                 try { scope=match(p.args[0],p.args[1]); }
                 catch (Throwable failure) { ShellEntry.report(failure); }
             }

@@ -108,15 +108,15 @@ final class ShellHandoff {
     }
 
     // Only a single-task TO_FRONT can be the focus request for a grab.
-    void reorderGrab(Object info,SurfaceControl.Transaction start) {
-        if ((int)callMethod(info,"getType")!=3 || (int)callMethod(info,"getRootCount")!=1) return;
+    Point reorderGrab(Object info,SurfaceControl.Transaction start) {
+        if ((int)callMethod(info,"getType")!=3 || (int)callMethod(info,"getRootCount")!=1) return null;
         List<?> changes=(List<?>)callMethod(info,"getChanges");
-        if (changes.size()!=1) return;
+        if (changes.size()!=1) return null;
         Object change=changes.get(0);
-        if ((int)callMethod(change,"getMode")!=6) return;
+        if ((int)callMethod(change,"getMode")!=6) return null;
         RunningTaskInfo task=(RunningTaskInfo)callMethod(change,"getTaskInfo");
         TaskWindow w=task==null ? null : windows.get(task.taskId);
-        if (w!=null) w.reorderGrab(task,change,start,false);
+        return w==null ? null : w.reorderGrab(task,change,start,false);
     }
 
     private static boolean sidebar(RunningTaskInfo task) {
@@ -133,9 +133,16 @@ final class ShellHandoff {
     private final java.util.WeakHashMap<Object,Object> sideCopies=new java.util.WeakHashMap<>();
 
     Object sidebarChange(Object info,SurfaceControl.Transaction tx) {
+        return sidebarChange(info,tx,null);
+    }
+
+    // Only the default animator receives the copy. Its CHANGE path
+    // overwrites even an already corrected start transaction.
+    Object sidebarChange(Object info,SurfaceControl.Transaction tx,Point held) {
         int type=(int)callMethod(info,"getType");
         if ((type!=1 && type!=2 && type!=3) || (int)callMethod(info,"getRootCount")!=1) return null;
-        if (type!=2) {
+        if (held!=null && (tx!=null || type!=3)) return null;
+        if (type!=2 && held==null) {
             boolean parked=false;
             for (int i=0;i<windows.size();i++) {
                 if (windows.valueAt(i).hasTab()) { parked=true; break; }
@@ -143,6 +150,7 @@ final class ShellHandoff {
             if (!parked) return null;
         }
         List<?> changes=(List<?>)callMethod(info,"getChanges");
+        if (held!=null && changes.size()!=1) return null;
         int user=-1;
         for (int i=0;type==2 && i<changes.size();i++) {
             Object c=changes.get(i);
@@ -161,7 +169,7 @@ final class ShellHandoff {
             RunningTaskInfo task=(RunningTaskInfo)callMethod(c,"getTaskInfo");
             TaskWindow w=task==null ? null : windows.get(task.taskId);
             if (w==null || (closingRail && getIntField(task,"userId")!=user)) continue;
-            Point pose=w.parkedTab(task,c);
+            Point pose=held!=null ? held : w.parkedTab(task,c);
             if (pose==null && closingRail) pose=w.sidebarPose(task,c);
             if (pose==null) continue;
             if (tx!=null) {
@@ -187,6 +195,7 @@ final class ShellHandoff {
                 callMethod(fit,"setStartAbsBounds",target);
                 callMethod(fit,"setEndAbsBounds",target);
                 callMethod(fit,"setEndRelOffset",pose.x,pose.y);
+                if (held!=null) ShellEntry.liftPhase(44);
                 if (android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
                     android.util.Log.d("PadFlowPlace","sidebar start mapped");
             } catch (RuntimeException | Error failed) {
