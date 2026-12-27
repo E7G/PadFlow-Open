@@ -347,6 +347,15 @@ final class FullCaption {
         } catch (Exception failure) { ShellEntry.report(failure); }
     }
 
+    // This handle is a child of the outgoing fullscreen leash; it is
+    // already scaled with the recents card, not at its old screen bounds.
+    boolean closingEdge(int task,Object token) {
+        Session s=backing;
+        return s!=null && s.id==task && s.token.equals(token) &&
+                s.shell.getLooper()==Looper.myLooper() && s.leash.isValid() &&
+                s.edge!=null && s.edge.reusable() && !slots.rail.parked();
+    }
+
     private void anchor(Session next) {
         Session old=backing;
         backing=next;

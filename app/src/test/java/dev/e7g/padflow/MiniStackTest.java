@@ -66,6 +66,156 @@ public class MiniStackTest {
         assertTrue(fresh.reserveCorner(side));
     }
 
+    @Test public void targetWithoutMatchingSettleReturnsToItsOriginalPosition() {
+        for (int invalid=0;invalid<4;invalid++) {
+            Motion p=parked(1,1);
+            Motion fresh=new Motion(1.75f,slots);
+            RecentLanding.Stage stage=landing(1,1);
+            EdgeSlots.Advance hint=new EdgeSlots.Advance(42,new Object(),stage);
+            assertTrue(slots.predictRoom(hint,0,false));
+            p.step(130_000_000L);
+            assertTrue(p.y>TOP);
+            if (invalid==0) assertFalse(slots.adoptRoom(42,hint.token(),fresh,stage));
+            if (invalid==1) assertNull(slots.settleRoom(hint,stage.at()+481));
+            if (invalid==2) slots.expireRoom(hint);
+            if (invalid==3) slots.revokeAdvance();
+            assertNull(slots.settleRoom(hint,stage.at()+170));
+            settle(p);
+            assertEquals(TOP,p.y,0);
+            p.hide();
+        }
+    }
+
+    @Test public void targetCanSettleAfterTheLastFrameWithoutASecondSpring() {
+        Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
+        EdgeSlots.Advance hint=new EdgeSlots.Advance(42,new Object(),landing(1,1));
+        assertTrue(slots.predictRoom(hint,0,false));
+        p.step(210_000_000L);
+        float y=p.y;
+        assertTrue(y>TOP);
+        long at=hint.stage().at()+390;
+        EdgeSlots.Advance next=slots.settleRoom(hint,at);
+        assertNotNull(next);
+        assertNull(slots.settleRoom(hint,at+10));
+        slots.expireRoom(hint);
+        assertTrue(slots.adoptRoom(42,hint.token(),fresh,
+                RecentLanding.geometry(0,1,1920,1200,1.75f,1,at+185)));
+        slots.expireRoom(next);
+        arrive(fresh,p,1);
+        assertEquals(1,frames);
+        assertEquals(y,p.y,0);
+        assertEquals(y,p.slotTop,0);
+        assertEquals(TOP,fresh.y,0);
+    }
+
+    @Test public void onlyDepartingHandleCanLendItsOldStripAndCannotOverrideCurrentRail() {
+        for (int live=0;live<2;live++) {
+            Motion p=parked(0,1),next=new Motion(1.75f,slots);
+            Object token=new Object();
+            RecentLanding.Stage stage=landing(0,1);
+            EdgeSlots.Advance hint=new EdgeSlots.Advance(45,token,stage);
+            assertTrue(slots.railY(1200,1920,0,0,1.75f)>=0);
+            assertTrue(slots.rail.blocks(p,true,p.slotLeft,p.slotRight));
+            assertFalse(slots.advanceRoom(hint,0,false));
+            assertTrue(slots.advanceRoom(hint,0,true));
+            p.step(90_000_000L);
+            assertTrue(p.y>TOP);
+            assertTrue(slots.adoptRoom(45,token,next,stage));
+            if (live==0) slots.rail.clear();
+            arrive(next,p,1);
+            settle(p);
+            if (live==0) {
+                assertEquals(TOP,next.y,0);
+                assertEquals(next.slotBottom+GAP,p.y,.01);
+            } else {
+                assertEquals(TOP,p.y,0);
+                assertFalse(next.slotRightEdge && next.y==TOP);
+            }
+            p.hide(); next.hide();
+            slots.rail.clear();
+        }
+    }
+
+    @Test public void settledSwipeLendsTheColumnUntilOrganizerAdoptsItsOwnToken() {
+        for (int rotation=0;rotation<=1;rotation++) {
+            Motion lower=parked(rotation,1),upper=parked(rotation,1);
+            settle(lower);
+            Motion incoming=new Motion(1.75f,slots);
+            Object token=new Object();
+            RecentLanding.Stage spec=landing(rotation,1);
+            EdgeSlots.Advance hint=new EdgeSlots.Advance(42,token,spec);
+            frames=0;
+            assertTrue(slots.advanceRoom(hint,0));
+            assertFalse(slots.advanceRoom(hint,0));
+            assertEquals(2,frames);
+            upper.step(160_000_000L); lower.step(160_000_000L);
+            float previous=upper.y;
+            assertTrue(previous>TOP);
+            assertEquals(TOP,upper.slotTop,0);
+            RecentLanding.Stage next=RecentLanding.geometry(0,rotation,
+                    rotation==0?1200:1920,rotation==0?1920:1200,1.75f,1,spec.at()+190);
+            assertTrue(slots.adoptRoom(42,token,incoming,next));
+            slots.expireRoom(hint);
+            assertFalse(slots.adoptRoom(42,token,incoming,next));
+            assertEquals(previous,upper.y,0);
+            arrive(incoming,upper,1);
+            settle(upper); settle(lower);
+            assertEquals(2,frames);
+            assertEquals(TOP,incoming.y,0);
+            assertEquals(incoming.slotBottom+GAP,upper.y,.01);
+            assertEquals(upper.slotBottom+GAP,lower.y,.01);
+            lower.hide(); upper.hide(); incoming.hide();
+        }
+    }
+
+    @Test public void mismatchedAndLateAppearanceCannotClaimAnEarlierGesture() {
+        for (int invalid=0;invalid<8;invalid++) {
+            Motion p=parked(0,1),incoming=new Motion(1.75f,slots);
+            Object token=new Object();
+            RecentLanding.Stage spec=landing(0,1);
+            EdgeSlots.Advance hint=new EdgeSlots.Advance(42,token,spec);
+            assertTrue(slots.advanceRoom(hint,0));
+            p.step(80_000_000L);
+            float y=p.y;
+            RecentLanding.Stage next=new RecentLanding.Stage(invalid==2 ? 1 : 0,
+                    invalid==3 ? 1 : 0,spec.width()+(invalid==4 ? 2 : 0),spec.height(),
+                    invalid==5 ? 0 : 1,spec.at()+(invalid==6 ? 241 : invalid==7 ? -1 : 150));
+            assertFalse(slots.adoptRoom(invalid==0 ? 7 : 42,invalid==1 ? new Object() : token,
+                    incoming,next));
+            assertEquals(y,p.y,0);
+            assertEquals(TOP,p.projectedY,0);
+            assertFalse(slots.adoptRoom(42,token,incoming,spec));
+            settle(p);
+            assertEquals(TOP,p.y,0);
+            p.hide();
+        }
+    }
+
+    @Test public void expiredPreviewDoesNotPullAHeldPeerOrAReplacement() {
+        Motion p=parked(0,1);
+        Object token=new Object();
+        EdgeSlots.Advance hint=new EdgeSlots.Advance(42,token,landing(0,1));
+        assertFalse(slots.advanceRoom(new EdgeSlots.Advance(42,token,landing(0,0)),0));
+        assertTrue(slots.advanceRoom(hint,0));
+        p.step(Long.MAX_VALUE);
+        assertTrue(p.y>TOP);
+        slots.expireRoom(hint);
+        settle(p);
+        assertEquals(TOP,p.y,0);
+        EdgeSlots.Advance second=new EdgeSlots.Advance(42,token,landing(0,1));
+        assertTrue(slots.advanceRoom(second,0));
+        slots.expireRoom(hint);
+        assertTrue(p.projectedY>TOP);
+        p.step(90_000_000L);
+        float y=p.y;
+        p.beginMove(false);
+        slots.revokeAdvance();
+        assertFalse(p.animating());
+        assertEquals(y,p.y,0);
+        assertEquals(TOP,p.slotTop,0);
+        assertFalse(slots.adoptRoom(42,token,new Motion(1.75f,slots),landing(0,1)));
+    }
+
     @Test public void thirdArrivalRunsBothPeersOnOneClockAndCommitsInOrder() {
         for (int r=0;r<=1;r++) for (int side=0;side<=1;side++) {
             Motion lower=parked(r,side),upper=parked(r,side),fresh=new Motion(1.75f,slots);

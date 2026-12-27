@@ -284,6 +284,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
     // sibling inside that root cannot solve the occlusion. Only borrow
     // the existing closing animation leash; never move either real task.
     private void offerPreview(Object ctrl,Object info,Object finish,int user) {
+        slots.revokeAdvance();
         if (stack!=null) stack.close();
         if (windows.size()==0 || Looper.myLooper()==null) return;
         java.util.List<?> changes=(java.util.List<?>)callMethod(info,"getChanges");
@@ -310,7 +311,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                 (boolean)callMethod(leash,"isSameSurface",source)) return;
         int layer=(int)callMethod(leash,"getLayerId");
         if (layer<=0) return;
-        PreviewStack next=new PreviewStack(task,layer,user,rank,leash,
+        PreviewStack next=new PreviewStack(task,layer,user,rank,leash,callMethod(match,"getContainer"),
                 ()->getObjectField(ctrl,"mFinishCB")==finish && getObjectField(ctrl,"mInfo")==info &&
                         getObjectField(ctrl,"mLeashMap")==map && ((java.util.Map<?,?>)map).get(source)==leash);
         if (!next.shell.postDelayed(next,1800)) return;
@@ -328,24 +329,70 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         final long start=android.os.SystemClock.elapsedRealtimeNanos();
         final int task,layer,user,rank;
         final SurfaceControl leash;
+        final Object token;
         TaskWindow anchor;
         android.os.ResultReceiver pending;
         final java.util.function.BooleanSupplier current;
         boolean applied;
 
-        PreviewStack(int task,int layer,int user,int rank,SurfaceControl leash,
+        PreviewStack(int task,int layer,int user,int rank,SurfaceControl leash,Object token,
                      java.util.function.BooleanSupplier current) {
             this.task=task; this.layer=layer; this.user=user; this.rank=rank;
-            this.leash=leash; this.current=current;
+            this.leash=leash; this.token=token; this.current=current;
         }
         @Override public void run() { close(); }
 
-        @Override public void change(int id,int target,long issued,boolean show,android.os.ResultReceiver reply) {
+        private EdgeSlots.Advance early;
+        @Override public void target(int id,int target,long issued) {
+            if (stack==this && !applied && id==task && layer==target &&
+                    Looper.myLooper()==shell.getLooper() &&
+                    order.target(start,issued,android.os.SystemClock.elapsedRealtimeNanos())) advance(true);
+        }
+
+        @Override public void change(int id,int target,long issued,boolean show,boolean landed,
+                                     android.os.ResultReceiver reply) {
+            long now=android.os.SystemClock.elapsedRealtimeNanos();
             if (stack!=this || Looper.myLooper()!=shell.getLooper() || id!=task || layer!=target ||
-                    !order.change(start,issued,android.os.SystemClock.elapsedRealtimeNanos(),show)) return;
-            if (!show) { pending=null; reset(); return; }
+                    !order.change(start,issued,now,show)) return;
+            if (!show) {
+                pending=null;
+                if (applied) reset();
+                else if (landed && now-issued<=64_000_000L && now-start<=1_500_000_000L)
+                    advance(false);
+                if (early!=null) { slots.expireRoom(early); early=null; }
+                return;
+            }
             pending=reply;
             if (anchor!=null) lift();
+        }
+
+        private boolean bound(EdgeSlots.Advance hint,int delay) {
+            EdgeSlots owner=slots;
+            return shell.postDelayed(()->owner.expireRoom(hint),delay);
+        }
+
+        private void advance(boolean target) {
+            if (anchor==null || !leash.isValid() || !current.getAsBoolean() ||
+                    !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+            if (!target && early!=null) {
+                EdgeSlots.Advance settled=slots.settleRoom(early,android.os.SystemClock.elapsedRealtime());
+                if (settled!=null) {
+                    if (!bound(settled,RecentLanding.Stage.TTL)) slots.expireRoom(settled);
+                    else liftPhase(43);
+                    return;
+                }
+            }
+            RecentLanding.Stage stage=anchor.previewColumn(user);
+            if (stage==null) return;
+            EdgeSlots.Advance hint=new EdgeSlots.Advance(task,token,stage);
+            if (!bound(hint,target ? EdgeSlots.Advance.HOLD : RecentLanding.Stage.TTL)) return;
+            boolean outgoing=caption!=null && caption.closingEdge(task,token);
+            if (target) {
+                if (slots.predictRoom(hint,System.nanoTime(),outgoing)) {
+                    early=hint;
+                    liftPhase(42);
+                }
+            } else if (slots.advanceRoom(hint,System.nanoTime(),outgoing)) liftPhase(29);
         }
 
         void resolve(CompactLayers.Root[] roots) {
@@ -363,7 +410,12 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             android.os.ResultReceiver reply=pending;
             pending=null;
             if (reply==null || !order.ready(start,android.os.SystemClock.elapsedRealtimeNanos()) ||
-                    !leash.isValid() || !current.getAsBoolean() || !anchor.previewAnchor(user)) return;
+                    !leash.isValid() || !current.getAsBoolean()) return;
+            if (anchor.compactCandidate()) {
+                reply.send(CornerRelay.MINI_COLUMN,null);
+                return;
+            }
+            if (!anchor.previewAnchor(user)) return;
             try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
                 callMethod(tx,"setRelativeLayer",leash,anchor.layerTask(),1);
                 tx.apply();
@@ -388,6 +440,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             if (stack!=this) return;
             shell.removeCallbacks(this);
             pending=null;
+            if (early!=null) { slots.expireRoom(early); early=null; }
             relay.stack(null);
             stack=null;
             reset();
@@ -399,6 +452,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
     }
 
     private void displayChanged() {
+        slots.revokeAdvance();
         if (stack!=null) stack.close();
         slots.openFocus.cancel();
         // A display rotation can leave a freeform task's own bounds unchanged.

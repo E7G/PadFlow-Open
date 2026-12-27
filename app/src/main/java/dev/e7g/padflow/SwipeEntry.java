@@ -171,8 +171,10 @@ final class SwipeEntry {
         final android.content.Context context=root.getContext().getApplicationContext();
         final long opened=SystemClock.uptimeMillis();
         int rank;
+        boolean landed,column;
         StackReceipt(int layer) { super(main); this.layer=layer; }
         @Override protected void onReceiveResult(int code,android.os.Bundle ignored) {
+            if (stack==this && code==CornerRelay.MINI_COLUMN) column=true;
             if (rank==0 && (stack==this || stackReturn==this) && code>=5 && code<=24) rank=code;
         }
         @Override public void run() {
@@ -180,7 +182,7 @@ final class SwipeEntry {
             else if (stack==this) stack=null;
             else return;
             main.removeCallbacks(this);
-            CornerRelay.preview(context,id,layer,null);
+            CornerRelay.preview(context,id,layer,null,landed,false);
         }
         void restoreFrame(XC_MethodHook.MethodHookParam p) {
             if (p.thisObject!=source || p.hasThrowable()) return;
@@ -228,7 +230,7 @@ final class SwipeEntry {
             if (id<=0 || !valid()) return;
             if (stackReturn!=null) stackReturn.run();
             stack=new StackReceipt(id);
-            CornerRelay.preview(stack.context,task,id,stack);
+            CornerRelay.preview(stack.context,task,id,stack,false,false);
         } catch (RuntimeException | LinkageError unavailable) { /* keep original order */ }
     }
 
@@ -519,6 +521,13 @@ final class SwipeEntry {
                     try {
                         if (valid()) {
                             landingRoot=root;
+                            if (greenReach && lift.corner==1 && stack!=null && stack.column &&
+                                    stack.id==task && stack.source==simulator && stack.rank==0 &&
+                                    android.animation.ValueAnimator.getDurationScale()==1 &&
+                                    sameRelease() && (int)callMethod(gesture,"getTopRunningTaskId")==task) {
+                                CornerRelay.preview(stack.context,task,stack.layer,null,false,true);
+                                ShellEntry.liftPhase(41);
+                            }
                             shadePeers(lift.peerAlpha(true),true);
                             chip.display();
                         }
@@ -607,6 +616,12 @@ final class SwipeEntry {
                         reject("settle"); return;
                     }
                     if (stack!=null && stack.rank>0) startup.stackedLanding();
+                    if (stack!=null && stack.id==task && stack.source==simulator &&
+                            lift.corner==1 && lift.canBridge(task) && stack.rank==0 &&
+                            android.animation.ValueAnimator.getDurationScale()==1) {
+                        stack.landed=true;
+                        ShellEntry.liftPhase(28);
+                    }
                     endStack();
                     forgetSnap();
                     cancelFrame();

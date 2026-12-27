@@ -193,21 +193,88 @@ final class EdgeSlots {
     private Room room;
     private Motion arriving;
 
+    // A positive, settled launcher release may precede onTaskAppeared.
+    // Only lend the column; a matching organizer token must still adopt it.
+    record Advance(int id,Object token,RecentLanding.Stage stage) {
+        static final int HOLD=480;
+    }
+    private Advance advance,provisional;
+
+    // Target choice and final settle belong to the same Shell transition.
+    // No early hint alone may authorize a dock or restart a spring.
+    boolean predictRoom(Advance hint,long now,boolean outgoingRail) {
+        if (!advanceRoom(hint,now,outgoingRail)) return false;
+        provisional=hint;
+        return true;
+    }
+
+    Advance settleRoom(Advance hint,long now) {
+        if (hint==null || provisional!=hint || advance!=hint) return null;
+        RecentLanding.Stage s=hint.stage;
+        if (now<s.at() || now-s.at()>Advance.HOLD) {
+            expireRoom(hint);
+            return null;
+        }
+        provisional=null;
+        return advance=new Advance(hint.id,hint.token,new RecentLanding.Stage(
+                s.user(),s.rotation(),s.width(),s.height(),s.side(),now));
+    }
+
+    boolean advanceRoom(Advance hint,long now) { return advanceRoom(hint,now,false); }
+
+    boolean advanceRoom(Advance hint,long now,boolean outgoingRail) {
+        if (hint==null || hint.id<0 || hint.token==null || hint.stage==null ||
+                hint.stage.side()!=1 || room!=null) return false;
+        advance=hint;
+        try {
+            return prepare(null,hint.stage,1.75f,now,outgoingRail);
+        } finally {
+            if (room==null) advance=null;
+        }
+    }
+
+    void expireRoom(Advance hint) {
+        if (hint!=null && hint==advance) rollback(null);
+    }
+
+    void revokeAdvance() { expireRoom(advance); }
+
+    boolean adoptRoom(int id,Object token,Motion incoming,RecentLanding.Stage stage) {
+        Advance hint=advance;
+        if (hint==null) return false;
+        if (provisional!=null || hint.id!=id || !hint.token.equals(token) || incoming.mode!=Motion.Mode.NORMAL ||
+                incoming.density!=1.75f || !hint.stage.matches(stage.user(),stage.rotation(),
+                stage.width(),stage.height(),stage.side(),stage.at())) {
+            rollback(null);
+            return false;
+        }
+        advance=null;
+        arriving=incoming;
+        return true;
+    }
+
     boolean stageRoom(Motion incoming,RecentLanding.Stage stage,long now) {
+        return incoming.mode==Motion.Mode.NORMAL && prepare(incoming,stage,incoming.density,now,false);
+    }
+
+    private boolean prepare(Motion incoming,RecentLanding.Stage stage,float density,long now,boolean outgoingRail) {
         int n=occupied.size();
-        if (room!=null || imeTop!=Integer.MAX_VALUE || n==0 ||
-                visible.size()!=n || incoming.mode!=Motion.Mode.NORMAL) return false;
+        if (room!=null || imeTop!=Integer.MAX_VALUE || n==0 || visible.size()!=n) return false;
         Motion first=occupied.get(n-1);
         boolean right=stage.side()==1;
         float gap=6*first.density,top=first.top+2*gap;
-        if (first.slotTop!=top || rail.blocks(first,right,first.slotLeft,first.slotRight)) return false;
+        // The outgoing task's own sidebar can move with its recents leash.
+        // Ignore only its obsolete fullscreen strip during projection.
+        // resolveRoom still checks the real, current strip before commit.
+        if (first.slotTop!=top || (!outgoingRail &&
+                rail.blocks(first,right,first.slotLeft,first.slotRight))) return false;
         float next=top;
         Room chain=null;
         for (int i=n-1;i>=0;i--) {
             Motion p=occupied.get(i);
             if (p==incoming || !visible.contains(p) || p.slotUser!=stage.user() ||
                     p.slotRotation!=stage.rotation() || p.slotRightEdge!=right ||
-                    p.density!=incoming.density || p.w!=stage.width() || p.h!=stage.height() ||
+                    p.density!=density || p.w!=stage.width() || p.h!=stage.height() ||
                     p.displayWidth!=(stage.rotation()==1 ? 1920 : 1200) ||
                     p.displayHeight!=(stage.rotation()==1 ? 1200 : 1920) ||
                     !sameLayout(first,p) || p.slotScale!=first.slotScale ||
@@ -231,11 +298,13 @@ final class EdgeSlots {
     }
 
     void cancelRoom(Motion incoming) {
-        if (room!=null && arriving==incoming) rollback(null);
+        if (room!=null && incoming!=null && arriving==incoming) rollback(null);
     }
 
     private void rollback(Motion removed) {
         Room chain=room;
+        provisional=null;
+        advance=null;
         room=null;
         arriving=null;
         for (Room r=chain;r!=null;r=r.above) {

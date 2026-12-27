@@ -1599,8 +1599,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             standby=candidate;
             candidate=null;
             ShellEntry.liftPhase(17);
-            if (ValueAnimator.areAnimatorsEnabled() && slots.stageRoom(m,stage,System.nanoTime()))
-                ShellEntry.liftPhase(24);
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                if (slots.adoptRoom(currentInfo.taskId,token,m,stage)) ShellEntry.liftPhase(30);
+                else if (slots.stageRoom(m,stage,System.nanoTime())) ShellEntry.liftPhase(24);
+            }
         } catch (RuntimeException | LinkageError unavailable) {
             // The ordinary visible install is independent of this preparation.
         } finally {
@@ -2742,6 +2744,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (lastFocused) keepVisible();
         }
     };
+
+    RecentLanding.Stage previewColumn(int user) {
+        int displayRotation=context.getDisplay().getRotation();
+        if (!raised || lastFocused || exiting || closed || !m.miniTranslationOnly() ||
+                m.slotUser!=user || !m.slotRightEdge || rotation!=displayRotation ||
+                !task.isValid() || !m.canShift.getAsBoolean() || !aboveRecents(user)) return null;
+        return RecentLanding.geometry(user,rotation,(int)m.displayWidth,(int)m.displayHeight,
+                m.density,1,SystemClock.elapsedRealtime());
+    }
 
     // A single, idle, already raised window can anchor a transient
     // animation leash. No task or input ordering changes are requested.

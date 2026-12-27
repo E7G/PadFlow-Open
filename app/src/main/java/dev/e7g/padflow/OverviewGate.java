@@ -192,7 +192,14 @@ final class OverviewGate {
 
     static final class PreviewOrder {
         private long latest,requested;
-        private boolean open;
+        private boolean open,predicted;
+        boolean target(long start,long issued,long now) {
+            if (predicted || !open || issued<=latest || issued<start || now<issued ||
+                    now-issued>64_000_000L || now-start>1_500_000_000L) return false;
+            predicted=true;
+            latest=issued;
+            return true;
+        }
         boolean ready(long start,long now) {
             return open && requested>=start && now>=requested &&
                     now-requested<=96_000_000L && now-start<=1_500_000_000L;

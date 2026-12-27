@@ -68,8 +68,12 @@ final class RecentLanding {
     }
 
     Stage stage(int uid,int rotation,int sw,int sh,float density,long now) {
-        if (!lifted() || visible || uid<0 || density!=1.75f ||
-                now<deadline-1600 || now>deadline-1600+120 ||
+        if (!lifted() || visible || now<deadline-1600 || now>deadline-1600+120) return null;
+        return geometry(uid,rotation,sw,sh,density,side,now);
+    }
+
+    static Stage geometry(int uid,int rotation,int sw,int sh,float density,int side,long now) {
+        if (uid<0 || density!=1.75f || (side!=0 && side!=1) ||
                 !(rotation==1 && sw==1920 && sh==1200 ||
                   rotation==0 && sw==1200 && sh==1920)) return null;
         return new Stage(uid,rotation,DockCrop.taskWidth(sw,density),

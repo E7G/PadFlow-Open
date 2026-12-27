@@ -13,6 +13,20 @@ public final class OverviewGateTest {
         }
     }
 
+    @Test public void onlyOneFreshTargetBetweenPreviewAndRelease() {
+        OverviewGate.PreviewOrder o=new OverviewGate.PreviewOrder();
+        assertFalse(o.target(100,110,120));
+        assertTrue(o.change(100,110,120,true));
+        assertFalse(o.target(100,109,120));
+        assertFalse(o.target(100,135,130));
+        assertFalse(o.target(100,120,64_000_121));
+        assertTrue(o.target(100,64_000_130,64_000_140));
+        assertFalse(o.target(100,64_000_150,64_000_160));
+        assertFalse(o.change(100,64_000_129,64_000_170,false));
+        assertTrue(o.change(100,64_000_180,64_000_190,false));
+        assertFalse(o.target(100,64_000_200,64_000_210));
+    }
+
     @Test public void pendingOrderReadCannotResurrectCancelledOrExpiredPreview() {
         OverviewGate.PreviewOrder o=new OverviewGate.PreviewOrder();
         assertFalse(o.ready(100,110));
