@@ -463,6 +463,10 @@ final class SwipeEntry {
 
     private static boolean drawHook;
     static boolean proofAvailable() { return drawHook; }
+
+    private boolean observeLanding() {
+        return lift.reachClock() || (greenReach && lift.settledLeft(task,rotation));
+    }
     private int credits;
 
     // clover normally defers two additional RT frames after the thumbnail
@@ -483,8 +487,7 @@ final class SwipeEntry {
         findAndHookMethod(dispatch,"run",new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 if (Looper.myLooper()!=main.getLooper() || !snapshot.observing()) return;
-                if (!finishing || !lift.waitForLanding() ||
-                        !(lift.reachClock() || (greenReach && lift.settledLeft(task,rotation))) ||
+                if (!finishing || !lift.waitForLanding() || !observeLanding() ||
                         serialController==null || chip==null || chip.snapshot!=snapshot) return;
                 try {
                     Object owner=getObjectField(p.thisObject,"f$0");
@@ -1672,7 +1675,8 @@ final class SwipeEntry {
         if (!startup.coldCandidate() || !root.isHardwareAccelerated() || now-bindTime>48 || endWake)
             return false;
         if (greenReach) {
-            if (!lift.coldReach(task,now,rotation,true)) return false;
+            if (!lift.coldReach(task,now,rotation,true) &&
+                    !lift.canStageLeft(task,now,rotation,true)) return false;
         } else {
             long draw=hint.landingDraw(root);
             if (!lift.coldLanding(task,now,rotation,draw)) return false;
@@ -1788,7 +1792,7 @@ final class SwipeEntry {
             receipt.run();
             scheduleCheck(receipt);
         };
-        if (drawHook && lift.reachClock()) snapshot.observeDraw(drawn);
+        if (drawHook && observeLanding()) snapshot.observeDraw(drawn);
         if (earlyCover || !snapshot.queueSwitch(overview,drawn))
             callMethod(overview,"switchToScreenshot",drawn);
         receipt.submitted(SystemClock.uptimeMillis());
@@ -1804,7 +1808,7 @@ final class SwipeEntry {
         root.removeCallbacks(check);
         main.removeCallbacks(check);
         android.os.Message next=android.os.Message.obtain(main,check);
-        if (QUICK_GUIDE && lift.reachClock()) next.setAsynchronous(true);
+        if (QUICK_GUIDE && observeLanding()) next.setAsynchronous(true);
         main.sendMessage(next);
     }
 
@@ -1839,12 +1843,13 @@ final class SwipeEntry {
                     !sameRelease())) { reject("serial owner"); return; }
             boolean ready=preparation==null && chip.swipeReady(task);
             if (!ready && !attempted) {
-                // Short right diagonals still need the serial owner and
+                // Short diagonals still need the serial owner and
                 // real settle. On first use also require a committed frame
                 // with the same geometry after landing. Nothing here
                 // can finish overview or open a task without both receipts.
                 if (!serial) prepare(now,false);
-                else if (QUICK_GUIDE && lift.canStageReach(task,now) &&
+                else if (QUICK_GUIDE && (lift.canStageReach(task,now) ||
+                        lift.canStageLeft(task,now,rotation,greenReach)) &&
                         serialController!=null && android.animation.ValueAnimator.getDurationScale()==1 &&
                         getObjectField(handler,"mRecentsAnimationController")==serialController &&
                         (!startup.serial(true) || coldReady(now))) {

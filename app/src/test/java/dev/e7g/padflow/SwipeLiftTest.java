@@ -1764,7 +1764,7 @@ public class SwipeLiftTest {
         }
     }
 
-    @Test public void portraitStagingNeverAppliesToLeftOrACancelledDestination() {
+    @Test public void portraitStagingUsesOnlyTheAuthorizedSideAndClearsOnVeto() {
         for (int x:new int[]{331,869}) {
             SwipeLift s=portraitStroke(600,x,1280,true);
             s.pause(true);
@@ -1775,9 +1775,70 @@ public class SwipeLiftTest {
             assertTrue(s.project(42,0,0,1200,1920,422));
             assertTrue(s.settle(42,true,430));
             assertEquals(x==869,s.canStageReach(42,436));
+            assertEquals(x==331,s.canStageLeft(42,436,0,true));
+            assertFalse(s.canStageLeft(42,436,0,false));
+            assertFalse(s.canStageLeft(42,436,2,true));
+            assertFalse(s.canStageLeft(43,436,0,true));
             s.destination(false);
             assertFalse(s.canStageReach(42,437));
+            assertFalse(s.canStageLeft(42,437,0,true));
         }
+    }
+
+    private static SwipeLift leftRelease() {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(590,600,180);
+        s.pause(true);
+        assertTrue(s.project(23,40,50,1600,1000,264));
+        s.releaseAt(590,600,290,false,false);
+        return s;
+    }
+
+    @Test public void leftPreparationNeedsBothClocksAndALiveEndPose() {
+        for (boolean page:new boolean[]{false,true}) for (boolean settle:new boolean[]{false,true}) {
+            SwipeLift s=leftRelease();
+            s.destination(true);
+            if (page) s.alignPage(23,350,300,1,false);
+            if (settle) s.alignSettle(23,350,301,1);
+            assertTrue(s.project(23,0,0,1920,1200,407));
+            assertFalse(s.canStageLeft(23,408,1,true));
+            assertTrue(s.settle(23,true,409));
+            assertFalse(s.canStageLeft(23,410,1,true));
+            assertTrue(s.project(23,0,0,1920,1200,412));
+            assertFalse(s.canStageLeft(23,411,1,true));
+            assertEquals(page && settle,s.canStageLeft(23,452,1,true));
+            assertFalse(s.canStageLeft(23,453,1,true));
+            assertFalse(s.canCommitReach(23,420));
+            s.rejectWrite();
+            assertFalse(s.canStageLeft(23,454,1,true));
+        }
+    }
+
+    @Test public void leftStageEndsOnTakeEvenIfStillAligned() {
+        SwipeLift s=leftRelease();
+        s.destination(true);
+        s.alignPage(23,350,300,1,false);
+        s.alignSettle(23,350,301,1);
+        assertTrue(s.project(23,0,0,1920,1200,412));
+        assertFalse(s.canStageLeft(23,412,1,true));
+        assertTrue(s.settle(23,true,413));
+        assertTrue(s.canStageLeft(23,414,1,true));
+        assertEquals(0,s.take(23,true,415));
+        assertFalse(s.canStageLeft(23,416,1,true));
+    }
+
+    @Test public void leftGripSurvivesHostWriteWhileTargetIsPending() {
+        SwipeLift s=leftRelease();
+        float x=40+s.tx+1600*s.scale*s.crop.inset,y=50+s.ty;
+        assertTrue(s.project(23,200,150,1152,720,322));
+        assertEquals(x,200+s.tx+1152*s.scale*s.crop.inset,.01);
+        assertEquals(y,150+s.ty,.01);
+        s.destination(false);
+        assertFalse(s.canBridge(23));
+        assertFalse(s.canStageLeft(23,330,1,true));
     }
 
     @Test public void lastPagerWriteBeforeDestinationCannotPullTheTileBack() {

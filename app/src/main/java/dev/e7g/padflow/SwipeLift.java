@@ -557,10 +557,21 @@ final class SwipeLift {
                 now-upAt<=landingMs+240;
     }
 
+    private boolean recentDock(long now) {
+        return !taken && timed && paged && dockPose>=0 && now>=dockPose && now-dockPose<=40;
+    }
+
     boolean canStageReach(int task,long now) {
-        return settled && !taken && timed && paged && (landingMs==SHORT_MS || reachClock()) &&
-                canBridge(task) && rightReach() && waitForLanding() &&
-                dockPose>=0 && now>=dockPose && now-dockPose<=40;
+        return settled && recentDock(now) && (landingMs==SHORT_MS || reachClock()) &&
+                canBridge(task) && rightReach() && waitForLanding();
+    }
+
+    // Unlike the rightward projection, the left pose comes from the
+    // ordinary host clock. Only overlap the static switch after a real
+    // end pose AND settle, never because the nominal time has elapsed.
+    boolean canStageLeft(int task,long now,int rotation,boolean green) {
+        return green && recentDock(now) && settledLeft(task,rotation) &&
+                dockPose>=upAt+landingMs;
     }
 
     // Keep the edge-only pre-settle shortcuts independent of this clock.
@@ -994,7 +1005,7 @@ final class SwipeLift {
             // setEndTarget. Do not fade the grip toward the grid during
             // that gap. The first target, including a veto, uses the
             // original clock. A missing target still expires on time.
-            int hold=!recents && corner==1 && waitForLanding() ? 32 : 0;
+            int hold=!recents && waitForLanding() ? 32 : 0;
             float t=Math.min(1,Math.max(0,(now-upAt-hold)/(float)(landingMs-hold)));
             return t*t*(3-2*t);
         }
