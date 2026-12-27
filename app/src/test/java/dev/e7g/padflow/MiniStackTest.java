@@ -42,6 +42,263 @@ public class MiniStackTest {
         settle(m);
     }
 
+    private RecentLanding.Stage landing(int r,int side) {
+        RecentLanding l=new RecentLanding();
+        l.offer(side,120,true);
+        return l.stage(0,r,r==1?1920:1200,r==1?1200:1920,1.75f,140);
+    }
+
+    private Motion parked(int r,int side) {
+        Motion p=new Motion(1.75f,slots);
+        RecentLanding.Stage spec=landing(r,side);
+        p.slotRotation=r;
+        p.w=spec.width(); p.h=spec.height();
+        layout(p,r==0);
+        p.canShift=()->true;
+        p.slotShifted=()->{ frames++; p.resumeMini(0); };
+        assertTrue(p.reserveCorner(side));
+        return p;
+    }
+
+    @Test public void appearedWindowAndMiniShareOneSpringUntilRealDock() {
+        for (int r=0;r<=1;r++) for (int side=0;side<=1;side++) {
+            Motion old=parked(r,side),fresh=new Motion(1.75f,slots);
+            frames=0;
+            assertTrue(slots.stageRoom(fresh,landing(r,side)));
+            assertFalse(slots.stageRoom(fresh,landing(r,side)));
+            assertEquals(TOP,old.slotTop,0);
+            old.step(70_000_000L);
+            assertTrue(old.y>TOP && old.y<old.projectedY);
+            float mid=old.y;
+            fresh.w=old.w; fresh.h=old.h; fresh.slotRotation=r;
+            layout(fresh,r==0);
+            assertTrue(fresh.reserveCorner(side));
+            slots.cancelRoom(fresh);
+            assertEquals(1,frames);
+            assertEquals(mid,old.y,0);
+            assertEquals(TOP,fresh.y,.01);
+            old.step(130_000_000L);
+            assertTrue(old.y>mid);
+            settle(old);
+            assertEquals(fresh.slotBottom+GAP,old.y,.01);
+            fresh.hide(); old.hide();
+        }
+    }
+
+    @Test public void abortedLaunchReversesFromSampleNotDestination() {
+        Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        old.step(80_000_000L);
+        float mid=old.y;
+        slots.cancelRoom(old);
+        assertEquals(1,frames);
+        slots.cancelRoom(fresh);
+        slots.cancelRoom(fresh);
+        assertEquals(2,frames);
+        assertEquals(mid,old.y,0);
+        old.step(40_000_000L);
+        assertTrue(old.y<mid && old.y>TOP);
+        settle(old);
+        assertEquals(TOP,old.y,0);
+    }
+
+    @Test public void lateAbortNeverPullsAGrabbedOrRotatedMini() {
+        for(int action=0;action<3;action++) {
+            Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
+            frames=0;
+            assertTrue(slots.stageRoom(fresh,landing(1,1)));
+            old.step(65_000_000L);
+            if (action==0) old.begin();
+            if (action==1) layout(old,true);
+            if (action==2) old.hide();
+            float y=old.y;
+            slots.cancelRoom(fresh);
+            assertEquals(1,frames);
+            assertFalse(old.animating());
+            assertEquals(y,old.y,0);
+            old.hide();
+        }
+    }
+
+    @Test public void noAdvanceForBusyWrongSideUserRotationOrKeyboard() {
+        Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertFalse(slots.stageRoom(fresh,landing(1,0)));
+        assertFalse(slots.stageRoom(fresh,landing(0,1)));
+        old.slotUser=10;
+        assertFalse(slots.stageRoom(fresh,landing(1,1)));
+        old.slotUser=0;
+        old.canShift=()->false;
+        assertFalse(slots.stageRoom(fresh,landing(1,1)));
+        old.canShift=()->true;
+        slots.keyboard(700);
+        assertFalse(slots.stageRoom(fresh,landing(1,1)));
+        assertEquals(0,frames);
+    }
+
+    @Test public void keyboardRevokesStageBeforeReprojection() {
+        Motion old=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        old.step(50_000_000L);
+        slots.keyboard(600);
+        slots.cancelRoom(fresh);
+        slots.keyboard(Integer.MAX_VALUE);
+        settle(old);
+        assertEquals(TOP,old.y,0);
+        assertEquals(2,frames);
+    }
+
+    @Test public void busyOpenDoesNotSpendTheEntireShiftOnTheNextFrame() {
+        for(int r=0;r<=1;r++) {
+            Motion p=parked(r,1),fresh=new Motion(1.75f,slots);
+            assertTrue(slots.stageRoom(fresh,landing(r,1)));
+            float step=p.projectedY-p.y,prior=p.y;
+            for(int time:new int[]{16,68,85,102,118,135,152,169,186,201}) {
+                if (time==102) {
+                    fresh.w=p.w; fresh.h=p.h; fresh.slotRotation=r;
+                    layout(fresh,r==0);
+                    assertTrue(fresh.reserveCorner(1));
+                }
+                p.stepFrame(time*1_000_000L);
+                assertTrue(p.y>=prior && p.y-prior<.23f*step);
+                prior=p.y;
+            }
+            assertFalse(p.animating());
+            assertEquals(TOP+step,p.y,.01);
+            p.hide(); fresh.hide();
+        }
+    }
+
+    @Test public void lateRoomPulseStillEndsAtOriginalDeadline() {
+        Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        p.stepFrame(145_000_000L);
+        float first=p.y;
+        assertTrue(first>TOP && first<p.projectedY);
+        p.stepFrame(145_000_000L);
+        assertEquals(first,p.y,0);
+        p.stepFrame(200_000_000L);
+        assertEquals(p.projectedY,p.y,0);
+        assertFalse(p.animating());
+        slots.cancelRoom(fresh);
+        settle(p);
+        assertEquals(TOP,p.y,0);
+    }
+
+    @Test public void peerTrackReclaimsOnlySubmittedTranslation() {
+        Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertNull(p.roomTrack());
+        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        Motion.Linked track=p.roomTrack();
+        assertNotNull(track);
+        assertTrue(track.vertical);
+        float[] y={TOP};
+        assertFalse(track.prime(1,x->fail()));
+        assertTrue(track.submit(16_000_000L,x->y[0]=x));
+        assertTrue(track.submit(16_000_000L,x->fail()));
+        assertTrue(track.submit(33_000_000L,x->y[0]=x));
+        assertTrue(y[0]>TOP && y[0]<p.projectedY);
+        assertEquals(TOP,p.y,0);
+        try {
+            track.submit(50_000_000L,x->{throw new IllegalStateException();});
+            fail();
+        } catch (IllegalStateException expected) {}
+        p.reclaim(track);
+        assertEquals(y[0],p.y,0);
+        assertFalse(track.submit(66_000_000L,x->fail()));
+        p.stepFrame(66_000_000L);
+        assertTrue(p.y>y[0]);
+        settleAfterAbort(p,fresh);
+    }
+
+    private void settleAfterAbort(Motion p,Motion incoming) {
+        slots.cancelRoom(incoming);
+        settle(p);
+        assertEquals(TOP,p.y,0);
+    }
+
+    @Test public void cancelStopsWriterBeforeReversingAndNeverReplaysItsFrame() {
+        Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        Motion.Linked track=p.roomTrack();
+        float[] y={TOP};
+        p.endRoom=()->p.reclaim(track);
+        assertTrue(track.submit(25_000_000L,x->y[0]=x));
+        slots.cancelRoom(fresh);
+        assertEquals(y[0],p.y,0);
+        assertFalse(track.submit(50_000_000L,x->fail()));
+        assertNull(p.roomTrack());
+        p.stepFrame(50_000_000L);
+        assertTrue(p.y<y[0]);
+        settle(p);
+        assertEquals(TOP,p.y,0);
+    }
+
+    @Test public void matchingDockDoesNotInterruptOrRestartWorker() {
+        Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        Motion.Linked track=p.roomTrack();
+        float[] y={TOP};
+        for(int i=1;i<=12;i++) {
+            if (i==5) {
+                fresh.w=p.w; fresh.h=p.h; fresh.slotRotation=1;
+                layout(fresh,false);
+                assertTrue(fresh.reserveCorner(1));
+            }
+            float prev=y[0];
+            assertEquals(i<12,track.submit(i*16_666_667L,x->y[0]=x));
+            assertTrue(y[0]>=prev && y[0]-prev<64);
+        }
+        p.reclaim(track);
+        assertEquals(p.slotTop,p.y,0);
+        assertEquals(y[0],p.y,0);
+        assertFalse(p.animating());
+        assertEquals(1,frames);
+    }
+
+    @Test public void fingerTakesPositionNotTheIncomingCorner() {
+        for (int r=0;r<=1;r++) {
+            Motion p=parked(r,1),fresh=new Motion(1.75f,slots);
+            assertTrue(slots.stageRoom(fresh,landing(r,1)));
+            Motion.Linked lease=p.roomTrack();
+            assertTrue(lease.submit(150_000_000L,x->{}));
+            p.reclaim(lease);
+            float y=p.y;
+            p.beginMove(false);
+            assertTrue(p.miniTranslationOnly());
+            assertEquals(y,p.y,0);
+            p.canShift=()->false;
+            fresh.w=p.w; fresh.h=p.h; fresh.slotRotation=r;
+            layout(fresh,r==0);
+            assertTrue(fresh.reserveCorner(1));
+            assertEquals(TOP,fresh.y,.01);
+            assertEquals(fresh.slotBottom+GAP,p.slotTop,.01);
+            assertEquals(y,p.y,0);
+            assertFalse(p.animating());
+            slots.cancelRoom(fresh);
+            assertFalse(lease.submit(160_000_000L,x->fail()));
+            p.drag(Motion.Grip.MOVE,0,190);
+            assertEquals(y+190,p.y,.01);
+            p.end(Motion.Grip.MOVE,1700,p.y+100,0,190,0,0,false,500_000_000L);
+            settle(p);
+            assertEquals(TOP,fresh.y,.01);
+            fresh.hide(); p.hide();
+        }
+    }
+
+    @Test public void replacementLayoutAfterPeerDownCannotClaimOldSlot() {
+        Motion p=parked(1,1),fresh=new Motion(1.75f,slots);
+        assertTrue(slots.stageRoom(fresh,landing(1,1)));
+        p.step(140_000_000L);
+        p.begin();
+        p.canShift=()->false;
+        layout(p,false);
+        fresh.w=p.w; fresh.h=p.h; fresh.slotRotation=1;
+        layout(fresh,false);
+        assertTrue(fresh.reserveCorner(1));
+        assertEquals(TOP,p.y,.01);
+        assertEquals(p.slotBottom+GAP,fresh.y,.01);
+    }
+
     @Test public void occupiedCornerYieldsWithoutMovingAppBounds() {
         Motion old=mini(1);
         float home=old.homeY;

@@ -29,6 +29,8 @@ final class Motion {
     private static final double TAP_FREQ=Math.sqrt(TAP_OMEGA*TAP_OMEGA-TAP_DECAY*TAP_DECAY);
     private static final double TAP_END=response(.4,TAP_DECAY,TAP_FREQ);
     private float tapFraction=-1;
+    private float roomFraction=-1;
+    private long roomPulse;
     private long tapPulse;
     private record HeldTap(float x,float y,float scale,float extra,long elapsed,long duration) {}
     private HeldTap heldTap;
@@ -57,7 +59,7 @@ final class Motion {
     Runnable projectionChanged;
     int slotUser,slotRotation;
     java.util.function.BooleanSupplier canShift,stableFront;
-    Runnable slotShifted;
+    Runnable slotShifted,endRoom;
     private boolean edgeRight;
     private float edgeFraction,cornerShift;
 
@@ -174,6 +176,7 @@ final class Motion {
     }
 
     private void resetTransient() {
+        roomFraction=-1;
         heldTap=null;
         tapFraction=-1;
         barCatch.clear();
@@ -273,6 +276,7 @@ final class Motion {
     }
 
     void begin() {
+        slots.grabbed(this);
         // A corner grab must never treat visual enlargement as a resize.
         if (dropping && animating()) step(Long.MAX_VALUE);
         resetTransient();
@@ -523,6 +527,23 @@ final class Motion {
             edgeFraction=py==lo ? 0 : 1;
             cornerShift=(slotTop-py)/(h*slotScale+6*density);
         } else edgeFraction=clamp((slotTop+h*slotScale*.5f-top)/(bottom-top),0,1);
+    }
+
+    // The pending peer shift owns only projectedY. Start the reverse
+    // from the current visual position, not the proposed destination.
+    void returnToSlot() {
+        if (endRoom!=null) endRoom.run();
+        roomFraction=-1;
+        projectedY=slotTop;
+        durationNs=0;
+        slotShifted.run();
+    }
+
+    void previewRoom(float next) {
+        roomPulse=0;
+        roomFraction=0;
+        projectedY=next;
+        slotShifted.run();
     }
 
     void shiftMini(float y) {
@@ -939,6 +960,7 @@ final class Motion {
     }
 
     private void landAnimation() {
+        roomFraction=-1;
         tapFraction=-1;
         dropping=false;
         x=targetX; y=targetY; scale=targetScale;
@@ -955,7 +977,7 @@ final class Motion {
         return true;
     }
 
-    // A one-way lease on just the horizontal animation. No TaskWindow,
+    // A one-way lease on a single-axis animation. No TaskWindow,
     // gesture, slot or WindowManager state is accessed by the other queue.
     // Publish the phase only after the transaction was accepted. Revocation
     // serializes with that write; it does not wait for a callback or a frame.
@@ -980,7 +1002,14 @@ final class Motion {
         private boolean resumeLinked,retired,primed,sidebar,skipped,spaced;
         private float fraction;
 
+        final boolean vertical;
+
         Linked(long start,long duration,float hz,float from,float to) {
+            this(start,duration,hz,from,to,false);
+        }
+
+        private Linked(long start,long duration,float hz,float from,float to,boolean vertical) {
+            this.vertical=vertical;
             startNs=start; durationNs=duration;
             this.from=from; this.to=to;
             linked60=hz>=59 && hz<=61;
@@ -1004,7 +1033,7 @@ final class Motion {
         synchronized boolean spaced() { return spaced; }
 
         private synchronized boolean prime(long now,Writer writer,boolean side,long delay) {
-            if (retired || !linked60 || linkedPulse!=Long.MIN_VALUE || now<startNs ||
+            if (retired || vertical || !linked60 || linkedPulse!=Long.MIN_VALUE || now<startNs ||
                     now-startNs>=durationNs) return false;
             advance(now,writer,false,delay);
             sidebar=side;
@@ -1016,6 +1045,14 @@ final class Motion {
 
         synchronized boolean submit(long now,Writer writer,boolean pending) {
             if (retired || fraction>=1) return false;
+            if (vertical) {
+                if (now<=startNs || now<=linkedPulse) return true;
+                float f=roomStep(now-startNs,durationNs,fraction);
+                writer.position(f>=1 ? to : from+(to-from)*f);
+                fraction=f;
+                linkedPulse=now;
+                return f<1;
+            }
             return pulse(now,writer,pending);
         }
 
@@ -1075,6 +1112,26 @@ final class Motion {
         }
     }
 
+    Linked roomTrack() {
+        if (roomFraction!=0 || !animating() || mode!=Mode.MINI ||
+                startX!=targetX || startY>=targetY || startScale!=targetScale ||
+                extraX!=0 || projectedY!=targetY || targetScale!=slotScale) return null;
+        return new Linked(startNs,durationNs,60,startY,targetY,true);
+    }
+
+    private static float spring(long elapsed,long duration) {
+        float t=7f*elapsed/duration;
+        return (float)((1-(1+t)*Math.exp(-t))/(1-8*Math.exp(-7)));
+    }
+
+    // Bound a late step to one normal peak, subject to the original deadline.
+    private static float roomStep(long elapsed,long duration,float prior) {
+        if (elapsed>=duration) return 1;
+        long remaining=1+(duration-elapsed)/FRAME_60;
+        float limit=Math.max(.22f,(1-prior)/remaining);
+        return Math.max(prior,Math.min(spring(elapsed,duration),prior+limit));
+    }
+
     Linked horizontal() {
         return animating() && startY==targetY ? linked : null;
     }
@@ -1086,7 +1143,13 @@ final class Motion {
 
     void reclaim(Linked track) {
         float submitted=track.revoke();
-        if (linked==track && animating()) applyLinked(submitted);
+        if (track.vertical) {
+            if (roomFraction<0 || !animating() || startNs!=track.startNs ||
+                    startY!=track.from || targetY!=track.to) return;
+            roomFraction=submitted;
+            roomPulse=track.linkedPulse;
+            applyLinked(submitted);
+        } else if (linked==track && animating()) applyLinked(submitted);
     }
 
     void stepLinked(long now) {
@@ -1140,8 +1203,11 @@ final class Motion {
             tapPulse=now;
             tapFraction=f;
         } else {
-            float t=7f*elapsed/durationNs;
-            f=(float)((1-(1+t)*Math.exp(-t))/(1-8*Math.exp(-7)));
+            if (roomFraction>=0 && frame) {
+                if (now<=roomPulse) return;
+                roomPulse=now;
+                roomFraction=f=roomStep(elapsed,durationNs,roomFraction);
+            } else f=spring(elapsed,durationNs);
         }
         x=startX+(targetX-startX)*f;
         y=startY+(targetY-startY)*f;

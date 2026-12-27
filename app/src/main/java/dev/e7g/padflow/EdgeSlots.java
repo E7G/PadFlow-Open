@@ -177,7 +177,78 @@ final class EdgeSlots {
     int keyboardTop() { return imeTop; }
     private boolean stacksDirty=true;
 
+    // A clover swipe can spend several frames between Shell appearance and
+    // OPEN finish. Lend the next position to one idle mini during that gap.
+    // Keep the real reservation until the incoming task actually docks.
+    private record Room(Motion incoming,Motion peer,boolean right,float next) {}
+    private Room room;
+    private boolean heldRoom;
+
+    boolean stageRoom(Motion incoming,RecentLanding.Stage stage) {
+        if (room!=null || imeTop!=Integer.MAX_VALUE || occupied.size()!=1 ||
+                visible.size()!=1 || incoming.mode!=Motion.Mode.NORMAL) return false;
+        Motion p=occupied.get(0);
+        boolean right=stage.side()==1;
+        float gap=6*p.density,first=p.top+2*gap;
+        float next=first+p.h*p.slotScale+gap;
+        if (p==incoming || p!=visible.get(0) || p.slotUser!=stage.user() ||
+                p.slotRotation!=stage.rotation() || p.slotRightEdge!=right ||
+                p.density!=incoming.density || p.w!=stage.width() || p.h!=stage.height() ||
+                p.displayWidth!=(stage.rotation()==1 ? 1920 : 1200) ||
+                p.displayHeight!=(stage.rotation()==1 ? 1200 : 1920) ||
+                !p.miniTranslationOnly() || p.y!=first || p.slotTop!=first ||
+                p.projectedY!=first || p.projectedScale!=p.slotScale ||
+                p.slotScale!=p.scale || p.x!=p.projectedX ||
+                next+p.h*p.scale>p.bottom-2*gap || p.canShift==null ||
+                p.slotShifted==null || !p.canShift.getAsBoolean()) return false;
+        heldRoom=false;
+        room=new Room(incoming,p,right,next);
+        p.previewRoom(next);
+        return true;
+    }
+
+    void cancelRoom(Motion incoming) {
+        if (room==null || room.incoming!=incoming) return;
+        Motion p=room.peer;
+        room=null;
+        if (!heldRoom) p.returnToSlot();
+    }
+
+    // A grab owns the pose, not the arriving app's corner. Until the
+    // finger chooses a new slot, keep the staged destination for the
+    // matching OPEN only. Cancellation must not animate over a real drag.
+    void grabbed(Motion m) {
+        if (room!=null && room.peer==m) {
+            heldRoom=true;
+            m.projectedY=m.slotTop;
+        }
+    }
+
+    private void unstage(Motion m) {
+        if (room!=null && room.peer==m) {
+            room=null;
+            m.projectedY=m.slotTop;
+        }
+    }
+
+    private void resolveRoom(Motion m,boolean right,float requested,boolean active) {
+        Room r=room;
+        if (r==null) return;
+        Motion p=r.peer;
+        if (m==p) { unstage(p); return; }
+        if (active && m==r.incoming && m.mode==Motion.Mode.MINI && r.right==right &&
+                p.slotUser==m.slotUser && p.slotRotation==m.slotRotation && sameLayout(p,m) &&
+                p.w==m.w && p.h==m.h && m.scale==p.slotScale && requested==p.slotTop &&
+                p.projectedY==(heldRoom ? p.slotTop : r.next) &&
+                !rail.blocks(m,right,p.slotLeft,p.slotRight)) {
+            room=null;
+            p.shiftMini(r.next);
+        } else cancelRoom(r.incoming);
+    }
+
     void forget(Motion m) {
+        unstage(m);
+        cancelRoom(m);
         if (occupied.remove(m)) {
             stacksDirty=true;
             if (imeTop!=Integer.MAX_VALUE) project(null);
@@ -187,6 +258,7 @@ final class EdgeSlots {
 
     void keyboard(int top) {
         if (imeTop==top) return;
+        if (room!=null) cancelRoom(room.incoming);
         imeTop=top;
         project(null,keyboardChanged==null);
         if (keyboardChanged!=null) keyboardChanged.run();
@@ -260,6 +332,7 @@ final class EdgeSlots {
     }
 
     boolean place(Motion m,boolean right,float requested,float minY,float maxY,float gap,boolean active) {
+        resolveRoom(m,right,requested,active);
         m.projectionPending=false;
         stacksDirty=true;
         occupied.remove(m);

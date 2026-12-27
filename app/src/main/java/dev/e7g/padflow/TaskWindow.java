@@ -155,9 +155,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         m.canShift=()->idle() && barTransition==null && !landing.pending() && !miniTap.pending() &&
                 m.visualMode()==Motion.Mode.MINI && !m.departing() &&
                 getBooleanField(currentInfo,"isVisible") && !locked();
+        m.endRoom=()->{ if (driver!=null && driver.track.vertical) stopDriver(); };
         m.slotShifted=()->{
             if (ValueAnimator.areAnimatorsEnabled()) m.resumeMini(System.nanoTime());
-            request();
+            if (!driveRoom()) request();
         };
         slop=config.getScaledTouchSlop();
         maxVelocity=config.getScaledMaximumFlingVelocity();
@@ -1457,6 +1458,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (arrival.active() && header!=null) header.releaseMiniPress();
         arrival.clear();
         if (arrivingSide<0) return;
+        slots.cancelRoom(m);
         arrivingSide=-1;
         handler.removeCallbacks(expireArrival);
         if (!closed && header!=null && m.mode==Motion.Mode.NORMAL) request();
@@ -1597,6 +1599,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             standby=candidate;
             candidate=null;
             ShellEntry.liftPhase(17);
+            if (ValueAnimator.areAnimatorsEnabled() && slots.stageRoom(m,stage))
+                ShellEntry.liftPhase(24);
         } catch (RuntimeException | LinkageError unavailable) {
             // The ordinary visible install is independent of this preparation.
         } finally {
@@ -1618,6 +1622,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void clearStandby() {
+        slots.cancelRoom(m);
         handler.removeCallbacks(prime);
         handler.removeCallbacks(expirePrime);
         if (standby!=null) standby.release();
@@ -2524,12 +2529,30 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // The reorder requested on DOWN can arrive after OPEN finished.
     // A same-bounds CHANGE can still reset the leash at BOTH ends.
     void reorderGrab(RunningTaskInfo info,Object change,SurfaceControl.Transaction tx,boolean end) {
-        if ((grabbed==null && previewToken==null && sidebarSent<0) || tx==null ||
+        boolean mini=source!=null && source==header && grip==Motion.Grip.MOVE &&
+                !closed && drawn==Motion.Mode.MINI && m.miniTranslationOnly() &&
+                pending.isEmpty() && !commit && !entry.active() && !viewport.adjusted &&
+                !cover.active() && offsetX==0 && offsetY==0 && imeCrop==0 && task.isValid() &&
+                slots.keyboardTop()==Integer.MAX_VALUE && barTransition==null && driver==null;
+        if ((!mini && grabbed==null && previewToken==null && sidebarSent<0) || tx==null ||
                 !token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
                 callMethod(change,"getParent")!=null ||
                 (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation")) return;
         Rect original=(Rect)callMethod(change,"getStartAbsBounds");
         if (original==null || !original.equals(callMethod(change,"getEndAbsBounds"))) return;
+        if (mini) {
+            // Keep the last held mini pose through both transactions of
+            // an isolated same-bounds CHANGE. Never force visibility or focus.
+            int displayRotation=context.getDisplay().getRotation();
+            if (bounds.equals(original) && (int)callMethod(change,"getEndRotation")==rotation &&
+                    displayRotation==rotation && getIntField(info,"userId")==m.slotUser &&
+                    sameBounds(liveVisibleTask()) && !locked()) {
+                tx.setScale(task,m.scale,m.scale).setPosition(task,m.x,m.y);
+                TaskCurve.apply(tx,task,m.bufferRadius(false));
+                ShellEntry.liftPhase(end ? 27 : 26);
+            }
+            return;
+        }
         if (grabbed==null && previewToken==null && correctSidebarOrigin(original)) {
             tx.setPosition(task,slideTo.left,slideTo.top);
             if (previewEvents++<20) android.util.Log.d("PadFlowPlace",end ?
@@ -2958,6 +2981,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         e.getPointerCount()==1 && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
                         e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER && (e.getFlags()&3)==0)
                     first=coverPress;
+                if (driver!=null && driver.track.vertical) { stopDriver(); request(); }
                 nativeContact=true;
                 cancelCover();
             }
@@ -3434,6 +3458,29 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Only a verified resting parent can travel without a grip/layout
     // update. Keep the animation transaction separate from the Shell one.
+    private boolean driveRoom() {
+        if (driver!=null || scheduled || source!=null || commit || closed || header==null ||
+                !pending.isEmpty() || drawn!=Motion.Mode.MINI || !transformed ||
+                viewport.adjusted || imeCrop!=0 || offsetX!=0 || offsetY!=0 ||
+                barTransition!=null || leadAlpha || landing.pending() || pullTarget.active() ||
+                !bubbleHit.empty() || veil.visible() || veil.moving() || !task.isValid()) return false;
+        Motion.Linked track=m.roomTrack();
+        if (track==null) return false;
+        try {
+            Handler animator=ShellEntry.animationHandler(decor);
+            if (animator==null || animator.getLooper()==handler.getLooper() ||
+                    animator.getLooper()==Looper.getMainLooper()) return false;
+            SlideDriver next=new SlideDriver(track,task,m.x,handler,this::slideReturned);
+            driver=next;
+            if (handler.postDelayed(next.returnToShell,232) && animator.post(next)) {
+                ShellEntry.liftPhase(25);
+                return true;
+            }
+        } catch (RuntimeException | LinkageError unavailable) { /* Shell fallback */ }
+        stopDriver();
+        return false;
+    }
+
     private boolean driveSlide(Handler animator,long stamp) {
         if (animator==null || animator.getLooper()==handler.getLooper() ||
                 animator.getLooper()==Looper.getMainLooper() || !canPositionLinked()) return false;
@@ -3488,6 +3535,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void slideReturned(SlideDriver sender) {
         if (sender!=driver) return;
+        if (sender.track.vertical) {
+            stopDriver();
+            if (!closed && header!=null && source==null && task.isValid()) request();
+            return;
+        }
         boolean pure=canPositionLinked() && task.isValid();
         stopDriver();
         // A layout commit, including a timeout fallback, still belongs to
@@ -3504,7 +3556,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         final Motion.Linked track;
         final SurfaceControl task;
         final SurfaceControl.Transaction transaction=new SurfaceControl.Transaction();
-        final float y;
+        final float fixed;
         final Handler shell;
         final Runnable returnToShell;
         private Choreographer clock;
@@ -3515,9 +3567,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         private volatile long queueDelay=-1000;
         private int count;
 
-        SlideDriver(Motion.Linked track,SurfaceControl task,float y,Handler shell,
+        SlideDriver(Motion.Linked track,SurfaceControl task,float fixed,Handler shell,
                     java.util.function.Consumer<SlideDriver> returned) {
-            this.track=track; this.task=task; this.y=y; this.shell=shell;
+            this.track=track; this.task=task; this.fixed=fixed; this.shell=shell;
             returnToShell=()->returned.accept(this);
         }
 
@@ -3553,7 +3605,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 transaction.addTransactionCommittedListener(Runnable::run,receipt::confirm);
             } catch (RuntimeException | LinkageError unavailable) { watch=false; }
             if (id>=0) transaction.setFrameTimeline(id);
-            transaction.setPosition(task,x,y).apply();
+            if (track.vertical) transaction.setPosition(task,fixed,x).apply();
+            else transaction.setPosition(task,x,fixed).apply();
             long now=System.nanoTime();
             if (watch) receipt.sent(now);
             if (count++>0) longest=Math.max(longest,now-last);
