@@ -111,6 +111,37 @@ final class OpenFocus {
         }
     }
 
+    // Shell can reset BOTH axes of a projected task during an otherwise
+    // stationary TO_FRONT. Only the CHANGE matched on start may finish it.
+    static final class Front {
+        private final long down;
+        private final int turn;
+        private java.lang.ref.WeakReference<Object> owner;
+        float x,y,sx,sy;
+
+        Front(long now,int rotation,float x,float y,float sx,float sy) {
+            down=now;
+            turn=rotation;
+            submit(x,y,sx,sy);
+        }
+
+        boolean fresh(long now) { return now>=down && now-down<540; }
+
+        void submit(float left,float top,float width,float height) {
+            x=left; y=top; sx=width; sy=height;
+        }
+
+        boolean accept(Object change,boolean end,long now,int rotation) {
+            if (change==null || turn!=rotation || turn<0 || turn>3 || !fresh(now) ||
+                    !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(sx) ||
+                    !Float.isFinite(sy) || sx<=0 || sy<=0) return false;
+            if (end) return owner!=null && owner.get()==change;
+            if (owner!=null) return false;
+            owner=new java.lang.ref.WeakReference<>(change);
+            return true;
+        }
+    }
+
     // A DOWN retires placement, but OPEN may still write the old origin.
     // Hold only the last submitted transform, never a future drag target.
     static final class Grab {

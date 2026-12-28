@@ -7,6 +7,37 @@ public class OpenFocusTest {
     private final OpenFocus gate=new OpenFocus();
     private final Object a=new Object(),b=new Object();
 
+    @Test public void frontTapPreservesBothAxesUntilItsOwnFinish() {
+        OpenFocus.Front f=new OpenFocus.Front(5,1,1878,220,112f/633,112f/1057);
+        assertFalse(f.accept(a,true,6,1));
+        assertTrue(f.accept(a,false,7,1));
+        assertNotEquals(f.sx,f.sy,0);
+        assertFalse(f.accept(a,false,8,1));
+        assertFalse(f.accept(b,true,9,1));
+        f.submit(1732,200,148f/633,223f/1057);
+        assertTrue(f.accept(a,true,10,1));
+        assertEquals(1732,f.x,0);
+        assertEquals(200,f.y,0);
+        assertEquals(148f/633,f.sx,0);
+        assertEquals(223f/1057,f.sy,0);
+    }
+
+    @Test public void frontRejectsStaleOrRotatedPressAndBadTransform() {
+        OpenFocus.Front f=new OpenFocus.Front(20,1,645,49,.88f,.88f);
+        assertFalse(f.accept(null,false,21,1));
+        assertFalse(f.accept(a,false,19,1));
+        assertFalse(f.accept(a,false,21,0));
+        assertFalse(f.accept(a,false,560,1));
+        f.submit(0,0,0,1);
+        assertFalse(f.accept(a,false,22,1));
+        f.submit(0,Float.NaN,1,1);
+        assertFalse(f.accept(a,false,23,1));
+        f.submit(645,49,.88f,.88f);
+        assertTrue(f.accept(a,false,24,1));
+        assertFalse(f.accept(a,true,25,2));
+        assertFalse(f.accept(a,true,560,1));
+    }
+
     private SideLanding.Plan plan() {
         return new SideLanding.Plan(100,1,1920,1200,718,888,1159,b,0,601,156,718,888);
     }

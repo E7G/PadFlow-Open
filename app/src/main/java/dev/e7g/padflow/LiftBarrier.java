@@ -5,48 +5,18 @@ import java.util.function.BooleanSupplier;
 /** Per-switch receipt. A late host frame can only mark its own receipt; it has
  * no reference to the launcher, task objects, or a runnable that opens a window. */
 final class LiftBarrier implements Runnable {
-    // Keep the first clover gesture serial unless the host has committed
-    // a frame after settle. A dropped cover disallows this exception.
+    // A frame commit alone cannot prove a cold card will keep its binding.
+    // Wait for the normal ready-chip path on first use and after cover loss.
     static final class Startup {
-        private boolean warm,first=true;
+        private boolean warm;
         boolean serial(boolean clover) { return clover && !warm; }
-        boolean coldCandidate() { return first; }
-        // Returning a borrowed layer can invalidate the first grid tile
-        // even after a committed pose. Keep the cold handoff serial.
-        void stackedLanding() { first=false; }
-        void submitted() { warm=true; first=false; }
-        void lostCover() { warm=false; first=false; }
+        boolean canPrepare(boolean clover,boolean ready,boolean attempted) {
+            return !ready && !attempted && !serial(clover);
+        }
+        void submitted() { warm=true; }
+        void lostCover() { warm=false; }
         static boolean current(long release,long generation,Object expected,Object actual) {
             return release==generation && expected==actual;
-        }
-    }
-
-    // A launcher's first grid layout can replace the running card. Keep
-    // this token per release, never treat a render callback as permission
-    // to open a task. The normal ownership checks must also pass.
-    static final class Settled {
-        private final int task,width,height;
-        private final long generation,settled;
-        private long committed=-1;
-
-        Settled(int task,int width,int height,long generation,long settled) {
-            this.task=task;
-            this.width=width;
-            this.height=height;
-            this.generation=generation;
-            this.settled=settled;
-        }
-
-        boolean commit(long now) {
-            if (committed>=0 || now<settled || now-settled>48) return false;
-            committed=now;
-            return true;
-        }
-
-        boolean matches(int id,int w,int h,long current,long now) {
-            return committed>=0 && now>=committed && now-committed<=16 && now-settled<=48 &&
-                    task>=0 && task==id && width>0 && height>0 && width==w && height==h &&
-                    generation==current;
         }
     }
 

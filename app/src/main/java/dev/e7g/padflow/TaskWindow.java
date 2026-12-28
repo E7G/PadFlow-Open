@@ -84,6 +84,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private Object previewToken;
     private boolean returningPull;
     private OpenFocus.Grab grabbed,settledGrab;
+    private OpenFocus.Front pressFront;
     private static int firstPositions,bridges,liftReports;
     private int heldLifts,joinedLifts,promptLifts;
     private final OpenFocus.Start titleStart=new OpenFocus.Start();
@@ -933,6 +934,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             titleStart.sent(System.nanoTime(),m.x,viewport.y,pulse!=null,
                     pulse==null ? -1 : pulse.getFrameTimeNanos());
         }
+        if (pressFront!=null && changeTask)
+            submittedFront(m.lift.left(m.x,m.w*m.scaleX())+offsetX,viewport.y+offsetY,sx,sy);
         if (grabbed!=null && changeTask)
             grabbed.submitted(m.lift.left(m.x,m.w*m.scaleX())+offsetX,viewport.y+offsetY,sx,sy);
         if (corner && changeTask && !viewport.adjusted && imeCrop==0 && m.lift.factor==1)
@@ -1347,12 +1350,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return null;
     }
 
-    private OpenFocus.Dispatch focus(boolean titleFinger) {
+    private OpenFocus.Dispatch focus(boolean titleFinger) { return focus(titleFinger,false); }
+
+    private OpenFocus.Dispatch focus(boolean titleFinger,boolean headerDown) {
         if (getBooleanField(currentInfo,"isFocused")) return null;
         Object service=titleFinger ? directTitleService() : null;
         if (service!=null) return focusTitle(service,true);
         Class<?> reason=findClass("com.android.wm.shell.desktopmode.DesktopModeEventLogger$Companion$UnminimizeReason",
                 decor.getClass().getClassLoader());
+        // A parked icon and a rotated, fitted window can both have
+        // perfectly unchanged WM bounds but a different Surface transform.
+        if (headerDown && idle() && frontReady() && (hasTab() ||
+                (drawn==Motion.Mode.NORMAL && m.atHome() &&
+                        (m.x!=bounds.left || m.y!=bounds.top || m.scaleX()!=1 || m.scale!=1))))
+            pressFront=new OpenFocus.Front(SystemClock.elapsedRealtime(),rotation,m.x,m.y,m.scaleX(),m.scale);
         callMethod(getObjectField(decor,"mDesktopTasksController"),"moveTaskToFront",
                 currentInfo,null,getStaticObjectField(reason,"UNKNOWN"));
         return null;
@@ -2215,6 +2226,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!bounds.equals(callMethod(change,"getStartAbsBounds"))) return tabSkip(7);
         if (!bounds.equals(callMethod(change,"getEndAbsBounds"))) return tabSkip(8);
         if (locked()) return tabSkip(9);
+        if (!projectionDisplay()) return tabSkip(10);
+        return new Point(Math.round(m.x),Math.round(m.y));
+    }
+
+    private boolean projectionDisplay() {
         // DisplayController replaces its configuration context on rotation.
         // The one captured at onTaskAppeared can still report the old turn.
         // Re-read both members of the current display record, not a cached
@@ -2222,11 +2238,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         Context live=(Context)callMethod(displays,"getDisplayContext",0);
         Object layout=callMethod(displays,"getDisplayLayout",0);
         android.view.Display display=live==null ? null : live.getDisplay();
-        if (display==null || display.getDisplayId()!=0 || layout==null ||
-                !SideArrival.parkedDisplay(rotation,m.slotRotation,display.getRotation(),
+        return display!=null && display.getDisplayId()==0 && layout!=null &&
+                SideArrival.parkedDisplay(rotation,m.slotRotation,display.getRotation(),
                         getIntField(layout,"mRotation"),m.displayWidth,m.displayHeight,
-                        getIntField(layout,"mWidth"),getIntField(layout,"mHeight"))) return tabSkip(10);
-        return new Point(Math.round(m.x),Math.round(m.y));
+                        getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
     }
 
     private static Point tabSkip(int reason) {
@@ -2743,6 +2758,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (previewToken!=null && previewToken.equals(incoming)) cancelPreview();
     }
 
+    private boolean frontReady() {
+        return !closed && header!=null && !exiting && !m.departing() && !commit && pending.isEmpty() &&
+                !entry.active() && !cover.active() && !viewport.adjusted && imeCrop==0 && offsetX==0 &&
+                offsetY==0 && slots.keyboardTop()==Integer.MAX_VALUE && barTransition==null &&
+                driver==null && previewToken==null && grabbed==null && task.isValid();
+    }
+
+    // UP can beat Shell. Follow the transform actually submitted by
+    // the animation; neither the next spring sample nor the DOWN pose.
+    private void submittedFront(float x,float y,float sx,float sy) {
+        if (pressFront.fresh(SystemClock.elapsedRealtime())) pressFront.submit(x,y,sx,sy);
+        else pressFront=null;
+    }
+
     // The reorder requested on DOWN can arrive after OPEN finished.
     // A same-bounds CHANGE can still reset the leash at BOTH ends.
     Point reorderGrab(RunningTaskInfo info,Object change,SurfaceControl.Transaction tx,boolean end) {
@@ -2751,12 +2780,25 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 pending.isEmpty() && !commit && !entry.active() && !viewport.adjusted &&
                 !cover.active() && offsetX==0 && offsetY==0 && imeCrop==0 && task.isValid() &&
                 slots.keyboardTop()==Integer.MAX_VALUE && barTransition==null && driver==null;
-        if ((!mini && grabbed==null && previewToken==null && sidebarSent<0) || tx==null ||
+        if ((!mini && pressFront==null && grabbed==null && previewToken==null && sidebarSent<0) || tx==null ||
                 !token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
                 callMethod(change,"getParent")!=null ||
                 (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation")) return null;
         Rect original=(Rect)callMethod(change,"getStartAbsBounds");
         if (original==null || !original.equals(callMethod(change,"getEndAbsBounds"))) return null;
+        OpenFocus.Front front=pressFront;
+        if (front!=null && !mini && bounds.equals(original) && frontReady() &&
+                getIntField(info,"userId")==m.slotUser && callMethod(change,"getSnapshot")==null &&
+                callMethod(change,"getTopCompatActivityLeash")==null &&
+                projectionDisplay() && !locked() && sameBounds(liveVisibleTask()) &&
+                front.accept(change,end,SystemClock.elapsedRealtime(),rotation)) {
+            tx.setScale(task,front.sx,front.sy).setPosition(task,front.x,front.y);
+            TaskCurve.apply(tx,task,m.bufferRadius(false)/m.lift.factor);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.frontPose",end ? 2 : 1);
+            if (!end) return new Point(Math.round(front.x),Math.round(front.y));
+            pressFront=null;
+            return null;
+        }
         if (mini) {
             // Keep the last held mini pose through both transactions of
             // an isolated same-bounds CHANGE. Never force visibility or focus.
@@ -3319,6 +3361,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // A menu tap isn't a new resize. Let the old buffer stay
                 // covered until its actual commit, even on a slow redraw.
                 if (startGrip!=Motion.Grip.MOVE) veil.interruptDraw();
+                pressFront=null;
                 boolean titleFinger=startGrip==Motion.Grip.MOVE && slideFinger(view,e);
                 // A real DOWN is taking this slide anyway. Reclaim before
                 // the focus IPC so the animator cannot move the grip while
@@ -3335,7 +3378,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (borrowedDrag!=null) {
                     ShellEntry.liftPhase(50);
                     miniGrab.begin(e.getEventTimeNanos(),context.getDisplay().getRefreshRate());
-                } else order=focus(titleFinger);
+                } else order=focus(titleFinger,view==header && startGrip==Motion.Grip.MOVE);
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
@@ -3508,8 +3551,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (directTouch && dragged && TitleDrop.target(lastZone) && simpleMove() &&
                         !m.pinsOnRelease(x,y,velocity.vx,velocity.vy)) {
                     RunningTaskInfo live=focusedTask();
-                    int displayRotation=context.getDisplay().getRotation();
-                    if (live==null || locked() || !task.isValid() || rotation!=displayRotation) {
+                    // A rotated root may retain its original task bounds.
+                    // Use the same live display pair as the focus handoff.
+                    if (android.os.Trace.isEnabled()) {
+                        int originalTurn=context.getDisplay().getRotation();
+                        android.os.Trace.setCounter("PadFlow.titleOldTurn",rotation==originalTurn ? 0 : 1);
+                    }
+                    if (live==null || locked() || !task.isValid() || !projectionDisplay()) {
                         recover(); return false;
                     }
                     if (lastZone==CornerDrop.FULL) finish(Motion.Action.FULL);
@@ -3646,6 +3694,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         frame.setPosition(task,left,m.y).apply();
         traceGrip(titleStart.early() ? 6 : 2);
         transformed=m.lift.factor!=1 || m.x!=bounds.left || m.y!=bounds.top;
+        if (pressFront!=null) submittedFront(left,m.y,m.lift.factor,m.lift.factor);
         if (grabbed!=null) grabbed.submitted(left,m.y,m.lift.factor,m.lift.factor);
         samples.reset();
         if (bridges<8) {
@@ -3788,9 +3837,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 traceGrip(titleStart.changed(samples.x,samples.y) ? 4 : 5);
                 titleStart.sent(System.nanoTime(),samples.x,samples.y,true,tick);
             }
-            if (grabbed!=null) {
+            if (grabbed!=null || pressFront!=null) {
                 float scale=m.scale*m.lift.factor;
-                grabbed.submitted(m.lift.left(samples.x,m.w*m.scale),samples.y,scale,scale);
+                float left=m.lift.left(samples.x,m.w*m.scale);
+                if (pressFront!=null) submittedFront(left,samples.y,scale,scale);
+                if (grabbed!=null) grabbed.submitted(left,samples.y,scale,scale);
             }
         } catch (Throwable failure) { fail(failure); }
     }
