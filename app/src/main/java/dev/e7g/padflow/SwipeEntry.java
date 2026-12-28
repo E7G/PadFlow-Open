@@ -417,7 +417,7 @@ final class SwipeEntry {
         if (signalled==ready) return;
         signalled=ready;
         hint.point(lastX,lastY,lift,ready);
-        shadePeers(lift.peerAlpha(ready),ready);
+        shadePeers(gridAlpha(ready),ready);
         if (ready) {
             releaseOverscroll();
             OverviewEntry.stage(67108864,"corner ready");
@@ -1539,7 +1539,7 @@ final class SwipeEntry {
             }
             // Do not force a second grid scan for an unchanged ready pose.
             // The host's accepted target still forces a fresh collection.
-            shadePeers(lift.peerAlpha(false),false);
+            shadePeers(gridAlpha(green),false);
             greenReach=green && shortTrip;
             confirmedLeft=green && greenLeft && lift.leftTarget();
             releaseGeneration=RemoteDock.generation();
@@ -1562,7 +1562,7 @@ final class SwipeEntry {
         }
         trackStill();
         trackGuide();
-        shadePeers(lift.peerAlpha(signalled),false);
+        shadePeers(gridAlpha(signalled),false);
         hint.point(lastX,lastY,lift,signalled);
         if (lift.mix>0 || wasFollowing) {
             wasFollowing=lift.mix>0;
@@ -1998,6 +1998,7 @@ final class SwipeEntry {
         boolean apply(float next) {
             if (view.getTransitionAlpha()!=alpha || view.getParent()!=overview ||
                     view.getAnimation()!=null || view==card) return false;
+            if (alpha==0 && next==0) return true;
             int w=view.getWidth(),h=view.getHeight();
             if (alpha==next && width==w && height==h) return true;
             Matrix current=view.getAnimationMatrix();
@@ -2016,8 +2017,9 @@ final class SwipeEntry {
                     scaled=false;
                 }
             }
-            width=w;
-            height=h;
+            // Hidden frames retain the previous matrix. Keep its actual
+            // dimensions too, so retreat after resize recomputes the pivot.
+            if (next!=0) { width=w; height=h; }
             view.setTransitionAlpha(next);
             if (next==0 && alpha!=0 && view.getClass()==groupedPeer &&
                     android.os.Trace.isEnabled() && view.getTransitionAlpha()==0)
@@ -2046,6 +2048,19 @@ final class SwipeEntry {
     private boolean collectPeers;
     private int childCount;
 
+    private float gridAlpha(boolean confirmed) {
+        return lift.peerAlpha(confirmed,QUICK_GUIDE ? rotation : -1,peerAlpha==0);
+    }
+
+    // One receipt per transition, not a list of cards or applications.
+    private boolean gridQuiet;
+    private void noteGrid(boolean hidden) {
+        if (gridQuiet==hidden) return;
+        gridQuiet=hidden;
+        if (android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.peerGrid",hidden ? (finishing ? 2 : 1) : 0);
+    }
+
     // Many MOVE events can arrive before one traversal. Only draw the
     // latest depth; cancellation restores the original views immediately.
     private void shadePeers(float alpha,boolean refresh) {
@@ -2071,6 +2086,10 @@ final class SwipeEntry {
                 restorePeers();
                 return true;
             }
+            // The last live tile can arrive between the ready signal and
+            // this traversal. Never schedule an extra traversal for it.
+            if (!finishing && signalled && QUICK_GUIDE && rotation==0)
+                peerAlpha=gridAlpha(true);
             for (int i=peers.size()-1;i>=0;i--) {
                 Peer peer=peers.get(i);
                 if (!peer.apply(peerAlpha)) {
@@ -2099,6 +2118,8 @@ final class SwipeEntry {
                     else peer.release();
                 }
             }
+            if (peerAlpha!=0 || peers.isEmpty()) noteGrid(false);
+            else if (!gridQuiet && peers.get(0).view.getTransitionAlpha()==0) noteGrid(true);
         } catch (RuntimeException | LinkageError failure) {
             restorePeers();
             ShellEntry.report(failure);
@@ -2114,6 +2135,7 @@ final class SwipeEntry {
         peers.clear();
         relinquished.clear();
         peerAlpha=1;
+        noteGrid(false);
     }
 
     private void clear() {

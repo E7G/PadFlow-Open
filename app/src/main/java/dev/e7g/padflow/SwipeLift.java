@@ -921,6 +921,15 @@ final class SwipeLift {
     // The projected clock and early cover are calibrated for rightward motion only.
     boolean rightReach() { return corner==1 && fadePeers(); }
 
+    float peerAlpha(boolean confirmed,int rotation,boolean hidden) {
+        // A green, already compact upright tile no longer needs the faint
+        // grid behind it. Never start hiding on UP before Quickstep decides.
+        if (confirmed && quick && paused && anchored && fadePeers() && mix==1 &&
+                columnGrip==corner && LiftCue.portraitLane(width,height,radius,rotation) &&
+                (released ? hidden : compactHold && currentReach()==1)) return 0;
+        return peerAlpha(confirmed);
+    }
+
     // Only quiet the other cards. The running task and split picker
     // retain their own transforms. No timer: retract on the same MOVE.
     float peerAlpha(boolean confirmed) {

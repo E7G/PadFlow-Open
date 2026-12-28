@@ -142,6 +142,50 @@ public class SwipeLiftTest {
         assertTrue(SwipeLift.changeDepth(.015f,.35f,false));
     }
 
+    @Test public void greenColumnClearsPeersBeforeUpAndKeepsThemOffThroughHandoff() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            assertTrue(s.ready(260));
+            assertEquals(.015f,s.peerAlpha(true,0,false),0); // No painted pose yet.
+            assertTrue(s.project(42,0,0,1200,1920,261));
+            assertEquals(.06f,s.peerAlpha(false,0,false),0);
+            for (int rotation:new int[]{-1,1,2,3})
+                assertEquals(.015f,s.peerAlpha(true,rotation,false),0);
+            assertEquals(0,s.peerAlpha(true,0,false),0);
+            s.releaseAt(x+(x<600?16:-16),1292,290,false,false,true);
+            assertEquals(0,s.peerAlpha(true,0,true),0);
+            assertEquals(.015f,s.peerAlpha(true,0,false),0);
+            s.destination(true);
+            assertEquals(0,s.peerAlpha(true,0,true),0);
+            s.destination(false);
+            assertEquals(1,s.peerAlpha(true,0,true),0);
+        }
+    }
+
+    @Test public void quietPeersReappearOnLossOfPauseWriteOrCorner() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            assertTrue(s.project(42,0,0,1200,1920,241));
+            assertTrue(s.peerAlpha(true,0,false)>0);
+            s.pause(true);
+            assertEquals(0,s.peerAlpha(true,0,false),0);
+            s.rejectWrite();
+            assertTrue(s.peerAlpha(true,0,true)>0);
+            assertTrue(s.project(42,0,0,1200,1920,248));
+            s.pause(false);
+            assertTrue(s.peerAlpha(false,0,true)>0);
+            s.pause(true);
+            assertEquals(0,s.peerAlpha(true,0,false),0);
+            s.move(1200-x,1280,264);
+            assertTrue(s.peerAlpha(true,0,true)>0);
+            s.move(600,1280,285);
+            assertEquals(1,s.peerAlpha(false,0,true),0);
+            s.clear();
+            assertEquals(1,s.peerAlpha(true,0,true),0);
+        }
+    }
+
     @Test public void onlyConfirmedCornerLandingCanHideTheGridPeers() {
         for (boolean paused:new boolean[]{false,true})
             for (int x:new int[]{590,960,1330}) {
