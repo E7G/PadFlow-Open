@@ -65,6 +65,9 @@ final class FullscreenBridge implements Runnable {
                         if (fade!=null && fade.id==a.id) fade.follow(start,leash);
                         p.args[0]=local;
                         p.args[4]=pos;
+                        // Some ready callbacks precede onTaskVanished. In that
+                        // order the animator itself owns the reset, not the timer.
+                        if (restore!=null && restore.exit==a) restore.clear();
                     } catch (Throwable e) { run(); ShellEntry.report(e); }
                 }
             });
@@ -284,10 +287,24 @@ final class FullscreenBridge implements Runnable {
 
     boolean joinSwitch(Handler owner,Object organizer,SurfaceControl leash,RunningTaskInfo task,
                        Object token,Rect full) {
+        return join(owner,organizer,leash,task,token,full,null);
+    }
+
+    boolean joinMini(Handler owner,Object organizer,SurfaceControl leash,RunningTaskInfo task,
+                     Object token,Rect full) {
+        ExitPose a=pending;
+        if (a==null || shell==null || shell.getLooper()!=owner.getLooper() ||
+                !a.holdMini(task.taskId,getIntField(task,"userId"),token,
+                        full.width(),full.height(),SystemClock.elapsedRealtime())) return false;
+        return join(owner,organizer,leash,task,token,full,a);
+    }
+
+    private boolean join(Handler owner,Object organizer,SurfaceControl leash,RunningTaskInfo task,
+                         Object token,Rect full,ExitPose exit) {
         if (!observing || restore!=null || Looper.myLooper()!=owner.getLooper()) return false;
         var root=new OverviewGate.SwitchRoot(task.taskId,getIntField(task,"userId"),token,
                 full.width(),full.height());
-        Restore r=new Restore(owner,organizer,leash,root);
+        Restore r=new Restore(owner,organizer,leash,root,exit);
         if (!owner.postDelayed(r,96)) return false;
         restore=r;
         return true;
@@ -298,10 +315,12 @@ final class FullscreenBridge implements Runnable {
         final Object organizer;
         final java.lang.ref.WeakReference<SurfaceControl> borrowed;
         final OverviewGate.SwitchRoot root;
+        final ExitPose exit;
         final long issued=SystemClock.elapsedRealtime();
 
-        Restore(Handler owner,Object organizer,SurfaceControl leash,OverviewGate.SwitchRoot root) {
+        Restore(Handler owner,Object organizer,SurfaceControl leash,OverviewGate.SwitchRoot root,ExitPose exit) {
             this.owner=owner; this.organizer=organizer; this.root=root;
+            this.exit=exit;
             borrowed=new java.lang.ref.WeakReference<>(leash);
         }
 
@@ -322,9 +341,9 @@ final class FullscreenBridge implements Runnable {
                         !(callMethod(c,"getLeash") instanceof SurfaceControl leash) || !leash.isValid() ||
                         !(boolean)callMethod(original,"isSameSurface",leash)) return;
                 reset(start,leash,end);
-                CornerRelay.phase(8);
+                if (exit==null) CornerRelay.phase(8);
                 clear();
-                android.util.Log.d("PadFlowLift","quick restore joined");
+                android.util.Log.d("PadFlowLift",exit==null ? "quick restore joined" : "mini exit joined");
                 return;
             }
         }
@@ -353,7 +372,7 @@ final class FullscreenBridge implements Runnable {
                     reset(tx,target,area);
                     tx.apply();
                 }
-                android.util.Log.d("PadFlowLift","quick restore fallback");
+                android.util.Log.d("PadFlowLift",exit==null ? "quick restore fallback" : "mini exit fallback");
             } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         }
     }

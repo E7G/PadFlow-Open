@@ -7,6 +7,25 @@ import static dev.e7g.padflow.Motion.Grip.*;
 public class ExitPoseTest {
     private final Object token=new Object();
 
+    @Test public void holdOnlyAnOfferedMiniUntilTheShellStartTransaction() {
+        Motion m=pad();
+        ExitPose normal=new ExitPose(18,0,token,100,m);
+        tap(m);
+        ExitPose mini=new ExitPose(18,0,token,100,m);
+        m.hide();
+        assertFalse(normal.holdMini(18,0,token,1200,1840,180));
+        assertTrue(mini.holdMini(18,0,token,1200,1840,180));
+        assertFalse(mini.holdMini(18,0,token,1200,1840,851));
+    }
+    @Test public void rebindingOrRotationCannotDelayTheNewTask() {
+        Motion m=pad(); tap(m);
+        ExitPose mini=new ExitPose(18,0,token,100,m);
+        assertFalse(mini.holdMini(17,0,token,1200,1840,140));
+        assertFalse(mini.holdMini(18,1,token,1200,1840,140));
+        assertFalse(mini.holdMini(18,0,new Object(),1200,1840,140));
+        assertFalse(mini.holdMini(18,0,token,1840,1200,140));
+    }
+
     @Test public void unchangedAfterListenerDisappears() {
         Motion m=pad();
         m.drag(LEFT,-120,60);

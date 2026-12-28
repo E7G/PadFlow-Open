@@ -4530,6 +4530,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         Rect full=(Rect)callMethod(getObjectField(cfg,"windowConfiguration"),"getBounds");
         Point pos=(Point)getObjectField(next,"positionInParent");
         if (full.isEmpty() || full.left!=0 || full.top!=0 || (pos!=null && (pos.x!=0 || pos.y!=0))) return;
+        // Do not publish full bounds between onTaskVanished and the
+        // animator's first crop. Keep the original mini transform until
+        // Shell owns both changes in one start transaction.
+        if (exitAnimation.joinMini(handler,organizer,task,next,token,full)) {
+            transformed=false;
+            return;
+        }
         long age=SystemClock.elapsedRealtime()-switchAt;
         // A restored normal window has unit scale but still has its
         // freeform offset. Resetting that offset early flashes at (0,0).
