@@ -75,8 +75,8 @@ final class ReopenBridge extends XC_MethodHook {
                 // Quickstep's TransitionUtil.createLeash reparents the task
                 // and resets its own offset to zero. A transaction-only fix
                 // is lost: supply the parked position to setupLeash too.
-                if (owner.hasParkedTab() && launcherOpen(p,changes,type)) {
-                    Object copy=owner.sidebarChange(original,null);
+                if (owner.hasLauncherPose() && launcherOpen(p,changes,type)) {
+                    Object copy=owner.launcherChange(original);
                     if (copy!=null) {
                         p.setObjectExtra("pfTabOriginal",original);
                         p.args[1]=copy;
@@ -144,8 +144,13 @@ final class ReopenBridge extends XC_MethodHook {
         if (!owner.onShellThread()) return;
         Object tabs=p.getObjectExtra("pfTabOriginal");
         if (tabs!=null) {
+            Object copy=p.args[1];
             p.args[1]=tabs;
-            owner.releaseSidebarCopy(tabs);
+            try {
+                if (!p.hasThrowable() && Boolean.TRUE.equals(p.getResult()))
+                    owner.launcherSent(p.args[0],tabs,copy);
+            } catch (Throwable failure) { ShellEntry.report(failure); }
+            finally { owner.releaseSidebarCopy(tabs); }
             if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.tabLaunch",0);
             return;
         }

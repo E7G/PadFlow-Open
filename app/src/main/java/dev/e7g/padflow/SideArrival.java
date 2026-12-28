@@ -168,6 +168,30 @@ final class SideArrival {
                 from>=0 && from<=3 && from==to;
     }
 
+    // Quickstep reparents the task at local (0,0). During this one
+    // transition a focus repaint must use parent-relative coordinates.
+    static final class LaunchFrame {
+        private final Object transition;
+        private final int left,top;
+        final int rotation;
+        float x,y,sx,sy;
+
+        LaunchFrame(Object owner,int rotation,int left,int top,float scale) {
+            transition=owner;
+            this.rotation=rotation;
+            this.left=left;
+            this.top=top;
+            submitted(left,top,scale,scale);
+        }
+
+        boolean owns(Object owner) { return owner!=null && owner==transition; }
+        float localX(float x) { return x-left; }
+        float localY(float y) { return y-top; }
+        void submitted(float x,float y,float sx,float sy) {
+            this.x=x; this.y=y; this.sx=sx; this.sy=sy;
+        }
+    }
+
     // The old task is not a participant in a standalone notification OPEN.
     // Never infer that from the number of visible windows alone.
     static boolean isolatedOpen(int type,int flags,int roots,int changes,boolean topLevel,

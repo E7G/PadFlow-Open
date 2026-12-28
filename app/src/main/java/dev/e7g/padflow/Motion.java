@@ -709,6 +709,16 @@ final class Motion {
                 scale>0 && scale==fit.zoom && extraX==0 && !gridDrag && !carrySize;
     }
 
+    // Only a settled projection can lend Quickstep a stationary parent.
+    // A tab follows its existing badge path; a normal 1:1 task needs none.
+    boolean launcherProjection(Mode drawn,boolean transformed) {
+        if (!transformed || drawn!=mode || departing || projectionPending ||
+                lift.rising() || lift.factor!=1) return false;
+        if (mode==Mode.MINI) return miniTranslationOnly() &&
+                x==projectedX && y==projectedY && scale==projectedScale;
+        return mode==Mode.NORMAL && fit.active() && atHome() && scaleX()==scale;
+    }
+
     // The aligned origin is temporary. Never reuse it over a lifted,
     // fitted, displaced or not-yet-submitted normal window.
     boolean switchPose(Mode drawn,boolean transformed,int left,int top) {

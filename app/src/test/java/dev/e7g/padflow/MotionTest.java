@@ -23,6 +23,42 @@ public class MotionTest {
     static void tap(Motion m) {
         m.begin(); m.end(MOVE,0,0,0,0,0,0,true,0); settle(m);
     }
+    @Test public void launcherOnlyProjectsAnIdleMiniAtItsOwnSlot() {
+        Motion m=pad();
+        assertFalse(m.launcherProjection(NORMAL,true));
+        m.end(MOVE,0,0,0,0,0,0,true,0);
+        assertFalse(m.launcherProjection(MINI,true));
+        settle(m);
+        assertTrue(m.launcherProjection(MINI,true));
+        assertFalse(m.launcherProjection(NORMAL,true));
+        assertFalse(m.launcherProjection(MINI,false));
+        m.projectionPending=true;
+        assertFalse(m.launcherProjection(MINI,true));
+        m.projectionPending=false;
+        m.begin(); m.drag(MOVE,40,20);
+        assertFalse(m.launcherProjection(MINI,true));
+    }
+
+    @Test public void rotatedParentIsNotAddedTwiceDuringFocusPaint() {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1200,1822,721,1200,240,384,1200,1920);
+        m.sync(0,49,1920,1102,721,1200,240,384,1920,1200);
+        assertTrue(m.launcherProjection(NORMAL,true));
+        Object owner=new Object();
+        SideArrival.LaunchFrame p=new SideArrival.LaunchFrame(owner,1,645,49,m.scale);
+        assertEquals(0,p.localX(645),0);
+        assertEquals(0,p.localY(49),0);
+        assertFalse(p.owns(null));
+        assertFalse(p.owns(new Object()));
+        assertTrue(p.owns(owner));
+        p.submitted(653.5f,41,.9f,.91f);
+        assertEquals(8.5f,p.localX(p.x),0);
+        assertEquals(-8,p.localY(p.y),0);
+        assertEquals(.91f,p.sy,0);
+        m.begin(); m.drag(MOVE,52,0);
+        assertFalse(m.launcherProjection(NORMAL,true));
+    }
+
     @Test public void switchPoseRequiresAnExactRestingOrigin() {
         Motion m=pad();
         assertTrue(m.switchPose(NORMAL,false,250,270));

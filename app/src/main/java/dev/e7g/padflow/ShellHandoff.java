@@ -127,10 +127,43 @@ final class ShellHandoff {
                 "dev.e7g.padflow.Picker$Side".equals(app.getClassName());
     }
 
-    boolean hasParkedTab() {
+    private boolean observesFinish;
+    private boolean hasParkedTab() {
         for (int i=0;i<windows.size();i++)
             if (windows.valueAt(i).hasTab()) return true;
         return false;
+    }
+
+    boolean hasLauncherPose() {
+        if (!observesFinish) return hasParkedTab();
+        for (int i=0;i<windows.size();i++) {
+            TaskWindow w=windows.valueAt(i);
+            if (w.hasTab() || w.launcherProjected()) return true;
+        }
+        return false;
+    }
+
+    Object launcherChange(Object info) {
+        return sidebarChange(info,null,null,observesFinish);
+    }
+
+    // The private copy is still alive here. Bind only changes actually
+    // remapped, and only when RemoteTransitionHandler accepted the launch.
+    void launcherSent(Object binder,Object info,Object copy) {
+        if (!observesFinish || binder==null) return;
+        List<?> original=(List<?>)callMethod(info,"getChanges");
+        List<?> sent=(List<?>)callMethod(copy,"getChanges");
+        if (sent.size()!=original.size()) return;
+        for (int i=0;i<original.size();i++) {
+            Object c=original.get(i);
+            if ((int)callMethod(c,"getMode")!=6) continue;
+            RunningTaskInfo task=(RunningTaskInfo)callMethod(c,"getTaskInfo");
+            TaskWindow w=task==null ? null : windows.get(task.taskId);
+            if (w==null || !w.launcherProjected()) continue;
+            Rect dst=(Rect)callMethod(sent.get(i),"getStartAbsBounds");
+            if (!dst.equals(callMethod(c,"getStartAbsBounds")))
+                w.launcherSent(binder,task,dst);
+        }
     }
 
     // Only consumers that rebuild positions from bounds see private
@@ -144,10 +177,14 @@ final class ShellHandoff {
     // A non-null transaction adjusts only the original position. The
     // default animator and Quickstep also need independent bounds.
     Object sidebarChange(Object info,SurfaceControl.Transaction tx,Point held) {
+        return sidebarChange(info,tx,held,false);
+    }
+
+    private Object sidebarChange(Object info,SurfaceControl.Transaction tx,Point held,boolean launcher) {
         int type=(int)callMethod(info,"getType");
         if ((type!=1 && type!=2 && type!=3) || (int)callMethod(info,"getRootCount")!=1) return null;
         if (held!=null && (tx!=null || type!=3)) return null;
-        if (type!=2 && held==null && !hasParkedTab()) return null;
+        if (!launcher && type!=2 && held==null && !hasParkedTab()) return null;
         List<?> changes=(List<?>)callMethod(info,"getChanges");
         if (held!=null && changes.size()!=1) return null;
         int user=-1;
@@ -168,14 +205,14 @@ final class ShellHandoff {
             RunningTaskInfo task=(RunningTaskInfo)callMethod(c,"getTaskInfo");
             TaskWindow w=task==null ? null : windows.get(task.taskId);
             if (w==null || (closingRail && getIntField(task,"userId")!=user)) continue;
-            Point pose=held!=null ? held : w.parkedTab(task,c);
+            Point pose=held!=null ? held : w.launcherPose(task,c,launcher);
             if (pose==null && closingRail) pose=w.sidebarPose(task,c);
             if (pose==null) continue;
             if (tx!=null) {
                 w.placeSidebar(tx,pose);
                 continue;
             }
-            // One private copy per transition, including multiple parked tabs.
+            // One private copy per transition, including all stationary peers.
             // DefaultTransitionHandler writes native positions after setupStartState.
             if (copy==null) {
                 if (sideCopies.containsKey(info) || (int)callMethod(info,"getFlags")!=0) return null;
@@ -282,8 +319,9 @@ final class ShellHandoff {
             findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionObserver",loader,
                     "onTransitionFinished",IBinder.class,boolean.class,new XC_MethodHook(){
                 @Override protected void afterHookedMethod(MethodHookParam p) {
-                    if (!available() || p.hasThrowable()) return;
+                    if (!available()) return;
                     try {
+                        if (p.hasThrowable()) return;
                         Object transitions=getObjectField(p.thisObject,"mTransitions");
                         Map<?,?> active=(Map<?,?>)getObjectField(transitions,"mKnownTransitions");
                         Object record=active.get(p.args[0]);
@@ -300,8 +338,18 @@ final class ShellHandoff {
                             finish(record,aborted,seen);
                         }
                     } catch (Throwable failure) { ShellEntry.report(failure); }
+                    finally {
+                        // A missing ActiveTransition cannot supply a finish
+                        // transaction. Still relinquish its parent offset.
+                        for (int i=0;i<windows.size();i++) {
+                            TaskWindow w=windows.valueAt(i);
+                            if (w.inLauncher()) try { w.finishLauncher(p.args[0],null); }
+                            catch (Throwable failure) { ShellEntry.report(failure); }
+                        }
+                    }
                 }
             });
+            observesFinish=true;
         } catch (Throwable missing) { ShellEntry.report(missing); }
 
         // Resolve both listeners and their captures before enabling any frame edits.
@@ -383,11 +431,16 @@ final class ShellHandoff {
 
     private void finish(Object record,boolean parentAborted,SparseBooleanArray seen) {
         Object info=getObjectField(record,"mInfo");
-        if (info==null) return;
-        releaseSidebarCopy(info);
-        boolean aborted=parentAborted || getBooleanField(record,"mAborted");
+        boolean aborted=parentAborted || info==null || getBooleanField(record,"mAborted");
         SurfaceControl.Transaction tx=seen==null && !aborted ?
                 (SurfaceControl.Transaction)getObjectField(record,"mFinishT") : null;
+        for (int i=0;i<windows.size();i++) {
+            TaskWindow w=windows.valueAt(i);
+            if (w.inLauncher()) try { w.finishLauncher(getObjectField(record,"mToken"),tx); }
+            catch (Throwable failure) { ShellEntry.report(failure); }
+        }
+        if (info==null) return;
+        releaseSidebarCopy(info);
         List<?> changes=(List<?>)callMethod(info,"getChanges");
         boolean closedSide=false;
         for (int i=0;i<changes.size();i++) {

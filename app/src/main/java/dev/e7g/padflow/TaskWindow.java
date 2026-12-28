@@ -85,6 +85,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean returningPull;
     private OpenFocus.Grab grabbed,settledGrab;
     private OpenFocus.Front pressFront;
+    private SideArrival.LaunchFrame launchFrame;
     private static int firstPositions,bridges,liftReports;
     private int heldLifts,joinedLifts,promptLifts;
     private final OpenFocus.Start titleStart=new OpenFocus.Start();
@@ -907,8 +908,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             lastRadius=radius;
         }
         if (changeTask) {
-            frame.setScale(task,sx,sy).setPosition(task,m.lift.left(m.x,m.w*m.scaleX())+offsetX,
-                    viewport.y+offsetY);
+            float px=m.lift.left(m.x,m.w*m.scaleX())+offsetX,py=viewport.y+offsetY;
+            frame.setScale(task,sx,sy);
+            if (launchFrame==null) frame.setPosition(task,px,py);
+            else {
+                frame.setPosition(task,launchFrame.localX(px),launchFrame.localY(py));
+                launchFrame.submitted(px,py,sx,sy);
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.launchLocal",1);
+            }
             transformed=viewport.adjusted || m.lift.factor!=1 || m.scale!=1 || sx!=1 ||
                     m.x!=bounds.left || m.y!=bounds.top;
         }
@@ -2209,12 +2216,45 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // The start copy and the finish observer each revalidate the task.
     boolean hasTab() { return drawn==Motion.Mode.TAB && m.mode==Motion.Mode.TAB; }
 
-    // A parked tab is still a real task. During another app's OPEN the
-    // animator can otherwise put its badge at the task's native top-left.
-    Point parkedTab(RunningTaskInfo info,Object change) {
+    boolean launcherProjected() {
+        return launchFrame==null && m.launcherProjection(drawn,transformed);
+    }
+
+    boolean inLauncher() { return launchFrame!=null; }
+
+    void launcherSent(Object binder,RunningTaskInfo info,Rect dst) {
+        if (!token.equals(getObjectField(info,"token")) || dst.left!=Math.round(m.x) ||
+                dst.top!=Math.round(m.y) || dst.width()!=bounds.width() || dst.height()!=bounds.height()) return;
+        launchFrame=new SideArrival.LaunchFrame(binder,rotation,dst.left,dst.top,m.scale);
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.launchParent",
+                drawn==Motion.Mode.MINI ? 1 : 2);
+    }
+
+    // Finish reparents the child back to the display. Restore the last
+    // submitted absolute pose in that transaction, not a later focus frame.
+    void finishLauncher(Object binder,SurfaceControl.Transaction tx) {
+        SideArrival.LaunchFrame p=launchFrame;
+        if (p==null || !p.owns(binder)) return;
+        launchFrame=null;
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.launchParent",0);
+        if (closed || header==null || !task.isValid() || !pending.isEmpty() || m.departing() ||
+                p.rotation!=rotation || cover.active() || locked()) return;
+        if (tx==null) { request(); return; }
+        tx.setPosition(task,p.x,p.y).setScale(task,p.sx,p.sy);
+        TaskCurve.apply(tx,task,m.bufferRadius(false)/m.lift.factor);
+    }
+
+    // A stationary companion is not the app being launched. Only the
+    // verified Quickstep runner receives mini or fitted-normal positions.
+    Point launcherPose(RunningTaskInfo info,Object change,boolean launcher) {
         // A closing translucent picker can give focus to the pinned
         // task. Focus alone must not invalidate its stationary tab.
-        if (!hasTab()) return null;
+        if (!hasTab() && !(launcher && launcherProjected() && !exiting && driver==null &&
+                !landing.pending() && !cover.active() && !miniTap.pending() && menu==null &&
+                !veil.visible() && !veil.moving() && !leadAlpha && imeCrop==0 &&
+                slots.keyboardTop()==Integer.MAX_VALUE && currentInfo!=null &&
+                getBooleanField(currentInfo,"isVisible") && !(boolean)callMethod(info,"hasParentTask")))
+            return null;
         if (!idle()) return tabSkip(!pending.isEmpty() ? 11 : commit ? 12 : 1);
         if (m.departing() || barTransition!=null) return tabSkip(2);
         if (offsetX!=0 || offsetY!=0 || viewport.adjusted) return tabSkip(3);
@@ -3645,7 +3685,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean directPositionReady() {
-        return (directTouch || titleDrop.waiting()) && tracking && lastZone==Motion.FREE &&
+        return launchFrame==null && (directTouch || titleDrop.waiting()) && tracking && lastZone==Motion.FREE &&
                 movableTitle() && !m.fit.active() && m.scale==1 && m.w==bounds.width() &&
                 m.h==bounds.height() && viewport.sy==1 && viewport.height==m.h &&
                 driver==null && barTransition==null && !leadAlpha && !landing.pending() &&
@@ -3725,14 +3765,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean canSampleMove() {
-        return m.mode==Motion.Mode.MINI ? steadyMini() : simpleMove();
+        return launchFrame==null && (m.mode==Motion.Mode.MINI ? steadyMini() : simpleMove());
     }
 
     // The mini and its touch surface already share a parent. During
     // OPEN, do not make a fresh finger position wait for a layout pass
     // followed by another delayed sample. Never touch an armed timeline.
     private boolean moveBorrowedMini(long event) {
-        if (latch.armed() || !pending.isEmpty() || entry.active() || barPose!=null ||
+        if (launchFrame!=null || latch.armed() || !pending.isEmpty() || entry.active() || barPose!=null ||
                 (borrowedDrag.finished && !borrowedDrag.landed) ||
                 !steadyMini() || !task.isValid() || !miniGrab.take(System.nanoTime(),event)) return false;
         latch.reset();
@@ -4550,6 +4590,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void resetTask() {
+        launchFrame=null;
         if ((transformed || lastRadius>=0 || leadAlpha) && task.isValid()) {
             try (SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
                 restoreLeadAlpha(t);
