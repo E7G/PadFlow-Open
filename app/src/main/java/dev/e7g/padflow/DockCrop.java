@@ -27,6 +27,11 @@ final class DockCrop {
         float scale=Math.min(.78f,LiftDock.scale(sw,sh,d,tw,th));
         width+=(tw*scale-width)*mix;
         height+=(th*scale-height)*mix;
+        fit(w,h);
+    }
+
+    // The two simulators can use different buffers for the same visible tile.
+    void fit(float w,float h) {
         zoom=Math.max(width/w,height/h);
         pad=Math.max(0,(w*zoom-width)*.5f);
         inset=pad/(w*zoom);

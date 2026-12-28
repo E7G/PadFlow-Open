@@ -763,6 +763,8 @@ final class SwipeEntry {
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
+                    if (lift.turning() && lift.releaseAge(clock)<=72 && android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter("PadFlow.columnStep",lift.releaseAge(clock));
                     if ((lift.leftClock() || ((greenReach || lift.heldUpright()) && lift.reachClock())) &&
                             lift.releaseAge(clock)<=32 &&
                             android.os.Trace.isEnabled()) {

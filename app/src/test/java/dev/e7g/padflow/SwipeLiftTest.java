@@ -2163,6 +2163,51 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void repeatedTurnWritesRefitEvenWhenTheBufferAspectFlips() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            assertEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            float w=s.crop.width,h=s.crop.height;
+            for (int tick:new int[]{290,351,379,386,390,408,425}) {
+                assertTrue(s.project(42,0,0,1200,1920,tick));
+                float left=s.tx+s.crop.pad,top=s.ty;
+                for (int width:new int[]{1700,440,1200}) {
+                    assertTrue(s.project(42,17,91,width,1420,tick));
+                    assertEquals(left,17+s.tx+s.crop.pad,.001);
+                    assertEquals(top,91+s.ty,.001);
+                    assertEquals(w,width*s.scale*(1-2*s.crop.inset),.001);
+                    assertEquals(h,1420*s.scale*(1-s.crop.trim),.001);
+                    assertEquals(w,s.crop.width,0);
+                    assertEquals(h,s.crop.height,0);
+                }
+            }
+            s.clear();
+            assertFalse(s.turning());
+        }
+    }
+
+    @Test public void delayedColumnOpeningSharesTheExcessWithLaterFrames() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            assertEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            s.alignPage(42,330,298,1,false);
+            s.alignSettle(42,330,300,1);
+            float y=s.ty;
+            assertTrue(s.project(42,0,0,1200,1920,317));
+            assertTrue(s.reachCorrection()>0);
+            assertTrue(y-s.ty<190);
+            float first=s.ty;
+            assertTrue(s.project(42,0,0,1200,1920,316));
+            assertEquals(first,s.ty,0);
+            assertTrue(s.project(42,0,0,1200,1920,408));
+            assertEquals(70,s.ty,.01);
+            assertTrue(s.settle(42,true,409));
+            assertTrue(s.project(42,0,0,1200,1920,444));
+            assertEquals(side==0,s.canStageLeft(42,445,0,true));
+            assertEquals(side==1,s.canStageReach(42,445));
+        }
+    }
+
     @Test public void portraitLeftClockNeverReusesARightProjection() {
         SwipeLift s=portraitStroke(600,331,1280,true);
         s.pause(true);

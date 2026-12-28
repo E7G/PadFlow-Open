@@ -594,9 +594,11 @@ final class SwipeLift {
     // still land on time, not turn into a second animation or a final snap.
     private float reachStep(float target) {
         float remaining=1-target;
-        if (remaining>=.5f && target-reachProgress>.20f && timed && paged &&
+        // On a turn, one 18 ms tick consumes at most 18/106 of the path.
+        float limit=columnTurn ? .17f : .20f;
+        if (remaining>=.5f && target-reachProgress>limit && timed && paged &&
                 (columnTurn || projectedReach || fastLeft()) && !settled && !taken) {
-            float extra=(target-reachProgress-.20f)/remaining;
+            float extra=(target-reachProgress-limit)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
         }
         return target-remaining*catchUp;
@@ -683,7 +685,8 @@ final class SwipeLift {
     private boolean columnTurn;
     private int columnGrip=-1;
     boolean turning() { return columnTurn; }
-    private float turnX,turnY;
+    private float turnX,turnY,turnFraction,poseX,poseY;
+    private float turnEnd,turnCeiling,turnStraight,turnBend,turnLength;
 
     // Commit once, before the first moving RECENTS frame. A generic compact
     // receipt (including an edge tab) cannot bend this task's trajectory.
@@ -706,6 +709,16 @@ final class SwipeLift {
         // Keep narrow/near-edge approaches on their original short path.
         if (!(crop.width>0 && gap>=crop.width && gap<=1.65f*crop.width &&
                 y0-LiftDock.top(height,density)>=3*crop.height)) return Route.DISTANCE;
+        // Freeze the path, not the simulator's buffer transform. No
+        // gesture input can change the selected corner after this point.
+        turnFraction=0;
+        poseX=turnX;
+        poseY=turnY;
+        turnEnd=LiftDock.left(side,width,density,crop.width);
+        turnCeiling=LiftDock.top(height,density);
+        turnStraight=turnY-turnCeiling-crop.width;
+        turnBend=(float)(Math.PI*.5)*crop.width;
+        turnLength=turnStraight+turnBend+(gap-crop.width);
         reachFrame=upAt;
         columnTurn=true;
         return Route.TURN;
@@ -1138,25 +1151,25 @@ final class SwipeLift {
     // slot. Progress measures arc length, not separate X and Y eases. The
     // two straight segments meet the quarter circle at matching tangents.
     private void turnIntoColumn(float left,float top,float fraction) {
-        float end=LiftDock.left(corner,width,density,crop.width);
-        float ceiling=LiftDock.top(height,density);
-        float r=crop.width;
-        float straight=turnY-ceiling-r;
-        float across=Math.abs(turnX-end)-r;
-        float bend=(float)(Math.PI*.5)*r;
-        float travel=fraction*(straight+bend+across);
-        float sign=corner==0 ? -1 : 1;
-        float px=turnX,py=turnY-travel;
-        if (travel>=straight+bend) {
-            px=end-sign*(1-fraction)*(straight+bend+across);
-            py=ceiling;
-        } else if (travel>straight) {
-            double angle=(travel-straight)/r;
-            px+=sign*r*(1-(float)Math.cos(angle));
-            py=ceiling+r*(1-(float)Math.sin(angle));
+        if (fraction!=turnFraction) {
+            turnFraction=fraction;
+            float travel=fraction*turnLength;
+            float sign=corner==0 ? -1 : 1;
+            if (travel<=turnStraight) {
+                poseX=turnX;
+                poseY=turnY-travel;
+            } else if (travel>=turnStraight+turnBend) {
+                poseX=turnEnd-sign*(1-fraction)*turnLength;
+                poseY=turnCeiling;
+            } else {
+                float r=crop.width;
+                double angle=(travel-turnStraight)/r;
+                poseX=turnX+sign*r*(1-(float)Math.cos(angle));
+                poseY=turnCeiling+r*(1-(float)Math.sin(angle));
+            }
         }
-        tx=px-crop.pad-left;
-        ty=py-top;
+        tx=poseX-crop.pad-left;
+        ty=poseY-top;
     }
 
     // Use the first real, already cropped task rectangle to locate the grip.
@@ -1183,6 +1196,16 @@ final class SwipeLift {
         }
         coverage=strength+(1-strength)*landing;
         if (coverage<=0) { edgeSide=-1; scale=1; tx=ty=0; return false; }
+        if (columnTurn) {
+            // The accepted MOVE is already fully cropped. Re-fit its
+            // visible dimensions to each caller, even on an identical tick.
+            crop.fit(w,h);
+            scale=crop.zoom;
+            turnIntoColumn(left,top,landing);
+            if (!(scale>0 && Float.isFinite(scale+tx+ty))) return false;
+            if (landing==1) dockPose=reachFrame;
+            return true;
+        }
         float compact=LiftDock.scale(width,height,density,w,h);
         float shrink=Math.max(0,Math.min(1,(oy-y-holdSlop)/Math.max(distance,oy-radius-holdSlop)));
         shrink=shrink*shrink*(3-2*shrink);
@@ -1242,18 +1265,11 @@ final class SwipeLift {
         tx=(leftGrip-crop.pad-left)*strength;
         ty=(topGrip-top)*strength;
         scale=crop.zoom;
-        if (columnTurn && landing==0) {
-            tx=turnX-crop.pad-left;
-            ty=turnY-top;
-        }
         if (landing>0) {
             crop.set(width,height,density,w,h,1,1);
             scale+=(crop.zoom-scale)*landing;
-            if (columnTurn) turnIntoColumn(left,top,landing);
-            else {
-                tx+=(LiftDock.left(corner,width,density,crop.width)-crop.pad-left-tx)*landing;
-                ty+=(LiftDock.top(height,density)-top-ty)*landing;
-            }
+            tx+=(LiftDock.left(corner,width,density,crop.width)-crop.pad-left-tx)*landing;
+            ty+=(LiftDock.top(height,density)-top-ty)*landing;
         } else if (released && strength<mix) {
             float remaining=strength/mix;
             scale=1+(scale-1)*remaining;
