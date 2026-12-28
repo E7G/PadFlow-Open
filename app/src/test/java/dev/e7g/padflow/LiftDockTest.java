@@ -7,6 +7,60 @@ import static org.junit.Assert.*;
 public class LiftDockTest {
     private final SwipeLift lift=new SwipeLift();
 
+    @Test public void stagedAndLiveMiniUseTheSameBufferAsTheCover() {
+        for (int rotation=0;rotation<=1;rotation++) for (int side=0;side<=1;side++) {
+            int sw=rotation==0 ? 1200 : 1920,sh=3120-sw;
+            RecentLanding.Stage size=RecentLanding.geometry(0,rotation,sw,sh,1.75f,side,10);
+            assertNotNull(size);
+            int width=LiftDock.miniRaster(size,1.75f);
+            assertEquals(rotation==0 ? 192 : 224,width);
+            assertEquals(width,LiftDock.miniRaster(sw,sh,1.75f,size.width(),size.height()));
+            float scale=LiftDock.scale(sw,sh,1.75f,size.width(),size.height());
+            assertEquals(1,size.width()*scale/width,.002f);
+            assertEquals(1,size.height()*scale/277,.002f);
+            assertTrue(DockLaunch.coverBounds(side,rotation,sw,sh,
+                    LiftDock.left(side,sw,1.75f,size.width()*scale),70,
+                    size.width()*scale,size.height()*scale));
+        }
+    }
+
+    @Test public void onlyALiveTaskCanKeepItsOldAspectAcrossRotation() {
+        assertEquals(192,LiftDock.miniRaster(1920,1200,1.75f,718,1033));
+        assertEquals(224,LiftDock.miniRaster(1200,1920,1.75f,718,888));
+        for (int r=0;r<2;r++) {
+            RecentLanding.Stage stale=new RecentLanding.Stage(0,r,718,r==0?888:1033,0,10);
+            assertEquals(0,LiftDock.miniRaster(stale,1.75f));
+        }
+    }
+
+    @Test public void otherDensitiesLayoutsAndResizedTasksKeepTheirOwnRaster() {
+        assertEquals(0,LiftDock.miniRaster(1200,1920,2,718,1033));
+        assertEquals(0,LiftDock.miniRaster(1200,1921,1.75f,718,1033));
+        assertEquals(0,LiftDock.miniRaster(1200,1920,1.75f,717,1033));
+        assertEquals(0,LiftDock.miniRaster(1920,1200,1.75f,718,889));
+        assertEquals(0,LiftDock.miniRaster(new RecentLanding.Stage(0,2,718,1033,0,10),1.75f));
+    }
+
+    @Test public void surfaceResizeLeavesBothTouchCornersAndCenterInPlace() {
+        for (int sw:new int[]{1200,1920}) {
+            int sh=3120-sw,h=DockCrop.taskHeight(sh,1.75f);
+            Motion m=new Motion(1.75f,new EdgeSlots());
+            m.sync(0,49,sw,sh-98,718,h,(sw-718)/2,(sh-h)/2,sw,sh);
+            assertTrue(m.reserveCorner(0));
+            int w=LiftDock.miniRaster(sw,sh,1.75f,718,h);
+            for (int y=0;y<277;y++) for (int x=0;x<w;x++) {
+                float u=(x+.5f)/w,v=(y+.5f)/277;
+                int oldH=Math.round(273f*h/718);
+                assertEquals(GripPointer.hit(m,Motion.Mode.MINI,false,273,oldH,0,0,0,
+                                u*273,v*oldH),
+                        GripPointer.hit(m,Motion.Mode.MINI,false,w,277,0,0,0,x+.5f,y+.5f));
+            }
+            assertEquals(Motion.Grip.LEFT,m.compactGrip(.06f,.97f));
+            assertEquals(Motion.Grip.RIGHT,m.compactGrip(.94f,.97f));
+            assertEquals(Motion.Grip.MOVE,m.compactGrip(.5f,.5f));
+        }
+    }
+
     private void drop(boolean right) {
         assertTrue(lift.begin(14,1200,1920,1.75f,580,1280));
         lift.project(14,260,390,640,1024,0);

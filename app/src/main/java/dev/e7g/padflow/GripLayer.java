@@ -103,6 +103,9 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         return Math.max(1,Math.min((int)taskHeight,Math.round(w*taskHeight/taskWidth)));
     }
 
+    private static final boolean PIXEL_MINI="clover".equals(android.os.Build.DEVICE) &&
+            android.os.Build.VERSION.SDK_INT==37;
+
     // A spare never receives a Motion, a visible parent or an active
     // touch region. Only the matching real opening can arm it.
     private boolean inert;
@@ -110,8 +113,9 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         if (lower || width!=0 || motion!=null) throw new IllegalStateException();
         mode=Motion.Mode.MINI;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int w=Math.min(size.width(),Math.round(156*d));
-        sizeHost(w,compactHeight(w,size.width(),size.height()),true);
+        int raster=PIXEL_MINI ? LiftDock.miniRaster(size,d) : 0;
+        int w=raster!=0 ? raster : Math.min(size.width(),Math.round(156*d));
+        sizeHost(w,raster!=0 ? DockLaunch.COVER_HEIGHT : compactHeight(w,size.width(),size.height()),true);
     }
 
     void adoptMini(TaskWindow window,SurfaceControl.Transaction tx) {
@@ -153,6 +157,13 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int h=compact ? compactHeight(w,m.w,m.h) :
                 lower ? cornerHeight : Math.round(24*d);
         if (visual==Motion.Mode.TAB) w=h=m.bubble.size;
+        else if (compact && PIXEL_MINI) {
+            int raster=LiftDock.miniRaster(m.displayWidth,m.displayHeight,d,m.w,m.h);
+            if (raster!=0) {
+                w=raster;
+                h=DockLaunch.COVER_HEIGHT;
+            }
+        }
         sizeHost(w,h,false);
         if (lower && strip.update(visibleWidth,span,barSpan)) {
             Region hit=new Region(0,0,strip.corner,h);
@@ -242,15 +253,19 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     // rectangular input bounds outside the rounded mini, even for one frame.
     static final class MiniInk {
         static void draw(Canvas c,Paint p,int w,int h,float d,boolean pressed,boolean zone) {
+            // The outer edge of a pressed 2 dp stroke meets the 12 dp
+            // task clip. Keep all other buffer geometries unchanged.
+            float r=d==1.75f && h==DockLaunch.COVER_HEIGHT && (w==192 || w==224) ?
+                    Math.round(12*d)-d : 13*d;
             if (pressed) {
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0x1cffffff);
-                c.drawRoundRect(d,d,w-d,h-d,13*d,13*d,p);
+                c.drawRoundRect(d,d,w-d,h-d,r,r,p);
             }
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth((zone || pressed ? 2 : 1)*d);
             p.setColor(zone ? 0xff63e4c8 : pressed ? 0xffffffff : 0x66ffffff);
-            c.drawRoundRect(d,d,w-d,h-d,13*d,13*d,p);
+            c.drawRoundRect(d,d,w-d,h-d,r,r,p);
         }
     }
 
