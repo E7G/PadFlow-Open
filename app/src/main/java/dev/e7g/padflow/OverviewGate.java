@@ -8,6 +8,38 @@ import android.os.SystemClock;
 
 /** A card is pooled by Quickstep. Never send a click to a task from a previous binding. */
 final class OverviewGate {
+    // Bind each zero-argument query independently. A pooled card, the
+    // split controller and the gesture's target can all change between reads.
+    static final class Query {
+        private static final Object[] NONE=new Object[0];
+        private final java.lang.reflect.Method method;
+
+        private Query(java.lang.reflect.Method method) { this.method=method; }
+
+        static Query bind(Class<?> owner,String name,Class<?> result) {
+            if (owner==null || result==null || result==void.class) return null;
+            try {
+                java.lang.reflect.Method m=owner.getDeclaredMethod(name);
+                if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) || m.getReturnType()!=result)
+                    return null;
+                m.setAccessible(true);
+                return new Query(m);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                return null;
+            }
+        }
+
+        boolean supports(Object host) { return method.getDeclaringClass().isInstance(host); }
+
+        Object read(Object host) throws IllegalAccessException {
+            try { return method.invoke(host,NONE); }
+            catch (java.lang.reflect.InvocationTargetException thrown) {
+                // The getter ran. Do not invoke it a second time via Xposed.
+                throw new IllegalStateException(thrown.getCause());
+            }
+        }
+    }
+
     // Only member descriptors belong to the launcher lifetime. Quickstep
     // can replace the target array, its sole handle or its simulator mid-swipe.
     static final class SwipeAccess {

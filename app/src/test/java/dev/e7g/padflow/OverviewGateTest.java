@@ -4,6 +4,55 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    private static class Live {
+        Object value;
+        int calls;
+        private boolean active() { return value!=null; }
+        Object running() { calls++; return value; }
+        static Object wrong() { return null; }
+        Object wrong(int index) { return index; }
+    }
+
+    @Test public void boundQueriesObserveRebindingAndVirtualOverrides() throws Exception {
+        OverviewGate.Query running=OverviewGate.Query.bind(Live.class,"running",Object.class);
+        OverviewGate.Query active=OverviewGate.Query.bind(Live.class,"active",boolean.class);
+        Live live=new Live();
+        assertTrue(running.supports(live));
+        assertFalse(active.supports(null));
+        assertFalse(active.supports(new Object()));
+        assertNull(running.read(live));
+        assertEquals(false,active.read(live));
+        live.value=new Object();
+        assertSame(live.value,running.read(live));
+        assertEquals(true,active.read(live));
+        live.value=null;
+        assertNull(running.read(live));
+        assertEquals(3,live.calls);
+        Live alternate=new Live() {
+            @Override Object running() { return this; }
+        };
+        assertSame(alternate,running.read(alternate));
+    }
+
+    @Test public void incompatibleQueriesDeclineIndependently() {
+        assertNull(OverviewGate.Query.bind(null,"active",boolean.class));
+        assertNull(OverviewGate.Query.bind(Live.class,"unknown",Object.class));
+        assertNull(OverviewGate.Query.bind(Live.class,"wrong",Object.class));
+        assertNull(OverviewGate.Query.bind(Live.class,"running",String.class));
+        assertNull(OverviewGate.Query.bind(Live.class,"active",Boolean.class));
+        assertNotNull(OverviewGate.Query.bind(Live.class,"active",boolean.class));
+    }
+
+    @Test public void throwingQueryRunsOnlyOnce() throws Exception {
+        Live host=new Live() {
+            @Override Object running() { calls++; throw new IllegalArgumentException("host"); }
+        };
+        OverviewGate.Query running=OverviewGate.Query.bind(Live.class,"running",Object.class);
+        try { running.read(host); fail(); }
+        catch (IllegalStateException e) { assertEquals("host",e.getCause().getMessage()); }
+        assertEquals(1,host.calls);
+    }
+
     private static class Gesture {
         int current=7,reads;
         int getTopRunningTaskId() { reads++;return current; }

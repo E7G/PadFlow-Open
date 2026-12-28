@@ -751,7 +751,8 @@ final class SwipeLift {
     // A stationary left diagonal needs the same frame time in both
     // simulators, but no rightward grip correction or early staging.
     // Only use a real compact MOVE before this UP.
-    private boolean leftPaced,leftReleaseGrip,quietLeft,physicalHold;
+    private boolean leftPaced,leftReleaseGrip,physicalHold;
+    private int quietLeft=-1;
     // The real UP can retire a quiet MOVE (6 dp slop), even with the
     // same green destination. This fact affects motion only, not dwell.
     private boolean leftGripReady() { return compactHold || leftReleaseGrip; }
@@ -870,22 +871,25 @@ final class SwipeLift {
     // gives the same duration. Reuse only the motion curve, not capture.
     boolean retainedHeldPoint() { return physicalHold && portraitHold && leftPaced; }
 
-    void paceHeldLeft(int rotation,float hz,float scale,long now,boolean green) {
-        if (!green || !quietLeft || !released || recents || settled || taken || leftPaced ||
-                !leftTarget() || !quick || !following || rolling || turning() || columnGrip!=0 ||
-                (!physicalHold && (!compactHold || !stationary(upAt))) ||
-                !ready(upAt) || coverage!=1 || mix!=1 ||
-                landingMs!=LANDING_MS || upAt-begun<=365 || currentReach()!=1 ||
-                density!=1.75f || Math.abs(origin-width*.5f)>56*density ||
-                !LiftCue.portraitLane(width,height,radius,rotation) || !(hz>=59 && hz<=61) ||
-                scale!=1 || now<upAt || now-upAt>16) return;
+    int paceHeldLeft(int rotation,float hz,float scale,long now,boolean green) {
+        if (!green || !released || recents || settled || taken || leftPaced) return 7;
+        if (quietLeft!=0) return quietLeft;
+        if (!leftTarget() || !quick || !following || rolling || turning() || columnGrip!=0) return 8;
+        if (!physicalHold && (!compactHold || !stationary(upAt))) return 9;
+        if (!ready(upAt) || coverage!=1 || mix!=1 || landingMs!=LANDING_MS ||
+                upAt-begun<=365 || currentReach()!=1) return 10;
+        if (density!=1.75f || Math.abs(origin-width*.5f)>56*density ||
+                !LiftCue.portraitLane(width,height,radius,rotation) ||
+                !(hz>=59 && hz<=61) || scale!=1) return 11;
+        if (now<upAt || now-upAt>16) return 12;
         float dx=lastLeftX-LiftDock.left(0,width,density,crop.width);
         float dy=lastLeftY-LiftDock.top(height,density);
-        if (!(dx>0 && dy>0 && dx*dx+dy*dy<=1024*1024) ||
-                !closeProjection(LiftDock.grip(x,anchorX,crop.width,width)-lastLeftX,
-                        LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false)) return;
+        if (!(dx>0 && dy>0 && dx*dx+dy*dy<=1024*1024)) return 13;
+        if (!closeProjection(LiftDock.grip(x,anchorX,crop.width,width)-lastLeftX,
+                LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false)) return 14;
         portraitHold=leftPaced=true;
         paceHold(upAt-begun);
+        return 0;
     }
 
     // Continue the short-trip clock through a longer, stationary hold.
@@ -1036,7 +1040,8 @@ final class SwipeLift {
         projectedReach=quietReach=guardHeld=false;
         columnTurn=false;
         columnGrip=-1;
-        leftPaced=leftReleaseGrip=quietLeft=physicalHold=reachPaced=portraitHold=directOpening=false;
+        quietLeft=-1;
+        leftPaced=leftReleaseGrip=physicalHold=reachPaced=portraitHold=directOpening=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -1638,13 +1643,16 @@ final class SwipeLift {
         guardHeld=quiet && time-begun>365 && LiftCue.compactLane(width,height,radius) &&
                 shortProjection() && closeProjection(px-x,py-y,true);
         quietReach=quiet && closeStep(px,py);
-        quietLeft=greenLeft && side==0 && columnGrip==0 && compactHold && !close && !covered &&
-                lastPosition>=0 && elapsed>=STILL_MS && stationary(time) && closeStep(px,py);
+        // Preserve the first failed check before move() consumes the UP.
+        // Only the reason code is traced, never the contact coordinates.
+        quietLeft=!greenLeft || side!=0 ? 1 : columnGrip!=0 || !compactHold ? 2 :
+                close || covered ? 3 : lastPosition<0 || elapsed<STILL_MS ? 4 :
+                !stationary(time) ? 5 : !closeStep(px,py) ? 6 : 0;
         // A resampled MOVE may be >6 dp beyond its adjacent real sample.
         // Prove the quiet UP against that real sample before move() retires
         // it. This is motion evidence only: never restore the dwell timer.
         boolean physicalQuiet=false;
-        if (quietLeft && time-begun>365 && !rolling && ready(time) && closeColumnSample(px,py)) {
+        if (quietLeft==0 && time-begun>365 && !rolling && ready(time) && closeColumnSample(px,py)) {
             float dx=px-originalX,dy=py-originalY,slop=6*density;
             physicalQuiet=dx*dx+dy*dy<=slop*slop;
         }

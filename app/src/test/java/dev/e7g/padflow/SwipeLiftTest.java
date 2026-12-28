@@ -2441,6 +2441,19 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void heldDecisionSeparatesLateUpFromStaleProjectionAndRealMotion() {
+        for (int i=0;i<7;i++) {
+            SwipeLift s=uprightHold(331,1280);
+            if (i==1) s.rejectWrite();
+            if (i==2) s.move(331,1280,400);
+            s.releaseAt(i==3 ? 375 : i==4 ? 346 : 331,1280,448,false,false,true);
+            int gate=s.paceHeldLeft(0,i==5 ? 90 : 60,1,i==6 ? 465 : 451,true);
+            assertEquals("gate "+i,new int[]{0,2,4,6,9,11,12}[i],gate);
+            assertEquals(i==0,s.heldUpright());
+            assertEquals(i==0 ? 134 : 160,s.landingMs());
+        }
+    }
+
     @Test public void deliberatePortraitHoldsShareTheCurveAndOneClock() {
         for (int up=366;up<=580;up++) {
             SwipeLift left=pacedHold(true,up),right=pacedHold(false,up);

@@ -190,7 +190,7 @@ final class SwipeEntry {
                 !lift.stackedPreview(rotation) || compactBox.isEmpty() ||
                 android.animation.ValueAnimator.getDurationScale()!=1 ||
                 getObjectField(consumer,"mInteractionHandler")!=handler ||
-                callMethod(gesture,"getEndTarget")!=null) return;
+                endTarget(gesture)!=null) return;
         CancelReturn tail=new CancelReturn();
         if (tail.controller!=null && tail.controller==getObjectField(overview,"mRecentsAnimationController") &&
                 main.postDelayed(tail,SwipeLift.CancelPose.MS+40)) cancelTail=tail;
@@ -317,11 +317,11 @@ final class SwipeEntry {
         try {
             if (valid() && getObjectField(consumer,"mInteractionHandler")==handler &&
                     getObjectField(handler,"mGestureState")==gesture &&
-                    callMethod(gesture,"getEndTarget")==null &&
-                    !(boolean)callMethod(gesture,"isHandlingAtomicEvent") &&
+                    endTarget(gesture)==null &&
+                    !atomicEvent(gesture) &&
                     topId(gesture)==task &&
-                    !(boolean)callMethod(overview,"isSplitSelectionActive") &&
-                    !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
+                    !splitSelection(overview) &&
+                    !OverviewEntry.isModal(overview) && runningCard(overview)==card &&
                     OverviewEntry.sameTask(card,task) && lift.revealGuide(now,lane))
                 hint.revealGuide(lastX,lastY,lift,now,due,travel);
         } catch (Throwable unsupported) { /* optional cue only */ }
@@ -380,14 +380,14 @@ final class SwipeEntry {
         try {
             if (!valid() || getObjectField(consumer,"mInteractionHandler")!=handler ||
                     getObjectField(handler,"mGestureState")!=gesture ||
-                    callMethod(gesture,"getEndTarget")!=null ||
-                    (boolean)callMethod(gesture,"isHandlingAtomicEvent") ||
+                    endTarget(gesture)!=null ||
+                    atomicEvent(gesture) ||
                     topId(gesture)!=task ||
                     getBooleanField(handler,"mIsMotionPaused") ||
                     getBooleanField(handler,"mIsSwipeForSplit") ||
-                    (boolean)callMethod(overview,"isSplitSelectionActive") ||
+                    splitSelection(overview) ||
                     OverviewEntry.isModal(overview)) return;
-            if (callMethod(overview,"getRunningTaskView")!=card || !OverviewEntry.sameTask(card,task)) return;
+            if (runningCard(overview)!=card || !OverviewEntry.sameTask(card,task)) return;
             Object detector=getObjectField(consumer,"mMotionPauseDetector");
             if (detector==null || getBooleanField(detector,"mDisallowPause") ||
                     getBooleanField(detector,"mMakePauseHarderToTrigger") ||
@@ -434,10 +434,10 @@ final class SwipeEntry {
             if (!valid() || consumer==null || handler==null ||
                     getObjectField(consumer,"mInteractionHandler")!=handler ||
                     getObjectField(handler,"mGestureState")!=gesture ||
-                    callMethod(gesture,"getEndTarget")!=null ||
-                    (boolean)callMethod(gesture,"isHandlingAtomicEvent") ||
-                    (boolean)callMethod(overview,"isSplitSelectionActive") ||
-                    OverviewEntry.isModal(overview) || callMethod(overview,"getRunningTaskView")!=card ||
+                    endTarget(gesture)!=null ||
+                    atomicEvent(gesture) ||
+                    splitSelection(overview) ||
+                    OverviewEntry.isModal(overview) || runningCard(overview)!=card ||
                     !OverviewEntry.sameTask(card,task) || !getBooleanField(overview,"mAllowOverScroll")) return;
             if (!(getObjectField(overview,"mEdgeGlowLeft") instanceof EdgeEffect left) ||
                     !(getObjectField(overview,"mEdgeGlowRight") instanceof EdgeEffect right) ||
@@ -511,6 +511,35 @@ final class SwipeEntry {
         } catch (ClassNotFoundException | RuntimeException | LinkageError ignored) {}
     }
 
+    private OverviewGate.Query endQuery,atomicQuery,splitQuery,cardQuery;
+
+    private Object query(Object host,OverviewGate.Query bound,String name,int path) {
+        if (bound!=null && bound.supports(host)) {
+            try {
+                Object value=bound.read(host);
+                readPath(path);
+                return value;
+            } catch (IllegalAccessException unavailable) { /* use normal host lookup */ }
+        }
+        return callMethod(host,name);
+    }
+
+    private Object endTarget(Object host) {
+        return query(host,endQuery,"getEndTarget",8);
+    }
+
+    private boolean atomicEvent(Object host) {
+        return (boolean)query(host,atomicQuery,"isHandlingAtomicEvent",16);
+    }
+
+    private boolean splitSelection(Object host) {
+        return (boolean)query(host,splitQuery,"isSplitSelectionActive",32);
+    }
+
+    private Object runningCard(Object host) {
+        return query(host,cardQuery,"getRunningTaskView",64);
+    }
+
     private OverviewGate.SwipeAccess access;
     private int readPaths;
 
@@ -558,10 +587,14 @@ final class SwipeEntry {
         Class<?> swipe=findClass(Q+"AbsSwipeUpHandler",loader);
         recentsTarget=getStaticObjectField(findClass(Q+"GestureState$GestureEndTarget",loader),"RECENTS");
         if (QUICK_GUIDE) {
+            Class<?> state=findClassIfExists(Q+"GestureState",loader);
+            Class<?> grid=findClassIfExists(Q+"views.RecentsView",loader);
+            endQuery=OverviewGate.Query.bind(state,"getEndTarget",recentsTarget.getClass());
+            atomicQuery=OverviewGate.Query.bind(state,"isHandlingAtomicEvent",boolean.class);
+            splitQuery=OverviewGate.Query.bind(grid,"isSplitSelectionActive",boolean.class);
+            cardQuery=OverviewGate.Query.bind(grid,"getRunningTaskView",findClassIfExists(Q+"views.TaskView",loader));
             try {
-                access=new OverviewGate.SwipeAccess(
-                        findClassIfExists(Q+"GestureState",loader),
-                        findClassIfExists(Q+"views.RecentsView",loader),
+                access=new OverviewGate.SwipeAccess(state,grid,
                         findClassIfExists(Q+"RemoteTargetGluer$RemoteTargetHandle",loader),
                         findClassIfExists(Q+"util.TaskViewSimulator",loader),
                         findClassIfExists("android.view.RemoteAnimationTarget",loader),SurfaceControl.class);
@@ -705,7 +738,7 @@ final class SwipeEntry {
                 try {
                     if (p.hasThrowable() || !finishing || !valid() ||
                             !lift.settle(topId(gesture),
-                                    callMethod(gesture,"getEndTarget")==recentsTarget,SystemClock.uptimeMillis())) {
+                                    endTarget(gesture)==recentsTarget,SystemClock.uptimeMillis())) {
                         reject("settle"); return;
                     }
                     if (stack!=null && stack.rank>0) startup.stackedLanding();
@@ -915,8 +948,8 @@ final class SwipeEntry {
                             getObjectField(current,"mRecentsAnimationTargets")!=p.args[1]) return;
                     Object state=getObjectField(consumer,"mGestureState");
                     if (state==null || getObjectField(current,"mGestureState")!=state ||
-                            callMethod(state,"getEndTarget")!=null ||
-                            (boolean)callMethod(state,"isHandlingAtomicEvent") ||
+                            endTarget(state)!=null ||
+                            atomicEvent(state) ||
                             !(getObjectField(current,"mRecentsView") instanceof View grid) ||
                             !grid.isAttachedToWindow()) return;
                     View host=grid.getRootView();
@@ -982,7 +1015,7 @@ final class SwipeEntry {
         if (consumer==null || finishing || !grid.isAttachedToWindow() ||
                 grid.getDisplay()==null || grid.getDisplay().getDisplayId()!=0 ||
                 getObjectField(previous,"mRecentsView")!=grid ||
-                (boolean)callMethod(grid,"isSplitSelectionActive") || OverviewEntry.isModal(grid))
+                splitSelection(grid) || OverviewEntry.isModal(grid))
             return false;
         Object current=getObjectField(consumer,"mInteractionHandler");
         if (current==null || current==previous || getObjectField(current,"mRecentsView")!=grid ||
@@ -991,16 +1024,16 @@ final class SwipeEntry {
         Object state=getObjectField(current,"mGestureState");
         Object old=getObjectField(previous,"mGestureState");
         if (state==null || old==null || old==state || getObjectField(consumer,"mGestureState")!=state ||
-                callMethod(old,"getEndTarget")!=newTask || callMethod(state,"getEndTarget")!=null ||
+                endTarget(old)!=newTask || endTarget(state)!=null ||
                 (boolean)callMethod(state,"isTrackpadGesture") ||
-                (boolean)callMethod(state,"isHandlingAtomicEvent")) return false;
+                atomicEvent(state)) return false;
         int running=topId(state);
         Object live=getObjectField(current,"mRecentsAnimationController");
         return live!=null && OverviewGate.staleSwitch(cancelScope,previous,current,
                 getObjectField(previous,"mRecentsAnimationController"),live,
                 getObjectField(grid,"mRecentsAnimationController"),getBooleanField(live,"mFinishRequested"),
                 switchedTask,running) &&
-                callMethod(grid,"getRunningTaskView") instanceof FrameLayout view &&
+                runningCard(grid) instanceof FrameLayout view &&
                 view.getParent()==grid && view.isAttachedToWindow() && OverviewEntry.sameTask(view,running);
     }
 
@@ -1021,12 +1054,12 @@ final class SwipeEntry {
                 Math.abs(speed.y)>Math.abs(speed.x)*.35f || speed.x*(up.getRawX()-approach.downX)<=0) return;
         Object state=getObjectField(owner,"mGestureState");
         if (state==null || state!=getObjectField(switchUp.thisObject,"mGestureState") ||
-                callMethod(state,"getEndTarget")!=newTask || (boolean)callMethod(state,"isTrackpadGesture") ||
-                (boolean)callMethod(state,"isHandlingAtomicEvent")) return;
+                endTarget(state)!=newTask || (boolean)callMethod(state,"isTrackpadGesture") ||
+                atomicEvent(state)) return;
         if (!(getObjectField(owner,"mRecentsView") instanceof View grid) ||
                 !grid.isAttachedToWindow() || grid.getDisplay()==null || grid.getDisplay().getDisplayId()!=0 ||
                 getBooleanField(grid,"mIsBeingDragged") || !getBooleanField(grid,"mIsPageInTransition") ||
-                (boolean)callMethod(grid,"isSplitSelectionActive") || OverviewEntry.isModal(grid)) return;
+                splitSelection(grid) || OverviewEntry.isModal(grid)) return;
         int from=(int)callMethod(grid,"getRunningTaskIndex"),to=(int)callMethod(grid,"getNextPage");
         if (from<0 || to<0 || Math.abs(from-to)!=1 ||
                 !(callMethod(grid,"getTaskViewAt",to) instanceof FrameLayout target) ||
@@ -1081,10 +1114,10 @@ final class SwipeEntry {
 
     private boolean sameRelease() {
         return valid() && getObjectField(handler,"mGestureState")==gesture &&
-                callMethod(gesture,"getEndTarget")==recentsTarget &&
-                !(boolean)callMethod(gesture,"isHandlingAtomicEvent") &&
-                !(boolean)callMethod(overview,"isSplitSelectionActive") &&
-                !OverviewEntry.isModal(overview) && callMethod(overview,"getRunningTaskView")==card &&
+                endTarget(gesture)==recentsTarget &&
+                !atomicEvent(gesture) &&
+                !splitSelection(overview) &&
+                !OverviewEntry.isModal(overview) && runningCard(overview)==card &&
                 OverviewEntry.sameTask(card,task);
     }
 
@@ -1443,7 +1476,7 @@ final class SwipeEntry {
             if (check && !tryNow && !gap && current!=null) {
                 Object state=getObjectField(owner,"mGestureState");
                 if (state!=null && getObjectField(current,"mGestureState")==state &&
-                        !(boolean)callMethod(state,"isHandlingAtomicEvent"))
+                        !atomicEvent(state))
                     recent=preview.fresh(down,time,SystemClock.uptimeMillis(),state,
                             topId(state),current);
             }
@@ -1516,8 +1549,8 @@ final class SwipeEntry {
         try {
             Object current=getObjectField(consumer,"mInteractionHandler");
             Object state=getObjectField(consumer,"mGestureState");
-            if (state==null || callMethod(state,"getEndTarget")!=null ||
-                    (boolean)callMethod(state,"isHandlingAtomicEvent") ||
+            if (state==null || endTarget(state)!=null ||
+                    atomicEvent(state) ||
                     (current!=null && getObjectField(current,"mGestureState")!=state)) {
                 stopPreview(); return;
             }
@@ -1571,6 +1604,7 @@ final class SwipeEntry {
             // decides whether to settle, restore the grid or cancel.
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
             boolean green=signalled && hint.readyFor(lift.corner);
+            int gate=-1;
             boolean heldLeft=greenLeft && green && rotation==0 && lift.leftTarget();
             if ((shortTrip || heldLeft || (QUICK_GUIDE && green && lift.rightReach())) &&
                     root!=null && root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
@@ -1584,7 +1618,7 @@ final class SwipeEntry {
                     } else if (shortTrip) {
                         lift.paceReach(rotation,hz,speed);
                         lift.tuneReach(SystemClock.uptimeMillis(),green);
-                    } else if (heldLeft) lift.paceHeldLeft(rotation,hz,speed,SystemClock.uptimeMillis(),green);
+                    } else if (heldLeft) gate=lift.paceHeldLeft(rotation,hz,speed,SystemClock.uptimeMillis(),green);
                     else lift.paceHeldReach(rotation,hz,speed,SystemClock.uptimeMillis(),green);
                 }
             }
@@ -1594,9 +1628,11 @@ final class SwipeEntry {
             if (android.os.Trace.isEnabled()) {
                 android.os.Trace.setCounter("PadFlow.liftDrop",lift.corner);
                 android.os.Trace.setCounter("PadFlow.liftGreen",green ? 1 : 0);
-                if (heldLeft && !shortTrip)
+                if (heldLeft && !shortTrip) {
+                    android.os.Trace.setCounter("PadFlow.heldGate",gate);
                     android.os.Trace.setCounter("PadFlow.heldLeft",lift.retainedHeldPoint() ? 2 :
                             lift.heldUpright() ? 1 : 0);
+                }
                 if (rotation==0 && lift.leftTarget())
                     android.os.Trace.setCounter("PadFlow.leftGrip",lift.retainedLeftGrip()
                             ? (sampled ? 2 : 1) : (sampled ? -1 : 0));
@@ -1639,17 +1675,17 @@ final class SwipeEntry {
         if (getBooleanField(current,"mIsSwipeForSplit") ||
                 getBooleanField(current,"mContinuingLastGesture")) return false;
         gesture=getObjectField(current,"mGestureState");
-        if ((boolean)callMethod(gesture,"isTrackpadGesture") || callMethod(gesture,"getEndTarget")!=null)
+        if ((boolean)callMethod(gesture,"isTrackpadGesture") || endTarget(gesture)!=null)
             return false;
         Object[] handles=(Object[])getObjectField(current,"mRemoteTargetHandles");
         if (handles==null || handles.length!=1 || handles[0]==null) return false;
         overview=(View)getObjectField(current,"mRecentsView");
         if (overview==null || !overview.isAttachedToWindow() || overview.getDisplay().getDisplayId()!=0 ||
-                (boolean)callMethod(overview,"isSplitSelectionActive") || OverviewEntry.isModal(overview))
+                splitSelection(overview) || OverviewEntry.isModal(overview))
             return false;
         root=overview.getRootView();
         task=topId(gesture);
-        card=(FrameLayout)callMethod(overview,"getRunningTaskView");
+        card=(FrameLayout)runningCard(overview);
         chip=OverviewEntry.swipeChip(card,task);
         if (chip==null) return false;
         Object candidate=callMethod(handles[0],"getTaskViewSimulator");
@@ -1861,7 +1897,7 @@ final class SwipeEntry {
     private void prepare(long now,boolean earlyCover) {
         attempted=!earlyCover;
         if (!lift.canBridge(task) || !chip.canPrepare(task,overview) ||
-                callMethod(overview,"getRunningTaskView")!=card) return;
+                runningCard(overview)!=card) return;
         Object controller=getObjectField(overview,"mRecentsAnimationController");
         if (controller==null) return;
         snapshot.watch(chip,task,lift.corner);
@@ -1921,7 +1957,7 @@ final class SwipeEntry {
             long now=SystemClock.uptimeMillis();
             if (!valid()) { reject("host"); return; }
             if (now-bindTime>550) { reject("timeout"); return; }
-            if (callMethod(gesture,"getEndTarget")!=recentsTarget ||
+            if (endTarget(gesture)!=recentsTarget ||
                     topId(gesture)!=task) { reject("target"); return; }
             if (callMethod(overview,"getTaskViewByTaskId",task)!=card ||
                     !OverviewEntry.sameTask(card,task)) { reject("card"); return; }
@@ -1964,7 +2000,7 @@ final class SwipeEntry {
                 }
             }
             if (preparation!=null) {
-                boolean owner=chip.snapshot==snapshot && callMethod(overview,"getRunningTaskView")==card &&
+                boolean owner=chip.snapshot==snapshot && runningCard(overview)==card &&
                         getObjectField(overview,"mRecentsAnimationController")==preparingController;
                 LiftBarrier.State state=preparation.poll(task,lift.corner,RemoteDock.generation(),now,
                         owner,aligned,interactive);
@@ -1972,7 +2008,7 @@ final class SwipeEntry {
                 if (state==LiftBarrier.State.DROP) {
                     startup.lostCover();
                     reject(chip.snapshot!=snapshot ? "cover tile" :
-                            callMethod(overview,"getRunningTaskView")!=card ? "cover running" :
+                            runningCard(overview)!=card ? "cover running" :
                             !owner ? "cover controller" : "cover receipt");
                     return;
                 }
