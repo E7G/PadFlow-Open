@@ -143,12 +143,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
                 copy.draw(canvas);
                 // Anti-alias the outside edge once, not a new path clip
                 // for each hardware draw of each visible row.
-                var mask=new android.graphics.Path();
-                RoundedIcon.shape(mask,copy.getBounds());
-                mask.toggleInverseFillType();
-                var erase=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-                erase.setBlendMode(android.graphics.BlendMode.CLEAR);
-                canvas.drawPath(mask,erase);
+                RoundedIcon.trim(canvas,copy.getBounds());
                 tile.prepareToDraw();
                 return new Art(icon,tile);
             } catch (RuntimeException unsupported) {
@@ -175,6 +170,16 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         @Override protected void onBoundsChange(android.graphics.Rect bounds) {
             super.onBoundsChange(bounds);
             shape(mask,bounds);
+        }
+
+        // Only for a private ARGB bitmap, never the host canvas.
+        static void trim(Canvas canvas,android.graphics.Rect bounds) {
+            var mask=new android.graphics.Path();
+            shape(mask,bounds);
+            mask.toggleInverseFillType();
+            var erase=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            erase.setBlendMode(android.graphics.BlendMode.CLEAR);
+            canvas.drawPath(mask,erase);
         }
 
         private static void shape(android.graphics.Path mask,android.graphics.Rect bounds) {

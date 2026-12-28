@@ -284,6 +284,32 @@ final class EntryPolicy {
         return smooth((phase-arrival)*5);
     }
 
+    // Launch admission can reset the movement clock, but never the artwork.
+    // Carry only the part actually drawn before release or a rebound catch.
+    static final class IconFade {
+        private float flight,arrival=-1,carried;
+        private long last=-1;
+
+        void advance(float elapsed) {
+            if (Float.isFinite(elapsed)) flight=Math.max(flight,Math.min(1,elapsed/Reveal.TRAVEL));
+        }
+
+        boolean accepts() { return acceptIcon(flight); }
+        boolean blending() { return arrival>=0; }
+        void arrive(boolean visibleGlyph) { if (visibleGlyph) arrival=flight; }
+        void pause() { last=-1; }
+
+        void drag(long now,float scale) {
+            if (!blending() || carried>=.2f) return;
+            if (!(scale>0) || !Float.isFinite(scale)) carried=.2f;
+            else if (last>=0 && now>last)
+                carried=Math.min(.2f,carried+(now-last)/(Reveal.TRAVEL*scale));
+            last=Math.max(last,now);
+        }
+
+        float mix() { return blending() ? iconMix(arrival,flight+carried) : 1; }
+    }
+
     private static float smooth(float t) {
         if (t<=0) return 0;
         if (t>=1) return 1;

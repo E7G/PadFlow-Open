@@ -32,7 +32,8 @@ final class PullCover extends View {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable timeout=this::close;
     private Bitmap icon,deferred;
-    private float opacity,phase,arrival=-1;
+    private float opacity,phase;
+    private final EntryPolicy.IconFade fadeIcon=new EntryPolicy.IconFade();
     private boolean glyphDrawn,returning;
     private ValueAnimator flight;
     private EntryPolicy.Reveal reveal;
@@ -112,24 +113,29 @@ final class PullCover extends View {
                     Drawable image=pm.getApplicationIcon(creator).mutate();
                     Bitmap result=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
                     image.setBounds(0,0,size,size);
-                    image.draw(new Canvas(result));
+                    Canvas canvas=new Canvas(result);
+                    image.draw(canvas);
+                    SideSurface.RoundedIcon.trim(canvas,image.getBounds());
                     result.prepareToDraw();
                     ui.post(()->{
                         PullCover view=owner.get();
-                        if (view==null || !view.valid() ||
-                                !EntryPolicy.acceptIcon(view.phase)) return;
-                        if (view.flight!=null && view.glyphDrawn) view.arrival=view.phase;
+                        if (view==null || !view.valid() || !view.fadeIcon.accepts()) return;
                         if (view.returning) { view.deferred=result; return; }
-                        view.icon=result;
-                        view.stageIcon();
-                        view.invalidate();
+                        view.bindIcon(result);
                     });
                 } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { /* glyph */ }
             });
         } catch (RuntimeException ignored) { /* no executor: keep the glyph */ }
     }
 
-    void returning() { returning=true; }
+    private void bindIcon(Bitmap result) {
+        fadeIcon.arrive(glyphDrawn);
+        icon=result;
+        stageIcon();
+        invalidate();
+    }
+
+    void returning() { returning=true; fadeIcon.pause(); }
 
     boolean matches(int left,int top,int width,int height) {
         return returning && !releaseOnly && flight==null && valid() &&
@@ -138,7 +144,7 @@ final class PullCover extends View {
 
     void resumeDrag() {
         returning=false;
-        if (deferred!=null) { icon=deferred; deferred=null; }
+        if (deferred!=null) { bindIcon(deferred); deferred=null; }
     }
 
     void track(float shift,float alpha) {
@@ -191,7 +197,7 @@ final class PullCover extends View {
                 shell.getLooper()==Looper.getMainLooper()) return;
         if (!preparing) prepareSurface();
         if (!prepared || !EntryPolicy.iconFits(box.width(),box.height(),icon.getWidth()) ||
-                !EntryPolicy.transfer(phase,opacity,arrival<0 ? 1 : EntryPolicy.iconMix(arrival,phase),
+                !EntryPolicy.transfer(phase,opacity,fadeIcon.mix(),
                         ValueAnimator.getDurationScale()==1)) return;
         tried=true;
         running=surface.start(host.getRootSurfaceControl(),elapsed,position,opacity,
@@ -269,11 +275,12 @@ final class PullCover extends View {
                     }
                 }
             }
+            fadeIcon.advance(elapsed);
             elapsed=Math.max(0,elapsed-delay);
             float fade=reveal==null ? Math.min(1,elapsed/EntryPolicy.Reveal.TRAVEL) :
                     reveal.phase(elapsed,target!=null && target.committed,target!=null && target.linked);
             float travel=reveal==null ? fade : reveal.travel(elapsed);
-            // The glyph crossfade keeps its clock even if travel begins later.
+            // Keep the existing compositor admission window and movement metrics.
             phase=lateReuse ? Math.min(1,(elapsed+delay)/EntryPolicy.Reveal.TRAVEL) : travel;
             float p=normal ? EntryPolicy.coverStep(shown,travel) : 1-EntryPolicy.pullReturn(travel);
             if (stationary && !lateReuse) p=0;
@@ -313,7 +320,7 @@ final class PullCover extends View {
         icon=deferred=null;
         if (finished!=null) finished.run();
         if (samples++<8) android.util.Log.d("PadFlowPull","cover draws="+draws+
-                " icons="+icons+" blend="+(arrival>=0)+" flight="+expansion+" maxGapMs="+gap+
+                " icons="+icons+" blend="+fadeIcon.blending()+" flight="+expansion+" maxGapMs="+gap+
                 " joinMs="+firstFlightGap+" flightGapMs="+flightGap+" upOnly="+releaseOnly+
                 " admittedMs="+Math.round(delay)+" lateReuse="+lateReuse+" joined="+(reveal!=null && reveal.joined)+" prompts="+prompts+
                 " limited="+limited+" peakPermille="+Math.round(peak*1000)+
@@ -347,17 +354,21 @@ final class PullCover extends View {
         brush.setAlpha(Math.round(255*opacity));
         c.drawRoundRect(box,radius,radius,brush);
         float alpha=EntryPolicy.bannerIcon(opacity);
-        if (alpha<=0) return;
+        if (alpha<=0) { fadeIcon.pause(); return; }
         float r=Math.min(24*d,Math.min(box.width(),box.height())*.35f);
         float x=box.centerX(),y=box.centerY();
         glyph.set(x-r,y-r,x+r,y+r);
-        float mix=icon==null ? 0 : arrival<0 ? 1 : EntryPolicy.iconMix(arrival,phase);
+        boolean dragging=flight==null && !returning && fadeIcon.blending();
+        if (dragging) fadeIcon.drag(now,ValueAnimator.getDurationScale());
+        float mix=icon==null ? 0 : fadeIcon.mix();
+        if (dragging && mix<1) postInvalidateOnAnimation();
         if (mix<1) {
             glyphDrawn=true;
             int weight=Math.round(255*alpha*(1-mix));
             brush.setColor(0xff386bda);
             brush.setAlpha(weight);
-            c.drawRoundRect(glyph,r*.45f,r*.45f,brush);
+            float inset=r/24,corner=14*inset;
+            c.drawRoundRect(x-r+inset,y-r+inset,x+r-inset,y+r-inset,corner,corner,brush);
             brush.setColor(Color.WHITE);
             brush.setAlpha(weight);
             c.drawRoundRect(x-r*.58f,y-r*.45f,x+r*.58f,y+r*.45f,3*d,3*d,brush);

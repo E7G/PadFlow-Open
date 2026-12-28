@@ -578,6 +578,66 @@ public class EntryPolicyTest {
         assertFalse(EntryPolicy.releaseOnly(0,Float.POSITIVE_INFINITY,14,1.75f,42));
     }
 
+    @Test public void noPlaceholderNeedsNoBlend() {
+        var f=new EntryPolicy.IconFade();
+        f.arrive(false);
+        assertFalse(f.blending());
+        assertEquals(1,f.mix(),0);
+    }
+
+    @Test public void dragBlendCarriesOnlyVisibleTimeAcrossReboundAndRelease() {
+        var f=new EntryPolicy.IconFade();
+        f.arrive(true);
+        f.drag(100,1);
+        assertEquals(0,f.mix(),0);
+        f.drag(124,1);
+        float shown=f.mix();
+        assertTrue(shown>.48f && shown<.51f);
+        f.pause();
+        f.drag(900,1);
+        f.advance(0);
+        assertEquals(shown,f.mix(),0);
+        f.advance(25);
+        assertEquals(1,f.mix(),0);
+    }
+
+    @Test public void artworkNeverRewindsOrReadmitsWhenPlacementArrives() {
+        for (int delay:new int[]{64,96}) {
+            var f=new EntryPolicy.IconFade();
+            f.advance(delay-24);
+            assertTrue(f.accepts());
+            f.arrive(true);
+            f.advance(delay);
+            float shown=f.mix();
+            assertTrue(shown>0 && shown<1);
+            f.advance(0);
+            assertEquals(shown,f.mix(),0);
+            f.advance(delay+25);
+            assertEquals(1,f.mix(),0);
+            f.advance(100);
+            f.advance(Float.NaN);
+            f.advance(0);
+            assertFalse(f.accepts());
+            assertEquals(1,f.mix(),0);
+        }
+    }
+
+    @Test public void heldIconHonorsAnimationScaleAndStopsDrawing() {
+        for (float scale:new float[]{.5f,1,2}) {
+            var f=new EntryPolicy.IconFade();
+            f.arrive(true);
+            f.drag(10,scale);
+            f.drag(10+(long)(48*scale),scale);
+            assertTrue(f.mix()<1);
+            f.drag(10+(long)(50*scale),scale);
+            assertEquals(1,f.mix(),0);
+        }
+        var off=new EntryPolicy.IconFade();
+        off.arrive(true);
+        off.drag(10,0);
+        assertEquals(1,off.mix(),0);
+    }
+
     @Test public void lateIconIsRejectedAfterTheSolidPartOfTheFlight() {
         assertTrue(EntryPolicy.acceptIcon(0));
         assertTrue(EntryPolicy.acceptIcon(.4f));
