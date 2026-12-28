@@ -20,6 +20,7 @@ final class SideHandle extends FrameLayout {
     private final SideRail rail;
     private final Commit commit;
     private final View bar;
+    private final SideRail.Capsule line;
     private final SideRail.Drag drag=new SideRail.Drag();
     private final int w,h;
     private int screen,rotation;
@@ -41,7 +42,8 @@ final class SideHandle extends FrameLayout {
         setOnClickListener(v->open.run());
         bar=new View(ctx);
         GradientDrawable bg=new GradientDrawable();
-        bg.setCornerRadius(3*d);
+        line=new SideRail.Capsule(d,w);
+        bg.setCornerRadius(line.width*.5f);
         boolean night=(getResources().getConfiguration().uiMode &
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK)==
                 android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -50,9 +52,8 @@ final class SideHandle extends FrameLayout {
         bg.setColor(night ? 0xccdce4ee : 0xcc24334a);
         bg.setStroke(Math.max(1,Math.round(.5f*d)),night ? 0x66ffffff : 0x553fffff);
         bar.setBackground(bg);
-        LayoutParams lp=new LayoutParams(Math.round(6*d),Math.round(58*d),
-                Gravity.CENTER_VERTICAL|Gravity.RIGHT);
-        lp.rightMargin=Math.round(2*d);
+        LayoutParams lp=new LayoutParams(line.width,line.height,Gravity.CENTER_VERTICAL|Gravity.RIGHT);
+        lp.rightMargin=line.inset;
         addView(bar,lp);
     }
 
@@ -101,7 +102,7 @@ final class SideHandle extends FrameLayout {
         }
         screen=width;
         onLeft=rail.left();
-        bar.setTranslationX(onLeft ? -w+Math.round(4*d)+2*Math.round(3*d) : 0);
+        paintPull(0);
         int left=onLeft ? 0 : width-w;
         tx.setPosition(layer,left,top).setLayer(layer,1_000_001).setVisibility(layer,true);
         // Reserve only this task's live strip in logical coordinates.
@@ -110,17 +111,26 @@ final class SideHandle extends FrameLayout {
         return true;
     }
 
+    private void paintPull(float pull) {
+        float scale=1+.15f*pull;
+        bar.setTranslationX(line.offset(onLeft,pull));
+        bar.setScaleX(scale);
+        bar.setScaleY(scale);
+    }
+
     private void beginHold() { if (drag.hold()) emphasize(); }
     private void emphasize() {
         if (emphasized) return;
         emphasized=true;
+        bar.setTranslationX(line.offset(onLeft,0));
         bar.setScaleX(1.6f);
+        bar.setScaleY(Math.min(h,72.59f*d)/line.height);
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
     }
 
     private void cancel(boolean restore) {
         removeCallbacks(hold);
-        if (emphasized) bar.setScaleX(1);
+        paintPull(0);
         if (following && restore && !strip.empty() && layer!=null && layer.isValid())
             preview.setPosition(layer,strip.l,strip.t).apply();
         emphasized=following=false;
@@ -158,6 +168,8 @@ final class SideHandle extends FrameLayout {
                     int y=Math.max(0,Math.min(height-h,strip.t+drag.dy));
                     preview.setPosition(layer,x,y).apply();
                     following=true;
+                } else if (!drag.held) {
+                    paintPull(drag.pull(onLeft,screen,elapsed));
                 }
             }
         } catch (RuntimeException | LinkageError stale) {

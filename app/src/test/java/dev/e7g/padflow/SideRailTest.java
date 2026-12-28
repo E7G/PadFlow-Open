@@ -452,6 +452,73 @@ public class SideRailTest {
         assertEquals(-1,SideLanding.predictRail(true,43,0,1920,718,0,718,35,1920));
     }
 
+    @Test public void capsuleIsMirroredAndRemainsInsideItsOriginalTouchStrip() {
+        for (float d:new float[]{1,1.5f,1.75f,2,2.625f,3,4}) {
+            int strip=Math.round(18*d);
+            SideRail.Capsule c=new SideRail.Capsule(d,strip);
+            assertEquals(Math.round(3*d),c.width);
+            assertEquals(Math.round(66*d),c.height);
+            assertEquals(Math.round(6*d),c.inset);
+            for (int i=0;i<=100;i++) {
+                float pull=i/300f;
+                float right=strip-c.inset-c.width+c.offset(false,pull);
+                float left=strip-c.inset-c.width+c.offset(true,pull);
+                assertEquals(strip,left+right+c.width,.001);
+                assertTrue(right>=c.width*.075f*pull-.001f);
+                if (i>0) assertTrue(c.offset(false,pull)<=c.offset(false,(i-1)/300f));
+                assertTrue(c.height*(1+.15f*pull)<=Math.round(74*d));
+            }
+        }
+    }
+
+    @Test public void innerPullTracksAndRetracesWithoutCommittingThePanel() {
+        for (boolean left:new boolean[]{true,false}) {
+            checkPull(left);
+        }
+    }
+
+    private void checkPull(boolean left) {
+        SideRail.Drag g=new SideRail.Drag();
+        int x=left ? 12 : 1188,sign=left ? 1 : -1;
+        g.begin(x,500);
+        g.update(x+sign*10,500,14,10);
+        assertEquals(0,g.pull(left,1200,10),0);
+        g.update(x+sign*24,500,14,24);
+        assertTrue(g.pull(left,1200,24)>0);
+        assertFalse(g.open(left,1.75f,14,24));
+        g.update(x+sign*120,500,14,70);
+        float first=g.pull(left,1200,70);
+        assertEquals(.0903333f,first,.00001);
+        assertEquals(0,g.pull(!left,1200,70),0);
+        assertTrue(g.open(left,1.75f,14,70));
+        assertFalse(g.hold());
+        g.update(x+sign*600,500,14,110);
+        assertEquals(7f/24,g.pull(left,1200,110),.00001);
+        g.update(x+sign*120,500,14,160);
+        assertEquals(first,g.pull(left,1200,160),0);
+        g.update(x,500,14,200);
+        assertFalse(g.open(left,1.75f,14,200));
+        assertEquals(0,g.pull(left,1200,200),0);
+    }
+
+    @Test public void noElasticTravelOnHoldVerticalCancelOrStaleInput() {
+        SideRail.Drag g=new SideRail.Drag();
+        g.begin(1190,500);
+        g.update(1110,601,14,50);
+        assertEquals(0,g.pull(false,1200,50),0);
+        g.update(1100,500,14,120);
+        assertEquals(0,g.pull(false,0,120),0);
+        assertEquals(0,g.pull(false,1200,1201),0);
+        g.cancel();
+        assertEquals(0,g.pull(false,1200,121),0);
+        g.begin(1190,500);
+        assertTrue(g.hold());
+        g.update(890,500,14,480);
+        assertTrue(g.moving);
+        assertEquals(0,g.pull(false,1200,480),0);
+        assertFalse(g.open(false,1.75f,14,480));
+    }
+
     @Test public void inwardPullWinsOverHoldFromEitherSide() {
         SideRail.Drag g=new SideRail.Drag();
         for (boolean left:new boolean[]{false,true}) {

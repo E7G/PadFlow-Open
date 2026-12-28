@@ -281,6 +281,25 @@ final class SideRail {
         return false;
     }
 
+    // The visible line is independent of the full edge reservation.
+    // Only the child transforms; pointer coordinates and exclusions never move.
+    static final class Capsule {
+        final int width,height,inset;
+        private final float travel;
+        private final int room;
+        Capsule(float density,int strip) {
+            width=Math.max(1,Math.round(3*density));
+            height=Math.max(1,Math.round(66*density));
+            inset=Math.max(0,Math.round(6*density));
+            travel=36*density;
+            room=Math.max(0,strip-inset-width);
+        }
+        float offset(boolean left,float pull) {
+            float x=Math.min(travel*pull,Math.max(0,room-width*.025f));
+            return left ? inset-room+x : -x;
+        }
+    }
+
     static final class Drag {
         static final int HOLD_MS=300;
         private boolean tracking,eligible;
@@ -308,6 +327,16 @@ final class SideRail {
                 if (held) moving=true;
                 else eligible=false;
             }
+        }
+        // Normalized elastic travel: (1 - (1 - t)^3) / 3.
+        // Reverse along the same curve. Never turn a tap, a held drag or
+        // a cancelled pointer into a panel preview or change click policy.
+        float pull(boolean left,int width,long elapsed) {
+            if (!tracking || eligible || held || width<=0 || elapsed<0 || elapsed>1200) return 0;
+            float inward=left ? dx : -(float)dx;
+            if (inward<=1.25f*Math.abs((float)dy)) return 0;
+            float t=Math.min(1,inward/width);
+            return t*(1-t+t*t/3);
         }
         boolean open(boolean left,float density,int slop,long elapsed) {
             return tracking && !held && (eligible || Math.abs(dx)>slop) &&
