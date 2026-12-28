@@ -68,8 +68,12 @@ public class Picker extends Activity {
     private final boolean side=this instanceof Side;
     private record Entry(String name, String pinKey, ComponentName component, String initial) {}
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final java.util.concurrent.ExecutorService loader=
-            java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"PadFlow-picker"));
+    private final PickerIndex.Loader loader=new PickerIndex.Loader();
+    // Only accessed by the expiring spelling worker, never by a row or
+    // by the UI thread. A panel with no Han labels never creates ICU.
+    private static final ThreadLocal<android.icu.text.Transliterator> reading=
+            ThreadLocal.withInitial(()->android.icu.text.Transliterator.getInstance("Han-Latin"));
+    static String romanize(String label) { return reading.get().transliterate(label); }
     private final android.util.LruCache<ComponentName,SideSurface.Art> icons=
             new android.util.LruCache<>(32);
     private android.graphics.drawable.Drawable original(ComponentName app) {
@@ -90,7 +94,7 @@ public class Picker extends Activity {
         cancelTap();
         endHandoff();
         discardPlate();
-        loader.shutdownNow();
+        loader.close();
         super.onDestroy();
     }
     private boolean launchPending;
@@ -896,22 +900,23 @@ public class Picker extends Activity {
                 list.setAdapter(adapter);
                 if (railPanel!=null) railPanel.prepare(heading,intro,search);
                 var filter=new SearchView.OnQueryTextListener(){
-                    private boolean requested,loading;
+                    private boolean loading;
                     private void message() {
                         empty.setText(loading && index.wantsSpelling() ? R.string.spelling : R.string.no_results);
                     }
                     private void requestSpelling() {
-                        if (requested || !index.wantsSpelling() || loader.isShutdown()) return;
-                        requested=loading=true;
-                        loader.execute(()->{
+                        if (loading || !index.wantsSpelling() || loader.isShutdown()) return;
+                        loading=loader.spell(()->{
+                            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); }
+                            catch (SecurityException ignored) { /* still isolated from icon loading */ }
                             PickerIndex.Spelling[] result;
                             try {
-                                var converter=android.icu.text.Transliterator.getInstance("Han-Latin");
-                                result=index.build(converter::transliterate);
+                                result=index.build(Picker::romanize);
                             } catch (RuntimeException unavailable) {
                                 // A ROM without this ICU transform still supports label search.
                                 result=null;
                             }
+                            if (Thread.currentThread().isInterrupted()) return;
                             var ready=result;
                             runOnUiThread(()->{
                                 if (isFinishing() || isDestroyed() || launchPending) return;

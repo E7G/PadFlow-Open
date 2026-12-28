@@ -3,12 +3,51 @@ package dev.e7g.padflow;
 import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 import java.util.function.UnaryOperator;
 
 /** One picker lifetime only. IDs are positions in the immutable, locale-sorted
  * source, never positions in the current search results. No package queries. */
 final class PickerIndex {
+    // The panel owner submits and closes on main. A cold Han-Latin lookup
+    // cannot sit ahead of a visible icon or a drag preview on the same FIFO.
+    static final class Loader implements Executor, AutoCloseable {
+        private final java.util.concurrent.ExecutorService icons=
+                Executors.newSingleThreadExecutor(r->new Thread(r,"PadFlow-picker"));
+        private FutureTask<Void> lookup;
+
+        // One job per panel, one worker across panels. Drop canceled queue
+        // entries on close. Only the worker's converter survives a quick reopen.
+        private static final class Spell {
+            static final ThreadPoolExecutor pool=new ThreadPoolExecutor(0,1,8,TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>(),r->new Thread(r,"PadFlow-spelling"));
+        }
+
+        @Override public void execute(Runnable job) { icons.execute(job); }
+        boolean isShutdown() { return icons.isShutdown(); }
+
+        boolean spell(Runnable job) {
+            if (lookup!=null || isShutdown()) return false;
+            lookup=new FutureTask<>(job,null);
+            Spell.pool.execute(lookup);
+            return true;
+        }
+
+        @Override public void close() {
+            if (lookup!=null) {
+                lookup.cancel(true);
+                Spell.pool.remove(lookup);
+            }
+            icons.shutdownNow();
+        }
+    }
+
     private final String[] labels;
     private final int[] order,visible;
     private String query="",latin="";

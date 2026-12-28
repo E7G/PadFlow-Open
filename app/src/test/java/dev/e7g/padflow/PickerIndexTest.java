@@ -4,10 +4,52 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PickerIndexTest {
+    @Test public void coldSpellingDoesNotBlockIconsOrRepeatPerKeystroke() throws Exception {
+        CountDownLatch started=new CountDownLatch(1),release=new CountDownLatch(1);
+        CountDownLatch first=new CountDownLatch(1),next=new CountDownLatch(1);
+        try (var panel=new PickerIndex.Loader()) {
+            assertTrue(panel.spell(()->{
+                started.countDown();
+                try { release.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            }));
+            assertTrue(started.await(3,TimeUnit.SECONDS));
+            assertFalse(panel.spell(()->{}));
+            panel.execute(first::countDown);
+            panel.execute(()->{ if (first.getCount()==0) next.countDown(); });
+            assertTrue(next.await(3,TimeUnit.SECONDS));
+        } finally { release.countDown(); }
+    }
+
+    @Test public void closingPanelInterruptsItsJobAndDropsOnlyItsQueuedLookup() throws Exception {
+        CountDownLatch started=new CountDownLatch(1),stopped=new CountDownLatch(1);
+        CountDownLatch release=new CountDownLatch(1),done=new CountDownLatch(1);
+        AtomicBoolean stale=new AtomicBoolean();
+        try (var active=new PickerIndex.Loader(); var pending=new PickerIndex.Loader();
+             var fresh=new PickerIndex.Loader()) {
+            assertTrue(active.spell(()->{
+                started.countDown();
+                try { release.await(); } catch (InterruptedException expected) { stopped.countDown(); }
+            }));
+            assertTrue(started.await(3,TimeUnit.SECONDS));
+            assertTrue(pending.spell(()->stale.set(true)));
+            pending.close();
+            assertTrue(pending.isShutdown());
+            assertFalse(pending.spell(()->stale.set(true)));
+            assertTrue(fresh.spell(done::countDown));
+            active.close();
+            assertTrue(stopped.await(3,TimeUnit.SECONDS));
+            assertTrue(done.await(3,TimeUnit.SECONDS));
+            assertFalse(stale.get());
+        } finally { release.countDown(); }
+    }
+
     private static PickerIndex index(String... names) {
         return new PickerIndex(names.length,i->names[i]);
     }
