@@ -7,6 +7,40 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    @Test public void onlyTheFirstOpaqueRightLandingDrawNeedsTheClock() {
+        for (int side=0;side<=1;side++) for (float speed:new float[]{0,1,2}) {
+            int[] reads={0};
+            java.util.function.LongSupplier clock=()->320+(++reads[0]);
+            cue.begin(100,speed);
+            cue.update(side==1?1248:672,748,1920,189,1,side,true);
+            cue.frame(300);
+            cue.painted(clock);
+            assertTrue(cue.readyFor(side));
+            assertEquals(0,reads[0]);
+            cue.end(320,true);
+            cue.painted(clock);
+            cue.painted(clock);
+            assertFalse(cue.readyFor(side));
+            boolean eligible=side==1 && speed==1;
+            assertEquals(eligible?1:0,reads[0]);
+            assertEquals(eligible?321:-1,cue.landingDraw());
+            cue.end(330,false);
+            assertEquals(-1,cue.landingDraw());
+        }
+    }
+
+    @Test public void translucentOrCanceledGuideCannotReadTheLandingClock() {
+        for (boolean drop:new boolean[]{true,false}) {
+            cue.begin(100,1);
+            cue.update(1248,748,1920,189,1,1,true);
+            cue.frame(drop?115:300);
+            cue.end(310,drop);
+            cue.painted(()->{ throw new AssertionError(); });
+            assertEquals(-1,cue.landingDraw());
+            assertFalse(cue.readyFor(1));
+        }
+    }
+
     @Test public void straightTravelDoesNotArmOrOverrideAnotherPhase() {
         cue.begin(100,1);
         cue.straightContrast(1);

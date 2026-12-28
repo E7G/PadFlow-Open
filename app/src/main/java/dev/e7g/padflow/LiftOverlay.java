@@ -8,43 +8,20 @@ import android.view.View;
 
 /** One non-interactive strip in the launcher's existing view overlay. */
 final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateChangeListener {
+    private static final java.util.function.LongSupplier CLOCK=SystemClock::uptimeMillis;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final LiftCue cue=new LiftCue();
     private View root;
     private int width,radius,rotation;
     private boolean queued,drawn,compactLane,travelFade,upright;
     private float room;
-    private int cues,peakGuide,peakPick,guideSpan;
-    private int nearFloor;
-    private long first=-1,firstContrast=-1;
-    long guideContrast(long down) { return firstContrast<0 ? -1 : firstContrast-down; }
-    private int initial=-1;
-    long firstDraw(long down) { return first<0 ? -1 : first-down; }
-    int firstPhase() { return initial; }
-    int nearFloor() { return nearFloor==256 ? -1 : nearFloor; }
-    int peakPick() { return peakPick; }
-    private long firstStrong,bothStart;
-    private int span;
-    private boolean pairedReady;
-    boolean pairedReady() { return pairedReady; }
-    int bothSpan() { return span; }
-    int guideSpan() { return guideSpan; }
-    int peakGuide() { return peakGuide; }
     private final RectF tile=new RectF();
     boolean drewTargets() { return drawn; }
-    int cues() { return cues; }
     boolean heldFor(int corner) { return root!=null && cue.heldFor(corner); }
 
     boolean readyFor(int corner) { return root!=null && cue.readyFor(corner); }
     long landingDraw(View host) {
         return root!=null && root==host && compactLane && rotation==1 ? cue.landingDraw() : -1;
-    }
-
-    // Only the current uninterrupted ready phase, before release. This
-    // is a draw timestamp, not a presentation receipt or an input gate.
-    private long readyAt=-1;
-    long readyDraw(long down,int corner) {
-        return readyAt>=down && readyFor(corner) ? readyAt-down : -1;
     }
 
     void project(Matrix transform,Rect clip) {
@@ -56,12 +33,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     void show(View host,SwipeLift lift,long wait) {
         remove();
-        drawn=false; cues=peakGuide=peakPick=guideSpan=0;
-        nearFloor=256;
-        first=firstContrast=readyAt=initial=-1;
-        firstStrong=bothStart=-1;
-        span=0;
-        pairedReady=false;
+        drawn=false;
         width=lift.width; radius=lift.radius;
         rotation=host.getDisplay().getRotation();
         boolean clover="clover".equals(android.os.Build.DEVICE);
@@ -82,7 +54,6 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     void point(float x,float y,SwipeLift lift,boolean ready) {
         if (root==null) return;
         boolean changed=cue.update(x,y,width,radius,lift.mix,lift.corner,ready);
-        if (!cue.readyFor(lift.corner)) readyAt=-1;
         changed|=cue.guide(lift.paintedGuide());
         if (travelFade) changed|=cue.follow(y,lift.height,lift.mix);
         if (upright && !cue.landing()) {
@@ -92,8 +63,6 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         }
         if (changed) invalidateSelf();
     }
-
-    int guideCredit() { return cue.credit(); }
 
     int guideRotation() { return travelFade && compactLane && cue.standard() ? rotation : -1; }
 
@@ -156,11 +125,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
 
     @Override public void draw(Canvas c) {
         if (root==null || cue.alpha<=0) return;
-        if (!drawn) {
-            first=SystemClock.uptimeMillis();
-            initial=cue.phase;
-            drawn=true;
-        }
+        drawn=true;
         float r=radius;
         p.setTextAlign(Paint.Align.CENTER);
         p.setStrokeCap(Paint.Cap.ROUND);
@@ -184,13 +149,11 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             p.setStyle(Paint.Style.FILL);
             p.setTextSize(r*.128f);
             c.drawText("小窗",x,y+r*.294f,p);
-            if (selected) cues|=cue.phase==LiftCue.READY ? 4 : 2;
         }
         // Keep the action readable when the task or finger covers the corner.
         float opacity=cue.phase==LiftCue.NONE ? cue.guide :
                 Math.max(cue.guide,Math.max(cue.left,cue.right));
-        if (opacity<=0 || cue.phase!=LiftCue.NONE) firstStrong=-1;
-        if (opacity<=0) { bothStart=-1; return; }
+        if (opacity<=0) return;
         boolean ready=cue.phase==LiftCue.READY;
         if (cue.rim) {
             // Both strokes sit outside the task, including the rounded
@@ -204,18 +167,12 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             tint(ready?0x43f3b6:0x77c4ff,1);
             c.drawRoundRect(cue.l-gap,cue.t-gap,cue.r+gap,cue.b+gap,round,round,p);
             p.setStyle(Paint.Style.FILL);
-            cues|=ready?4:2;
         }
-        long now=SystemClock.uptimeMillis();
-        cue.painted(now);
-        if (readyAt<0 && cue.readyFor(cue.side)) readyAt=now;
-        if (cue.phase==LiftCue.NONE) cues|=1;
+        cue.painted(CLOCK);
         float cx=width*.5f,cy=r*.62f;
         if (upright && room==1 && cue.phase==LiftCue.NONE) {
             label(c,cx-LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,"向左小窗",opacity,false);
             label(c,cx+LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,"向右小窗",opacity,false);
-            recordGuide();
-            recordBoth();
             return;
         }
         if (upright && room>0 && cue.phase>=LiftCue.HOLD) {
@@ -227,15 +184,12 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             if (other>0) {
                 label(c,cx-sign*LiftCue.UPRIGHT_OFFSET,cy,LiftCue.LABEL_HALF,r*.193f,
                         sign<0 ? "向右小窗" : "向左小窗",opacity*other,false);
-                recordBoth();
                 if (!queued) { queued=true; root.postOnAnimation(this); }
-            } else bothStart=-1;
+            }
             float half=r*.89f+(LiftCue.UPRIGHT_HALF-r*.89f)*room;
             label(c,cx+sign*LiftCue.UPRIGHT_OFFSET*room,cy,half,r*.193f,cue.action(),opacity,ready);
-            if (!cue.landing()) peakPick=Math.max(peakPick,p.getAlpha());
             return;
         }
-        if (upright) bothStart=-1;
         if (compactLane) {
             float split=cue.splitWeight();
             float opposite=travelFade ? cue.alternative(split,root.getDrawingTime(),opacity) : split;
@@ -246,52 +200,24 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
                     boolean left=cue.side==0;
                     direction(c,cx+(left ? LiftCue.LABEL_OFFSET : -LiftCue.LABEL_OFFSET),
                             left ? "向右小窗" : "向左小窗",opacity*opposite);
-                    recordBoth();
                     if (opposite>split && !queued) {
                         queued=true;
                         root.postOnAnimation(this);
                     }
-                } else bothStart=-1;
+                }
                 float half=cue.labelHalf(split);
                 label(c,cue.labelCenter(cx,half),LiftCue.LABEL_Y,half,LiftCue.LABEL_HEIGHT,
                         cue.action(),opacity,ready);
-                if (cue.phase==LiftCue.NEAR) nearFloor=Math.min(nearFloor,p.getAlpha());
-                else if (!cue.landing()) peakPick=Math.max(peakPick,p.getAlpha());
                 return;
             }
             if (split>0) {
                 direction(c,cx-LiftCue.LABEL_OFFSET,"向左小窗",opacity*split);
                 direction(c,cx+LiftCue.LABEL_OFFSET,"向右小窗",opacity*split);
-                if (split>=1) { recordGuide(); recordBoth(); return; }
+                if (split>=1) return;
                 opacity*=1-split;
             }
         }
         label(c,cx,cy,r*.89f,r*.193f,cue.action(),opacity,ready);
-        if (cue.phase==LiftCue.NONE) recordGuide();
-        else if (cue.phase>=LiftCue.HOLD && !cue.landing())
-            peakPick=Math.max(peakPick,p.getAlpha());
-    }
-    // Unlike guideSpan, this includes frames which already have a
-    // selected side. The opposite label always has the lower opacity.
-    private void recordBoth() {
-        if (p.getAlpha()<200) { bothStart=-1; return; }
-        long now=root.getDrawingTime();
-        if (cue.phase==LiftCue.READY) pairedReady=true;
-        if (bothStart<0) bothStart=now;
-        span=Math.max(span,(int)(now-bothStart));
-    }
-
-    // Longest span between high-contrast direction draws, not panel time.
-    private void recordGuide() {
-        int a=p.getAlpha();
-        peakGuide=Math.max(peakGuide,a);
-        if (a<200) { firstStrong=-1; return; }
-        // Once fully opaque the overlay can stop invalidating itself. Do
-        // not keep it drawing just to grow the diagnostic span.
-        if (firstContrast<0) firstContrast=SystemClock.uptimeMillis();
-        long now=root.getDrawingTime();
-        if (firstStrong<0) firstStrong=now;
-        guideSpan=Math.max(guideSpan,(int)(now-firstStrong));
     }
 
     private void direction(Canvas c,float x,String text,float opacity) {

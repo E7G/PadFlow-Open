@@ -14,17 +14,16 @@ final class LiftCue {
     private boolean leaving,normalSpeed;
     float alpha,left,right;
     int phase,side;
-    // Cumulative cue statistics can include a previous corner. Never
-    // inherit its green frame for a new selection or renewed pause.
+    // Never inherit a green frame from a previous corner or pause.
     private boolean paintedReady,paintedHold;
     // The pause can mature on UP, one traversal too late for paintedReady.
     // Record the first opaque landing draw separately. It can never arm
     // the drop, accelerate the live projection or stand in for a commit.
     private long landingDraw=-1;
-    void painted(long now) {
+    void painted(java.util.function.LongSupplier clock) {
         painted();
         if (landingDraw<0 && landing() && normalSpeed && side==1 && alpha==1)
-            landingDraw=now;
+            landingDraw=clock.getAsLong();
     }
     long landingDraw() { return landing() ? landingDraw : -1; }
 

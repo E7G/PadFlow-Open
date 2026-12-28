@@ -26,10 +26,8 @@ final class SwipeEntry {
     private long nextTry;
     private static final boolean QUICK_GUIDE=android.os.Build.VERSION.SDK_INT==37 &&
             "clover".equals(android.os.Build.DEVICE);
-    private long firstMove,attached,source,entered;
-    private boolean early,woke,fresh,quietWake;
     private long remote;
-    private int retries,samples;
+    private int retries,rejections;
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
     private boolean captureSettled;
@@ -76,7 +74,6 @@ final class SwipeEntry {
 
     private View landingRoot;
     private final java.util.ArrayList<OverviewEntry.Chip> buttons=new java.util.ArrayList<>();
-    private int avoidedFades,buttonReports;
 
     // Join only chips that actually update in this launcher. No grid walk
     // and no changes to Quickstep's own TaskViews or their launch policy.
@@ -87,7 +84,6 @@ final class SwipeEntry {
                     item.isAttachedToWindow(),item.drag.moving())) buttons.add(item);
             return false; // let display() apply the first invisible state
         }
-        if (item.gate.fading() && item.snapshot==null && item.bridge==null) avoidedFades++;
         return true;
     }
 
@@ -106,9 +102,6 @@ final class SwipeEntry {
             try { if (item.isAttachedToWindow()) item.display(); }
             catch (RuntimeException failure) { ShellEntry.report(failure); }
         }
-        if (buttonReports++<8)
-            android.util.Log.d("PadFlowLift","button updates skipped="+avoidedFades);
-        avoidedFades=0;
     }
     private final RectF mapped=new RectF();
     private final Matrix save=new Matrix();
@@ -118,7 +111,6 @@ final class SwipeEntry {
     private Object consumer,handler,gesture,simulator,recentsTarget;
     private Object tile,writing;
     private boolean keptLayer;
-    private int retained;
     private int cropWidth;
     private Matrix tileMatrix;
     private Rect tileCrop;
@@ -243,7 +235,6 @@ final class SwipeEntry {
                         getObjectField(source,"mDrawAboveOtherApps")==null &&
                         getObjectField(p.args[0],"mSurface")==live) {
                     callMethod(p.args[0],"setLayer",rank);
-                    android.util.Log.d("PadFlowLift","stack together");
                 }
             } catch (RuntimeException | LinkageError unavailable) { /* Shell fallback */ }
             // Keep the Shell fallback until the frame has had a chance
@@ -290,7 +281,6 @@ final class SwipeEntry {
     private boolean waitingForEnd,endWake;
     private Object serialController;
     private final BooleanSupplier aligned=snapshot::aligned, interactive=()->chip.swipeReady(task);
-    private int barrierReports;
     // Per launcher observer, learned only from successful handoffs.
     private long lastCoverMs=-1;
     private Object preparingController;
@@ -301,9 +291,8 @@ final class SwipeEntry {
     private float lastX,lastY;
     private final MotionEvent.PointerCoords point=new MotionEvent.PointerCoords();
     private boolean signalled;
-    private boolean waitingForStill,askedPause;
+    private boolean waitingForStill;
     private long checkedDue=-1;
-    private int pauseStage;
     private final Runnable checkStill=this::checkStill;
 
     private long guidePosted=-1;
@@ -386,9 +375,7 @@ final class SwipeEntry {
             }
         }
         if (!prompt) checkedDue=ordinary;
-        pauseStage=1;
         if ((!prompt && !lift.canAskPause(now)) || !hint.drewTargets()) return;
-        pauseStage=2;
         try {
             if (!valid() || getObjectField(consumer,"mInteractionHandler")!=handler ||
                     getObjectField(handler,"mGestureState")!=gesture ||
@@ -399,9 +386,7 @@ final class SwipeEntry {
                     getBooleanField(handler,"mIsSwipeForSplit") ||
                     (boolean)callMethod(overview,"isSplitSelectionActive") ||
                     OverviewEntry.isModal(overview)) return;
-            pauseStage=3;
             if (callMethod(overview,"getRunningTaskView")!=card || !OverviewEntry.sameTask(card,task)) return;
-            pauseStage=4;
             Object detector=getObjectField(consumer,"mMotionPauseDetector");
             if (detector==null || getBooleanField(detector,"mDisallowPause") ||
                     getBooleanField(detector,"mMakePauseHarderToTrigger") ||
@@ -417,8 +402,6 @@ final class SwipeEntry {
                 callMethod(alarm,"setAlarm",0L);
                 checkedDue=ordinary;
                 if (prompt) lift.promptRequested(now);
-                askedPause=true;
-                pauseStage=lead ? 7 : prompt ? 6 : 5;
             }
         } catch (Throwable unsupported) { /* keep native dwell on an unknown host */ }
         finally {
@@ -473,7 +456,6 @@ final class SwipeEntry {
     private boolean observeLanding() {
         return lift.reachClock() || (greenReach && lift.settledLeft(task,rotation));
     }
-    private int credits;
 
     // clover normally defers two additional RT frames after the thumbnail
     // wait. Credit the last one only on the second real onFrame, after the
@@ -504,7 +486,6 @@ final class SwipeEntry {
                             !chip.swipeReady(task) || android.animation.ValueAnimator.getDurationScale()!=1)
                         return;
                     setIntField(owner,"mDeferFrameCount",0);
-                    if (credits++<12) android.util.Log.d("PadFlowLift","committed tile: last defer credited");
                 } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
             }
         });
@@ -526,7 +507,6 @@ final class SwipeEntry {
                 if (touched || SystemClock.uptimeMillis()-start>=40) return;
                 Class.forName(prefix+name,true,loader);
             }
-            android.util.Log.d("PadFlowLift","card types ready ms="+(SystemClock.uptimeMillis()-start));
         } catch (ClassNotFoundException | RuntimeException | LinkageError ignored) {}
     }
 
@@ -882,7 +862,6 @@ final class SwipeEntry {
                             host.getResources().getDisplayMetrics().density) &&
                             preview.wakeQuiet(down,now,state,id,current,started)) {
                         sample=now;
-                        quietWake=true;
                     } else if (approach.shortLane(lastX,lastY,host.getWidth(),host.getHeight(),
                             host.getResources().getDisplayMetrics().density) &&
                             preview.wakeDiagonal(down,now,state,id,current,started)) {
@@ -892,7 +871,7 @@ final class SwipeEntry {
                         sample=preview.lastMove();
                     }
                 } catch (RuntimeException | LinkageError unsupported) { return; }
-                try { woke=connect(current,sample); }
+                try { connect(current,sample); }
                 catch (Throwable failure) { fail(failure); }
             }
         });
@@ -929,7 +908,6 @@ final class SwipeEntry {
                 try {
                     if (!replacementSwipe((View)p.thisObject,previous)) return;
                     p.setResult(null);
-                    android.util.Log.d("PadFlowLift","preserved new swipe after old switch");
                 } catch (Throwable unsupported) { /* keep host cleanup */ }
             }
         });
@@ -965,7 +943,6 @@ final class SwipeEntry {
     private Object endScope;
     private XC_MethodHook.MethodHookParam switchUp;
     private Object newTask;
-    private int switchReports;
     private float touchY;
 
     // Quickstep has already selected NEW_TASK and queued its page callback.
@@ -1023,11 +1000,8 @@ final class SwipeEntry {
             scroll.startScroll(start,0,end-start,0,ms);
             if (shift>ms) p.args[2]=(long)ms;
         }
-        if (switchReports++<8) android.util.Log.d("PadFlowLift","floating page "+original+" -> "+
-                (fresh ? ms : original)+" base="+baseline+" fresh="+fresh+" shift="+shift);
     }
 
-    private boolean reportedPage,reportedSettle,reportedReturn;
 
     // The clip observer and the system's live tile have distinct
     // lifetimes. If the former has already gone, keep projecting only
@@ -1055,7 +1029,6 @@ final class SwipeEntry {
     private int returnEnd;
     private EdgeEffect releasedEdge,tail,snapStretch;
     private float previousDistance;
-    private boolean reportedTail;
 
     private void forgetSnap() {
         returning=null;
@@ -1122,10 +1095,6 @@ final class SwipeEntry {
                     } else edge=lift.absorbedEdge(id,now,!left.isFinished(),!right.isFinished());
                     if (edge<0) return;
                     (edge==0 ? left : right).finish();
-                    if (!reportedReturn) {
-                        reportedReturn=true;
-                        android.util.Log.d("PadFlowLift",stretch==null ? "return edge" : "clamped recoil");
-                    }
                 } catch (Throwable unavailable) { /* retain native return */ }
             }
         });
@@ -1159,10 +1128,6 @@ final class SwipeEntry {
                     previousDistance=distance;
                     if (weight==0) {
                         tail.finish();
-                        if (!reportedTail) {
-                            reportedTail=true;
-                            android.util.Log.d("PadFlowLift","stationary recoil");
-                        }
                     } else keep=true;
                     if (weight<1) p.setResult(raw*weight);
                 } catch (Throwable unavailable) { /* retain native return */ }
@@ -1200,10 +1165,6 @@ final class SwipeEntry {
                             original,SystemClock.uptimeMillis(),android.animation.ValueAnimator.getDurationScale(),
                             (boolean)p.args[3]);
                     if (duration!=original) p.args[2]=duration;
-                    if (!reportedPage) {
-                        reportedPage=true;
-                        android.util.Log.d("PadFlowLift","page "+original+" -> "+duration);
-                    }
                 } catch (Throwable problem) { ShellEntry.report(problem); }
             }
         });
@@ -1234,10 +1195,6 @@ final class SwipeEntry {
                                 android.os.Trace.setCounter("PadFlow.pageMs",duration);
                             root.postOnAnimation(openingFrame);
                         }
-                    }
-                    if (!reportedSettle) {
-                        reportedSettle=true;
-                        android.util.Log.d("PadFlowLift","settle "+original+" -> "+duration);
                     }
                 } catch (Throwable problem) { ShellEntry.report(problem); }
             }
@@ -1326,11 +1283,9 @@ final class SwipeEntry {
                 lastX=e.getRawX(); lastY=e.getRawY();
                 touchY=lastY;
                 approach.start(lastX,lastY);
-                firstMove=attached=source=entered=-1;
-                early=woke=fresh=quietWake=false;
                 remote=-1;
                 nextTry=down+SwipeLift.Preview.FIRST;
-                retries=0; askedPause=false; checkedDue=-1; pauseStage=0;
+                retries=0; checkedDue=-1;
                 main.postDelayed(idle,8000);
             }
             return;
@@ -1346,7 +1301,6 @@ final class SwipeEntry {
         if (handler==null && a==MotionEvent.ACTION_UP) { clear(); return; }
         long time=e.getEventTime();
         if (handler==null) {
-            if (firstMove<0) firstMove=SystemClock.uptimeMillis()-down;
             preview.moved(time);
             if (time<down+SwipeLift.Preview.FIRST) {
                 if (!paused && !preview.pending() && time>=down && approach.fastRise(lastX,lastY))
@@ -1370,8 +1324,6 @@ final class SwipeEntry {
             if (tryNow || gap || recent) {
                 if (tryNow) nextTry=time+SwipeLift.Preview.INTERVAL;
                 if (current!=null && connect(current,time)) {
-                    early=gap;
-                    fresh=recent;
                     noteBatch(e,time);
                     return;
                 }
@@ -1474,11 +1426,7 @@ final class SwipeEntry {
         if (!paused && !rising) return false;
         long wait=!paused && lastY>=host.getHeight()*.5f && approach.fastRise(lastX,lastY)
                 ? preview.fadeWait(time) : 0;
-        long start=SystemClock.uptimeMillis();
         if (!attach(current,wait)) return false;
-        source=time-down;
-        entered=start-down;
-        attached=SystemClock.uptimeMillis()-down;
         main.removeCallbacks(retry);
         update(time,false);
         stopPreview();
@@ -1490,9 +1438,8 @@ final class SwipeEntry {
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             boolean close=hint.nearDock(lift);
-            boolean original=lift.hasOriginal();
             boolean covered=close && hint.covers(lift,lastX,lastY);
-            boolean held=lift.releaseAt(lastX,lastY,time,close,covered,greenLeft);
+            lift.releaseAt(lastX,lastY,time,close,covered,greenLeft);
             // Retain either side's receipt across UP. The host still
             // decides whether to settle, restore the grid or cancel.
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
@@ -1513,20 +1460,12 @@ final class SwipeEntry {
                 }
             }
             if (!lift.live()) { clear(); return; }
-            if (samples++<14) android.util.Log.d("PadFlowLift","targets="+hint.drewTargets()+
-                    " quick="+askedPause+" ready="+signalled+" peers="+peakPeers+" drop="+lift.corner+" cues="+hint.cues()+
-                    " guideAlpha="+hint.peakGuide()+" held="+held+" landing="+lift.landingMs()+
-                    " protected="+lift.heldProjection()+" green="+green+" lag="+(SystemClock.uptimeMillis()-time)+
-                    " pickAlpha="+hint.peakPick()+" near="+close+" pin="+lift.pin()+" original="+original+
-                    " renewed="+lift.renewed()+" guideSpan="+hint.guideSpan()+
-                    " nearFloor="+hint.nearFloor()+" gap="+early+
-                    " moveMs="+firstMove+" sampleMs="+source+" attemptMs="+entered+
-                    " attachedMs="+attached+" firstDrawMs="+hint.firstDraw(down)+
-                    " firstPhase="+hint.firstPhase()+" remoteMs="+remote+" woke="+woke+
-                    " fresh="+fresh+" bothSpan="+hint.bothSpan()+" pairedReady="+hint.pairedReady()+
-                    " quietWake="+quietWake+" guideCredit="+hint.guideCredit()+
-                    " contrastMs="+hint.guideContrast(down)+" upMs="+(time-down)+" pauseStage="+pauseStage+
-                    " readyDrawMs="+hint.readyDraw(down,lift.corner));
+            // Trace only the decision. Formatting a diagnostic record here
+            // delays Quickstep's first opportunity to submit the release.
+            if (android.os.Trace.isEnabled()) {
+                android.os.Trace.setCounter("PadFlow.liftDrop",lift.corner);
+                android.os.Trace.setCounter("PadFlow.liftGreen",green ? 1 : 0);
+            }
             // Do not force a second grid scan for an unchanged ready pose.
             // The host's accepted target still forces a fresh collection.
             shadePeers(lift.peerAlpha(false),false);
@@ -1647,14 +1586,12 @@ final class SwipeEntry {
 
     private android.view.ViewTreeObserver frameOwner;
     private Runnable frameReady;
-    private String frameStatus="direct";
 
     // One opportunity per release, not a second completion barrier. A
     // missing or late commit leaves Quickstep's normal settle untouched.
     private void waitForFrame(boolean reach) {
         if (reach && android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.landCover",1);
         overlapQueued=true;
-        frameStatus="unavailable";
         if (root==null || !root.isAttachedToWindow() || !root.isHardwareAccelerated()) return;
         android.view.ViewTreeObserver observer=root.getViewTreeObserver();
         if (!observer.isAlive()) return;
@@ -1664,7 +1601,6 @@ final class SwipeEntry {
                 if (Looper.myLooper()!=main.getLooper() || frameReady!=this) return;
                 frameOwner=null;
                 frameReady=null;
-                frameStatus="late";
                 if (attempted) return;
                 long now=SystemClock.uptimeMillis();
                 if (reach) {
@@ -1673,13 +1609,11 @@ final class SwipeEntry {
                     // A frame commit is not a display fence. Leave the next
                     // launcher traversal free to submit its final tile write.
                     root.postOnAnimation(afterCommit);
-                } else if (lift.canStartCover(task,now,lastCoverMs) &&
-                        main.post(overlap)) frameStatus="posted";
+                } else if (lift.canStartCover(task,now,lastCoverMs)) main.post(overlap);
             }
         };
         try {
             observer.registerFrameCommitCallback(frameReady);
-            frameStatus="waiting";
         } catch (RuntimeException unavailable) {
             frameOwner=null;
             frameReady=null;
@@ -1744,7 +1678,7 @@ final class SwipeEntry {
         if (attempted || !greenReach || !lift.canCommitReach(task,SystemClock.uptimeMillis())) return;
         android.os.Message wake=android.os.Message.obtain(main,overlap);
         wake.setAsynchronous(true);
-        if (main.sendMessage(wake)) frameStatus="committed";
+        main.sendMessage(wake);
     }
 
     private void cancelFrame() {
@@ -1754,7 +1688,6 @@ final class SwipeEntry {
         android.view.ViewTreeObserver observer=frameOwner;
         frameReady=null;
         frameOwner=null;
-        frameStatus="settled";
         try {
             if (observer.isAlive()) observer.unregisterFrameCommitCallback(callback);
         } catch (RuntimeException unavailable) { /* stale identity is inert */ }
@@ -1841,7 +1774,7 @@ final class SwipeEntry {
     // A visible drop target is not a launch receipt. On a cold launcher
     // distinguish pre-launch rejection stages without logging task details.
     private void reject(String reason) {
-        if (samples<=14 && lift.corner>=0) android.util.Log.d("PadFlowLift","drop stopped: "+reason);
+        if (lift.corner>=0 && rejections++<14) android.util.Log.d("PadFlowLift","drop stopped: "+reason);
         clear();
     }
 
@@ -1879,7 +1812,6 @@ final class SwipeEntry {
                             lift.canStageLeft(task,now,rotation,greenReach))
                         captureSettled=true;
                     prepare(now,false);
-                    if (preparation!=null) frameStatus=coldFrame!=null ? "cold-committed" : "landed";
                 }
             }
             if (preparation!=null) {
@@ -1908,14 +1840,7 @@ final class SwipeEntry {
                 if (preparation!=accepted || target!=chip) return;
                 if (!launched) { reject("shortcut"); return; }
                 startup.submitted();
-                if (serial && accepted==null && samples<=14)
-                    android.util.Log.d("PadFlowLift","serial switch waitMs="+(now-bindTime)+" endWake="+endWake+
-                            " clock="+lift.reachClock());
                 if (accepted!=null) lastCoverMs=accepted.costMs();
-                if (accepted!=null && barrierReports++<8)
-                    android.util.Log.d("PadFlowLift","cover waitMs="+(now-bindTime)+" clock="+lift.reachClock()+
-                            " deferred="+accepted.waits()+" commitWake="+accepted.woken()+
-                            " setupMs="+lastCoverMs+" frame="+frameStatus);
                 preparation=null; preparingController=null;
                 if (target.snapshot!=snapshot && !liveTail()) clear();
             } else if (lift.live()) {
@@ -1948,7 +1873,6 @@ final class SwipeEntry {
                     android.animation.ValueAnimator.getDurationScale()!=1) return;
             setObjectField(source,"mDrawsBelowRecents",null);
             keptLayer=true;
-            retained++;
         } catch (RuntimeException | LinkageError unavailable) { /* host order */ }
     }
 
@@ -1978,7 +1902,7 @@ final class SwipeEntry {
     // Drop our matrix and alpha independently if another animator takes over.
     private final class Peer implements View.OnAttachStateChangeListener {
         final View view;
-        final Matrix depth=new Matrix();
+        Matrix depth;
         float alpha=1;
         int width,height;
         boolean scaled;
@@ -1998,6 +1922,7 @@ final class SwipeEntry {
             if (SwipeLift.changeDepth(alpha,next,width!=w || height!=h || !scaled)) {
                 float scale=SwipeLift.peerScale(next);
                 if (scale<1 && w>0 && h>0) {
+                    if (depth==null) depth=new Matrix();
                     depth.setScale(scale,scale,w*.5f,h*.5f);
                     view.setAnimationMatrix(depth);
                     scaled=true;
@@ -2010,7 +1935,7 @@ final class SwipeEntry {
             height=h;
             view.setTransitionAlpha(next);
             if (next==0 && alpha!=0 && view.getClass()==groupedPeer &&
-                    view.getTransitionAlpha()==0 && android.os.Trace.isEnabled())
+                    android.os.Trace.isEnabled() && view.getTransitionAlpha()==0)
                 android.os.Trace.setCounter("PadFlow.groupHidden",1);
             alpha=next;
             return true;
@@ -2034,8 +1959,7 @@ final class SwipeEntry {
     private android.view.ViewTreeObserver peerOwner;
     private float peerAlpha=1;
     private boolean collectPeers;
-    private int childCount,peakPeers,peerReports;
-    private boolean recessed,hidden;
+    private int childCount;
 
     // Many MOVE events can arrive before one traversal. Only draw the
     // latest depth; cancellation restores the original views immediately.
@@ -2078,7 +2002,9 @@ final class SwipeEntry {
                     if (v==card || !SwipeLift.peerType(card.getClass(),v.getClass(),groupedPeer,desktopPeer) ||
                             !v.isShown() ||
                             v.getTransitionAlpha()!=1 || v.getAnimation()!=null ||
-                            v.getAnimationMatrix()!=null || relinquished.contains(v)) continue;
+                            relinquished.contains(v)) continue;
+                    // RenderNode allocates even when returning null. Peer.apply
+                    // checks ownership after listener registration, before any write.
                     Peer peer=new Peer(v);
                     if (peer.apply(peerAlpha)) {
                         peers.add(peer);
@@ -2087,13 +2013,6 @@ final class SwipeEntry {
                     }
                     else peer.release();
                 }
-                peakPeers=Math.max(peakPeers,peers.size());
-            }
-            if (!peers.isEmpty()) {
-                Peer first=peers.get(0);
-                if (!recessed && first.scaled && first.depth.equals(first.view.getAnimationMatrix()))
-                    recessed=true;
-                if (!hidden && peerAlpha==0 && first.view.getTransitionAlpha()==0) hidden=true;
             }
         } catch (RuntimeException | LinkageError failure) {
             restorePeers();
@@ -2110,24 +2029,16 @@ final class SwipeEntry {
         peers.clear();
         relinquished.clear();
         peerAlpha=1;
-        if ((recessed || hidden) && peerReports++<12)
-            android.util.Log.d("PadFlowLift","peer reset depth="+recessed+" hidden="+hidden);
-        recessed=hidden=false;
     }
 
     private void clear() {
         endStack();
         if (insets.active()) flushInsets();
         restorePeers();
-        if (retained!=0 && samples<=14)
-            android.util.Log.d("PadFlowLift","retained layer writes="+retained);
-        retained=0;
-        peakPeers=0;
         submittedAt=-1;
         waitingForEnd=endWake=false;
         coldFrame=null;
         cancelFrame();
-        frameStatus="direct";
         restoreButtons();
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
