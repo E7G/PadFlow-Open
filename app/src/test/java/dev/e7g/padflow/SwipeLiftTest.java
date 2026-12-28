@@ -2065,6 +2065,10 @@ public class SwipeLiftTest {
                 if (dt==0) { assertEquals(x,px,.01); assertEquals(y,py,.01); }
                 float clear=side==0 ? px-21 : 1200-21-s.crop.width-px;
                 if (py>357) assertTrue(clear>=s.crop.width-.01f);
+                // Measure the bottom, not just the origin. Reserve half
+                // the gutter while the old top task finishes braking.
+                if (clear<s.crop.width-.01f)
+                    assertTrue("bottom="+(py+s.crop.height),py<=70+5.25f+.01f);
                 assertTrue(s.project(42,32,41,1050,1680,290+dt));
                 assertEquals(px,s.tx+s.crop.pad+32,.01);
                 assertEquals(py,s.ty+41,.01);

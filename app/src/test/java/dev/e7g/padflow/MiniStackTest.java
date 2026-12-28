@@ -124,6 +124,31 @@ public class MiniStackTest {
         }
     }
 
+    @Test public void predictedRowClearsTheTopTileBeforeTheLastPulse() {
+        for (int side=0;side<2;side++) {
+            Motion p=parked(0,side);
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(0,side));
+            assertTrue(slots.predictRoom(hint,0,false));
+            var track=p.roomTrack();
+            float destination=p.projectedY;
+            float[] position={TOP};
+            for (int ms:new int[]{7,24,41,58,75,92}) {
+                assertTrue(track.submit(ms*1_000_000L,y->{
+                    assertTrue(y>=position[0] && y-position[0]<=(destination-TOP)*.22f+.01f);
+                    position[0]=y;
+                }));
+            }
+            assertTrue("remaining="+(destination-position[0]),destination-position[0]<=GAP/2);
+            p.reclaim(track);
+            p.stepFrame(109_000_000L);
+            assertEquals(destination,p.y,.01f);
+            slots.expireRoom(hint);
+            settle(p);
+            assertEquals(TOP,p.y,.01f);
+            p.hide();
+        }
+    }
+
     @Test public void latePredictedFrameCanRejoinShellWithoutAJump() {
         Motion p=parked(0,0);
         var hint=new EdgeSlots.Advance(42,new Object(),landing(0,0));

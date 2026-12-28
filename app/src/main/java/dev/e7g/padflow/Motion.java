@@ -1183,15 +1183,16 @@ final class Motion {
     }
 
     // On a confirmed short swipe, the incoming tile is already moving.
-    // Cruise for 44 ms then brake linearly for 68 ms. The integral is
-    // 78 ms of cruise, i.e. 21.4% per 60 Hz frame. Keep the original
+    // Cruise for 54 ms then brake linearly for 48 ms. Leave less than
+    // half a gutter to move at 92 ms for a 287 px portrait row. The
+    // integral is still 78 ms of cruise, 21.4% per 60 Hz frame. Keep the
     // 200 ms deadline as slack for late callbacks, not extra animation.
     private static float predictedRoom(long elapsed) {
-        if (elapsed>=112_000_000L) return 1;
+        if (elapsed>=102_000_000L) return 1;
         float ms=elapsed*1e-6f;
-        if (ms<=44) return ms/78;
-        float tail=112-ms;
-        return 1-tail*tail/(2*68*78);
+        if (ms<=54) return ms/78;
+        float tail=102-ms;
+        return 1-tail*tail/(2*48*78);
     }
 
     // Bound a late step to one normal peak, subject to the original deadline.

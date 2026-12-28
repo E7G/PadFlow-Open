@@ -594,8 +594,8 @@ final class SwipeLift {
     // still land on time, not turn into a second animation or a final snap.
     private float reachStep(float target) {
         float remaining=1-target;
-        // On a turn, one 18 ms tick consumes at most 18/106 of the path.
-        float limit=columnTurn ? .17f : .20f;
+        // Keep the original per-step pixel budget on longer turns.
+        float limit=columnTurn ? turnLimit : .20f;
         if (remaining>=.5f && target-reachProgress>limit && timed && paged &&
                 (columnTurn || projectedReach || fastLeft()) && !settled && !taken) {
             float extra=(target-reachProgress-limit)/remaining;
@@ -686,7 +686,7 @@ final class SwipeLift {
     private int columnGrip=-1;
     boolean turning() { return columnTurn; }
     private float turnX,turnY,turnFraction,poseX,poseY;
-    private float turnEnd,turnCeiling,turnStraight,turnBend,turnLength;
+    private float turnEnd,turnCeiling,turnRadius,turnStraight,turnBend,turnLength,turnLimit;
 
     // Commit once, before the first moving RECENTS frame. A generic compact
     // receipt (including an edge tab) cannot bend this task's trajectory.
@@ -716,9 +716,21 @@ final class SwipeLift {
         poseY=turnY;
         turnEnd=LiftDock.left(side,width,density,crop.width);
         turnCeiling=LiftDock.top(height,density);
-        turnStraight=turnY-turnCeiling-crop.width;
-        turnBend=(float)(Math.PI*.5)*crop.width;
-        turnLength=turnStraight+turnBend+(gap-crop.width);
+        // At the near edge of the old tile, our bottom must be within
+        // half the 6 dp gutter. For a tangent quarter circle, the largest
+        // safe radius satisfies (r-slack)^2 + (r-allowance)^2 = r^2.
+        // Leave the other half for the moving row and pixel rounding.
+        float slack=gap-crop.width;
+        float allowance=3*density;
+        turnRadius=Math.min(crop.width,slack+allowance+
+                (float)Math.sqrt(2*slack*allowance));
+        turnStraight=turnY-turnCeiling-turnRadius;
+        turnBend=(float)(Math.PI*.5)*turnRadius;
+        turnLength=turnStraight+turnBend+(gap-turnRadius);
+        // Replacing two straight pieces with a quarter circle saves
+        // (2 - pi/2) radii. Base the 18/106 allowance on the old path.
+        float extra=(2-(float)(Math.PI*.5))*(crop.width-turnRadius);
+        turnLimit=.17f*(turnLength-extra)/turnLength;
         reachFrame=upAt;
         columnTurn=true;
         return Route.TURN;
@@ -1162,7 +1174,7 @@ final class SwipeLift {
                 poseX=turnEnd-sign*(1-fraction)*turnLength;
                 poseY=turnCeiling;
             } else {
-                float r=crop.width;
+                float r=turnRadius;
                 double angle=(travel-turnStraight)/r;
                 poseX=turnX+sign*r*(1-(float)Math.cos(angle));
                 poseY=turnCeiling+r*(1-(float)Math.sin(angle));
