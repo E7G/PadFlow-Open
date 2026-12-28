@@ -1246,6 +1246,7 @@ final class Motion {
     }
 
     boolean startingTap() { return tapFraction==0 && animating(); }
+    boolean restoringTap() { return tapFraction>=0 && animating(); }
 
     // Only real display callbacks consume a step. Absolute seeks (including
     // animation-disabled completion) retain their original semantics.

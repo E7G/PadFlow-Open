@@ -241,6 +241,36 @@ public class MiniTapTest {
         }
     }
 
+    @Test public void footerPreparationCannotBorrowFromTheNextGesture() {
+        assertFalse(MiniTap.canStageFooter(999,1200));
+        assertTrue(MiniTap.canStageFooter(1000,1200));
+        assertTrue(MiniTap.canStageFooter(1150,1200));
+        assertFalse(MiniTap.canStageFooter(1151,1200));
+        assertFalse(MiniTap.canStageFooter(1200,1200));
+        assertFalse(MiniTap.canStageFooter(1300,-1));
+        assertFalse(MiniTap.canStageFooter(Long.MAX_VALUE,Long.MAX_VALUE));
+        assertFalse(MiniTap.mayUseFooter(1199,1200));
+        assertTrue(MiniTap.mayUseFooter(1200,1200));
+        assertTrue(MiniTap.mayUseFooter(1249,1200));
+        assertFalse(MiniTap.mayUseFooter(1250,1200));
+        assertFalse(MiniTap.mayUseFooter(0,-1));
+    }
+
+    @Test public void onlyInFlightRestorePulsesBelongToTheTap() {
+        Motion m=opening();
+        assertFalse(m.restoringTap());
+        restore(m,0);
+        assertTrue(m.restoringTap());
+        m.stepFrame(100_000_000L);
+        assertTrue(m.restoringTap());
+        m.stepFrame(200_000_000L);
+        assertFalse(m.restoringTap());
+        restore(m,1);
+        m.stepFrame(11_000_000L);
+        m.beginMove();
+        assertFalse(m.restoringTap());
+    }
+
     @Test public void normalVsyncUsesOriginalTapResponse() {
         for (int hz:new int[]{60,90,120}) for (int phase=0;phase<16;phase++) {
             Motion a=opening(),b=opening();

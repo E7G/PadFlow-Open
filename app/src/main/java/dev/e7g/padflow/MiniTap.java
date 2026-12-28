@@ -3,6 +3,15 @@ package dev.e7g.padflow;
 /** Per-task single taps, display-wide ordering for doubles. All times are input uptime. */
 final class MiniTap {
     static final int WINDOW_MS=200;
+    // Leave at least three clover display periods to attach and draw a
+    // disabled child. Never delay the single-tap deadline for this work.
+    static boolean canStageFooter(long now,long deadline) {
+        return now>=0 && deadline>=WINDOW_MS && now>=deadline-WINDOW_MS &&
+                now<=deadline-50;
+    }
+    static boolean mayUseFooter(long now,long deadline) {
+        return deadline>=WINDOW_MS && now>=deadline && now-deadline<50;
+    }
     // Visual acknowledgement only. Never advance the gesture clock or
     // depend on a matching UP (a different host can finish this gesture).
     static final class Press {

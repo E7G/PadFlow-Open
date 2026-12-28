@@ -129,6 +129,23 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
 
     boolean inert() { return inert; }
 
+    boolean coldFooter() { return lower && host==null && width==0 && motion==null; }
+
+    // Only for a fresh, hidden child. No motion, input, or accessibility
+    // until layoutFor arms the real strip in the normal task transaction.
+    void stageFooter(Motion m) {
+        if (!coldFooter()) throw new IllegalStateException();
+        ensureHost();
+        strip=new FooterGeometry(m.displayWidth,m.displayHeight);
+        strip.update(Math.round(m.w),span,barSpan);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sizeHost(strip.buffer,cornerHeight,true);
+    }
+
+    boolean stagedFooter() {
+        return lower && inert && motion==null && layer!=null && layer.isValid() && isLaidOut();
+    }
+
     private void sizeHost(int w,int h,boolean disabled) {
         if (width==w && height==h && inert==disabled) return;
         WindowManager.LayoutParams lp=new WindowManager.LayoutParams(w,h,
@@ -164,8 +181,10 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
                 h=DockLaunch.COVER_HEIGHT;
             }
         }
+        boolean staged=lower && inert;
+        if (staged) setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         sizeHost(w,h,false);
-        if (lower && strip.update(visibleWidth,span,barSpan)) {
+        if (lower && (strip.update(visibleWidth,span,barSpan) || staged)) {
             Region hit=new Region(0,0,strip.corner,h);
             hit.union(new Rect(w-strip.corner,0,w,h));
             hit.union(new Rect(w/2-strip.middle,h-barHeight,w/2+strip.middle,h));

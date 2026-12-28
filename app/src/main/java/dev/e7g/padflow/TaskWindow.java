@@ -156,7 +156,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             }
         }
         if (loan!=null) ShellEntry.liftPhase(54);
-        toggleCompact();
+        toggleCompact(miniTap.deadline());
     }
 
     // Only move an existing, visible, independent mini above the exact
@@ -826,6 +826,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void paint(boolean changeTask,Choreographer.FrameData pulse,boolean retireGrips,
                        SideBridge mounting) {
+        paint(changeTask,pulse,retireGrips,mounting,false);
+    }
+
+    private void paint(boolean changeTask,Choreographer.FrameData pulse,boolean retireGrips,
+                       SideBridge mounting,boolean traceTap) {
         if (driver!=null) { stopDriver(); request(); }
         restoreLeadAlpha(frame);
         // The parent already carries Quickstep's corner transform. Size
@@ -908,7 +913,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             long id=pulse.getPreferredFrameTimeline().getVsyncId();
             if (id>=0) frame.setFrameTimeline(id);
         }
+        // apply() returning is a submission, not a presentation or a commit.
+        if (traceTap) android.os.Trace.setCounter("PadFlow.tapSubmit",Math.round(m.w*sx));
         frame.apply();
+        if (traceTap) android.os.Trace.setCounter("PadFlow.tapReturn",m.animating() ? 1 : 2);
         if (changeTask && titleStart.active()) {
             traceGrip(titleStart.changed(m.x,viewport.y) ? 3 : 5);
             titleStart.sent(System.nanoTime(),m.x,viewport.y,pulse!=null,
@@ -1470,7 +1478,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     m.mode==Motion.Mode.MINI && drawn==Motion.Mode.MINI && arrivalReady() &&
                     menu==null && slots.keyboardTop()==Integer.MAX_VALUE && liveBounds(true) &&
                     !context.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked() &&
-                    toggleCompact()) CornerRelay.tile(5);
+                    toggleCompact(coverPress.down()+MiniTap.WINDOW_MS)) CornerRelay.tile(5);
         } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
     }
 
@@ -1502,6 +1510,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // Only the time remaining from the original DOWN belongs to it.
             if (header!=null) header.pressMini(down);
             CornerRelay.tile(4);
+            planFooter();
         }
     }
 
@@ -1542,9 +1551,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             return;
         }
         MiniTap.Arrival.Result result=arrival.transfer(m,SystemClock.uptimeMillis());
-        if (result==MiniTap.Arrival.Result.SINGLE)
+        if (result==MiniTap.Arrival.Result.SINGLE) {
             arrivalQueued=handler.postAtTime(restoreMini,miniTap.deadline());
-        else if (result==MiniTap.Arrival.Result.FULL)
+            if (arrivalQueued) planFooter();
+        } else if (result==MiniTap.Arrival.Result.FULL)
             arrivalQueued=handler.post(maximizeArrival);
     }
 
@@ -3010,15 +3020,82 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable e) { ShellEntry.report(e); recover(); }
     }
 
-    private boolean toggleCompact() {
-        if (closed || entry.active() || header==null || source!=null || !pending.isEmpty()) return false;
-        cancelCorner();
-        cancelTap();
+    private GripLayer stagedFooter;
+    private long footerDeadline;
+    private int footerRotation;
+    private final Runnable prepareFoot=this::stageFooter, expireFoot=this::dropFooter;
+
+    private long tapDeadline() {
+        return coverQueued ? coverPress.down()+MiniTap.WINDOW_MS : miniTap.deadline();
+    }
+
+    private boolean footerCandidate() {
+        if (!idle() || !lastFocused) return false;
+        int displayRotation=context.getDisplay().getRotation();
+        return m.mode==Motion.Mode.MINI && drawn==Motion.Mode.MINI &&
+                footer!=null && footer.coldFooter() && arrivingSide<0 && borrowedTap==null &&
+                barTransition==null && barPose==null && menu==null && slots.keyboardTop()==Integer.MAX_VALUE &&
+                rotation==displayRotation &&
+                LiftDock.miniRaster(m.displayWidth,m.displayHeight,m.density,m.w,m.h)!=0;
+    }
+
+    private void planFooter() {
+        if ("clover".equals(android.os.Build.DEVICE) && android.os.Build.VERSION.SDK_INT==37 &&
+                footer!=null && footer.coldFooter() &&
+                MiniTap.canStageFooter(SystemClock.uptimeMillis(),tapDeadline()))
+            handler.post(prepareFoot);
+    }
+
+    private void stageFooter() {
+        long deadline=tapDeadline();
         try {
-            if (locked()) return false;
+            if (stagedFooter!=null || !MiniTap.canStageFooter(SystemClock.uptimeMillis(),deadline) ||
+                    !footerCandidate() || !ValueAnimator.areAnimatorsEnabled()) return;
+            stagedFooter=new GripLayer(context,this,true);
+            footerRotation=rotation;
+            footerDeadline=deadline;
+            stagedFooter.stageFooter(m);
+            if (!handler.postAtTime(expireFoot,deadline+50)) dropFooter();
+            else if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.footStage",1);
+        } catch (RuntimeException | LinkageError unavailable) {
+            dropFooter();
+            ShellEntry.report(unavailable);
+        }
+    }
+
+    private void dropFooter() {
+        handler.removeCallbacks(prepareFoot);
+        if (stagedFooter==null) return;
+        handler.removeCallbacks(expireFoot);
+        stagedFooter.release();
+        stagedFooter=null;
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.footStage",3);
+    }
+
+    private boolean toggleCompact() { return toggleCompact(-1); }
+
+    private boolean toggleCompact(long deadline) {
+        if (closed || entry.active() || header==null || source!=null || !pending.isEmpty()) return false;
+        try {
+            if (locked()) { cancelCorner(); cancelTap(); return false; }
+            // Claim before cancelCorner -> discardArrival -> cancelCover
+            // retires any unclaimed candidate, including native first taps.
+            if (stagedFooter!=null && deadline==footerDeadline && footerRotation==rotation &&
+                    footerCandidate() && MiniTap.mayUseFooter(SystemClock.uptimeMillis(),deadline) &&
+                    stagedFooter.stagedFooter()) {
+                handler.removeCallbacks(expireFoot);
+                footer=stagedFooter; // replaced only an unattached, unused View
+                stagedFooter=null;
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.footStage",2);
+            }
+            cancelCorner();
+            cancelTap();
             // Only a confirmed restore needs the lower host. Do this before
             // starting its clock, not on the first frame or first tap of a double.
+            boolean traceTap=m.mode==Motion.Mode.MINI && android.os.Trace.isEnabled();
+            if (traceTap) android.os.Trace.setCounter("PadFlow.tapHost",1);
             if (m.mode==Motion.Mode.MINI) footer.ensureHost();
+            if (traceTap) android.os.Trace.setCounter("PadFlow.tapHost",2);
             m.begin();
             commit=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,System.nanoTime())==Motion.Action.COMMIT;
             if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
@@ -3029,6 +3106,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // at the exact compact pose now, not inside the first moving
                 // vsync. Keep the original clock and skip the double-tap path.
                 paint(true,null);
+                if (traceTap) android.os.Trace.setCounter("PadFlow.tapHost",3);
             }
             request();
             return true;
@@ -3381,7 +3459,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                                 restoreTappedMini();
                                 return false;
                             }
-                            if (miniTap.pending()) handler.postAtTime(restoreMini,miniTap.deadline());
+                            if (miniTap.pending() && handler.postAtTime(restoreMini,miniTap.deadline()))
+                                planFooter();
                             if (ValueAnimator.areAnimatorsEnabled()) m.resumeMini(System.nanoTime());
                             request();
                         }
@@ -4055,6 +4134,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (linked && canPositionLinked()) return;
                 stopDriver();
             }
+            // Capture before stepFrame: landing clears the motion's tap state.
+            boolean traceTap=!linked && m.restoringTap() && android.os.Trace.isEnabled();
+            if (traceTap) android.os.Trace.setCounter("PadFlow.tapPulse",
+                    pulse.getPreferredFrameTimeline().getVsyncId());
             if (linked) {
                 if (firstStep!=null && canPositionLinked() && firstStep.defer(pulse)) {
                     request();
@@ -4069,7 +4152,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (moved) {
                 transformed=true; // detach must restore the original position, even after step one
                 frame.setPosition(task,m.x,m.y).setFrameTimeline(id).apply();
-            } else paint(true,pulse);
+            } else paint(true,pulse,false,null,traceTap);
             if (linked) appliedLinked(moved);
             if (m.animating()) request();
             else if (previewToken!=null) return; // wait for OPEN or timeout without polling
@@ -4276,6 +4359,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void cancelCover() {
+        dropFooter();
         if (coverWait!=null) {
             coverWait.ticket.cancelWait(coverWait);
             coverWait=null;
@@ -4391,6 +4475,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void releaseGrips() {
+        dropFooter();
         discardReserve();
         clearStandby();
         veil.release();
