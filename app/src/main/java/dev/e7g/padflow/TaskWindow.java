@@ -913,6 +913,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             long id=pulse.getPreferredFrameTimeline().getVsyncId();
             if (id>=0) frame.setFrameTimeline(id);
         }
+        if (pulse!=null && m.watchTap()) {
+            MiniTap.Launch.Receipt receipt=m.tapLaunch.sent(System.nanoTime());
+            if (receipt==null) m.tapLaunch=null;
+            else try {
+                frame.addTransactionCommittedListener(Runnable::run,receipt::commit);
+            } catch (RuntimeException | LinkageError unavailable) { m.tapLaunch=null; }
+        }
         // apply() returning is a submission, not a presentation or a commit.
         if (traceTap) android.os.Trace.setCounter("PadFlow.tapSubmit",Math.round(m.w*sx));
         frame.apply();
@@ -3093,6 +3100,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // Only a confirmed restore needs the lower host. Do this before
             // starting its clock, not on the first frame or first tap of a double.
             boolean traceTap=m.mode==Motion.Mode.MINI && android.os.Trace.isEnabled();
+            boolean fresh=m.mode==Motion.Mode.MINI && (footer.coldFooter() || footer.inert());
             if (traceTap) android.os.Trace.setCounter("PadFlow.tapHost",1);
             if (m.mode==Motion.Mode.MINI) footer.ensureHost();
             if (traceTap) android.os.Trace.setCounter("PadFlow.tapHost",2);
@@ -3106,6 +3114,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // at the exact compact pose now, not inside the first moving
                 // vsync. Keep the original clock and skip the double-tap path.
                 paint(true,null);
+                if (fresh && android.os.Build.VERSION.SDK_INT==37 &&
+                        LiftDock.miniRaster(m.displayWidth,m.displayHeight,m.density,m.w,m.h)!=0)
+                    m.tapLaunch=new MiniTap.Launch();
                 if (traceTap) android.os.Trace.setCounter("PadFlow.tapHost",3);
             }
             request();
@@ -4144,7 +4155,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     return;
                 }
                 m.stepLinked(pulse.getFrameTimeNanos());
-            } else m.stepFrame(pulse.getFrameTimeNanos());
+            } else {
+                boolean pressure=m.tapLaunch!=null && m.tapLaunch.pressure(System.nanoTime());
+                if (traceTap && m.tapLaunch!=null) {
+                    android.os.Trace.setCounter("PadFlow.launchPending",m.tapLaunch.queued());
+                    if (pressure) android.os.Trace.setCounter("PadFlow.launchPressure",1);
+                }
+                m.stepFrame(pulse.getFrameTimeNanos(),pressure);
+            }
             if (lateMove(pulse)) return;
             if (linked && firstStep!=null) firstStep.watch(pulse.getFrameTimeNanos());
             long id=linked ? pulse.getPreferredFrameTimeline().getVsyncId() : -1;

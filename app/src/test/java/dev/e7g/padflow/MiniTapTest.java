@@ -288,6 +288,111 @@ public class MiniTapTest {
         }
     }
 
+    @Test public void compactPoseCannotSpendTwoMissingLaunchPulsesAtOnce() {
+        // Portrait clover: a traversal ran between the unchanged pose
+        // and the first two moving transactions. Only the second was visible.
+        for (int side=0;side<2;side++) {
+            Motion m=new Motion(1.75f,new EdgeSlots());
+            m.sync(0,49,1200,1822,718,1033,241,443,1200,1920);
+            restore(m,side);
+            float x=m.x,y=m.y,s=m.scale;
+            m.stepFrame(0);
+            m.stepFrame(32_600_000L);
+            assertEquals(218,m.w*m.scale,1);
+            float first=m.scale;
+            m.stepFrame(32_600_000L);
+            m.stepFrame(20_000_000L);
+            assertEquals(first,m.scale,0);
+            m.stepFrame(49_300_000L);
+            assertEquals(279,m.w*m.scale,1);
+            float f=(m.scale-s)/(1-s);
+            assertEquals(x+(m.homeX-x)*f,m.x,.001f);
+            assertEquals(y+(m.homeY-y)*f,m.y,.001f);
+            assertEquals(21+11*f,radius(m),.001f);
+            assertTrue(m.y+m.h*m.scale-y-m.h*s<190);
+            m.stepFrame(200_000_000L);
+            assertTrue(m.atHome());
+        }
+    }
+
+    @Test public void launchReceiptsAreBoundedAndCannotReleaseAnotherPair() {
+        MiniTap.Launch l=new MiniTap.Launch();
+        MiniTap.Launch.Receipt a=l.sent(0);
+        assertFalse(l.pressure(50_000_000L));
+        MiniTap.Launch.Receipt b=l.sent(16_000_000L);
+        assertFalse(l.pressure(23_999_999L));
+        assertTrue(l.pressure(24_000_000L));
+        assertTrue(l.pressure(27_180_000L));
+        MiniTap.Launch.Receipt c=l.sent(32_000_000L);
+        a.commit();
+        assertTrue(l.pressure(48_000_000L));
+        c.commit();
+        assertFalse(l.pressure(48_000_000L));
+        assertNull(l.sent(50_000_000L));
+        MiniTap.Launch next=new MiniTap.Launch();
+        MiniTap.Launch.Receipt first=next.sent(0);
+        next.sent(14_000_000L);
+        b.commit();
+        assertTrue(next.pressure(40_000_000L));
+        first.commit();
+        assertFalse(next.pressure(40_000_000L));
+    }
+
+    @Test public void lateAcknowledgementSlowsOnlyTheCrowdedStart() {
+        for (int side=0;side<2;side++) {
+            Motion m=opening();
+            restore(m,side);
+            m.tapLaunch=new MiniTap.Launch();
+            assertFalse(m.watchTap());
+            float s=m.scale,prev=0;
+            for (int i=0;i<12;i++) {
+                long now=12_000_000L+i*16_666_667L;
+                boolean pressure=m.tapLaunch!=null && m.tapLaunch.pressure(now);
+                assertEquals(i==2 || i==3,pressure);
+                m.stepFrame(now,pressure);
+                if (i<3) {
+                    assertTrue(m.watchTap());
+                    m.tapLaunch.sent(now);
+                }
+                float f=(m.scale-s)/(1-s);
+                assertTrue(f>=prev && f-prev<=(pressure?.08251f:.16501f));
+                assertEquals(21+11*f,radius(m),.001f);
+                prev=f;
+                if (i==3) {
+                    assertNull(m.tapLaunch.sent(now));
+                    m.tapLaunch=null;
+                }
+            }
+            m.stepFrame(200_000_000L,true);
+            assertTrue(m.atHome());
+            assertNull(m.tapLaunch);
+            restore(m,side);
+            m.tapLaunch=new MiniTap.Launch();
+            m.stepFrame(12_000_000L);
+            m.beginTitle(false);
+            assertNull(m.tapLaunch);
+        }
+    }
+
+    @Test public void delayedFirstPulsePreservesTheOriginalLandingDeadline() {
+        for (int hz:new int[]{60,90,120}) for (int late=17;late<=65;late++) {
+            Motion m=opening();
+            restore(m,0);
+            float s=m.scale,prev=0;
+            long at=late*1_000_000L;
+            for (;at<200_000_000L;at+=1_000_000_000L/hz) {
+                m.stepFrame(at);
+                float f=(m.scale-s)/(1-s);
+                assertTrue(f>=prev && f-prev<=.16501f);
+                if (prev==0) assertTrue(f<=.05f);
+                prev=f;
+            }
+            m.stepFrame(200_000_000L);
+            assertTrue(m.atHome());
+            assertTrue(1-prev<=.16501f);
+        }
+    }
+
     @Test public void lostTwoPulsesDoNotJumpAcrossTheScreen() {
         for (int side=0;side<2;side++) for (int lost=0;lost<=8;lost++) {
             Motion m=opening();

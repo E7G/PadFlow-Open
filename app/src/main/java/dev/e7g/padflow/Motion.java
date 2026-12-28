@@ -33,7 +33,8 @@ final class Motion {
     private enum RoomCurve { SPRING, WIDE, UPRIGHT }
     private RoomCurve roomCurve=RoomCurve.SPRING;
     private long roomPulse;
-    private long tapPulse;
+    private long tapPulse,tapSample;
+    MiniTap.Launch tapLaunch;
     private record HeldTap(float x,float y,float scale,float extra,long elapsed,long duration) {}
     private HeldTap heldTap;
     // The peak slope of the normalized tap curve is below .161 per
@@ -178,6 +179,7 @@ final class Motion {
     }
 
     private void resetTransient() {
+        tapLaunch=null;
         roomFraction=-1;
         heldTap=null;
         tapFraction=-1;
@@ -928,6 +930,8 @@ final class Motion {
             startNs=now;
             tapFraction=expand && mode==Mode.NORMAL ? 0 : -1;
             tapPulse=now;
+            tapSample=0;
+            tapLaunch=null;
             long base=liftOnly ? 160_000_000L : departing ? 180_000_000L : returning!=null ? 210_000_000L :
                     mode==Mode.NORMAL ? 200_000_000L : 265_000_000L;
             // A deliberate fast release has already supplied the user's
@@ -964,6 +968,7 @@ final class Motion {
     }
 
     private void landAnimation() {
+        tapLaunch=null;
         roomFraction=-1;
         tapFraction=-1;
         dropping=false;
@@ -1247,12 +1252,14 @@ final class Motion {
 
     boolean startingTap() { return tapFraction==0 && animating(); }
     boolean restoringTap() { return tapFraction>=0 && animating(); }
+    boolean watchTap() { return tapLaunch!=null && tapFraction>.004f && animating(); }
 
     // Only real display callbacks consume a step. Absolute seeks (including
     // animation-disabled completion) retain their original semantics.
-    void stepFrame(long now) { step(now,true); }
-    void step(long now) { step(now,false); }
-    private void step(long now,boolean frame) {
+    void stepFrame(long now) { stepFrame(now,false); }
+    void stepFrame(long now,boolean pressure) { step(now,true,pressure); }
+    void step(long now) { step(now,false,false); }
+    private void step(long now,boolean frame,boolean pressure) {
         if (!animating()) return;
         if (now-startNs>=durationNs) {
             landAnimation();
@@ -1269,20 +1276,29 @@ final class Motion {
             }
             f=(float)fraction;
         } else if (tapFraction>=0) {
+            if (frame && now<=tapPulse) return;
+            // At launch two transactions can collapse into one visible step.
+            // Sample at most one 60 Hz interval ahead of the last sample
+            // while accelerating. Keep the real clock for holds and landing.
+            long sample=frame && tapSample<2*FRAME_60 && durationNs-elapsed>=7*FRAME_60
+                    ? Math.min(elapsed,tapSample+FRAME_60) : elapsed;
             // Keep the natural launch speed. Compress only the long tail to
             // land inside the existing 200 ms budget without snapping the radius.
-            double u=(double)elapsed/durationNs;
+            double u=(double)sample/durationNs;
             f=(float)(response(.2*u*(1+u*u),TAP_DECAY,TAP_FREQ)/TAP_END);
             if (frame) {
-                if (now<=tapPulse) return;
                 // After a stall, share the missing travel across the remaining
                 // pulses instead of jumping on the next one. Keep the deadline:
                 // repeated misses may leave too few pulses for the usual cap.
                 long slots=1+(durationNs-elapsed)/FRAME_60;
                 float limit=Math.max(TAP_STEP,(1-tapFraction)/slots);
+                // Even two consecutive half steps must leave enough time
+                // for six ordinary steps before the unchanged deadline.
+                if (pressure && slots>=8) limit=Math.min(limit,TAP_STEP*.5f);
                 f=Math.max(tapFraction,Math.min(f,tapFraction+limit));
             }
             tapPulse=now;
+            tapSample=sample;
             tapFraction=f;
         } else {
             if (roomFraction>=0) {

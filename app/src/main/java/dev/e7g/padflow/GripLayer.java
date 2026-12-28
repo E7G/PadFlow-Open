@@ -182,6 +182,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
             }
         }
         boolean staged=lower && inert;
+        boolean reuseInk=staged && strip.visible==visibleWidth && width==w && height==h;
         if (staged) setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         sizeHost(w,h,false);
         if (lower && (strip.update(visibleWidth,span,barSpan) || staged)) {
@@ -206,7 +207,9 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         if (!lower) setContentDescription(mode==Motion.Mode.MINI ?
                 "轻点还原，双击全屏，拖动下角放大，向上甩出最小化" :
                 mode==Motion.Mode.TAB ? "轻点还原，向内拉展开，拖到另一侧边缘换边" : "拖动小窗，轻点打开窗口菜单，向侧面甩动收纳");
-        invalidate();
+        // A staged strip was drawn with the same neutral corners and bar.
+        // Always arm the input region above, but don't dirty it again.
+        if (!reuseInk) invalidate();
         tx.setLayer(layer,1_000_000+(lower?0:1)).setVisibility(layer,true);
         if (compact) tx.setScale(layer,m.w/w,m.h/h).setPosition(layer,0,0);
     }

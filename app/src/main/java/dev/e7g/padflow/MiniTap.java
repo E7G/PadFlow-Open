@@ -3,6 +3,33 @@ package dev.e7g.padflow;
 /** Per-task single taps, display-wide ordering for doubles. All times are input uptime. */
 final class MiniTap {
     static final int WINDOW_MS=200;
+    // Only the first three moving transactions of a cold restore.
+    // A compositor callback can outlive the task: it owns one bit only.
+    static final class Launch {
+        static final class Receipt {
+            private volatile boolean done;
+            void commit() { done=true; }
+        }
+        private Receipt older,newer;
+        private long olderAt,newerAt;
+        private int count;
+        Receipt sent(long now) {
+            if (count>=3) return null;
+            count++;
+            older=newer;
+            olderAt=newerAt;
+            newerAt=now;
+            return newer=new Receipt();
+        }
+        int queued() {
+            return newer==null || newer.done ? 0 : older==null || older.done ? 1 : 2;
+        }
+        boolean pressure(long now) {
+            // Absence of an acknowledgement is a hint, not proof of a
+            // dropped frame. Never wait or replay a transaction.
+            return older!=null && now>=newerAt && now-olderAt>=24_000_000L && queued()==2;
+        }
+    }
     // Leave at least three clover display periods to attach and draw a
     // disabled child. Never delay the single-tap deadline for this work.
     static boolean canStageFooter(long now,long deadline) {
