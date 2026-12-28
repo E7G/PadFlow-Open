@@ -4,6 +4,93 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    private static class Gesture {
+        int current=7,reads;
+        int getTopRunningTaskId() { reads++;return current; }
+    }
+    private static final class Replacement extends Gesture {
+        @Override int getTopRunningTaskId() { return 101; }
+    }
+    private static final class Handle {
+        Object current;
+        Object getTaskViewSimulator() { return current; }
+    }
+    private static final class Grid {
+        Handle[] live;
+        Handle[] getRemoteTargetHandles() { return live; }
+    }
+    private static final class Target {
+        int taskId;
+        Object leash;
+    }
+    private static OverviewGate.SwipeAccess swipeAccess() throws ReflectiveOperationException {
+        return new OverviewGate.SwipeAccess(Gesture.class,Grid.class,Handle.class,
+                Object.class,Target.class,Object.class);
+    }
+
+    @Test public void swipeStillReadsTheHostEveryTimeAndHonorsOverrides() throws Exception {
+        OverviewGate.SwipeAccess reader=swipeAccess();
+        Gesture first=new Gesture();
+        assertEquals(7,reader.top(first));
+        first.current=-1;
+        assertEquals(-1,reader.top(first));
+        assertEquals(2,first.reads);
+        assertEquals(101,reader.top(new Replacement()));
+        assertEquals(7,reader.top(new Gesture()));
+    }
+
+    @Test public void swipeOwnsOnlyTheCurrentSingleSimulator() throws Exception {
+        OverviewGate.SwipeAccess reader=swipeAccess();
+        Grid grid=new Grid();
+        Handle a=new Handle(),b=new Handle();
+        Object original=a.current=new Object(),other=b.current=new Object();
+        assertFalse(reader.owns(grid,original));
+        grid.live=new Handle[]{a};
+        assertTrue(reader.owns(grid,original));
+        grid.live[0]=b;
+        assertFalse(reader.owns(grid,original));
+        assertTrue(reader.owns(grid,other));
+        b.current=null;
+        assertFalse(reader.owns(grid,other));
+        assertFalse(reader.owns(grid,null));
+        for (Handle[] group:new Handle[][]{{},{null},{a,b},{a,a}}) {
+            grid.live=group;
+            assertFalse(reader.owns(grid,original));
+        }
+    }
+
+    @Test public void swipeNeverRetainsATargetOrItsSurface() throws Exception {
+        OverviewGate.SwipeAccess reader=swipeAccess();
+        Target app=new Target();
+        app.taskId=2;
+        Object first=app.leash=new Object();
+        assertEquals(2,reader.taskId(app));
+        assertSame(first,reader.surface(app));
+        app.taskId=9;
+        app.leash=null;
+        assertEquals(9,reader.taskId(app));
+        assertNull(reader.surface(app));
+        Target next=new Target();
+        next.leash=new Object();
+        assertSame(next.leash,reader.surface(next));
+    }
+
+    @Test(expected=ClassNotFoundException.class)
+    public void missingOptionalHandleLeavesDynamicLookupAvailable() throws Exception {
+        new OverviewGate.SwipeAccess(Gesture.class,Grid.class,null,Object.class,Target.class,Object.class);
+    }
+
+    @Test public void swipeRejectsWrongFieldAndMethodShapes() throws Exception {
+        for (int mismatch=0;mismatch<2;mismatch++) {
+            try {
+                new OverviewGate.SwipeAccess(Gesture.class,Grid.class,Handle.class,
+                        mismatch==0 ? String.class : Object.class,Target.class,
+                        mismatch==1 ? String.class : Object.class);
+                fail("incompatible shape");
+            } catch (NoSuchMethodException expected) { /* dynamic fallback */ }
+        }
+    }
+
     private static class Card {
         java.util.List<?> rows;
         public java.util.List<?> getTaskContainers() { return rows; }

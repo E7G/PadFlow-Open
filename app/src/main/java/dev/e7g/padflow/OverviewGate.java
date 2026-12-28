@@ -8,6 +8,48 @@ import android.os.SystemClock;
 
 /** A card is pooled by Quickstep. Never send a click to a task from a previous binding. */
 final class OverviewGate {
+    // Only member descriptors belong to the launcher lifetime. Quickstep
+    // can replace the target array, its sole handle or its simulator mid-swipe.
+    static final class SwipeAccess {
+        private static final Object[] NONE=new Object[0];
+        private final java.lang.reflect.Method running,handles,simulator;
+        private final java.lang.reflect.Field id,leash;
+
+        SwipeAccess(Class<?> gesture,Class<?> overview,Class<?> handle,Class<?> transform,
+                    Class<?> target,Class<?> surface) throws ReflectiveOperationException {
+            if (gesture==null || overview==null || handle==null || transform==null ||
+                    target==null || surface==null) throw new ClassNotFoundException("Quickstep swipe");
+            running=gesture.getDeclaredMethod("getTopRunningTaskId");
+            handles=overview.getDeclaredMethod("getRemoteTargetHandles");
+            simulator=handle.getDeclaredMethod("getTaskViewSimulator");
+            id=target.getDeclaredField("taskId");
+            leash=target.getDeclaredField("leash");
+            if (running.getReturnType()!=int.class || handles.getReturnType().getComponentType()!=handle ||
+                    simulator.getReturnType()!=transform || id.getType()!=int.class || leash.getType()!=surface ||
+                    java.lang.reflect.Modifier.isStatic(running.getModifiers() | handles.getModifiers() |
+                            simulator.getModifiers() | id.getModifiers() | leash.getModifiers()))
+                throw new NoSuchMethodException("Quickstep swipe contract");
+            running.setAccessible(true);
+            handles.setAccessible(true);
+            simulator.setAccessible(true);
+            id.setAccessible(true);
+            leash.setAccessible(true);
+        }
+
+        int top(Object gesture) throws ReflectiveOperationException {
+            return (int)running.invoke(gesture,NONE);
+        }
+
+        boolean owns(Object overview,Object candidate) throws ReflectiveOperationException {
+            Object[] live=(Object[])handles.invoke(overview,NONE);
+            return candidate!=null && live!=null && live.length==1 && live[0]!=null &&
+                    simulator.invoke(live[0],NONE)==candidate;
+        }
+
+        int taskId(Object app) throws IllegalAccessException { return id.getInt(app); }
+        Object surface(Object app) throws IllegalAccessException { return leash.get(app); }
+    }
+
     // Clover TaskView.getTaskIds builds a boxed list and an int[] even
     // for one card. Bind only the accessors, never a pooled card or ID.
     static final class CardId {
