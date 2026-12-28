@@ -2338,6 +2338,42 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void slowUprightLeftMergesWithoutStartingAFastClock() {
+        SwipeLift s=portraitStroke(600,331,1280,true);
+        s.pause(true);
+        assertTrue(s.project(42,0,0,1200,1920,244));
+        s.releaseAt(331,1280,434,false,false);
+        s.destination(true);
+        assertEquals(SwipeLift.LANDING_MS,s.alignPage(42,330,443,1,false));
+        assertFalse(s.mergeReleaseInsets(42,0,true));
+        assertEquals(SwipeLift.LANDING_MS,s.alignSettle(42,330,447,1));
+        assertTrue(s.mergeReleaseInsets(42,0,true));
+        assertFalse(s.mergeReleaseInsets(42,0,false));
+        assertFalse(s.mergeReleaseInsets(41,0,true));
+        for (int r:new int[]{1,2,3}) assertFalse(s.mergeReleaseInsets(42,r,true));
+        assertFalse(s.watchOpening());
+        assertFalse(s.leftClock());
+        assertEquals(SwipeLift.LANDING_MS,s.pageDuration());
+        assertTrue(s.settle(42,true,604));
+        assertFalse(s.mergeReleaseInsets(42,0,true));
+    }
+
+    @Test public void greenHintCannotReplaceAHostReceiptOrSwitchTheSide() {
+        for (int n=0;n<5;n++) {
+            int x=n==0 ? 869 : 331;
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,244));
+            s.releaseAt(x,1280,434,false,false);
+            s.destination(true);
+            s.alignPage(42,330,443,1,n==1);
+            s.alignSettle(42,330,447,n==2 ? .5f : 1);
+            if (n==3) s.destination(false);
+            if (n==4) s.clear();
+            assertFalse(s.mergeReleaseInsets(42,0,true));
+        }
+    }
+
     @Test public void portraitLeftClockNeverReusesARightProjection() {
         SwipeLift s=portraitStroke(600,331,1280,true);
         s.pause(true);

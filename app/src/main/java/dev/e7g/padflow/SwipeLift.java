@@ -890,8 +890,16 @@ final class SwipeLift {
     // Stash and state both rebuild the entire taskbar layout. On upright
     // clover require the actual pager AND settle receipts before batching.
     boolean mergeReleaseInsets(int task,int rotation) {
+        return mergeReleaseInsets(task,rotation,false);
+    }
+
+    boolean mergeReleaseInsets(int task,int rotation,boolean confirmedLeft) {
         if (!timed || settled || taken || !canBridge(task) || !reachLane(rotation)) return false;
         if (leftClock()) return paged;
+        // A slower upright left release has no fast projection clock.
+        // Both host receipts and the same full layout rebuild still apply.
+        // This must not grant early capture, frame credit or a faster curve.
+        if (confirmedLeft && paged && rotation==0 && leftTarget() && !turning()) return true;
         return reachClock() && rightReach() && (rotation==1 || paged);
     }
 

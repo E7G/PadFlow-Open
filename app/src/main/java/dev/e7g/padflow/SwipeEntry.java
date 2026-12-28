@@ -285,7 +285,7 @@ final class SwipeEntry {
     private long lastCoverMs=-1;
     private Object preparingController;
     private boolean attempted;
-    private boolean overlapQueued,awaitingSettle,greenReach;
+    private boolean overlapQueued,awaitingSettle,greenReach,confirmedLeft;
     private long coverGeneration;
     private final Runnable overlap=this::overlap;
     private float lastX,lastY;
@@ -1188,7 +1188,8 @@ final class SwipeEntry {
                     if (duration!=original) {
                         p.args[2]=duration;
                         rememberSnap();
-                        if (insetUpdate!=null && endScope!=null && lift.mergeReleaseInsets(task,rotation))
+                        if (insetUpdate!=null && endScope!=null &&
+                                lift.mergeReleaseInsets(task,rotation,confirmedLeft))
                             insets.begin(p);
                         if (QUICK_GUIDE && lift.watchOpening()) {
                             if (android.os.Trace.isEnabled())
@@ -1470,6 +1471,7 @@ final class SwipeEntry {
             // The host's accepted target still forces a fresh collection.
             shadePeers(lift.peerAlpha(false),false);
             greenReach=green && shortTrip;
+            confirmedLeft=green && greenLeft && lift.leftTarget();
             releaseGeneration=RemoteDock.generation();
             finishing=true;
             consumer=null;
@@ -2042,7 +2044,7 @@ final class SwipeEntry {
         restoreButtons();
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
-        captureSettled=greenReach=overlapQueued=awaitingSettle=false;
+        captureSettled=greenReach=confirmedLeft=overlapQueued=awaitingSettle=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; serialController=null; attempted=false;
