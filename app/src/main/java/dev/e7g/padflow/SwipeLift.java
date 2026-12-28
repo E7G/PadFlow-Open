@@ -954,6 +954,17 @@ final class SwipeLift {
         return reachClock() && rightReach() && (rotation==1 || paged);
     }
 
+    // A stationary portrait release can have the same verified pager
+    // and settle pair as a short swipe. Move only the merged inset pass;
+    // never promote this gesture to a short trip or allow early capture.
+    boolean deferReleaseInsets(int task,int rotation,boolean greenShort) {
+        if (rotation!=0 || turning() || !paged || !timed || settled || taken ||
+                !canBridge(task)) return false;
+        if (greenShort) return true;
+        return portraitHold && (leftClock() || (reachClock() && rightReach())) &&
+                LiftCue.portraitLane(width,height,radius,rotation);
+    }
+
     boolean fadePeers() { return reachable && corner>=0 && following; }
     // The projected clock and early cover are calibrated for rightward motion only.
     boolean rightReach() { return corner==1 && fadePeers(); }

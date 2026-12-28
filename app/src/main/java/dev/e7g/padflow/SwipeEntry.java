@@ -1311,7 +1311,8 @@ final class SwipeEntry {
 
     // Clover's stash and state changes both request a complete rebuild.
     // The second reads the latest state for all rotations, including touch
-    // regions. A single rebuild still runs before animateGestureEnd returns.
+    // regions. Confirmed portrait drops can move this one rebuild to
+    // COMMIT; other releases still rebuild before animateGestureEnd returns.
     private void observeInsets(ClassLoader loader) {
         Class<?> controller=findClass("com.android.launcher3.taskbar.TaskbarInsetsController",loader);
         String update="onTaskbarOrBubblebarWindowHeightOrInsetsChanged";
@@ -1367,7 +1368,7 @@ final class SwipeEntry {
     // transaction, pager or gesture. COMMIT follows traversal on clover.
     private boolean queueInsets(Object owner) {
         if (postCommit==null || root==null || !root.isAttachedToWindow() ||
-                !insets.defer(owner,rotation==0,greenReach && !lift.turning(),
+                !insets.defer(owner,rotation==0,lift.deferReleaseInsets(task,rotation,greenReach),
                         lift.releaseAge(SystemClock.uptimeMillis()))) return false;
         try {
             insetClock=android.view.Choreographer.getInstance();

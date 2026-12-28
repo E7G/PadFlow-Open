@@ -2454,6 +2454,50 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void mergedPortraitHoldsMoveOnlyTheInsetPassUntilHostSettle() {
+        for (boolean left:new boolean[]{true,false}) for (int up:new int[]{366,445,580}) {
+            SwipeLift s=pacedHold(left,up);
+            int duration=s.landingMs();
+            assertTrue(s.mergeReleaseInsets(42,0));
+            assertTrue(s.deferReleaseInsets(42,0,false));
+            assertFalse(s.deferReleaseInsets(41,0,false));
+            for (int rotation:new int[]{1,2,3})
+                assertFalse(s.deferReleaseInsets(42,rotation,false));
+            assertFalse(s.canCommitReach(42,up+12));
+            assertEquals(duration,s.landingMs());
+            assertTrue(s.settle(42,true,up+duration));
+            assertFalse(s.deferReleaseInsets(42,0,false));
+        }
+    }
+
+    @Test public void missingPagerSettleOrHeldClockKeepsSynchronousRebuild() {
+        for (int n=0;n<4;n++) {
+            SwipeLift s=uprightHold(331,1280);
+            s.releaseAt(331,1280,448,false,false,true);
+            if (n!=2) s.paceHeldLeft(0,60,1,451,true);
+            s.destination(true);
+            if (n!=0) s.alignPage(42,330,453,1,false);
+            if (n!=1) s.alignSettle(42,330,455,1);
+            if (n==2) assertTrue(s.mergeReleaseInsets(42,0,true));
+            if (n==3) s.destination(false);
+            assertFalse(s.deferReleaseInsets(42,0,false));
+        }
+    }
+
+    @Test public void quickPortraitRetainsItsSeparateGreenReceipt() {
+        SwipeLift s=uprightHold(331,1280);
+        s.releaseAt(331,1280,300,false,false,true);
+        s.paceLeft(0,60,1,true);
+        s.destination(true);
+        s.alignPage(42,330,305,1,false);
+        s.alignSettle(42,330,307,1);
+        assertTrue(s.mergeReleaseInsets(42,0));
+        assertFalse(s.deferReleaseInsets(42,0,false));
+        assertTrue(s.deferReleaseInsets(42,0,true));
+        s.destination(false);
+        assertFalse(s.deferReleaseInsets(42,0,true));
+    }
+
     @Test public void deliberatePortraitHoldsShareTheCurveAndOneClock() {
         for (int up=366;up<=580;up++) {
             SwipeLift left=pacedHold(true,up),right=pacedHold(false,up);
