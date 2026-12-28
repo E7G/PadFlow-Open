@@ -146,6 +146,7 @@ public class Picker extends Activity {
         }
     }
     private Messenger split,convert;
+    private ComponentName currentEntry;
     private boolean compact;
     private int railHeight,expandedWidth;
     private SideRail.Host panelHost;
@@ -179,11 +180,17 @@ public class Picker extends Activity {
 
     private Runnable conversion;
 
-    private void currentWindow() {
-        if (convert==null || conversion!=null || launchPending || isFinishing() || !hasWindowFocus()) return;
+    private boolean stillCurrent(View row) {
+        return row==null ? compact : currentEntry!=null && row.isShown() &&
+                currentEntry.equals(row.getTag());
+    }
+
+    private void currentWindow(View row) {
+        if (convert==null || conversion!=null || checking!=null || launchPending || isFinishing() ||
+                !hasWindowFocus() || getDisplay()==null || !stillCurrent(row)) return;
         long sent=android.os.SystemClock.elapsedRealtime();
         if (!SidePair.needsCheck(getIntent().getLongExtra(SidePair.SINCE,-1),sent)) {
-            commitCurrent(-1);
+            commitCurrent(-1,row);
             return;
         }
         // Do not finish the picker until Shell has seen it above the same
@@ -200,9 +207,9 @@ public class Picker extends Activity {
             mainHandler.removeCallbacks(timeout);
             conversion=null;
             long age=android.os.SystemClock.elapsedRealtime()-sent;
-            if (hasWindowFocus() && compact && !isFinishing() && !isDestroyed() && !launchPending &&
+            if (hasWindowFocus() && stillCurrent(row) && !isFinishing() && !isDestroyed() && !launchPending &&
                     getDisplay()!=null && getDisplay().getRotation()==rotation) {
-                if (reply.arg1==1 && age>=0 && age<=SidePair.CHECK_MS) commitCurrent(sent);
+                if (reply.arg1==1 && age>=0 && age<=SidePair.CHECK_MS) commitCurrent(sent,row);
                 else timeout.run();
             }
             return true;
@@ -216,9 +223,10 @@ public class Picker extends Activity {
         }
     }
 
-    private void commitCurrent(long sent) {
+    private void commitCurrent(long sent,View row) {
         try {
             Message click=Message.obtain(null,sent<0 ? SidePair.CURRENT : SidePair.CONFIRM,getTaskId(),0);
+            if (row!=null) click.obj=currentEntry;
             if (sent>=0) click.getData().putLong("sent",sent);
             convert.send(click);
             launchPending=true;
@@ -631,6 +639,7 @@ public class Picker extends Activity {
                 returnable=getIntent().getBooleanExtra(SideArrival.RETURNABLE,false);
                 fromLeft=getIntent().getBooleanExtra(SideRail.LEFT,false);
                 convert=getIntent().getParcelableExtra(SideRail.CURRENT,Messenger.class);
+                if (convert!=null) currentEntry=getIntent().getParcelableExtra(SidePair.ENTRY,ComponentName.class);
                 split=getIntent().getParcelableExtra(SidePair.REPLY,Messenger.class);
                 horizontal=getIntent().getBooleanExtra(SidePair.AXIS,false);
             }
@@ -683,7 +692,7 @@ public class Picker extends Activity {
         page.addView(heading);
         ImageButton currentButton=side && convert!=null ? railButton(Tool.CURRENT) : null;
         if (currentButton!=null) {
-            currentButton.setOnClickListener(v->currentWindow());
+            currentButton.setOnClickListener(v->currentWindow(null));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));
             lp.gravity=Gravity.CENTER_HORIZONTAL;
             lp.bottomMargin=dp(4);
@@ -1215,6 +1224,7 @@ public class Picker extends Activity {
     }
 
     private void warmRow(SideList list,IconRow icon,long down) {
+        if (currentEntry!=null && currentEntry.equals(icon.getTag())) return;
         boolean pair=landingHint!=null;
         if (sampledPress || refreshing!=null || preparing!=null || warmPress!=null || down<0 ||
                 (pair && (spareHost==null || sparePopup==null || !hostDrawn))) return;
@@ -2037,6 +2047,7 @@ public class Picker extends Activity {
     }
 
     private boolean stage(ComponentName app,TextView row,boolean early) {
+        if (app.equals(currentEntry)) return false;
         if (early && refreshing!=null) return false;
         DropPreview tap=null;
         try {
@@ -2123,6 +2134,13 @@ public class Picker extends Activity {
     }
 
     private void launchChecked(ComponentName app,View row,DropPreview landing) {
+        // The existing-window KEEP check runs first. A real drop still
+        // owns its explicit placement; only a click can convert in place.
+        if (SidePair.rowClick(currentEntry,app,row.getTag(),landing!=null)) {
+            cancelTap();
+            currentWindow(row);
+            return;
+        }
         if (side && landing==null && row instanceof TextView text) {
             if (!app.equals(row.getTag())) { cancelTap(); return; }
             if (preparing!=null || stage(app,text,false)) {

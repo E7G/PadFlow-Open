@@ -927,9 +927,12 @@ final class FullCaption {
                     SidePair ownerRequest=new SidePair(uid,rotation,null,since);
                     currentRequest=ownerRequest;
                     picker.putExtra(SidePair.SINCE,since);
+                    ComponentName entry=SidePair.sameEntry(top,source.topActivity,source.baseActivity) ? top : null;
+                    if (entry!=null) picker.putExtra(SidePair.ENTRY,entry);
                     picker.putExtra(SideRail.CURRENT,new Messenger(new Handler(shell.getLooper(),msg->{
                         if (currentRequest!=ownerRequest || msg.sendingUid!=uid || msg.arg1<0 || msg.arg1==id)
                             return true;
+                        if (msg.obj!=null && (entry==null || !entry.equals(msg.obj))) return true;
                         try {
                             if (msg.what==SidePair.CHECK && msg.replyTo!=null) {
                                 long sent=msg.getData().getLong("sent",-1);
@@ -941,7 +944,7 @@ final class FullCaption {
                                     ownerRequest.chooseCurrent(msg.sendingUid,SystemClock.elapsedRealtime()) :
                                     msg.what==SidePair.CONFIRM && ownerRequest.confirm(msg.sendingUid,msg.arg1,
                                             msg.getData().getLong("sent",-1),SystemClock.elapsedRealtime())) {
-                                resumeCurrent(ownerRequest,msg.arg1);
+                                resumeCurrent(ownerRequest,msg.arg1,msg.obj==null ? null : entry);
                             }
                         } catch (android.os.RemoteException | RuntimeException unavailable) {
                             ShellEntry.report(unavailable);
@@ -964,7 +967,7 @@ final class FullCaption {
             } catch (Throwable failure) { ShellEntry.report(failure); }
         }
 
-        private void resumeCurrent(SidePair request,int closing) {
+        private void resumeCurrent(SidePair request,int closing,ComponentName entry) {
             if (currentRequest!=request) return;
             try {
                 Session front=current;
@@ -984,10 +987,11 @@ final class FullCaption {
                 boolean waiting=front==null || front.id==closing ||
                         (front.id==id && callMethod(organizer,"getRunningTaskInfo",closing)!=null);
                 RunningTaskInfo info=waiting ? null : front==this && current==null ? railSource() : front.live();
-                boolean same=info!=null && matches(info) && leash==front.leash;
+                boolean same=info!=null && matches(info) && leash==front.leash &&
+                        (entry==null || SidePair.sameEntry(entry,info.topActivity,info.baseActivity));
                 switch(request.returnToCurrent(SystemClock.elapsedRealtime(),
                         ctx.getDisplay().getRotation(),waiting,same)) {
-                    case WAIT -> shell.postDelayed(()->resumeCurrent(request,closing),16);
+                    case WAIT -> shell.postDelayed(()->resumeCurrent(request,closing,entry),16);
                     case ABORT -> {
                         currentRequest=null;
                         currentUnavailable();

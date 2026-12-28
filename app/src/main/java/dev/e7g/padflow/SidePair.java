@@ -7,9 +7,20 @@ final class SidePair {
     static final int FIRST=1, LAST=2, CURRENT=4;
     static final long LIFETIME=90_000, RETURN=1200;
     static final String SINCE="dev.e7g.padflow.rail.since";
+    static final String ENTRY="dev.e7g.padflow.rail.entry";
     static final int CHECK=5, CONFIRM=6, CHECK_MS=240;
     private long verified=-1;
     private int picker=-1;
+
+    // A component is a constraint on the existing session, never a task
+    // selector. An alias or another activity in the same app is not a match.
+    static boolean sameEntry(Object selected,Object top,Object base) {
+        return selected!=null && selected.equals(top) && selected.equals(base);
+    }
+
+    static boolean rowClick(Object offered,Object selected,Object bound,boolean drop) {
+        return !drop && offered!=null && offered.equals(selected) && offered.equals(bound);
+    }
 
     static boolean needsCheck(long since,long now) {
         return since<0 || now<since || now-since>=LIFETIME-1000;

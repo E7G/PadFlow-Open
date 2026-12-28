@@ -8,6 +8,30 @@ public class SidePairTest {
     private final Object token=new Object();
     private final SplitTarget original=SplitTarget.fullscreen(7,token,true);
     private SidePair offer() { return new SidePair(10,1,original,100); }
+    @Test public void onlyAStillBoundClickOnTheOriginalEntryConverts() {
+        String entry="test/Main",detail="test/Detail";
+        assertTrue(SidePair.sameEntry(entry,new String(entry),entry));
+        assertTrue(SidePair.rowClick(entry,new String(entry),entry,false));
+        assertFalse(SidePair.rowClick(entry,entry,entry,true));
+        assertFalse(SidePair.rowClick(entry,entry,detail,false));
+        assertFalse(SidePair.rowClick(entry,detail,entry,false));
+        assertFalse(SidePair.rowClick(null,null,null,false));
+        assertFalse(SidePair.rowClick(null,entry,entry,false));
+        assertFalse(SidePair.sameEntry(null,null,null));
+        assertFalse(SidePair.sameEntry(entry,entry,detail));
+        assertFalse(SidePair.sameEntry(entry,detail,entry));
+    }
+
+    @Test public void entryChangedDuringPickerRemovalCannotLaunchOrRetry() {
+        SidePair p=new SidePair(10,1,null,100);
+        assertTrue(p.chooseCurrent(10,150));
+        assertEquals(WAIT,p.returnToCurrent(155,1,true,false));
+        assertEquals(ABORT,p.returnToCurrent(174,1,false,
+                SidePair.sameEntry("test/Main","test/Main","test/Other")));
+        assertEquals(ABORT,p.returnToCurrent(186,1,false,true));
+        assertFalse(p.chooseCurrent(10,190));
+    }
+
     private SidePair selected() {
         SidePair p=offer();
         assertTrue(p.select(10,10,SidePair.LAST,110));
