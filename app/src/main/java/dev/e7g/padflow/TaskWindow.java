@@ -2921,6 +2921,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     };
 
+    // Visual routing only. The actual reservation still requires previewColumn.
+    int columnReceipt(int user) {
+        // Focus can still belong to the old mini when the swipe starts.
+        // Its assigned slot already identifies which side to stay clear of.
+        if (exiting || m.slotUser!=user || m.mode!=Motion.Mode.MINI || m.departing() ||
+                m.slotRotation!=rotation || m.slotScale<=0 || m.slotRight<=m.slotLeft)
+            return CornerRelay.MINI_COLUMN;
+        return m.slotRightEdge ? CornerRelay.MINI_RIGHT : CornerRelay.MINI_LEFT;
+    }
+
     RecentLanding.Stage previewColumn(int user,int side) {
         int displayRotation=context.getDisplay().getRotation();
         if (!raised || lastFocused || exiting || closed || !m.miniTranslationOnly() ||

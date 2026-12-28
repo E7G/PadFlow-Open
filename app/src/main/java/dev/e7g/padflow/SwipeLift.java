@@ -539,7 +539,7 @@ final class SwipeLift {
     private float reachLeft,reachTop;
     private boolean projectedReach,quietReach,guardHeld;
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
-    void rejectWrite() { dockPose=-1; projectedReach=compactHold=leftReleaseGrip=false; }
+    void rejectWrite() { columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=false; }
     // An already docked clover tile may request ONE render-commit callback
     // before settle. Never qualify a moving tile by its wall clock alone.
     boolean canCommitReach(int task,long now) {
@@ -575,11 +575,11 @@ final class SwipeLift {
                 dockPose>=upAt+landingMs;
     }
 
-    // A first rolling drop can lose the prepared cover between commit
-    // and draw. Let Quickstep finish binding, then use the ordinary
+    // A first rolling or upright left drop can lose the prepared cover
+    // between commit and draw. Wait for binding and use the ordinary
     // ready-chip path with its one-shot serial realignment instead.
     boolean coldLeft(int task,long now,int rotation) {
-        return !rolling && canStageLeft(task,now,rotation,true);
+        return rotation==1 && !rolling && canStageLeft(task,now,rotation,true);
     }
 
     // Keep the edge-only pre-settle shortcuts independent of this clock.
@@ -595,7 +595,7 @@ final class SwipeLift {
     private float reachStep(float target) {
         float remaining=1-target;
         if (remaining>=.5f && target-reachProgress>.20f && timed && paged &&
-                (projectedReach || fastLeft()) && !settled && !taken) {
+                (columnTurn || projectedReach || fastLeft()) && !settled && !taken) {
             float extra=(target-reachProgress-.20f)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
         }
@@ -678,6 +678,37 @@ final class SwipeLift {
         return rotation==1 && corner==1 && quick && landingMs==SHORT_MS &&
                 drawn>=0 && drawn>=upAt && drawn-upAt<=34 && dockPose>=upAt+SHORT_MS &&
                 coldReach(task,now,rotation,true);
+    }
+
+    private boolean columnTurn;
+    private int columnGrip=-1;
+    boolean turning() { return columnTurn; }
+    private float turnX,turnY;
+
+    // Commit once, before the first moving RECENTS frame. A generic compact
+    // receipt (including an edge tab) cannot bend this task's trajectory.
+    enum Route { TURN, SIDE, OWNER, POSE, GRIP, DISTANCE }
+
+    Route routeColumn(int task,int rotation,int side) {
+        if (side!=corner) return Route.SIDE;
+        if (!canBridge(task) || !LiftCue.portraitLane(width,height,radius,rotation) ||
+                density!=1.75f || landingMs!=SHORT_MS || reachProgress!=0 || settled || taken ||
+                columnTurn) return Route.OWNER;
+        if (!quick || !following || mix!=1 || coverage!=1 || currentReach()!=1 ||
+                columnGrip!=side || rolling) return Route.POSE;
+        float x0=turnX,y0=turnY;
+        // UP is not a rendered frame. Use the same radial tolerance as
+        // other compact projections, always starting at the actual MOVE.
+        // Never feed that tolerance back into the direction or pause test.
+        if (!closeProjection(LiftDock.grip(x,anchorX,crop.width,width)-x0,
+                LiftDock.grip(y,anchorY,crop.height,height)-y0,false)) return Route.GRIP;
+        float gap=(side==0 ? 1 : -1)*(x0-LiftDock.left(side,width,density,crop.width));
+        // Keep narrow/near-edge approaches on their original short path.
+        if (!(crop.width>0 && gap>=crop.width && gap<=1.65f*crop.width &&
+                y0-LiftDock.top(height,density)>=3*crop.height)) return Route.DISTANCE;
+        reachFrame=upAt;
+        columnTurn=true;
+        return Route.TURN;
     }
 
     // A stationary left diagonal needs the same frame time in both
@@ -914,6 +945,8 @@ final class SwipeLift {
     void clear() {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
+        columnTurn=false;
+        columnGrip=-1;
         leftPaced=leftReleaseGrip=reachPaced=portraitHold=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
@@ -1047,6 +1080,14 @@ final class SwipeLift {
     // both simulators. Reach uses a distance budget; the unrelated
     // 96 ms edge path still peaks at 1/80 of its travel per ms.
     private float progress(long now) {
+        if (columnTurn) {
+            if (now<=reachFrame) return reachProgress;
+            reachFrame=now;
+            // A longer path within the same 118 ms budget. Don't grant
+            // any additional task, page or static-cover permissions.
+            reachProgress=reachStep(ramped(now-upAt,landingMs,12,0));
+            return reachProgress;
+        }
         if (leftClock()) {
             // Both simulators can write in one frame. Do not charge a
             // late step twice, or replay it at an earlier timestamp.
@@ -1093,12 +1134,40 @@ final class SwipeLift {
         return (elapsed-ramp*.5f*(1-carry))/span;
     }
 
+    // Travel up the outside of the occupied column and round into its top
+    // slot. Progress measures arc length, not separate X and Y eases. The
+    // two straight segments meet the quarter circle at matching tangents.
+    private void turnIntoColumn(float left,float top,float fraction) {
+        float end=LiftDock.left(corner,width,density,crop.width);
+        float ceiling=LiftDock.top(height,density);
+        float r=crop.width;
+        float straight=turnY-ceiling-r;
+        float across=Math.abs(turnX-end)-r;
+        float bend=(float)(Math.PI*.5)*r;
+        float travel=fraction*(straight+bend+across);
+        float sign=corner==0 ? -1 : 1;
+        float px=turnX,py=turnY-travel;
+        if (travel>=straight+bend) {
+            px=end-sign*(1-fraction)*(straight+bend+across);
+            py=ceiling;
+        } else if (travel>straight) {
+            double angle=(travel-straight)/r;
+            px+=sign*r*(1-(float)Math.cos(angle));
+            py=ceiling+r*(1-(float)Math.sin(angle));
+        }
+        tx=px-crop.pad-left;
+        ty=py-top;
+    }
+
     // Use the first real, already cropped task rectangle to locate the grip.
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
         dockPose=-1;
         boolean hadGrip=projectedReach;
-        if (!released) projectedReach=portraitFlush=portraitRim=compactHold=false;
+        if (!released) {
+            columnGrip=-1;
+            projectedReach=portraitFlush=portraitRim=compactHold=false;
+        }
         if (task!=id || !live() || !(w>0 && h>0) ||
                 !Float.isFinite(left+top+w+h)) return false;
         if (!anchored) {
@@ -1173,11 +1242,18 @@ final class SwipeLift {
         tx=(leftGrip-crop.pad-left)*strength;
         ty=(topGrip-top)*strength;
         scale=crop.zoom;
+        if (columnTurn && landing==0) {
+            tx=turnX-crop.pad-left;
+            ty=turnY-top;
+        }
         if (landing>0) {
             crop.set(width,height,density,w,h,1,1);
             scale+=(crop.zoom-scale)*landing;
-            tx+=(LiftDock.left(corner,width,density,crop.width)-crop.pad-left-tx)*landing;
-            ty+=(LiftDock.top(height,density)-top-ty)*landing;
+            if (columnTurn) turnIntoColumn(left,top,landing);
+            else {
+                tx+=(LiftDock.left(corner,width,density,crop.width)-crop.pad-left-tx)*landing;
+                ty+=(LiftDock.top(height,density)-top-ty)*landing;
+            }
         } else if (released && strength<mix) {
             float remaining=strength/mix;
             scale=1+(scale-1)*remaining;
@@ -1185,11 +1261,18 @@ final class SwipeLift {
             crop.trim*=remaining;
         }
         if (!(scale>0 && Float.isFinite(scale+tx+ty))) return false;
-        if (!released && corner>=0 && strength==1 && approach==1 && now>=stillSince) {
-            compactHold=true;
-            if (corner==0) {
-                lastLeftX=leftGrip;
-                lastLeftY=topGrip;
+        if (!released && corner>=0 && strength==1 && approach==1) {
+            if (width<height) {
+                columnGrip=corner;
+                turnX=leftGrip;
+                turnY=topGrip;
+            }
+            if (now>=stillSince) {
+                compactHold=true;
+                if (corner==0) {
+                    lastLeftX=leftGrip;
+                    lastLeftY=topGrip;
+                }
             }
         }
         if (landing==1) dockPose=leftClock() ? reachFrame : now;
@@ -1489,6 +1572,7 @@ final class SwipeLift {
         if (!released || !live()) return;
         recents=overview;
         if (!overview) {
+            columnTurn=false;
             corner=-1;
             pageCredit=0;
             landingMs=LANDING_MS;

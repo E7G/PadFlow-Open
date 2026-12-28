@@ -213,10 +213,15 @@ final class SwipeEntry {
         final long opened=SystemClock.uptimeMillis();
         int rank;
         int landedSide=-1;
+        int columnSide=-1;
         boolean column;
         StackReceipt(int layer) { super(main); this.layer=layer; }
         @Override protected void onReceiveResult(int code,android.os.Bundle ignored) {
-            if (stack==this && code==CornerRelay.MINI_COLUMN) column=true;
+            if (stack==this && (code==CornerRelay.MINI_COLUMN ||
+                    code==CornerRelay.MINI_LEFT || code==CornerRelay.MINI_RIGHT)) {
+                column=true;
+                columnSide=code==CornerRelay.MINI_LEFT ? 0 : code==CornerRelay.MINI_RIGHT ? 1 : -1;
+            }
             if (rank==0 && (stack==this || stackReturn==this) && code>=5 && code<=24) rank=code;
         }
         @Override public void run() {
@@ -574,6 +579,12 @@ final class SwipeEntry {
                                     android.animation.ValueAnimator.getDurationScale()==1 &&
                                     sameRelease() && (int)callMethod(gesture,"getTopRunningTaskId")==task) {
                                 CornerRelay.preview(stack.context,task,stack.layer,null,lift.corner,true);
+                                if (rotation==0) {
+                                    SwipeLift.Route route=lift.routeColumn(task,rotation,stack.columnSide);
+                                    if (route==SwipeLift.Route.TURN) ShellEntry.liftPhase(67);
+                                    if (android.os.Trace.isEnabled())
+                                        android.os.Trace.setCounter("PadFlow.columnRoute",route.ordinal());
+                                }
                                 ShellEntry.liftPhase(41);
                             }
                             shadePeers(lift.peerAlpha(true),true);
@@ -748,7 +759,7 @@ final class SwipeEntry {
                     mapped.set(clip);
                     if (!transform.mapRect(mapped)) return;
                     dirty=false;
-                    long clock=lift.paced() || lift.reachClock() || lift.leftClock()
+                    long clock=lift.paced() || lift.reachClock() || lift.leftClock() || lift.turning()
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;

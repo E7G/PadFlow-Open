@@ -413,7 +413,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             if (reply==null || !order.ready(start,android.os.SystemClock.elapsedRealtimeNanos()) ||
                     !leash.isValid() || !current.getAsBoolean()) return;
             if (anchor.compactCandidate()) {
-                reply.send(CornerRelay.MINI_COLUMN,null);
+                reply.send(anchor.columnReceipt(user),null);
                 return;
             }
             if (!anchor.previewAnchor(user)) return;

@@ -1853,6 +1853,7 @@ public class SwipeLiftTest {
             assertTrue(s.settle(42,true,430));
             assertEquals(x==869,s.canStageReach(42,436));
             assertEquals(x==331,s.canStageLeft(42,436,0,true));
+            assertFalse(s.coldLeft(42,436,0));
             assertFalse(s.canStageLeft(42,436,0,false));
             assertFalse(s.canStageLeft(42,436,2,true));
             assertFalse(s.canStageLeft(43,436,0,true));
@@ -2033,6 +2034,132 @@ public class SwipeLiftTest {
             assertFalse(s.mergeReleaseInsets(23,1));
             s.destination(false);
             assertFalse(s.leftClock());
+        }
+    }
+
+    private SwipeLift uprightColumn(int side) {
+        int x=side==0 ? 331 : 869;
+        SwipeLift s=portraitStroke(600,x,1280,true);
+        s.pause(true);
+        assertTrue(s.project(42,0,0,1200,1920,244));
+        s.releaseAt(x,1280,290,false,false);
+        if (side==0) s.paceLeft(0,60,1,true);
+        else s.paceReach(0,60,1);
+        s.destination(true);
+        return s;
+    }
+
+    @Test public void portraitColumnRoundsTheTurnWithoutCrossingTheLowerNeighbour() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            float x=s.tx+s.crop.pad,y=s.ty;
+            assertEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            assertNotEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            assertEquals(SwipeLift.SHORT_MS,s.landingMs());
+            for (int dt=0;dt<=s.landingMs();dt++) {
+                assertTrue(s.project(42,0,0,1200,1920,290+dt));
+                float px=s.tx+s.crop.pad,py=s.ty;
+                assertTrue(side==0 ? px<=x+.001f : px>=x-.001f);
+                assertTrue(py<=y+.001f);
+                assertTrue(Math.hypot(px-x,py-y)<11.5);
+                if (dt==0) { assertEquals(x,px,.01); assertEquals(y,py,.01); }
+                float clear=side==0 ? px-21 : 1200-21-s.crop.width-px;
+                if (py>357) assertTrue(clear>=s.crop.width-.01f);
+                assertTrue(s.project(42,32,41,1050,1680,290+dt));
+                assertEquals(px,s.tx+s.crop.pad+32,.01);
+                assertEquals(py,s.ty+41,.01);
+                x=px; y=py;
+            }
+            assertEquals(LiftDock.left(side,1200,1.75f,s.crop.width),x,.01);
+            assertEquals(70,y,.01);
+        }
+    }
+
+    @Test public void columnRouteRequiresOwnSideTaskAndAnUnmovedLanding() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            assertNotEquals(SwipeLift.Route.TURN,s.routeColumn(43,0,side));
+            assertNotEquals(SwipeLift.Route.TURN,s.routeColumn(42,1,side));
+            assertNotEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,-1));
+            assertEquals(SwipeLift.Route.SIDE,s.routeColumn(42,0,1-side));
+            assertTrue(s.project(42,0,0,1200,1920,345));
+            assertNotEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            assertTrue(s.ty>400);
+            assertTrue(side==0 ? s.tx<213 : s.tx+s.crop.width>987);
+            s=uprightColumn(side);
+            assertEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            s.destination(false);
+            assertNotEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            assertFalse(s.canBridge(42));
+        }
+    }
+
+    @Test public void realCompactGripCanTurnWithoutAnEarlyStagingClock() {
+        SwipeLift s=portraitStroke(600,331,1280,true);
+        s.pause(true);
+        assertTrue(s.project(42,0,0,1200,1920,244));
+        float x=s.tx;
+        s.releaseAt(331,1280,290,false,false);
+        s.destination(true);
+        assertFalse(s.leftClock());
+        assertEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,0));
+        assertTrue(s.project(42,0,0,1200,1920,352));
+        assertEquals(x,s.tx,.01);
+        assertFalse(s.leftClock());
+        assertFalse(s.mergeReleaseInsets(42,0));
+        assertFalse(s.canStageLeft(42,352,0,true));
+        s.destination(false);
+        assertFalse(s.turning());
+    }
+
+    @Test public void columnDoesNotInventAGripOrFollowAnUpOnlyJump() {
+        for (int n=0;n<3;n++) {
+            SwipeLift s=portraitStroke(600,331,1280,true);
+            s.pause(true);
+            if (n!=0) assertTrue(s.project(42,0,0,1200,1920,244));
+            if (n==1) s.rejectWrite();
+            s.releaseAt(n==2 ? 299 : 331,1280,290,false,false);
+            s.destination(true);
+            assertTrue(s.canBridge(42));
+            assertEquals(n==2 ? SwipeLift.Route.GRIP : SwipeLift.Route.POSE,s.routeColumn(42,0,0));
+        }
+    }
+
+    @Test public void compactColumnUsesLastFrameWithinRadialSlopOnEitherSide() {
+        for (int side:new int[]{0,1}) for (int dy:new int[]{4,24}) {
+            int x=side==0 ? 331 : 869;
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,244));
+            float left=s.tx,top=s.ty;
+            s.releaseAt(x+(side==0 ? -24 : 24),1280-dy,290,false,false);
+            s.destination(true);
+            assertEquals(dy==4 ? SwipeLift.Route.TURN : SwipeLift.Route.GRIP,
+                    s.routeColumn(42,0,side));
+            if (dy==4) {
+                assertTrue(s.project(42,0,0,1200,1920,290));
+                assertEquals(left,s.tx,.01);
+                assertEquals(top,s.ty,.01);
+                assertTrue(s.project(42,0,0,1200,1920,330));
+                assertEquals(left,s.tx,.01);
+                assertTrue(s.ty<top);
+            }
+        }
+    }
+
+    @Test public void missedColumnFrameCanSpendItsProgressOnlyOnce() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            assertEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            s.alignPage(42,330,298,1,false);
+            s.alignSettle(42,330,300,1);
+            assertTrue(s.project(42,0,0,1200,1920,325));
+            float y=s.ty;
+            assertTrue(s.reachCorrection()>0);
+            assertTrue(s.project(42,0,0,1200,1920,323));
+            assertEquals(y,s.ty,0);
+            assertTrue(s.project(42,0,0,1200,1920,408));
+            assertEquals(70,s.ty,.01);
         }
     }
 

@@ -21,7 +21,7 @@ final class CornerRelay extends BroadcastReceiver {
     private android.os.IBinder launcher;
     private android.os.IBinder.DeathRecipient death;
 
-    static final int MINI_COLUMN=-2;
+    static final int MINI_COLUMN=-2, MINI_LEFT=-3, MINI_RIGHT=-4;
     interface Stack {
         void target(int task,int layer,long issued,int side);
         void change(int task,int layer,long issued,boolean show,int landedSide,android.os.ResultReceiver reply);
