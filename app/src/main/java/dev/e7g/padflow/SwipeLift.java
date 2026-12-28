@@ -575,15 +575,16 @@ final class SwipeLift {
                 dockPose>=upAt+landingMs;
     }
 
-    // A deliberate upright left hold has the original 160 ms clock.
+    // A deliberate upright left hold can use the matched hold duration.
     // Require both the compact MOVE and a fresh, successful dock write.
     // This is not a projection clock or permission to start before settle.
     boolean canStageHeldLeft(int task,long now,int rotation,boolean warmSolo) {
         return warmSolo && settled && canBridge(task) && recentDock(now) &&
                 leftTarget() && LiftCue.portraitLane(width,height,radius,rotation) &&
-                landingMs==LANDING_MS && upAt-begun>365 && !rolling && !turning() &&
+                (landingMs==LANDING_MS || (portraitHold && leftClock())) &&
+                upAt-begun>365 && !rolling && !turning() &&
                 following && columnGrip==0 && mix==1 && stationary(upAt) &&
-                dockPose>=upAt+LANDING_MS && now-upAt<=LANDING_MS+80;
+                dockPose>=upAt+landingMs && now-upAt<=landingMs+80;
     }
 
     // A first rolling or upright left drop can lose the prepared cover
@@ -608,7 +609,7 @@ final class SwipeLift {
         // Keep the original per-step pixel budget on longer turns.
         float limit=columnTurn ? turnLimit : .20f;
         if (remaining>=.5f && target-reachProgress>limit && timed && paged &&
-                (columnTurn || directOpening || projectedReach || fastLeft()) && !settled && !taken) {
+                (columnTurn || directOpening || projectedReach || portraitHold || fastLeft()) && !settled && !taken) {
             float extra=(target-reachProgress-limit)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
         }
@@ -707,7 +708,7 @@ final class SwipeLift {
         if (side!=corner) return Route.SIDE;
         if (!canBridge(task) || !LiftCue.portraitLane(width,height,radius,rotation) ||
                 density!=1.75f || landingMs!=SHORT_MS || reachProgress!=0 || settled || taken ||
-                columnTurn) return Route.OWNER;
+                columnTurn || (portraitHold && leftPaced)) return Route.OWNER;
         if (!quick || !following || mix!=1 || coverage!=1 || currentReach()!=1 ||
                 columnGrip!=side || rolling) return Route.POSE;
         float x0=turnX,y0=turnY;
@@ -750,7 +751,7 @@ final class SwipeLift {
     // A stationary left diagonal needs the same frame time in both
     // simulators, but no rightward grip correction or early staging.
     // Only use a real compact MOVE before this UP.
-    private boolean leftPaced,leftReleaseGrip;
+    private boolean leftPaced,leftReleaseGrip,quietLeft,physicalHold;
     // The real UP can retire a quiet MOVE (6 dp slop), even with the
     // same green destination. This fact affects motion only, not dwell.
     private boolean leftGripReady() { return compactHold || leftReleaseGrip; }
@@ -865,6 +866,28 @@ final class SwipeLift {
         return dx>=0 && dy<=0 && dx*dx+dy*dy<=limit*limit;
     }
 
+    // A deliberate left hold is not a fast-left drop, even when rounding
+    // gives the same duration. Reuse only the motion curve, not capture.
+    boolean retainedHeldPoint() { return physicalHold && portraitHold && leftPaced; }
+
+    void paceHeldLeft(int rotation,float hz,float scale,long now,boolean green) {
+        if (!green || !quietLeft || !released || recents || settled || taken || leftPaced ||
+                !leftTarget() || !quick || !following || rolling || turning() || columnGrip!=0 ||
+                (!physicalHold && (!compactHold || !stationary(upAt))) ||
+                !ready(upAt) || coverage!=1 || mix!=1 ||
+                landingMs!=LANDING_MS || upAt-begun<=365 || currentReach()!=1 ||
+                density!=1.75f || Math.abs(origin-width*.5f)>56*density ||
+                !LiftCue.portraitLane(width,height,radius,rotation) || !(hz>=59 && hz<=61) ||
+                scale!=1 || now<upAt || now-upAt>16) return;
+        float dx=lastLeftX-LiftDock.left(0,width,density,crop.width);
+        float dy=lastLeftY-LiftDock.top(height,density);
+        if (!(dx>0 && dy>0 && dx*dx+dy*dy<=1024*1024) ||
+                !closeProjection(LiftDock.grip(x,anchorX,crop.width,width)-lastLeftX,
+                        LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false)) return;
+        portraitHold=leftPaced=true;
+        paceHold(upAt-begun);
+    }
+
     // Continue the short-trip clock through a longer, stationary hold.
     // Only this confirmed interior lane gets the same projection guard
     // and shared animation frame as a quick release.
@@ -885,21 +908,31 @@ final class SwipeLift {
             portraitHold=true;
         } else if (rotation!=1 || !LiftCue.compactLane(width,height,radius) ||
                 !shortProjection()) return;
+        reachPaced=true;
+        paceHold(duration);
+    }
+
+    private void paceHold(long duration) {
         float t=Math.min(1,(duration-365)/200f);
         landingMs=SHORT_MS+Math.round((LANDING_MS-SHORT_MS)*t*t*(3-2*t));
         reachFrame=upAt;
-        reachPaced=true;
     }
 
-    // The left lane has no pre-settle projection clock. Its actual
-    // Quickstep settle is the earliest point to consider a host capture.
+    // A held left drop has its own stricter post-settle gate, even when
+    // the interpolated duration rounded to the short-trip duration.
     boolean settledLeft(int task,int rotation) {
-        return settled && leftTarget() && quickReach() && following && canBridge(task) &&
+        return !portraitHold && settled && leftTarget() && quickReach() && following && canBridge(task) &&
                 (landingMs==SHORT_MS || fastLeft()) && reachLane(rotation);
     }
 
     boolean reachClock() { return reachPaced && recents; }
     boolean heldUpright() { return portraitHold; }
+
+    // Diagnostic only: displacement of the successful simulator pose
+    // from the last compact MOVE. Not a latch or display receipt.
+    int heldRise(float top) {
+        return Math.round((corner==0 ? lastLeftY : reachTop)-(top+ty));
+    }
 
     // Stash and state both rebuild the entire taskbar layout. On upright
     // clover require the actual pager AND settle receipts before batching.
@@ -910,7 +943,7 @@ final class SwipeLift {
     boolean mergeReleaseInsets(int task,int rotation,boolean confirmedLeft) {
         if (!timed || settled || taken || !canBridge(task) || !reachLane(rotation)) return false;
         if (leftClock()) return paged;
-        // A slower upright left release has no fast projection clock.
+        // A slower upright left release can lack a projection clock.
         // Both host receipts and the same full layout rebuild still apply.
         // This must not grant early capture, frame credit or a faster curve.
         if (confirmedLeft && paged && rotation==0 && leftTarget() && !turning()) return true;
@@ -1003,7 +1036,7 @@ final class SwipeLift {
         projectedReach=quietReach=guardHeld=false;
         columnTurn=false;
         columnGrip=-1;
-        leftPaced=leftReleaseGrip=reachPaced=portraitHold=directOpening=false;
+        leftPaced=leftReleaseGrip=quietLeft=physicalHold=reachPaced=portraitHold=directOpening=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -1148,10 +1181,10 @@ final class SwipeLift {
             // Both simulators can write in one frame. Do not charge a
             // late step twice, or replay it at an earlier timestamp.
             if (now<=reachFrame) return reachProgress;
-            float target=straightProgress(now,landingMs-96);
+            float target=straightProgress(now,portraitHold ? Math.min(32,landingMs-cruiseMs()) : landingMs-96);
             // A direct portrait opening can also miss a traversal. Reuse
             // the same remaining-distance budget, not a second clock.
-            reachProgress=directOpening || fastLeft() ? reachStep(target) : target;
+            reachProgress=directOpening || portraitHold || fastLeft() ? reachStep(target) : target;
             return reachProgress;
         }
         if (reachClock()) {
@@ -1309,7 +1342,7 @@ final class SwipeLift {
         if (released && recents && corner>=0 && Float.isFinite(portraitStart))
             leftGrip=portraitStart;
         float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
-        if (leftReleaseGrip && leftClock() && approach==1 && strength==1) {
+        if ((leftReleaseGrip || portraitHold) && leftClock() && approach==1 && strength==1) {
             // Interpolate from the last submitted tile, not an UP-only
             // coordinate. Never do this on an overview veto or a return.
             leftGrip=lastLeftX;
@@ -1605,6 +1638,16 @@ final class SwipeLift {
         guardHeld=quiet && time-begun>365 && LiftCue.compactLane(width,height,radius) &&
                 shortProjection() && closeProjection(px-x,py-y,true);
         quietReach=quiet && closeStep(px,py);
+        quietLeft=greenLeft && side==0 && columnGrip==0 && compactHold && !close && !covered &&
+                lastPosition>=0 && elapsed>=STILL_MS && stationary(time) && closeStep(px,py);
+        // A resampled MOVE may be >6 dp beyond its adjacent real sample.
+        // Prove the quiet UP against that real sample before move() retires
+        // it. This is motion evidence only: never restore the dwell timer.
+        boolean physicalQuiet=false;
+        if (quietLeft && time-begun>365 && !rolling && ready(time) && closeColumnSample(px,py)) {
+            float dx=px-originalX,dy=py-originalY,slop=6*density;
+            physicalQuiet=dx*dx+dy*dy<=slop*slop;
+        }
         boolean held=close && covered && ready(time) && stationary(time) && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS;
         float start=Float.NaN;
@@ -1636,6 +1679,7 @@ final class SwipeLift {
                 (side==0 ? px<fromX : px>fromX);
         move(px,py,time,time,greenLeft);
         if (!live()) return false;
+        physicalHold=physicalQuiet && corner==0 && !compactHold && stillSince==time;
         held=held && corner==side && mix==1 && (stillSince==time || pin==Pin.RIM);
         if (held) { x=fromX; y=fromY; }
         portraitRelease=(flush && corner==side) || (held && pin==Pin.RIM);

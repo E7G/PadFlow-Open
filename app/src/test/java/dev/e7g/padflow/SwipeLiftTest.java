@@ -2425,6 +2425,135 @@ public class SwipeLiftTest {
         }
     }
 
+    private SwipeLift pacedHold(boolean left,int up) {
+        int x=left ? 331 : 869;
+        SwipeLift s=uprightHold(x,1280);
+        s.releaseAt(x,1280,up,false,false,left);
+        if (left) s.paceHeldLeft(0,60,1,up+3,true);
+        else s.paceHeldReach(0,60,1,up+3,true);
+        assertTrue(s.heldUpright());
+        s.destination(true);
+        assertEquals(left,s.leftClock());
+        assertEquals(!left,s.reachClock());
+        int ms=s.landingMs();
+        assertEquals(ms,s.alignPage(42,330,up+5,1,false));
+        assertEquals(ms,s.alignSettle(42,330,up+7,1));
+        return s;
+    }
+
+    @Test public void deliberatePortraitHoldsShareTheCurveAndOneClock() {
+        for (int up=366;up<=580;up++) {
+            SwipeLift left=pacedHold(true,up),right=pacedHold(false,up);
+            assertEquals(left.landingMs(),right.landingMs());
+            assertTrue(left.needsOpeningFrame(42,up+11));
+            float y=left.ty;
+            int prev=0;
+            for (int dt:new int[]{0,10,9,23,23,41,57,73,90,108,117,left.landingMs()}) {
+                assertTrue(left.project(42,20,71,900,1440,up+dt));
+                assertTrue(right.project(42,40,91,900,1440,up+dt));
+                assertEquals(left.heldRise(71),right.heldRise(91));
+                assertEquals(Math.round(y-71-left.ty),left.heldRise(71));
+                assertTrue(left.heldRise(71)>=prev);
+                if (dt==0 || dt==9) assertEquals(prev,left.heldRise(71));
+                assertEquals(-1,left.directAge());
+                prev=left.heldRise(71);
+            }
+            assertEquals(70,71+left.ty,.01);
+            assertEquals(21,20+left.tx+left.crop.pad,.01);
+        }
+    }
+
+    @Test public void deliberateLeftDurationDoesNotGrantShortOrEarlyCapture() {
+        for (int up:new int[]{366,448,565}) {
+            SwipeLift s=pacedHold(true,up);
+            long end=up+s.landingMs();
+            assertEquals(SwipeLift.Route.OWNER,s.routeColumn(42,0,0));
+            assertTrue(s.project(42,0,0,1200,1920,end-1));
+            assertFalse(s.canStageHeldLeft(42,end,0,true));
+            assertFalse(s.canCommitReach(42,end));
+            assertTrue(s.settle(42,true,end));
+            assertFalse(s.canStageHeldLeft(42,end,0,true));
+            assertTrue(s.project(42,0,0,1200,1920,end));
+            assertFalse(s.settledLeft(42,0));
+            assertFalse(s.canStageLeft(42,end,0,true));
+            assertFalse(s.canStageHeldLeft(42,end,0,false));
+            assertTrue(s.canStageHeldLeft(42,end,0,true));
+            assertFalse(s.canStageHeldLeft(42,end+41,0,true));
+            s.rejectWrite();
+            assertFalse(s.canStageHeldLeft(42,end,0,true));
+        }
+    }
+
+    @Test public void heldLeftRequiresCurrentQuietGreenCompactMoveOnClover() {
+        for (int i=0;i<12;i++) {
+            SwipeLift s=uprightHold(331,1280);
+            if (i==0) s.rejectWrite();
+            if (i==1) s.pause(false);
+            if (i==2) s.move(331,1280,410);
+            s.releaseAt(i==3 ? 370 : 331,1280,448,i==4,false,i!=5);
+            if (i==6) s.destination(false);
+            s.paceHeldLeft(i==7 ? 2 : 0,i==8 ? 90 : 60,i==9 ? 2 : 1,i==10 ? 465 : 451,i!=11);
+            assertFalse("case "+i,s.heldUpright());
+            // The existing near-dock release already has the short clock.
+            assertEquals("case "+i,i==4 ? SwipeLift.SHORT_MS : 160,s.landingMs());
+        }
+    }
+
+    @Test public void resampledHeldLeftPreservesLastPaintedGripButNotDwell() {
+        SwipeLift s=portraitStroke(600,323,1262,true);
+        s.pause(true);
+        s.original(331,1280,175,180);
+        assertTrue(s.project(42,0,0,1200,1920,244));
+        float x=s.tx+s.crop.pad,y=s.ty;
+        s.releaseAt(331,1280,448,false,false,true);
+        s.paceHeldLeft(0,60,1,451,true);
+        assertTrue(s.retainedHeldPoint());
+        s.destination(true);
+        assertEquals(134,s.alignPage(42,330,453,1,false));
+        assertEquals(134,s.alignSettle(42,330,455,1));
+        assertTrue(s.project(42,30,20,1000,1440,448));
+        assertEquals(x,30+s.tx+s.crop.pad,.01);
+        assertEquals(y,20+s.ty,.01);
+        assertTrue(s.project(42,0,0,1200,1920,582));
+        assertTrue(s.settle(42,true,583));
+        assertFalse(s.canStageHeldLeft(42,584,0,true));
+        s.clear();
+        assertFalse(s.retainedHeldPoint());
+    }
+
+    @Test public void realRetreatOrMissingPhysicalSampleCannotRescueAHeldLeftClock() {
+        for (int n=0;n<8;n++) {
+            SwipeLift s=portraitStroke(600,323,1262,true);
+            s.pause(true);
+            if (n!=0) s.original(331,1280,n==1 ? 167:175,180);
+            if (n==2) s.move(323,1262,181);
+            assertTrue(s.project(42,0,0,1200,1920,244));
+            if (n==3) s.rejectWrite();
+            s.releaseAt(n==4 ? 342:331,n==5 ? 1292:1280,448,false,false,n!=6);
+            s.paceHeldLeft(0,60,1,451,n!=7);
+            assertFalse("case "+n,s.heldUpright());
+            assertFalse(s.retainedHeldPoint());
+        }
+    }
+
+    @Test public void confirmedLeftHoldDoesNotAdvanceOnDuplicateOrReversedTicks() {
+        SwipeLift s=pacedHold(true,448);
+        assertEquals(134,s.landingMs());
+        float y=s.ty;
+        assertTrue(s.project(42,0,0,1200,1920,494));
+        assertEquals(.2f,(y-s.ty)/(y-70),.001);
+        int rise=s.heldRise(0);
+        for (int t:new int[]{494,490,487}) {
+            assertTrue(s.project(42,60,100,900,1440,t));
+            assertEquals(rise,s.heldRise(100));
+        }
+        s.destination(false);
+        assertFalse(s.leftClock());
+        assertFalse(s.needsOpeningFrame(42,460));
+        s.clear();
+        assertFalse(s.heldUpright());
+    }
+
     private SwipeLift heldLeft(int x,boolean grip,boolean pager,boolean timed) {
         SwipeLift s=portraitStroke(600,x,1280,true);
         s.pause(true);

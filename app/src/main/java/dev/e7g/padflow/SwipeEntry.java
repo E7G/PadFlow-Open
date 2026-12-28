@@ -841,6 +841,10 @@ final class SwipeEntry {
                         (cancelTail==null || cancelTail.pose.phase>=.56f)) stackReturn.restoreFrame(p);
                 if (stack!=null && finishing && lift.returnedToGrid()) stack.restoreFrame(p);
                 if (modified!=null && writing==p.thisObject) {
+                    if (finishing && !p.hasThrowable() && lift.heldUpright() &&
+                            (lift.leftClock() || lift.reachClock()) && android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter(writing==simulator ? "PadFlow.heldRise" :
+                                "PadFlow.tileRise",lift.heldRise(mapped.top));
                     if (QUICK_GUIDE && !finishing && p.thisObject==simulator) {
                         compactTarget=null;
                         if (!p.hasThrowable() && lift.stackedPreview(rotation)) {
@@ -1567,7 +1571,8 @@ final class SwipeEntry {
             // decides whether to settle, restore the grid or cancel.
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
             boolean green=signalled && hint.readyFor(lift.corner);
-            if ((shortTrip || (QUICK_GUIDE && green && lift.rightReach())) &&
+            boolean heldLeft=greenLeft && green && rotation==0 && lift.leftTarget();
+            if ((shortTrip || heldLeft || (QUICK_GUIDE && green && lift.rightReach())) &&
                     root!=null && root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
                 float hz=root.getDisplay().getRefreshRate();
                 if (shortTrip && covered) lift.paceEdge(rotation,hz,SystemClock.uptimeMillis());
@@ -1579,7 +1584,8 @@ final class SwipeEntry {
                     } else if (shortTrip) {
                         lift.paceReach(rotation,hz,speed);
                         lift.tuneReach(SystemClock.uptimeMillis(),green);
-                    } else lift.paceHeldReach(rotation,hz,speed,SystemClock.uptimeMillis(),green);
+                    } else if (heldLeft) lift.paceHeldLeft(rotation,hz,speed,SystemClock.uptimeMillis(),green);
+                    else lift.paceHeldReach(rotation,hz,speed,SystemClock.uptimeMillis(),green);
                 }
             }
             if (!lift.live()) { clear(); return; }
@@ -1588,6 +1594,9 @@ final class SwipeEntry {
             if (android.os.Trace.isEnabled()) {
                 android.os.Trace.setCounter("PadFlow.liftDrop",lift.corner);
                 android.os.Trace.setCounter("PadFlow.liftGreen",green ? 1 : 0);
+                if (heldLeft && !shortTrip)
+                    android.os.Trace.setCounter("PadFlow.heldLeft",lift.retainedHeldPoint() ? 2 :
+                            lift.heldUpright() ? 1 : 0);
                 if (rotation==0 && lift.leftTarget())
                     android.os.Trace.setCounter("PadFlow.leftGrip",lift.retainedLeftGrip()
                             ? (sampled ? 2 : 1) : (sampled ? -1 : 0));
