@@ -2463,6 +2463,91 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void uprightLeftQuietReleaseStartsAtThePaintedGripInBothSimulators() {
+        for (int[] delta:new int[][]{{16,12},{0,15},{28,9},{-14,-12}}) {
+            SwipeLift s=portraitStroke(600,331,1280,true);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,244));
+            float x=s.tx+s.crop.pad,y=s.ty;
+            s.releaseAt(331+delta[0],1280+delta[1],290,false,false,true);
+            s.paceLeft(0,60,1,true);
+            s.destination(true);
+            assertTrue(s.leftClock());
+            assertFalse(s.reachClock());
+            assertEquals(118,s.alignPage(42,330,294,1,false));
+            assertEquals(118,s.alignSettle(42,330,296,1));
+            assertTrue(s.project(42,0,0,1200,1920,290));
+            assertEquals(x,s.tx+s.crop.pad,.001f);
+            assertEquals(y,s.ty,.001f);
+            for (int tick:new int[]{298,314,312,331,348,365,382,399,408}) {
+                assertTrue(s.project(42,0,0,1200,1920,tick));
+                assertTrue(s.tx+s.crop.pad<=x+.001f && s.ty<=y+.001f);
+                x=s.tx+s.crop.pad;
+                y=s.ty;
+                assertTrue(s.project(42,30,40,1000,1440,tick));
+                assertEquals(x,30+s.tx+s.crop.pad,.001f);
+                assertEquals(y,40+s.ty,.001f);
+                assertFalse(s.canStageLeft(42,tick,0,true));
+            }
+            assertEquals(21,x,.01);
+            assertEquals(70,y,.01);
+            assertTrue(s.settle(42,true,409));
+        }
+    }
+
+    @Test public void uprightLeftMeasuresQuietUpFromThePhysicalPointNotExtrapolation() {
+        SwipeLift s=portraitStroke(600,323,1262,true);
+        s.pause(true);
+        s.original(331,1280,175,180);
+        assertTrue(s.hasColumnSample());
+        assertFalse(s.hasOriginal()); // Not a pinned rim sample.
+        assertTrue(s.project(42,0,0,1200,1920,244));
+        float x=s.tx+s.crop.pad,y=s.ty;
+        s.releaseAt(347,1292,290,false,false,true);
+        assertFalse(s.hasColumnSample());
+        s.paceLeft(0,60,1,true);
+        s.destination(true);
+        assertTrue(s.leftClock());
+        assertTrue(s.project(42,30,20,1000,1440,290));
+        assertEquals(x,30+s.tx+s.crop.pad,.001f);
+        assertEquals(y,20+s.ty,.001f);
+        assertTrue(s.project(42,0,0,1200,1920,305));
+        assertTrue(s.tx+s.crop.pad<x && s.ty<y);
+    }
+
+    @Test public void uprightLeftRejectsStaleExtrapolationAndPhysicalRetreat() {
+        for (int n=0;n<11;n++) {
+            SwipeLift s=portraitStroke(600,323,1262,true);
+            s.pause(true);
+            if (n!=0) s.original(n==4 ? 321:331,n==5 ? 1295:1280,
+                    n==1 ? 167:175,n==2 ? 179:180);
+            if (n==3) s.move(323,1262,181);
+            assertTrue(s.project(42,0,0,1200,1920,244));
+            if (n==6) s.rejectWrite();
+            s.releaseAt(n==7 ? 364:n==10 ? 307:347,n==10 ? 1248:1292,
+                    n==8 ? 243:290,false,false,n!=9);
+            s.paceLeft(0,60,1,true);
+            s.destination(true);
+            assertFalse("case "+n,s.leftClock());
+        }
+    }
+
+    @Test public void uprightLeftDoesNotSaveAnUnconfirmedShiftOrRealRetreat() {
+        for (int n=0;n<10;n++) {
+            SwipeLift s=portraitStroke(600,331,1280,true);
+            s.pause(true);
+            if (n!=0) assertTrue(s.project(42,0,0,1200,1920,244));
+            if (n==1) s.rejectWrite();
+            if (n==2) s.move(345,1292,279);
+            s.releaseAt(n==3 ? 364 : n==4 ? 600 : 347,1292,n==5 ? 243 : 290,
+                    false,false,n!=6);
+            s.paceLeft(n==7 ? 2 : 0,n==8 ? 90 : 60,1,true);
+            s.destination(n!=9);
+            assertFalse("case "+n,s.leftClock());
+            if (n==4 || n==9) assertFalse(s.canBridge(42));
+        }
+    }
+
     @Test public void portraitLeftClockNeverReusesARightProjection() {
         SwipeLift s=portraitStroke(600,331,1280,true);
         s.pause(true);

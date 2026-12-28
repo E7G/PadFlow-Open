@@ -754,6 +754,9 @@ final class SwipeLift {
     // The real UP can retire a quiet MOVE (6 dp slop), even with the
     // same green destination. This fact affects motion only, not dwell.
     private boolean leftGripReady() { return compactHold || leftReleaseGrip; }
+    // Trace only: distinguish ordinary grip retention from resampling.
+    boolean hasColumnSample() { return columnSample; }
+    boolean retainedLeftGrip() { return leftPaced && leftReleaseGrip; }
     void paceLeft(int rotation,float hz,float scale,boolean green) {
         if (!green || !released || recents || settled || !leftTarget() || !quick || !following ||
                 !leftGripReady() || coverage!=1 || mix!=1 || !ready(upAt) ||
@@ -1002,7 +1005,7 @@ final class SwipeLift {
         portraitFlush=portraitRim=portraitRelease=false;
         portraitStart=Float.NaN;
         pin=Pin.NONE;
-        original=false;
+        original=columnSample=false;
         id=corner=-1;
         edgeSide=-1;
         lastPosition=stillSince=guideAt=promptedAt=-1;
@@ -1035,7 +1038,7 @@ final class SwipeLift {
         }
         quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS && closeStep(px,py);
-        original=false;
+        original=columnSample=false;
         float lane=trackReach(px,py,time,greenLeft);
         x=px; y=py; lastPosition=time;
         float up=oy-y;
@@ -1477,17 +1480,33 @@ final class SwipeLift {
     // A resampled MOVE may extrapolate past the last real point. Only
     // compare its immediate physical predecessor to UP, never to the pause
     // detector. The next MOVE invalidates this one-sample observation.
-    private boolean original;
+    private boolean original,columnSample;
     private float originalX,originalY;
     boolean hasOriginal() { return original; }
 
     void original(float px,float py,long sample,long time) {
-        original=false;
+        original=columnSample=false;
         if (!live() || released || corner<0 || time!=lastPosition || sample<0 ||
                 time<sample || time-sample>12 || !(px>=0 && px<width && py>=0)) return;
         float edge=corner==0 ? px : width-px;
-        if (!(edge*edge+py*py<=radius*radius)) return;
-        originalX=px; originalY=py; original=true;
+        if (edge*edge+py*py<=radius*radius) {
+            originalX=px; originalY=py; original=true;
+            return;
+        }
+        // A resampled MOVE can extrapolate up and left past the physical
+        // endpoint. Only retain the adjacent real point in the same lane.
+        if (corner==0 && quick && LiftCue.portraitLane(width,height,radius,0) &&
+                px>=x && py>=y && closeStep(px,py) && reach(px,py,origin,width,height,density)==1) {
+            originalX=px; originalY=py; columnSample=true;
+        }
+    }
+
+    // Both the painted grip and the physical UP must be within one slop
+    // radius of the same real sample. Do not accumulate MOVE corrections.
+    private boolean closeColumnSample(float px,float py) {
+        return columnSample && closeProjection(px-originalX,py-originalY,false) &&
+                closeProjection(LiftDock.grip(originalX,anchorX,crop.width,width)-lastLeftX,
+                        LiftDock.grip(originalY,anchorY,crop.height,height)-lastLeftY,false);
     }
 
     private boolean sameGrip(float px,float py) {
@@ -1595,8 +1614,15 @@ final class SwipeLift {
         // Save the projected grip eligibility before UP can reset the
         // 6 dp quiet radius. A rolling UP must move outward on BOTH axes
         // from a real, fully acquired MOVE, not from a previous roll.
+        // A quiet portrait UP may reset compactHold even when the same
+        // painted MOVE still owns the left corner. Require a real upright
+        // projection and quiet interval; never extend landscape roll carry.
+        boolean upright=greenLeft && side==0 && columnGrip==0 && elapsed>=stillMs() &&
+                time-begun<=365 && LiftCue.portraitLane(width,height,radius,0);
+        boolean physical=upright && closeColumnSample(px,py);
         boolean leftMove=greenLeft && side==0 && !held && !rolling && quick && compactHold &&
-                ready(time) && closeStep(px,py) && LiftCue.compactLane(width,height,radius);
+                ready(time) && (physical || (!columnSample && closeStep(px,py) &&
+                        (upright || LiftCue.compactLane(width,height,radius))));
         boolean outward=elapsed>0 && elapsed<=64 && py<fromY &&
                 (side==0 ? px<fromX : px>fromX);
         move(px,py,time,time,greenLeft);
@@ -1607,9 +1633,9 @@ final class SwipeLift {
         finishRelease(time,close && side==corner && (held || stationary(time)));
         leftReleaseGrip=leftMove && corner==0 && (rolling ? outward : elapsed>=stillMs()) &&
                 landingMs==SHORT_MS &&
-                currentReach()==1 && closeProjection(
+                currentReach()==1 && (physical || closeProjection(
                 LiftDock.grip(x,anchorX,crop.width,width)-lastLeftX,
-                LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false);
+                LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false));
         // The projected tile stays at its last MOVE for an UP-only roll.
         // Keep its outgoing speed instead of accelerating from rest again.
         if (!held && rolling && outward && (leftReleaseGrip || (side==1 && corner==1)) &&

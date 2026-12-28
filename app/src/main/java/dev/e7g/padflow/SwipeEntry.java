@@ -1506,6 +1506,7 @@ final class SwipeEntry {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
             boolean close=hint.nearDock(lift);
             boolean covered=close && hint.covers(lift,lastX,lastY);
+            boolean sampled=lift.hasColumnSample();
             lift.releaseAt(lastX,lastY,time,close,covered,greenLeft);
             // Retain either side's receipt across UP. The host still
             // decides whether to settle, restore the grid or cancel.
@@ -1532,6 +1533,9 @@ final class SwipeEntry {
             if (android.os.Trace.isEnabled()) {
                 android.os.Trace.setCounter("PadFlow.liftDrop",lift.corner);
                 android.os.Trace.setCounter("PadFlow.liftGreen",green ? 1 : 0);
+                if (rotation==0 && lift.leftTarget())
+                    android.os.Trace.setCounter("PadFlow.leftGrip",lift.retainedLeftGrip()
+                            ? (sampled ? 2 : 1) : (sampled ? -1 : 0));
             }
             // Do not force a second grid scan for an unchanged ready pose.
             // The host's accepted target still forces a fresh collection.
