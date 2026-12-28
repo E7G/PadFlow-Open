@@ -24,6 +24,27 @@ public class MiniTapTest {
         b.clear();
         assertFalse(a.latest());
     }
+    @Test public void acceptedReleaseKeepsOnlyTheRemainderOfTheOriginalPress() {
+        MiniTap.Press p=new MiniTap.Press();
+        assertTrue(p.begin(300,312));
+        assertTrue(p.retain(300,345,true));
+        assertEquals(500,p.deadline());
+        assertTrue(p.visible(499));
+        assertFalse(p.retain(300,500,true));
+        assertEquals(-1,p.deadline());
+    }
+
+    @Test public void cancelledMismatchedOrDetachedPressCannotBeRelitByUp() {
+        MiniTap.Press p=new MiniTap.Press();
+        for (int n=0;n<4;n++) {
+            assertTrue(p.begin(300,310));
+            if (n==0) p.clear();
+            assertFalse(p.retain(n==1 ? 301 : 300,n==2 ? 299 : 350,n!=3));
+            assertFalse(p.visible(370));
+            assertFalse(p.retain(300,380,true));
+        }
+    }
+
     @Test public void feedbackUsesInputTimeAndExpiresWithoutUp() {
         MiniTap.Press press=new MiniTap.Press();
         assertFalse(press.visible(0));

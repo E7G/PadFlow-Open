@@ -238,6 +238,22 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         }
     }
 
+    // Shared by the launcher child and the Shell grip. Do not tint the
+    // rectangular input bounds outside the rounded mini, even for one frame.
+    static final class MiniInk {
+        static void draw(Canvas c,Paint p,int w,int h,float d,boolean pressed,boolean zone) {
+            if (pressed) {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0x1cffffff);
+                c.drawRoundRect(d,d,w-d,h-d,13*d,13*d,p);
+            }
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth((zone || pressed ? 2 : 1)*d);
+            p.setColor(zone ? 0xff63e4c8 : pressed ? 0xffffffff : 0x66ffffff);
+            c.drawRoundRect(d,d,w-d,h-d,13*d,13*d,p);
+        }
+    }
+
     private final MiniTap.Press miniPress=new MiniTap.Press();
     private final Runnable expirePress=this::releaseMiniPress;
     private static int pressReports;
@@ -433,20 +449,13 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
             // Reuse the mini border buffer. No resize or change of hit area
             // while the recognizer still accepts a second tap or a drag.
             boolean pressed=zone<0 && miniPress.visible(android.os.SystemClock.uptimeMillis());
-            if (pressed) {
-                paint.setColor(0x1cffffff);
-                c.drawRoundRect(d,d,getWidth()-d,getHeight()-d,13*d,13*d,paint);
-                if (reportPress) {
-                    reportPress=false;
-                    pressReports++;
-                    long age=android.os.SystemClock.uptimeMillis()-miniPress.deadline()+MiniTap.WINDOW_MS;
-                    android.util.Log.d("PadFlowLift","mini press draw ms="+age);
-                }
+            MiniInk.draw(c,paint,getWidth(),getHeight(),d,pressed,zone>=0);
+            if (pressed && reportPress) {
+                reportPress=false;
+                pressReports++;
+                long age=android.os.SystemClock.uptimeMillis()-miniPress.deadline()+MiniTap.WINDOW_MS;
+                android.util.Log.d("PadFlowLift","mini press draw ms="+age);
             }
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth((zone>=0 || pressed ? 2 : 1)*d);
-            paint.setColor(zone>=0 ? 0xff63e4c8 : pressed ? 0xffffffff : 0x66ffffff);
-            c.drawRoundRect(d,d,getWidth()-d,getHeight()-d,13*d,13*d,paint);
             corners(c,11*d,getWidth());
             if (zone==CornerDrop.FULL) caption(c,cx,cy,"松手全屏");
         } else if (lower) {

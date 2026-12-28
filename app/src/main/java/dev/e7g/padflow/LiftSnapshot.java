@@ -348,6 +348,66 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         return lp;
     }
 
+    private static final class CoverFace extends View {
+        private android.graphics.Paint brush;
+        private final MiniTap.Press ink=new MiniTap.Press();
+        private final Runnable expire=()->{
+            if (ink.clear()) { trace(7); invalidate(); }
+        };
+        private boolean drawn;
+
+        CoverFace(android.content.Context context) { super(context); }
+
+        @Override public boolean performClick() {
+            // This transient surface has no independent action. The real
+            // window receives only a completed, validated finger stream.
+            return super.performClick();
+        }
+
+        private static void trace(int phase) {
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.coverInk",phase);
+        }
+
+        void feedback(boolean active,boolean accepted,int action,long down) {
+            if (active) {
+                if (action!=android.view.MotionEvent.ACTION_DOWN ||
+                        !ink.begin(down,SystemClock.uptimeMillis())) return;
+                android.os.Handler queue=getHandler();
+                if (queue==null || !queue.postAtTime(expire,ink.deadline())) {
+                    ink.clear();
+                    return;
+                }
+                if (brush==null) brush=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                drawn=false;
+                trace(1);
+            } else {
+                if (ink.deadline()<0) return;
+                // This affects only paint. Never prolong the input channel,
+                // resend a tap or wait for a frame before releasing the host.
+                if (ink.retain(down,SystemClock.uptimeMillis(),accepted)) {
+                    trace(3);
+                    return;
+                }
+                removeCallbacks(expire);
+                trace(action==android.view.MotionEvent.ACTION_CANCEL ? 4 : 5);
+            }
+            invalidate();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            removeCallbacks(expire);
+            if (ink.clear()) trace(6);
+            super.onDetachedFromWindow();
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            if (!ink.visible(SystemClock.uptimeMillis())) return;
+            GripLayer.MiniInk.draw(canvas,brush,getWidth(),getHeight(),
+                    getResources().getDisplayMetrics().density,true,false);
+            if (!drawn) { drawn=true; trace(2); }
+        }
+    }
+
     private void createInput(boolean detached) {
         int w=DockLaunch.coverWidth(rotation,width,height),h=DockLaunch.COVER_HEIGHT;
         if (w==0) return;
@@ -361,12 +421,13 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                     ctx.getResources().getConfiguration(),surface,null);
             input=(android.view.SurfaceControlViewHost)newInstance(android.view.SurfaceControlViewHost.class,
                     ctx,root.getDisplay(),manager,"PadFlow");
-            View face=new View(ctx);
+            CoverFace face=new CoverFace(ctx);
             face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             int slop=android.view.ViewConfiguration.get(ctx).getScaledTouchSlop();
             DockLaunch.Contact contact=new DockLaunch.Contact();
             face.setSoundEffectsEnabled(false);
             face.setOnTouchListener((v,event)->{
+                boolean accepted=false;
                 try {
                     int action=event.getActionMasked();
                     DockLaunch launch=pinned;
@@ -389,10 +450,11 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                                     ? event.getEventTime() : -1;
                             CornerRelay.send(ctx,launch.task,side,true,launch.issued,event.getDownTime(),
                                     center,contact.draining() ? event.getEventTime() : -1);
+                            accepted=true;
                         }
                     }
-                    v.setBackgroundColor(contact.active() ? 0x20ffffff : 0);
                 } catch (RuntimeException | LinkageError stale) { contact.cancel(); }
+                face.feedback(contact.active(),accepted,event.getActionMasked(),event.getDownTime());
                 // Do not tear down the channel inside dispatchTouchEvent.
                 // The original deadline remains armed if posting fails.
                 if (press==contact && contact.draining() && !contact.active() && root!=null)

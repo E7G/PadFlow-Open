@@ -17,6 +17,13 @@ final class MiniTap {
             return start>=0 && now>=start && now-start<WINDOW_MS;
         }
         long deadline() { return start<0 ? -1 : start+WINDOW_MS; }
+        // Only an accepted UP can bridge the feedback between hosts. It
+        // never arms a second press or extends the original DOWN deadline.
+        boolean retain(long down,long now,boolean accepted) {
+            if (accepted && down==start && visible(now)) return true;
+            clear();
+            return false;
+        }
         boolean clear() {
             boolean changed=start>=0;
             start=-1;
