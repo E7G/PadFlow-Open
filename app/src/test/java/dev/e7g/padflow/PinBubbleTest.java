@@ -48,6 +48,30 @@ public class PinBubbleTest {
         m.sync(0,100,1200,1920,600,900,250,270,1200,1920);
         assertEquals(1920-61,m.y+m.h*m.scale,.01);
     }
+    @Test public void tapRemovesGlyphBeforeMovingButKeepsAspectMaskAndRegrab() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion m=pin(right);
+            assertFalse(m.bubble.retireGlyph());
+            m.begin(); m.end(MOVE,right?1190:10,800,0,0,0,0,true,0);
+            assertTrue(m.bubble.retireGlyph());
+            m.step(13_000_000);
+            assertTrue(m.bubble.retireGlyph());
+            assertEquals(TAB,m.visualMode());
+            assertEquals(1,m.tabOpacity(),0);
+            m.begin();
+            assertFalse(m.bubble.retireGlyph());
+            m.cancel(); checkBadge(m,right);
+            tap(m);
+            assertFalse(m.bubble.retireGlyph());
+        }
+    }
+    @Test public void dragPreviewDoesNotRetireBadgeLikeATap() {
+        Motion m=pin(false);
+        m.begin(); m.drag(MOVE,310,40);
+        m.previewTab(310,840,false);
+        m.end(MOVE,310,840,310,40,0,0,false,0);
+        assertFalse(m.bubble.retireGlyph());
+    }
     @Test public void restoreTapReturnsToOriginalRectangle() {
         Motion m=pin(false); tap(m);
         assertEquals(NORMAL,m.mode); at(m,250,270,1);

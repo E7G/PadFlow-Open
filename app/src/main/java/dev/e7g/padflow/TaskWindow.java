@@ -866,7 +866,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // Keep both input hosts and the ongoing pointer stream alive.
         boolean hideBars=retireGrips || (barFeedback.mini() && source==footer && visual==Motion.Mode.NORMAL);
         float opacity=hideBars ? 0 : m.tabOpacity();
-        if (visual==Motion.Mode.TAB) header.badge(currentInfo.taskDescription,veil.hasGlyph());
+        // A tap restores the task, not a flying copy of its icon. Hide both
+        // glyph paths in the first transaction, retaining the opaque backing
+        // until the two scale axes match. Drag previews still crossfade.
+        boolean retired=visual==Motion.Mode.TAB && m.bubble.retireGlyph();
+        if (visual==Motion.Mode.TAB) header.badge(currentInfo.taskDescription,retired || veil.hasGlyph());
         boolean before=viewport.adjusted;
         viewport.resolve(m,slots.keyboardTop(),lastFocused && !entry.active(),source!=null,commit);
         changeTask|=before || viewport.adjusted;
@@ -886,7 +890,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean corner=resizing();
         boolean mask=bar && visual==Motion.Mode.NORMAL && fullPull();
         if (mask || visual==Motion.Mode.TAB || veil.visible() || (corner && m.changingAspect()))
-            veil.paint(frame,visual,opacity,corner && m.changingAspect(),mask,
+            veil.paint(frame,visual,retired ? 0 : opacity,corner && m.changingAspect(),mask,
                     m.w,viewport.height,sx,viewport.sy,pulse==null?System.nanoTime():pulse.getFrameTimeNanos());
         // Apply both grip changes in the same transaction as the actual
         // icon alpha. No drawable means no mask and no hidden grips.

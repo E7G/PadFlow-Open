@@ -776,6 +776,7 @@ final class Motion {
                boolean tap, long now) {
         discardHeldTap();
         boolean expand=tap && grip==Grip.MOVE && mode==Mode.MINI;
+        boolean tabTap=tap && grip==Grip.MOVE && mode==Mode.TAB;
         float fromX=x, fromY=y, fromScale=scale, fromExtra=extraX;
         Action action=Action.NONE;
         boolean corner=grip==Grip.LEFT || grip==Grip.RIGHT;
@@ -924,7 +925,7 @@ final class Motion {
         targetX=x; targetY=y; targetScale=scale;
         targetExtra=extraX;
         if (x!=fromX || y!=fromY || scale!=fromScale || extraX!=fromExtra || bubble.changing(mode==Mode.TAB)) {
-            bubble.begin();
+            bubble.begin(tabTap && mode!=Mode.TAB);
             startX=x=fromX; startY=y=fromY; startScale=scale=fromScale;
             startExtra=extraX=fromExtra;
             startNs=now;

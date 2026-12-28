@@ -966,6 +966,12 @@ final class SwipeLift {
     }
 
     boolean fadePeers() { return reachable && corner>=0 && following; }
+
+    // Never suppress chrome for an ordinary pause, an unconfirmed UP or a
+    // vetoed destination. Keep the same gate through the screenshot switch.
+    boolean quietChrome(boolean ready) {
+        return anchored && mix>0 && fadePeers() && (released ? recents : ready && paused);
+    }
     // The projected clock and early cover are calibrated for rightward motion only.
     boolean rightReach() { return corner==1 && fadePeers(); }
 

@@ -216,6 +216,25 @@ public class SwipeLiftTest {
         assertEquals(1,SwipeLift.peerScale(s.peerAlpha(false)),0);
     }
 
+    @Test public void independentChromeIsScopedToReadyOrAcceptedCorner() {
+        for (boolean accepted:new boolean[]{true,false}) {
+            SwipeLift s=portraitStroke(600,869,1280,false);
+            s.pause(true);
+            assertFalse(s.quietChrome(false));
+            assertTrue(s.quietChrome(s.ready(260)));
+            s.move(600,1200,280);
+            assertFalse(s.quietChrome(true));
+            s.move(331,1200,310);
+            assertTrue(s.quietChrome(true));
+            s.releaseAt(331,1200,500,false,false);
+            assertFalse(s.quietChrome(true));
+            s.destination(accepted);
+            assertEquals(accepted,s.quietChrome(false));
+            s.clear();
+            assertFalse(s.quietChrome(true));
+        }
+    }
+
     @Test public void peersRecoverOnRetreatLeftAndSystemVeto() {
         SwipeLift s=portraitStroke(600,869,1280,false);
         s.pause(true);

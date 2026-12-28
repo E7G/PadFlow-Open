@@ -2179,6 +2179,58 @@ final class SwipeEntry {
         peerAlpha=alpha;
     }
 
+    // RecentsView.setContentAlpha touches the running task as well. Hide
+    // only its independent chrome, including the launcher-owned scrim.
+    // Transition alpha is separate from the host's animated View alpha.
+    private final View[] chrome=new View[5];
+    private boolean quiet;
+    private int observedChrome;
+
+    private void bindChrome(int index,Object owner,String field) {
+        try {
+            if (!(getObjectField(owner,field) instanceof View v) || v==card || v==overview ||
+                    v.getRootView()!=root || !v.isAttachedToWindow() || v.getAnimation()!=null ||
+                    v.getTransitionAlpha()!=1) return;
+            if (index==4 && !v.getClass().getName().equals("com.android.launcher3.views.ScrimView")) return;
+            chrome[index]=v;
+            v.setTransitionAlpha(0);
+        } catch (RuntimeException | LinkageError missing) { /* optional host control */ }
+    }
+
+    private void quietChrome(boolean hide) {
+        if (hide==quiet) return;
+        if (hide) {
+            if (splitSelection(overview) || OverviewEntry.isModal(overview)) return;
+            quiet=true;
+            bindChrome(0,overview,"mActionsView");
+            bindChrome(1,overview,"mClearAllButton");
+            bindChrome(2,overview,"mAddDesktopButton");
+            bindChrome(3,overview,"mEmptyRecentsMessageView");
+            try { bindChrome(4,callMethod(card,"getContainer"),"mScrimView"); }
+            catch (RuntimeException | LinkageError missing) { /* no launcher scrim */ }
+        } else {
+            for (int i=0;i<chrome.length;i++) {
+                View v=chrome[i];
+                chrome[i]=null;
+                if (v!=null && v.getTransitionAlpha()==0) v.setTransitionAlpha(1);
+            }
+            quiet=false;
+            observedChrome=0;
+        }
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.chromeGate",hide ? 1 : 0);
+    }
+
+    private void traceChrome() {
+        if (!quiet || !android.os.Trace.isEnabled()) return;
+        int bits=0;
+        for (int i=0;i<chrome.length;i++) {
+            View v=chrome[i];
+            if (v!=null && v.isShown() && v.getAlpha()>0 && v.getWidth()>0 && v.getHeight()>0 &&
+                    v.getTransitionAlpha()==0) bits|=1<<i;
+        }
+        if (bits!=observedChrome) android.os.Trace.setCounter("PadFlow.chromeMask",observedChrome=bits);
+    }
+
     private boolean drawPeers() {
         if (peerOwner==null) return true;
         try {
@@ -2186,6 +2238,10 @@ final class SwipeEntry {
                     card.getParent()!=grid) {
                 restorePeers();
                 return true;
+            }
+            if (QUICK_GUIDE) {
+                quietChrome(lift.quietChrome(signalled));
+                traceChrome();
             }
             // The last live tile can arrive between the ready signal and
             // this traversal. Never schedule an extra traversal for it.
@@ -2229,6 +2285,7 @@ final class SwipeEntry {
     }
 
     private void restorePeers() {
+        quietChrome(false);
         if (peerOwner==null) return;
         if (peerOwner.isAlive()) peerOwner.removeOnPreDrawListener(peerDraw);
         peerOwner=null;

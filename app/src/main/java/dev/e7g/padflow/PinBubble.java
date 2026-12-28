@@ -5,6 +5,8 @@ package dev.e7g.padflow;
 final class PinBubble {
     final int size,shown,margin,space;
     private float amount,start;
+    private boolean tappedOut;
+    boolean retireGlyph() { return tappedOut && showing(); }
     private static final float FADE=.62f, OPAQUE=.84f;
     private static final float FRICTION=4.2f*4;
     float centerX,centerY,edgeY;
@@ -68,9 +70,10 @@ final class PinBubble {
                 outer(probe+dx,width,side,margin);
     }
 
-    void snap(boolean pinned) { amount=start=pinned ? 1 : 0; }
+    void snap(boolean pinned) { tappedOut=false; amount=start=pinned ? 1 : 0; }
     boolean changing(boolean pinned) { return amount!=(pinned ? 1 : 0); }
-    void begin() { start=amount; }
+    void begin() { begin(false); }
+    void begin(boolean tapExit) { start=amount; tappedOut=tapExit; }
     void step(boolean pinned,float f) {
         amount=start+((pinned ? 1 : 0)-start)*f;
     }
