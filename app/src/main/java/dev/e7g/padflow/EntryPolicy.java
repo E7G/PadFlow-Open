@@ -31,8 +31,9 @@ final class EntryPolicy {
     // across a rebind without a timer or retaining a notification object.
     static final class RowTap {
         private long next;
-        static boolean matches(String bound,String live,Object expected,Object actual) {
-            return bound!=null && bound.equals(live) && expected!=null && expected.equals(actual);
+        static boolean matches(String bound,long posted,Object expected,
+                               String live,long current,Object actual) {
+            return posted==current && bound!=null && bound.equals(live) && expected!=null && expected.equals(actual);
         }
         boolean take(long now) {
             if (now<next) return false;
@@ -368,10 +369,12 @@ final class EntryPolicy {
         if (dy>slop && inward<=dy*1.4f) return -1;
         return inward>slop && inward>dy*1.4f ? 1 : 0;
     }
-    static boolean notification(boolean sameUser,int uid,int creator,boolean activity,
-                                boolean fullscreen,boolean summary,boolean unlocked) {
+    static <C> boolean notification(boolean sameUser,int uid,int creator,boolean activity,
+                                    boolean fullscreen,boolean summary,C context,
+                                    HeaderPass<C,?> pass,java.util.function.Predicate<C> unlocked) {
         return sameUser && uid>=0 && uid==creator && activity &&
-                !fullscreen && !summary && unlocked;
+                !fullscreen && !summary &&
+                (pass==null ? unlocked.test(context) : pass.display(context,unlocked));
     }
 
     static boolean openEdge(float dx,float dy,float density,int slop,long elapsed) {

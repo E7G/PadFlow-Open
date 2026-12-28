@@ -194,6 +194,12 @@ final class NotificationWindow {
     private static final class ActionButton extends Button {
         final int side;
         final EntryPolicy.RowTap tap=new EntryPolicy.RowTap();
+        private View owner;
+        private boolean panel;
+        private String key;
+        private long posted;
+        private PendingIntent action;
+
         ActionButton(Context ctx) {
             super(ctx,null,android.R.attr.borderlessButtonStyle);
             setText("小窗");
@@ -205,35 +211,60 @@ final class NotificationWindow {
             setGravity(Gravity.CENTER);
             setFilterTouchesWhenObscured(true);
             side=Math.round(48*ctx.getResources().getDisplayMetrics().density);
+            setOnClickListener(v->open());
+        }
+
+        // View can post PerformClick after UP. A recycled header must not
+        // deliver that click (or a held press) to the replacement action.
+        private void cancelPress() {
+            cancelPendingInputEvents();
+            setPressed(false);
         }
 
         void clear() {
-            setOnClickListener(null);
+            cancelPress();
+            owner=null;
+            key=null;
+            action=null;
+            posted=0;
             setVisibility(GONE);
         }
 
-        void bind(View owner,boolean panel,StatusBarNotification item,PendingIntent action) {
-            String key=item.getKey();
+        private boolean matches(StatusBarNotification item,PendingIntent candidate) {
+            return item!=null && EntryPolicy.RowTap.matches(key,posted,action,
+                    item.getKey(),item.getPostTime(),candidate);
+        }
+
+        void bind(View row,boolean info,StatusBarNotification item,PendingIntent candidate) {
+            if (owner==row && panel==info && getVisibility()==VISIBLE && matches(item,candidate)) return;
+            if (owner!=null) cancelPress();
+            owner=row;
+            panel=info;
+            key=item.getKey();
+            posted=item.getPostTime();
+            action=candidate;
             setVisibility(VISIBLE);
-            setOnClickListener(v->{
-                try {
-                    if (!isShown() || getDisplay()==null || getDisplay().getDisplayId()!=0 ||
-                            !within(this,owner)) return;
-                    if (!panel && (expandedHeader(owner)!=getParent() ||
-                            callMethod(owner,"getShowingLayout")!=getObjectField(owner,"mPrivateLayout"))) return;
-                    StatusBarNotification latest=current(owner,panel);
-                    PendingIntent checked=target(getContext(),latest);
-                    if (latest==null || !EntryPolicy.RowTap.matches(key,latest.getKey(),action,checked)) {
-                        clear();
-                        if (!panel) scheduleRow(owner);
-                        return;
-                    }
-                    if (!tap.take(SystemClock.uptimeMillis())) return;
-                    prepare(this,getHeight(),null).send(getContext(),checked);
-                } catch (Throwable unavailable) {
-                    Toast.makeText(getContext(),"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
+        }
+
+        private void open() {
+            try {
+                View row=owner;
+                if (row==null || !isShown() || getDisplay()==null || getDisplay().getDisplayId()!=0 ||
+                        !within(this,row)) return;
+                if (!panel && (expandedHeader(row)!=getParent() ||
+                        callMethod(row,"getShowingLayout")!=getObjectField(row,"mPrivateLayout"))) return;
+                StatusBarNotification latest=current(row,panel);
+                PendingIntent checked=target(getContext(),latest);
+                if (!matches(latest,checked)) {
+                    clear();
+                    if (!panel) scheduleRow(row);
+                    return;
                 }
-            });
+                if (!tap.take(SystemClock.uptimeMillis())) return;
+                prepare(this,getHeight(),null).send(getContext(),checked);
+            } catch (Throwable unavailable) {
+                Toast.makeText(getContext(),"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -266,7 +297,7 @@ final class NotificationWindow {
         return EntryPolicy.notification(Process.myUserHandle().equals(item.getUser()),
                 item.getUid(),action.getCreatorUid(),action.isActivity(),notice.fullScreenIntent!=null,
                 (notice.flags&Notification.FLAG_GROUP_SUMMARY)!=0,
-                pass==null ? unlocked(ctx) : pass.display(ctx,NotificationWindow::unlocked)) ? action : null;
+                ctx,pass,NotificationWindow::unlocked) ? action : null;
     }
 
     @android.annotation.SuppressLint("DiscouragedApi")

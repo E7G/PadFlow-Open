@@ -27,8 +27,8 @@ public class EntryPolicyTest {
         boolean shown=first.display(ctx,c->true);
         assertTrue(shown);
         assertFalse(first.offer(ctx,2));
-        assertFalse(EntryPolicy.notification(true,10101,10102,true,false,false,shown));
-        assertFalse(EntryPolicy.notification(true,10101,10101,true,false,true,shown));
+        assertFalse(EntryPolicy.notification(true,10101,10102,true,false,false,ctx,first,c->shown));
+        assertFalse(EntryPolicy.notification(true,10101,10101,true,false,true,ctx,first,c->shown));
         var locked=new EntryPolicy.HeaderPass<Object,Integer>(ctx);
         assertFalse(locked.display(ctx,c->false));
         assertFalse(locked.display(ctx,c->{throw new AssertionError();}));
@@ -37,17 +37,40 @@ public class EntryPolicyTest {
 
     @Test public void notificationKeyAloneCannotAuthorizeAnotherIntent() {
         Object a=new Object();
-        assertTrue(EntryPolicy.RowTap.matches("a",new String("a"),a,a));
-        assertFalse(EntryPolicy.RowTap.matches("a","a",a,new Object()));
-        assertFalse(EntryPolicy.RowTap.matches("a","a",a,null));
-        assertFalse(EntryPolicy.RowTap.matches("a","a",null,null));
+        assertTrue(EntryPolicy.RowTap.matches("a",5,a,new String("a"),5,a));
+        assertFalse(EntryPolicy.RowTap.matches("a",5,a,"a",5,new Object()));
+        assertFalse(EntryPolicy.RowTap.matches("a",5,a,"a",5,null));
+        assertFalse(EntryPolicy.RowTap.matches("a",5,null,"a",5,null));
+    }
+
+    @Test public void sameKeyAndActionDoNotCarryOverToARepost() {
+        Object a=new Object();
+        long post=1L<<40;
+        assertFalse(EntryPolicy.RowTap.matches("a",post,a,"a",post+1,a));
+        assertFalse(EntryPolicy.RowTap.matches("a",post,a,"a",0,a));
+        assertTrue(EntryPolicy.RowTap.matches("a",post,a,"a",post,a));
+    }
+
+    @Test public void invalidRowsSkipLockChecksAndClickNeverInheritsDisplayDecision() {
+        Object ctx=new Object();
+        var pass=new EntryPolicy.HeaderPass<Object,Integer>(ctx);
+        int[] reads={0};
+        java.util.function.Predicate<Object> check=c->++reads[0]==1;
+        assertFalse(EntryPolicy.notification(true,1,2,true,false,false,ctx,pass,check));
+        assertFalse(EntryPolicy.notification(true,1,1,false,false,false,ctx,null,check));
+        assertFalse(EntryPolicy.notification(true,1,1,true,false,true,ctx,pass,check));
+        assertEquals(0,reads[0]);
+        assertTrue(EntryPolicy.notification(true,1,1,true,false,false,ctx,pass,check));
+        assertTrue(EntryPolicy.notification(true,1,1,true,false,false,ctx,pass,check));
+        assertFalse(EntryPolicy.notification(true,1,1,true,false,false,ctx,null,check));
+        assertEquals(2,reads[0]);
     }
 
     @Test public void sharedActionCannotAuthorizeAnotherRow() {
         Object a=new Object();
-        assertFalse(EntryPolicy.RowTap.matches("a","b",a,a));
-        assertFalse(EntryPolicy.RowTap.matches("a",null,a,a));
-        assertFalse(EntryPolicy.RowTap.matches(null,null,a,a));
+        assertFalse(EntryPolicy.RowTap.matches("a",5,a,"b",5,a));
+        assertFalse(EntryPolicy.RowTap.matches("a",5,a,null,5,a));
+        assertFalse(EntryPolicy.RowTap.matches(null,5,a,null,5,a));
     }
 
     @Test public void debounceStaysLocalAndNeverDisablesRetainedItem() {
@@ -738,8 +761,8 @@ public class EntryPolicyTest {
     @Test public void onlyLocalSameCreatorActivityWithExplicitUserAction() {
         for (int flags=0;flags<64;flags++)
             assertEquals(flags==63,EntryPolicy.notification((flags&1)!=0,42,(flags&2)!=0?42:99,
-                    (flags&4)!=0,(flags&8)==0,(flags&16)==0,(flags&32)!=0));
-        assertFalse(EntryPolicy.notification(true,-1,-1,true,false,false,true));
+                    (flags&4)!=0,(flags&8)==0,(flags&16)==0,(flags&32)!=0,null,Boolean::booleanValue));
+        assertFalse(EntryPolicy.notification(true,-1,-1,true,false,false,true,null,Boolean::booleanValue));
     }
     @Test public void tapsAndInwardPullsButNotBackwardsOrVerticalDrags() {
         assertTrue(EntryPolicy.openEdge(3,2,1.75f,14,93));
