@@ -2203,15 +2203,35 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     Point parkedTab(RunningTaskInfo info,Object change) {
         // A closing translucent picker can give focus to the pinned
         // task. Focus alone must not invalidate its stationary tab.
-        if (!hasTab() || !idle() ||
-                m.departing() || barTransition!=null || offsetX!=0 || offsetY!=0 || viewport.adjusted ||
-                !token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
-                getIntField(info,"userId")!=m.slotUser || callMethod(change,"getParent")!=null ||
-                (int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation") ||
-                !bounds.equals(callMethod(change,"getStartAbsBounds")) ||
-                !bounds.equals(callMethod(change,"getEndAbsBounds")) || locked()) return null;
-        int displayRotation=context.getDisplay().getRotation();
-        return rotation==displayRotation ? new Point(Math.round(m.x),Math.round(m.y)) : null;
+        if (!hasTab()) return null;
+        if (!idle()) return tabSkip(!pending.isEmpty() ? 11 : commit ? 12 : 1);
+        if (m.departing() || barTransition!=null) return tabSkip(2);
+        if (offsetX!=0 || offsetY!=0 || viewport.adjusted) return tabSkip(3);
+        if (!token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
+                getIntField(info,"userId")!=m.slotUser) return tabSkip(4);
+        if (callMethod(change,"getParent")!=null) return tabSkip(5);
+        if ((int)callMethod(change,"getStartRotation")!=(int)callMethod(change,"getEndRotation"))
+            return tabSkip(6);
+        if (!bounds.equals(callMethod(change,"getStartAbsBounds"))) return tabSkip(7);
+        if (!bounds.equals(callMethod(change,"getEndAbsBounds"))) return tabSkip(8);
+        if (locked()) return tabSkip(9);
+        // DisplayController replaces its configuration context on rotation.
+        // The one captured at onTaskAppeared can still report the old turn.
+        // Re-read both members of the current display record, not a cached
+        // Context or just the orientation of the task's unchanged bounds.
+        Context live=(Context)callMethod(displays,"getDisplayContext",0);
+        Object layout=callMethod(displays,"getDisplayLayout",0);
+        android.view.Display display=live==null ? null : live.getDisplay();
+        if (display==null || display.getDisplayId()!=0 || layout==null ||
+                !SideArrival.parkedDisplay(rotation,m.slotRotation,display.getRotation(),
+                        getIntField(layout,"mRotation"),m.displayWidth,m.displayHeight,
+                        getIntField(layout,"mWidth"),getIntField(layout,"mHeight"))) return tabSkip(10);
+        return new Point(Math.round(m.x),Math.round(m.y));
+    }
+
+    private static Point tabSkip(int reason) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.tabSkip",reason);
+        return null;
     }
 
     Point sidebarPose(RunningTaskInfo info,Object change) {

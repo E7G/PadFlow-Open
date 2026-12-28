@@ -4,6 +4,38 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideArrivalTest {
+    @Test public void parkedDisplayRequiresCurrentShellLayoutAndSlotAfterRotation() {
+        for (int turn=0;turn<4;turn++) {
+            int w=turn%2==0?1200:1920,h=3120-w;
+            assertTrue(SideArrival.parkedDisplay(turn,turn,turn,turn,w,h,w,h));
+            for (int i=0;i<4;i++) {
+                int other=turn^2; // same dimensions do not prove the correct edge
+                assertFalse(SideArrival.parkedDisplay(i==0?other:turn,i==1?other:turn,
+                        i==2?other:turn,i==3?other:turn,w,h,w,h));
+            }
+            assertFalse(SideArrival.parkedDisplay(turn,turn,turn,turn,w,h,h,w));
+        }
+        assertFalse(SideArrival.parkedDisplay(-1,-1,-1,-1,1200,1920,1200,1920));
+        assertFalse(SideArrival.parkedDisplay(1,1,1,1,0,0,0,0));
+    }
+
+    @Test public void onlyLauncherFullscreenOpensUseParkedTaskBounds() {
+        for (int type:new int[]{1,3}) for (int mode:new int[]{1,3})
+            for (int turn=0;turn<4;turn++)
+                assertTrue(SideArrival.launcherOpen("QuickstepLaunch",type,mode,1,1,0,true,turn,turn));
+        for (String runner:new String[]{null,"","QuickstepLaunchOther","DesktopWindowLimitUnminimize"})
+            assertFalse(SideArrival.launcherOpen(runner,1,1,1,1,0,true,0,0));
+    }
+
+    @Test public void rejectChangingDisplaySplitAndUnrelatedTransitions() {
+        for (int i=0;i<8;i++) {
+            int turn=i==6 ? -1 : i==7 ? 4 : 1;
+            assertFalse(SideArrival.launcherOpen("QuickstepLaunch",i==0?2:1,i==1?6:1,i==2?2:1,
+                    i==3?5:1,i==4?1:0,i!=5,turn,turn));
+        }
+        assertFalse(SideArrival.launcherOpen("QuickstepLaunch",1,1,1,1,0,true,0,1));
+    }
+
     @Test public void fullscreenConversionOnlyAcknowledgesAnExactSidebarLaunch() {
         var gate=new SideArrival(32,1,0,100);
         assertFalse(conversion(gate,200));

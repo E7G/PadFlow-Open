@@ -32,6 +32,30 @@ final class ReopenBridge extends XC_MethodHook {
                 "com.android.wm.shell.transition.Transitions$TransitionFinishCallback",this);
     }
 
+    private boolean launcherOpen(MethodHookParam p,List<?> changes,int type) {
+        Object requested=getObjectField(p.thisObject,"mRequestedRemotes");
+        if (!(requested instanceof java.util.Map<?,?> requests)) return false;
+        Object remote=requests.get(p.args[0]);
+        if (remote==null) return false;
+        String runner=(String)callMethod(remote,"getDebugName");
+        boolean found=false;
+        for (int i=0;i<changes.size();i++) {
+            Object change=changes.get(i);
+            int mode=(int)callMethod(change,"getMode");
+            if (mode!=1 && mode!=3) continue;
+            RunningTaskInfo task=(RunningTaskInfo)callMethod(change,"getTaskInfo");
+            if (task==null) continue;
+            if (found || !SideArrival.launcherOpen(runner,type,mode,
+                    (int)callMethod(task,"getActivityType"),(int)callMethod(task,"getWindowingMode"),
+                    getIntField(task,"displayId"),callMethod(change,"getParent")==null &&
+                            !(boolean)callMethod(task,"hasParentTask"),
+                    (int)callMethod(change,"getStartRotation"),(int)callMethod(change,"getEndRotation")))
+                return false;
+            found=true;
+        }
+        return found;
+    }
+
     @Override protected void beforeHookedMethod(MethodHookParam p) {
         if (!owner.onShellThread() || decor==null) return;
         try {
@@ -48,6 +72,18 @@ final class ReopenBridge extends XC_MethodHook {
                 SurfaceControl.Transaction start=(SurfaceControl.Transaction)p.args[2];
                 owner.sidebarChange(original,start);
                 owner.preserveCovers(start);
+                // Quickstep's TransitionUtil.createLeash reparents the task
+                // and resets its own offset to zero. A transaction-only fix
+                // is lost: supply the parked position to setupLeash too.
+                if (owner.hasParkedTab() && launcherOpen(p,changes,type)) {
+                    Object copy=owner.sidebarChange(original,null);
+                    if (copy!=null) {
+                        p.setObjectExtra("pfTabOriginal",original);
+                        p.args[1]=copy;
+                        if (android.os.Trace.isEnabled())
+                            android.os.Trace.setCounter("PadFlow.tabLaunch",1);
+                    }
+                }
             }
             if (changes.size()!=1 || slots.keyboardTop()!=Integer.MAX_VALUE) return;
             Object c=changes.get(0);
@@ -106,6 +142,13 @@ final class ReopenBridge extends XC_MethodHook {
 
     @Override protected void afterHookedMethod(MethodHookParam p) {
         if (!owner.onShellThread()) return;
+        Object tabs=p.getObjectExtra("pfTabOriginal");
+        if (tabs!=null) {
+            p.args[1]=tabs;
+            owner.releaseSidebarCopy(tabs);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.tabLaunch",0);
+            return;
+        }
         Object copy=p.getObjectExtra("pfRemoteFit");
         if (copy==null) return;
         p.args[1]=p.getObjectExtra("pfRemoteOriginal");

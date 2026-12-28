@@ -127,28 +127,27 @@ final class ShellHandoff {
                 "dev.e7g.padflow.Picker$Side".equals(app.getClassName());
     }
 
-    // Only the default animator sees a private same-size layout. It
-    // writes start positions itself; a transaction after apply can be
-    // one display pulse too late. Do not edit WM's shared Change.
+    boolean hasParkedTab() {
+        for (int i=0;i<windows.size();i++)
+            if (windows.valueAt(i).hasTab()) return true;
+        return false;
+    }
+
+    // Only consumers that rebuild positions from bounds see private
+    // same-size layouts. Never edit WM's shared Change.
     private final java.util.WeakHashMap<Object,Object> sideCopies=new java.util.WeakHashMap<>();
 
     Object sidebarChange(Object info,SurfaceControl.Transaction tx) {
         return sidebarChange(info,tx,null);
     }
 
-    // Only the default animator receives the copy. Its CHANGE path
-    // overwrites even an already corrected start transaction.
+    // A non-null transaction adjusts only the original position. The
+    // default animator and Quickstep also need independent bounds.
     Object sidebarChange(Object info,SurfaceControl.Transaction tx,Point held) {
         int type=(int)callMethod(info,"getType");
         if ((type!=1 && type!=2 && type!=3) || (int)callMethod(info,"getRootCount")!=1) return null;
         if (held!=null && (tx!=null || type!=3)) return null;
-        if (type!=2 && held==null) {
-            boolean parked=false;
-            for (int i=0;i<windows.size();i++) {
-                if (windows.valueAt(i).hasTab()) { parked=true; break; }
-            }
-            if (!parked) return null;
-        }
+        if (type!=2 && held==null && !hasParkedTab()) return null;
         List<?> changes=(List<?>)callMethod(info,"getChanges");
         if (held!=null && changes.size()!=1) return null;
         int user=-1;
@@ -183,7 +182,10 @@ final class ShellHandoff {
                 for (int j=0;j<changes.size();j++) {
                     Object item=changes.get(j);
                     if (callMethod(item,"getSnapshot")!=null ||
-                            callMethod(item,"getTopCompatActivityLeash")!=null) return null;
+                            callMethod(item,"getTopCompatActivityLeash")!=null) {
+                        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.tabSkip",13);
+                        return null;
+                    }
                 }
                 copy=callMethod(info,"localRemoteCopy");
                 sideCopies.put(info,copy);

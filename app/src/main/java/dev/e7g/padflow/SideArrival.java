@@ -153,6 +153,21 @@ final class SideArrival {
             return gate;
         }
     }
+    static boolean parkedDisplay(int bound,int slot,int current,int layout,
+                                 float width,float height,int liveWidth,int liveHeight) {
+        return current>=0 && current<=3 && current==bound && current==slot && current==layout &&
+                liveWidth>0 && liveHeight>0 && width==liveWidth && height==liveHeight;
+    }
+
+    // Only the explicit launcher runner wraps companion CHANGE tasks in a
+    // new parent using their start bounds. Exclude desktop and split opens.
+    static boolean launcherOpen(String runner,int type,int mode,int activity,int window,int display,
+                                boolean root,int from,int to) {
+        return "QuickstepLaunch".equals(runner) && (type==1 || type==3) &&
+                (mode==1 || mode==3) && activity==1 && window==1 && display==0 && root &&
+                from>=0 && from<=3 && from==to;
+    }
+
     // The old task is not a participant in a standalone notification OPEN.
     // Never infer that from the number of visible windows alone.
     static boolean isolatedOpen(int type,int flags,int roots,int changes,boolean topLevel,
