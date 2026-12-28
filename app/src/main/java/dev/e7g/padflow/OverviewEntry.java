@@ -2,13 +2,9 @@ package dev.e7g.padflow;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -25,6 +21,7 @@ final class OverviewEntry {
     private static final int ID=View.generateViewId();
     private static final int MENU_ID=View.generateViewId();
     private static boolean menuInstalled;
+    private static OverviewGate.CardId cardId;
     private static final OverviewGate.GridHold gridHold=new OverviewGate.GridHold();
 
     private static TaskbarRefresh refresh;
@@ -379,6 +376,12 @@ final class OverviewEntry {
         canEnter.setAccessible(true);
         shortcuts.setAccessible(true);
         if ("clover".equals(android.os.Build.DEVICE)) {
+            if (android.os.Build.VERSION.SDK_INT==37) {
+                try { cardId=new OverviewGate.CardId(task,findClass(QUICK+"views.TaskContainer",loader)); }
+                catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                    cardId=null;
+                }
+            }
             try { new TaskbarRefresh().install(loader); }
             catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             try { installOverview(loader); }
@@ -435,12 +438,7 @@ final class OverviewEntry {
                     if (id<0) return;
                     if (chip==null) {
                         chip=new Chip(card,swipe);
-                        int margin=chip.dp(14);
-                        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(chip.dp(76),chip.dp(40),
-                                Gravity.BOTTOM|Gravity.END);
-                        lp.setMarginEnd(margin);
-                        lp.bottomMargin=margin;
-                        card.addView(chip,lp);
+                        card.addView(chip,new FrameLayout.LayoutParams(0,0));
                     }
                     chip.bind(id);
                 } catch (Throwable e) { ShellEntry.report(e); }
@@ -487,12 +485,23 @@ final class OverviewEntry {
         if (card==null || !card.isAttachedToWindow() || !sameTask(card,id)) return null;
         View v=card.findViewById(ID);
         if (!(v instanceof Chip chip) || shortcut(card)==null) return null;
+        if (android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.cardPath",
+                    (cardId!=null && cardId.owns(card) ? 1 : 0) |
+                    (chip.getVisibility()==View.GONE && !chip.isClickable() ? 2 : 0));
         chip.gate.support(true);
         chip.display();
         return chip;
     }
 
     private static int single(FrameLayout card) {
+        OverviewGate.CardId reader=cardId;
+        if (reader!=null && reader.owns(card)) {
+            try { return reader.read(card); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                cardId=null; // Use the host implementation, not the previous binding.
+            }
+        }
         int[] ids=(int[])callMethod(card,"getTaskIds");
         return ids.length==1 ? ids[0] : -1;
     }
@@ -533,8 +542,10 @@ final class OverviewEntry {
         return RecentFreeform.action(card,overview,tasks.get(0));
     }
 
-    @SuppressLint({"ViewConstructor","AppCompatCustomView","SetTextI18n"})
-    static final class Chip extends TextView {
+    // The app menu owns the action. Keep only a non-layout attachment for
+    // card recycling, host visibility/focus callbacks and drag hand-off.
+    @SuppressLint("ViewConstructor")
+    static final class Chip extends View {
         final FrameLayout card;
         final TaskDrag drag;
         final OverviewGate gate=new OverviewGate();
@@ -550,19 +561,9 @@ final class OverviewEntry {
             drag=new TaskDrag(this,card,swipe.heldCard);
             setId(ID);
             setSaveEnabled(false);
-            setVisibility(INVISIBLE);
-            setContentDescription("点按开小窗，也可长按任务卡片拖动");
-            setText("小窗");
-            setGravity(Gravity.CENTER);
-            setTextSize(TypedValue.COMPLEX_UNIT_SP,14);
-            setTextColor(Color.WHITE);
-            setElevation(dp(3));
-            GradientDrawable shape=new GradientDrawable();
-            shape.setColor(0xe1263449);
-            shape.setStroke(dp(1),0x48ffffff);
-            shape.setCornerRadius(dp(20));
-            setBackground(new RippleDrawable(ColorStateList.valueOf(0x45ffffff),shape,null));
-            setOnClickListener(v->launch(-1));
+            setEnabled(false);
+            setVisibility(GONE);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -575,8 +576,6 @@ final class OverviewEntry {
             swipe.forgetButton(this);
             gate.bind(-1);
             probing=false;
-            setEnabled(false);
-            setVisibility(INVISIBLE);
         }
 
         void bind(int id) {
@@ -624,15 +623,8 @@ final class OverviewEntry {
         }
 
         void display() {
-            // The small-window action belongs in the task's existing app
-            // menu (the same menu as app info/split/close), not as a second
-            // pill painted on every Recents card. Keep this object only as a
-            // non-visual state carrier for the menu and drag hand-off.
             if (!menuInstalled) swipe.hideButton(this);
             if (!gate.ready()) drag.reset();
-            if (getAlpha()!=0) setAlpha(0);
-            if (isEnabled()) setEnabled(false);
-            if (getVisibility()!=INVISIBLE) setVisibility(INVISIBLE);
         }
 
         @Override public String toString() {

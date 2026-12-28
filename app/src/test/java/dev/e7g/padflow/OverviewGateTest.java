@@ -4,6 +4,62 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    private static class Card {
+        java.util.List<?> rows;
+        public java.util.List<?> getTaskContainers() { return rows; }
+    }
+    private static class Container {
+        Item item=new Item();
+        public Item getTask() { return item; }
+    }
+    private static class Item { Token key=new Token(); }
+    private static class Token { int id; }
+
+    @Test public void cardIdFollowsEachLevelOfARecycledCard() throws Exception {
+        OverviewGate.CardId reader=new OverviewGate.CardId(Card.class,Container.class);
+        Card card=new Card();
+        Container row=new Container();
+        card.rows=java.util.List.of(row);
+        row.item.key.id=2048;
+        assertEquals(2048,reader.read(card));
+        row.item.key=new Token();
+        assertEquals(0,reader.read(card));
+        row.item=new Item();
+        row.item.key.id=203;
+        assertEquals(203,reader.read(card));
+        Container next=new Container();
+        next.item.key.id=17;
+        card.rows=java.util.List.of(next);
+        assertEquals(17,reader.read(card));
+    }
+
+    @Test public void cardIdExcludesGroupsSubclassesAndUnboundCards() throws Exception {
+        OverviewGate.CardId reader=new OverviewGate.CardId(Card.class,Container.class);
+        Card card=new Card();
+        assertEquals(-1,reader.read(card));
+        Container row=new Container();
+        card.rows=java.util.List.of(row,row);
+        assertEquals(-1,reader.read(card));
+        card.rows=java.util.List.of();
+        assertEquals(-1,reader.read(card));
+        card.rows=java.util.List.of(new Object());
+        assertEquals(-1,reader.read(card));
+        card.rows=java.util.List.of(row);
+        row.item.key=null;
+        assertEquals(-1,reader.read(card));
+        row.item=null;
+        assertEquals(-1,reader.read(card));
+        Card group=new Card(){};
+        group.rows=java.util.List.of(new Container());
+        assertFalse(reader.owns(group));
+        assertEquals(-1,reader.read(group));
+    }
+
+    @Test(expected=NoSuchMethodException.class)
+    public void incompatibleContainerDoesNotEnableCardId() throws Exception {
+        new OverviewGate.CardId(Card.class,Object.class);
+    }
+
     @Test public void barRefreshHasOneFixedDeadlineForTheBurst() {
         OverviewGate.BarRefresh gate=new OverviewGate.BarRefresh();
         assertFalse(gate.accepts(0,0));

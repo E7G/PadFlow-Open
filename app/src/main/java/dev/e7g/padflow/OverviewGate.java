@@ -8,6 +8,42 @@ import android.os.SystemClock;
 
 /** A card is pooled by Quickstep. Never send a click to a task from a previous binding. */
 final class OverviewGate {
+    // Clover TaskView.getTaskIds builds a boxed list and an int[] even
+    // for one card. Bind only the accessors, never a pooled card or ID.
+    static final class CardId {
+        private static final Object[] NONE=new Object[0];
+        private final java.lang.reflect.Method containers,task;
+        private final java.lang.reflect.Field key,id;
+
+        CardId(Class<?> card,Class<?> container) throws ReflectiveOperationException {
+            containers=card.getDeclaredMethod("getTaskContainers");
+            task=container.getDeclaredMethod("getTask");
+            key=task.getReturnType().getDeclaredField("key");
+            id=key.getType().getDeclaredField("id");
+            if (containers.getReturnType()!=java.util.List.class || id.getType()!=int.class)
+                throw new NoSuchFieldException("TaskView identity");
+            containers.setAccessible(true);
+            task.setAccessible(true);
+            key.setAccessible(true);
+            id.setAccessible(true);
+        }
+
+        boolean owns(Object card) {
+            return card!=null && card.getClass()==containers.getDeclaringClass();
+        }
+
+        int read(Object card) throws ReflectiveOperationException {
+            if (!owns(card)) return -1;
+            java.util.List<?> list=(java.util.List<?>)containers.invoke(card,NONE);
+            if (list==null || list.size()!=1) return -1;
+            Object owner=list.get(0);
+            if (!task.getDeclaringClass().isInstance(owner)) return -1;
+            Object current=task.invoke(owner,NONE);
+            Object token=current==null ? null : key.get(current);
+            return token==null ? -1 : id.getInt(token);
+        }
+    }
+
     // Concurrent owners must release only their own cover. Never use
     // timeouts: the user may stay in Overview or Sharesheet indefinitely.
     static final class Cover {
