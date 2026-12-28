@@ -167,7 +167,7 @@ final class OverviewEntry {
                     if (!(target instanceof FrameLayout card)) return;
                     int id=single(card);
                     Chip chip=card.findViewById(ID);
-                    if (id<0 || chip==null || !chip.gate.boundTo(id) || shortcut(card)==null) return;
+                    if (chip==null || chip.card!=card || !chip.resolveFor(id,Chip.MENU)) return;
                     android.widget.LinearLayout options=(android.widget.LinearLayout)callMethod(panel,"getOptionLayout");
                     if (options.findViewById(MENU_ID)!=null) return;
                     Object owner=getObjectField(panel,"recentsViewContainer");
@@ -484,12 +484,11 @@ final class OverviewEntry {
     static Chip swipeChip(FrameLayout card,int id) {
         if (card==null || !card.isAttachedToWindow() || !sameTask(card,id)) return null;
         View v=card.findViewById(ID);
-        if (!(v instanceof Chip chip) || shortcut(card)==null) return null;
+        if (!(v instanceof Chip chip) || chip.card!=card || !chip.resolveFor(id,Chip.SWIPE)) return null;
         if (android.os.Trace.isEnabled())
             android.os.Trace.setCounter("PadFlow.cardPath",
                     (cardId!=null && cardId.owns(card) ? 1 : 0) |
                     (chip.getVisibility()==View.GONE && !chip.isClickable() ? 2 : 0));
-        chip.gate.support(true);
         chip.display();
         return chip;
     }
@@ -551,8 +550,8 @@ final class OverviewEntry {
         final OverviewGate gate=new OverviewGate();
         LiftSnapshot snapshot;
         CardBridge bridge;
-        final Runnable check=this::refresh;
-        boolean probing;
+        private static final int MENU=1,HOLD=2,SWIPE=3;
+        private final java.util.function.BooleanSupplier lookup=this::hasAction;
         private final SwipeEntry swipe;
         Chip(FrameLayout owner,SwipeEntry swipe) {
             super(owner.getContext());
@@ -572,33 +571,20 @@ final class OverviewEntry {
             if (bridge!=null) bridge.stop();
             if (snapshot!=null) snapshot.reset();
             drag.reset();
-            removeCallbacks(check);
             swipe.forgetButton(this);
             gate.bind(-1);
-            probing=false;
         }
 
         void bind(int id) {
             gate.bind(id);
             progress(getFloatField(card,"settledProgress"));
-            if (isAttachedToWindow()) probe();
-        }
-
-        private void probe() {
-            if (!probing) { probing=true; post(check); }
-        }
-
-        @Override protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            probe();
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.cardBind",1);
         }
 
         @Override protected void onDetachedFromWindow() {
             if (bridge!=null) bridge.stop();
             if (snapshot!=null) snapshot.reset();
             drag.reset();
-            removeCallbacks(check);
-            probing=false;
             swipe.forgetButton(this);
             gate.support(false);
             display();
@@ -608,12 +594,6 @@ final class OverviewEntry {
         @Override public void onWindowFocusChanged(boolean focus) {
             super.onWindowFocusChanged(focus);
             if (!focus && drag!=null) drag.reset();
-            if (focus && card!=null && isAttachedToWindow()) probe();
-        }
-
-        @Override protected void onVisibilityChanged(View changed,int visibility) {
-            super.onVisibilityChanged(changed,visibility);
-            if (changed!=this && visibility==VISIBLE && card!=null && isAttachedToWindow()) probe();
         }
 
         void progress(float value) {
@@ -624,27 +604,26 @@ final class OverviewEntry {
 
         void display() {
             if (!menuInstalled) swipe.hideButton(this);
-            if (!gate.ready()) drag.reset();
+            if (!gate.holdCandidate()) drag.reset();
         }
 
         @Override public String toString() {
             return super.toString()+" flow="+(gate==null ? "new" : gate.diagnostic());
         }
 
-        private void refresh() {
-            probing=false;
-            if (!isAttachedToWindow()) return;
-            try {
-                gate.progress(getFloatField(card,"settledProgress"));
-                gate.support(shortcut(card)!=null);
-                if (gate.ready()) stage(64,"button ready");
-            }
-            catch (Throwable failure) { gate.support(false); ShellEntry.report(failure); }
-            display();
+        private boolean hasAction() { return shortcut(card)!=null; }
+
+        // Menu / confirmed thumbnail hold / corner swipe. Never keep a
+        // listener across gestures or post a lookup for every visible card.
+        private boolean resolveFor(int id,int route) {
+            if (id<0 || !isAttachedToWindow() || getParent()!=card) return false;
+            gate.progress(getFloatField(card,"settledProgress"));
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.cardRequest",route);
+            return gate.resolveFor(id,lookup) && isAttachedToWindow() && getParent()==card && sameTask(card,id);
         }
 
         boolean canHold(MotionEvent e) {
-            return gate.ready() && singleTouch(e) &&
+            return gate.holdCandidate() && singleTouch(e) &&
                     (boolean)callMethod(card,"isWithinThumbnailBounds",e);
         }
 
@@ -657,14 +636,16 @@ final class OverviewEntry {
         }
 
         boolean canDrag(LiveCard held,CardPreview pose) {
-            if (!card.isShown() || !gate.matches(single(card)) || !interactive(card,false)) {
+            int id=single(card);
+            if (!card.isShown() || !gate.holdCandidate() || !interactive(card,false) ||
+                    !resolveFor(id,HOLD) || !gate.matches(id)) {
                 stage(2097152,"hold inactive");
                 return false;
             }
             if (busy()) { stage(4194304,"overview busy"); return false; }
             if (!(boolean)callMethod(card,"isRunningTask") || getBooleanField(card,"shouldShowScreenshot"))
                 return true;
-            boolean ready=held.bind(this,single(card),pose);
+            boolean ready=held.bind(this,id,pose);
             stage(ready ? 8388608 : 268435456,ready ? "live hold ready" : "live hold unavailable");
             return ready;
         }

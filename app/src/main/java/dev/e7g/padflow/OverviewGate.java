@@ -376,7 +376,7 @@ final class OverviewGate {
     }
 
     private int bound=-1;
-    private long next;
+    private long next,binding;
     private float progress;
     private boolean supported,quiet;
 
@@ -393,6 +393,7 @@ final class OverviewGate {
     boolean fading() { return supported && bound>=0 && progress>.75f; }
 
     void bind(int id) {
+        binding++;
         bound=id;
         supported=quiet=false;
         progress=0;
@@ -405,11 +406,26 @@ final class OverviewGate {
 
     void support(boolean available) { supported=available; }
 
+    // The hidden attachment has no action to render. A pending hold needs
+    // geometry, not a shortcut. Resolve only when an entry actually needs it.
+    boolean holdCandidate() {
+        return bound>=0 && !quiet && (progress-.75f)*4>=.98f;
+    }
+
+    boolean resolveFor(int id,java.util.function.BooleanSupplier lookup) {
+        if (id<0 || id!=bound) return false;
+        long ticket=binding;
+        boolean available=lookup.getAsBoolean();
+        if (ticket!=binding) return false; // even a rebind of the same task
+        supported=available;
+        return available;
+    }
+
     float alpha() {
         return !quiet && fading() ? (progress-.75f)*4 : 0;
     }
 
-    boolean ready() { return alpha()>=.98f; }
+    boolean ready() { return supported && holdCandidate(); }
 
     String diagnostic() { return (supported?"supported":"unavailable")+":"+progress; }
 

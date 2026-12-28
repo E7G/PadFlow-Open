@@ -592,6 +592,59 @@ public final class OverviewGateTest {
         assertFalse(card.ready());
     }
 
+    @Test public void settledCardCanWaitForHoldWithoutGrantingLaunch() {
+        card.bind(7);
+        card.progress(.99f);
+        assertFalse(card.holdCandidate());
+        card.progress(1);
+        assertTrue(card.holdCandidate());
+        assertFalse(card.ready());
+        assertFalse(card.accept(7,true,false,1));
+        assertFalse(card.acceptSwipe(7,0,false,1));
+        assertTrue(card.resolveFor(7,()->true));
+        assertTrue(card.matches(7));
+        assertTrue(card.hideButton(this,this,true,false));
+        assertFalse(card.holdCandidate());
+        assertFalse(card.ready());
+    }
+
+    @Test public void actionRequiresLiveLookupEvenOnPreviouslySupportedTask() {
+        settled();
+        int[] calls={0};
+        assertFalse(card.resolveFor(-1,()->{calls[0]++; return true;}));
+        assertFalse(card.resolveFor(8,()->{calls[0]++; return true;}));
+        assertEquals(0,calls[0]);
+        assertFalse(card.resolveFor(7,()->{calls[0]++; return false;}));
+        assertEquals(1,calls[0]);
+        assertFalse(card.boundTo(7));
+        assertFalse(card.accept(7,true,false,20));
+        assertTrue(card.resolveFor(7,()->{calls[0]++; return true;}));
+        assertEquals(2,calls[0]);
+        assertTrue(card.accept(7,true,false,20));
+    }
+
+    @Test public void actionCannotSurviveReentrantCardRecyclingEvenForSameTask() {
+        for (int next:new int[]{7,8,-1}) {
+            card.bind(7);
+            assertFalse(card.resolveFor(7,()->{card.bind(next);return true;}));
+            card.progress(1);
+            assertFalse(card.ready());
+            assertFalse(card.boundTo(next));
+        }
+    }
+
+    @Test public void resolvingEarlyForCornerDoesNotAllowAnUnsettledMenuClick() {
+        card.bind(8);
+        card.progress(.5f);
+        assertTrue(card.resolveFor(8,()->true));
+        assertFalse(card.holdCandidate());
+        assertFalse(card.accept(8,true,false,50));
+        assertTrue(card.acceptSwipe(8,1,false,50));
+        card.progress(1);
+        assertTrue(card.resolveFor(8,()->true));
+        assertFalse(card.accept(8,true,false,51));
+    }
+
     @Test public void rejectsUntilCardIsSettled() {
         card.bind(7);
         card.support(true);
