@@ -2049,6 +2049,52 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void directPortraitUsesTheFirstFrameAndBrakesWithoutIncreasingCruise() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            float start=s.ty;
+            s.alignPage(42,330,294,1,false);
+            s.alignSettle(42,330,296,1);
+            assertEquals(118,s.pageDuration());
+            float last=0;
+            for (int ms=0;ms<=118;ms++) {
+                assertTrue(s.project(42,0,0,1200,1920,290+ms));
+                float y=s.ty,done=(start-y)/(start-70);
+                assertTrue(done>=last && done-last<=1f/96+.00001f);
+                if (ms==7) assertTrue("first="+done,done>=.02f && done<=.03f);
+                if (ms==24) assertTrue(done>.19f && done<=.20f);
+                if (ms==109) assertTrue(y>70 && 1-done<.013f);
+                if (ms<118) assertFalse(s.canCommitReach(42,290+ms));
+                if (ms>0) {
+                    assertTrue(s.project(42,0,0,1200,1920,289+ms));
+                    assertEquals(y,s.ty,.001f);
+                }
+                last=done;
+            }
+            assertEquals(1,last,.00001f);
+            assertTrue(s.settle(42,true,409));
+        }
+    }
+
+    @Test public void directPortraitDoesNotAccelerateALateOrUnconfirmedOpening() {
+        for (int side:new int[]{0,1}) for (int first:new int[]{7,25}) {
+            SwipeLift s=uprightColumn(side);
+            float start=s.ty;
+            if (first==25) {
+                s.alignPage(42,330,294,1,false);
+                s.alignSettle(42,330,296,1);
+            }
+            assertTrue(s.project(42,0,0,1200,1920,290+first));
+            assertEquals(first==7 ? 49f/(44*96) : 14f/96,(start-s.ty)/(start-70),.0001);
+            if (first==7) {
+                s.alignPage(42,330,299,1,false);
+                s.alignSettle(42,330,300,1);
+            }
+            assertTrue(s.project(42,0,0,1200,1920,331));
+            assertEquals(30f/96,(start-s.ty)/(start-70),.0001);
+        }
+    }
+
     @Test public void portraitColumnRoundsTheTurnWithoutCrossingTheLowerNeighbour() {
         for (int side:new int[]{0,1}) {
             SwipeLift s=uprightColumn(side);

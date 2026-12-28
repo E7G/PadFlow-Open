@@ -583,7 +583,7 @@ final class SwipeLift {
     }
 
     // Keep the edge-only pre-settle shortcuts independent of this clock.
-    private boolean reachPaced,portraitHold;
+    private boolean reachPaced,portraitHold,directOpening;
     private long reachFrame;
     private long openingFloor=-1;
     private float reachProgress,catchUp;
@@ -972,7 +972,7 @@ final class SwipeLift {
         projectedReach=quietReach=guardHeld=false;
         columnTurn=false;
         columnGrip=-1;
-        leftPaced=leftReleaseGrip=reachPaced=portraitHold=false;
+        leftPaced=leftReleaseGrip=reachPaced=portraitHold=directOpening=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -1117,8 +1117,7 @@ final class SwipeLift {
             // Both simulators can write in one frame. Do not charge a
             // late step twice, or replay it at an earlier timestamp.
             if (now<=reachFrame) return reachProgress;
-            reachFrame=now;
-            float target=ramped(now-upAt,landingMs,landingMs-96,rollIn);
+            float target=straightProgress(now,landingMs-96);
             reachProgress=fastLeft() ? reachStep(target) : target;
             return reachProgress;
         }
@@ -1127,8 +1126,7 @@ final class SwipeLift {
             // timestamp. Never spend the same step twice.
             if (openingFloor>=0 && now>=upAt) now=Math.max(now,openingFloor);
             if (now<=reachFrame) return reachProgress;
-            reachFrame=now;
-            float target=ramped(now-upAt,landingMs,Math.min(32,landingMs-cruiseMs()),rollIn);
+            float target=straightProgress(now,Math.min(32,landingMs-cruiseMs()));
             boolean ease=portraitHold || ((landingMs==SHORT_MS || extendedReach) &&
                     quick && LiftCue.compactLane(width,height,radius));
             reachProgress=ease ? reachStep(target) : target;
@@ -1145,6 +1143,25 @@ final class SwipeLift {
         }
         edgeFrame=Math.max(edgeFrame,now);
         return ramped(edgeFrame-upAt,EDGE_MS,16,0);
+    }
+
+    // Both paced lanes already checked the display and rotation. Pick
+    // once on the first advancing simulator write, never between frames.
+    private float straightProgress(long now,int ramp) {
+        long elapsed=now-upAt;
+        if (reachFrame==upAt)
+            directOpening=elapsed<=24 && timed && paged && !settled && !taken &&
+                    landingMs==SHORT_MS && !portraitHold && quick && !rolling &&
+                    rollIn==0 && density==1.75f && LiftCue.portraitLane(width,height,radius,0);
+        reachFrame=now;
+        if (!directOpening) return ramped(elapsed,landingMs,ramp,rollIn);
+        // 10 ms up, 74 ms at cruise, 34 ms down: still 96 ms integrated
+        // travel. Even a first write at 24 ms advances only 19/96.
+        if (elapsed>=SHORT_MS) return 1;
+        if (elapsed<10) return elapsed*elapsed/(20f*96);
+        if (elapsed<=84) return (elapsed-5)/96f;
+        float left=SHORT_MS-elapsed;
+        return 1-left*left/(68*96);
     }
 
     // Start at a fraction of cruise speed. Lengthening the braking ramp
