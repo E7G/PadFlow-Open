@@ -1155,13 +1155,26 @@ final class SwipeLift {
                     rollIn==0 && density==1.75f && LiftCue.portraitLane(width,height,radius,0);
         reachFrame=now;
         if (!directOpening) return ramped(elapsed,landingMs,ramp,rollIn);
-        // 10 ms up, 74 ms at cruise, 34 ms down: still 96 ms integrated
-        // travel. Even a first write at 24 ms advances only 19/96.
+        // Two simulator writes can share the first displayed frame. Keep
+        // the initial response, then ease into cruise instead of reaching
+        // full speed at 10 ms. Integrals in cruise-ms: 1.8 + 19.2 + 66 + 9.
         if (elapsed>=SHORT_MS) return 1;
-        if (elapsed<10) return elapsed*elapsed/(20f*96);
-        if (elapsed<=84) return (elapsed-5)/96f;
-        float left=SHORT_MS-elapsed;
-        return 1-left*left/(68*96);
+        if (elapsed<=6) return elapsed*elapsed/(20f*96);
+        if (elapsed<30) {
+            float t=elapsed-6;
+            return (1.8f+t*(.6f+t/120))/96;
+        }
+        if (elapsed<=96) return (elapsed-9)/96f;
+        // Match position and slope at both ends, including a zero-speed dock.
+        float u=(SHORT_MS-elapsed)/22f;
+        return 1-u*u*(5+4*u)/96;
+    }
+
+    // Trace the pose actually used by the monotonic simulator clock, not
+    // the caller's possibly older timestamp. Never evidence of presentation.
+    int directAge() {
+        return directOpening && !columnTurn && (leftClock() || reachClock())
+                ? (int)(reachFrame-upAt) : -1;
     }
 
     // Start at a fraction of cruise speed. Lengthening the braking ramp

@@ -770,6 +770,8 @@ final class SwipeEntry {
                             android.os.Trace.isEnabled()) {
                         android.os.Trace.setCounter("PadFlow.liftAge",lift.releaseAge(clock));
                         android.os.Trace.setCounter("PadFlow.rollIn",lift.carryPermille());
+                        int direct=lift.directAge();
+                        if (direct>=0) android.os.Trace.setCounter("PadFlow.directAge",direct);
                     }
                     if (lift.reachClock() && lift.reachCorrection()>0 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());

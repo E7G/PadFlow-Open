@@ -2062,7 +2062,7 @@ public class SwipeLiftTest {
                 float y=s.ty,done=(start-y)/(start-70);
                 assertTrue(done>=last && done-last<=1f/96+.00001f);
                 if (ms==7) assertTrue("first="+done,done>=.02f && done<=.03f);
-                if (ms==24) assertTrue(done>.19f && done<=.20f);
+                if (ms==24) assertTrue(done>.159f && done<=.160f);
                 if (ms==109) assertTrue(y>70 && 1-done<.013f);
                 if (ms<118) assertFalse(s.canCommitReach(42,290+ms));
                 if (ms>0) {
@@ -2076,6 +2076,54 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void mergedPortraitOpeningKeepsTheImmediateResponseWithoutACruiseJump() {
+        for (int side:new int[]{0,1}) for (int first=1;first<=24;first++) {
+            SwipeLift s=uprightColumn(side);
+            float start=s.ty;
+            s.alignPage(42,330,294,1,false);
+            s.alignSettle(42,330,296,1);
+            assertEquals(-1,s.directAge());
+            assertTrue(s.project(42,0,0,1200,1920,290+first));
+            float a=(start-s.ty)/(start-70);
+            float old=first<10 ? first*first/1920f : (first-5)/96f;
+            if (first<=6) assertEquals(old,a,.00001);
+            else assertTrue(a>=.02f && a<old && a<=.160f);
+            assertTrue(s.project(42,0,0,1200,1920,314));
+            assertEquals(.159375f,(start-s.ty)/(start-70),.00001);
+            assertEquals(24,s.directAge());
+            assertTrue(s.project(42,0,0,1200,1920,302));
+            assertEquals(24,s.directAge());
+            assertTrue(s.project(42,0,0,1200,1920,311));
+            assertEquals(.159375f,(start-s.ty)/(start-70),.00001);
+            assertEquals(118,s.pageDuration());
+        }
+    }
+
+    @Test public void portraitCruiseAndBrakeJoinWithoutASecondImpulse() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            float start=s.ty,prev=0,velocity=0;
+            s.alignPage(42,330,294,1,false);
+            s.alignSettle(42,330,296,1);
+            for (int i=1;i<=118;i++) {
+                assertTrue(s.project(42,0,0,1200,1920,290+i));
+                float x=96*(start-s.ty)/(start-70);
+                float speed=x-prev;
+                if (i<=30) assertTrue(speed>=velocity-.0001f);
+                else if (i<=96) assertEquals(1,speed,.0001);
+                else assertTrue(speed<=velocity+.0001f && speed>0);
+                assertTrue(Math.abs(speed-velocity)<=.1001f);
+                if (i==21) assertEquals(12.675f,x,.0001);
+                if (i==30) assertEquals(21,x,.0001);
+                if (i==96) assertEquals(87,x,.0001);
+                prev=x;
+                velocity=speed;
+            }
+            assertEquals(96,prev,.0001);
+            assertTrue(velocity<.012f);
+        }
+    }
+
     @Test public void directPortraitDoesNotAccelerateALateOrUnconfirmedOpening() {
         for (int side:new int[]{0,1}) for (int first:new int[]{7,25}) {
             SwipeLift s=uprightColumn(side);
@@ -2085,6 +2133,7 @@ public class SwipeLiftTest {
                 s.alignSettle(42,330,296,1);
             }
             assertTrue(s.project(42,0,0,1200,1920,290+first));
+            assertEquals(-1,s.directAge());
             assertEquals(first==7 ? 49f/(44*96) : 14f/96,(start-s.ty)/(start-70),.0001);
             if (first==7) {
                 s.alignPage(42,330,299,1,false);
