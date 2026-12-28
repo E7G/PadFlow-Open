@@ -2338,6 +2338,52 @@ public class SwipeLiftTest {
         }
     }
 
+    private SwipeLift heldLeft(int x,boolean grip,boolean pager,boolean timed) {
+        SwipeLift s=portraitStroke(600,x,1280,true);
+        s.pause(true);
+        if (grip) assertTrue(s.project(42,0,0,1200,1920,244));
+        s.releaseAt(x,1280,434,false,false);
+        s.destination(true);
+        if (pager) s.alignPage(42,330,443,1,false);
+        if (timed) s.alignSettle(42,330,447,1);
+        return s;
+    }
+
+    @Test public void heldLeftRequiresHostSettleAndActualFinalPoseInEitherOrder() {
+        for (boolean first:new boolean[]{false,true}) {
+            SwipeLift s=heldLeft(331,true,true,true);
+            assertTrue(s.project(42,0,0,1200,1920,593));
+            if (first) assertTrue(s.settle(42,true,594));
+            assertFalse(s.canStageHeldLeft(42,595,0,true));
+            assertTrue(s.project(42,0,0,1200,1920,596));
+            assertEquals(first,s.canStageHeldLeft(42,597,0,true));
+            if (!first) assertTrue(s.settle(42,true,598));
+            assertTrue(s.canStageHeldLeft(42,636,0,true));
+            assertFalse(s.canStageHeldLeft(42,637,0,true));
+            assertFalse(s.canStageHeldLeft(42,598,0,false));
+            assertFalse(s.canStageHeldLeft(43,598,0,true));
+            assertFalse(s.canStageHeldLeft(42,598,1,true));
+            assertFalse(s.canStageHeldLeft(42,595,0,true));
+            assertFalse(s.canStageLeft(42,598,0,true));
+            assertFalse(s.coldLeft(42,598,0));
+            assertFalse(s.watchOpening());
+            s.rejectWrite();
+            assertFalse(s.canStageHeldLeft(42,600,0,true));
+        }
+    }
+
+    @Test public void heldLeftExcludesOtherLanesMissingReceiptsAndRevocation() {
+        for (int n=0;n<7;n++) {
+            SwipeLift s=heldLeft(n==0 ? 869 : 331,n!=1,n!=2,n!=3);
+            assertTrue(s.settle(42,true,596));
+            assertTrue(s.project(42,0,0,1200,1920,608));
+            if (n==4) s.destination(false);
+            if (n==5) assertEquals(0,s.take(42,true,611));
+            if (n==6) assertTrue(s.project(42,0,0,1200,1920,672));
+            assertFalse("case "+n,s.canStageHeldLeft(42,n==6 ? 675 : 612,0,true));
+        }
+    }
+
     @Test public void slowUprightLeftMergesWithoutStartingAFastClock() {
         SwipeLift s=portraitStroke(600,331,1280,true);
         s.pause(true);

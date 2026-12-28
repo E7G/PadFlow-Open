@@ -575,6 +575,17 @@ final class SwipeLift {
                 dockPose>=upAt+landingMs;
     }
 
+    // A deliberate upright left hold has the original 160 ms clock.
+    // Require both the compact MOVE and a fresh, successful dock write.
+    // This is not a projection clock or permission to start before settle.
+    boolean canStageHeldLeft(int task,long now,int rotation,boolean warmSolo) {
+        return warmSolo && settled && canBridge(task) && recentDock(now) &&
+                leftTarget() && LiftCue.portraitLane(width,height,radius,rotation) &&
+                landingMs==LANDING_MS && upAt-begun>365 && !rolling && !turning() &&
+                following && columnGrip==0 && mix==1 && stationary(upAt) &&
+                dockPose>=upAt+LANDING_MS && now-upAt<=LANDING_MS+80;
+    }
+
     // A first rolling or upright left drop can lose the prepared cover
     // between commit and draw. Wait for binding and use the ordinary
     // ready-chip path with its one-shot serial realignment instead.

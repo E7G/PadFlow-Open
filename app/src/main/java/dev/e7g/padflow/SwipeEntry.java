@@ -286,6 +286,7 @@ final class SwipeEntry {
     private Object preparingController;
     private boolean attempted;
     private boolean overlapQueued,awaitingSettle,greenReach,confirmedLeft;
+    private boolean soloHold,heldCover;
     private long coverGeneration;
     private final Runnable overlap=this::overlap;
     private float lastX,lastY;
@@ -454,7 +455,7 @@ final class SwipeEntry {
     static boolean proofAvailable() { return drawHook; }
 
     private boolean observeLanding() {
-        return lift.reachClock() || (greenReach && lift.settledLeft(task,rotation));
+        return heldCover || lift.reachClock() || (greenReach && lift.settledLeft(task,rotation));
     }
 
     // clover normally defers two additional RT frames after the thumbnail
@@ -659,6 +660,7 @@ final class SwipeEntry {
                             DockLaunch.isCorner(lift.corner) && lift.canBridge(task) && stack.rank==0 &&
                             android.animation.ValueAnimator.getDurationScale()==1) {
                         stack.landedSide=lift.corner;
+                        soloHold=QUICK_GUIDE && confirmedLeft && !stack.column && !startup.serial(true);
                         // Quickstep also starts the capture when no previous
                         // mini needs to move. Keep the column gate for room
                         // making, not for the already requested thumbnail.
@@ -1797,12 +1799,14 @@ final class SwipeEntry {
                     !sameRelease())) { reject("serial owner"); return; }
             boolean ready=preparation==null && chip.swipeReady(task);
             if (!ready && !attempted) {
+                boolean held=lift.canStageHeldLeft(task,now,rotation,
+                        soloHold && drawHook && !startup.serial(true));
                 // Short diagonals still need the serial owner and
                 // real settle. On first use also require a committed frame
                 // with the same geometry after landing. Nothing here
                 // can finish overview or open a task without both receipts.
                 if (!serial) prepare(now,false);
-                else if (QUICK_GUIDE && (lift.canStageReach(task,now) ||
+                else if (QUICK_GUIDE && (held || lift.canStageReach(task,now) ||
                         lift.canStageLeft(task,now,rotation,greenReach)) &&
                         serialController!=null && android.animation.ValueAnimator.getDurationScale()==1 &&
                         getObjectField(handler,"mRecentsAnimationController")==serialController &&
@@ -1813,7 +1817,18 @@ final class SwipeEntry {
                     if (startup.coldCandidate() && coldFrame!=null && lift.leftClock() &&
                             lift.canStageLeft(task,now,rotation,greenReach))
                         captureSettled=true;
+                    if (held) {
+                        // Reuse only this controller's still-pending capture.
+                        // The ordinary post-draw barrier still owns the launch.
+                        captureSettled=true;
+                        heldCover=true;
+                    }
                     prepare(now,false);
+                    if (held) {
+                        if (preparation==null) heldCover=captureSettled=false;
+                        else if (android.os.Trace.isEnabled())
+                            android.os.Trace.setCounter("PadFlow.heldStage",1);
+                    }
                 }
             }
             if (preparation!=null) {
@@ -2045,6 +2060,7 @@ final class SwipeEntry {
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
         captureSettled=greenReach=confirmedLeft=overlapQueued=awaitingSettle=false;
+        soloHold=heldCover=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; serialController=null; attempted=false;
