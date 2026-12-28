@@ -1379,7 +1379,7 @@ public class SwipeLiftTest {
             SwipeLift s=portraitStroke(600,x,1280,true);
             s.pause(true);
             s.project(42,0,0,1200,1920,235);
-            assertEquals(x==869,s.stackedPreview(0));
+            assertEquals(x!=600,s.stackedPreview(0));
             assertFalse(s.stackedPreview(1));
             assertFalse(s.stackedPreview(2));
             s.releaseAt(x,1280,300,false,false);

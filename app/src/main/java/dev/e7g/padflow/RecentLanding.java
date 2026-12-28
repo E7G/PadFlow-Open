@@ -72,7 +72,7 @@ final class RecentLanding {
     record Reserve(Stage size) {
         static final int DELAY=520, TTL=10000;
         boolean accepts(Stage target,long now) {
-            return target!=null && size.side==1 && target.side==1 &&
+            return target!=null && DockLaunch.isCorner(size.side) && target.side==size.side &&
                     size.user==target.user && size.rotation==target.rotation &&
                     size.width==target.width && size.height==target.height &&
                     size.at<=target.at && target.at<=now && now-size.at<TTL &&

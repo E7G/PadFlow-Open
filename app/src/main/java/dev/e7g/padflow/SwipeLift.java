@@ -505,7 +505,7 @@ final class SwipeLift {
     // split, edge grab, horizontal switch or a full-screen animation.
     boolean stackedPreview(int rotation) {
         return live() && reachable && !released && anchored && mix>0 &&
-                x>width*.5f && currentReach()>.10f && reachLane(rotation) &&
+                currentReach()>.10f && reachLane(rotation) &&
                 crop.width>0 && crop.width<width*.60f &&
                 crop.height>0 && crop.height<height*.60f;
     }

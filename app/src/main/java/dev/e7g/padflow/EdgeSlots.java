@@ -233,15 +233,15 @@ final class EdgeSlots {
     // Target choice and final settle belong to the same Shell transition.
     // No early hint alone may authorize a dock or restart a spring.
     boolean predictRoom(Advance hint,long now,boolean outgoingRail) {
-        if (!advanceRoom(hint,now,outgoingRail)) return false;
+        if (!advanceRoom(hint,now,outgoingRail,true)) return false;
         provisional=hint;
         return true;
     }
 
-    Advance settleRoom(Advance hint,long now) {
+    Advance settleRoom(Advance hint,int side,long now) {
         if (hint==null || provisional!=hint || advance!=hint) return null;
         RecentLanding.Stage s=hint.stage;
-        if (now<s.at() || now-s.at()>Advance.HOLD) {
+        if (side!=s.side() || now<s.at() || now-s.at()>Advance.HOLD) {
             expireRoom(hint);
             return null;
         }
@@ -253,11 +253,15 @@ final class EdgeSlots {
     boolean advanceRoom(Advance hint,long now) { return advanceRoom(hint,now,false); }
 
     boolean advanceRoom(Advance hint,long now,boolean outgoingRail) {
+        return advanceRoom(hint,now,outgoingRail,false);
+    }
+
+    private boolean advanceRoom(Advance hint,long now,boolean outgoingRail,boolean predicting) {
         if (hint==null || hint.id<0 || hint.token==null || hint.stage==null ||
-                hint.stage.side()!=1 || room!=null) return false;
+                !DockLaunch.isCorner(hint.stage.side()) || room!=null) return false;
         advance=hint;
         try {
-            return prepare(null,hint.stage,1.75f,now,outgoingRail);
+            return prepare(null,hint.stage,1.75f,now,outgoingRail,predicting);
         } finally {
             if (room==null) advance=null;
         }
@@ -284,10 +288,11 @@ final class EdgeSlots {
     }
 
     boolean stageRoom(Motion incoming,RecentLanding.Stage stage,long now) {
-        return incoming.mode==Motion.Mode.NORMAL && prepare(incoming,stage,incoming.density,now,false);
+        return incoming.mode==Motion.Mode.NORMAL && prepare(incoming,stage,incoming.density,now,false,false);
     }
 
-    private boolean prepare(Motion incoming,RecentLanding.Stage stage,float density,long now,boolean outgoingRail) {
+    private boolean prepare(Motion incoming,RecentLanding.Stage stage,float density,long now,
+                            boolean outgoingRail,boolean predicting) {
         int n=occupied.size();
         if (room!=null || imeTop!=Integer.MAX_VALUE || n==0 || visible.size()!=n) return false;
         Motion first=occupied.get(n-1);
@@ -323,7 +328,7 @@ final class EdgeSlots {
         if (chain==null) return false;
         arriving=incoming;
         room=chain;
-        for (Room r=chain;r!=null;r=r.above) r.peer.previewRoom(r.next,now);
+        for (Room r=chain;r!=null;r=r.above) r.peer.previewRoom(r.next,now,predicting);
         if (chain.above==null || driveColumn==null || !driveColumn.test(chain))
             for (Room r=chain;r!=null;r=r.above) r.peer.slotShifted.run();
         return true;

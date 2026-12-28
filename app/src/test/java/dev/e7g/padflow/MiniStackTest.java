@@ -66,6 +66,116 @@ public class MiniStackTest {
         assertTrue(fresh.reserveCorner(side));
     }
 
+    @Test public void leftColumnReservesBothNeighboursBeforeTheNewWindowArrives() {
+        for (int r=0;r<=1;r++) {
+            Motion a=parked(r,0),b=parked(r,0),c=new Motion(1.75f,slots);
+            settle(a);
+            float oldY=a.y;
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(r,0));
+            assertTrue(slots.predictRoom(hint,0,false));
+            assertTrue(a.projectedY>oldY);
+            assertEquals(oldY,b.projectedY,.01);
+            a.step(110_000_000L);
+            b.step(110_000_000L);
+            assertTrue(a.y>oldY && b.y>TOP);
+            float ay=a.y,by=b.y;
+            var accepted=slots.settleRoom(hint,0,270);
+            assertNotNull(accepted);
+            slots.expireRoom(hint);
+            assertTrue(slots.adoptRoom(42,hint.token(),c,accepted.stage()));
+            arrive(c,b,0);
+            assertEquals(ay,a.y,0);
+            assertEquals(by,b.y,0);
+            assertEquals(TOP,c.y,0);
+            settle(a); settle(b);
+            assertTrue(a.y>b.y && b.y>c.y);
+            assertFalse(a.slotRightEdge || b.slotRightEdge || c.slotRightEdge);
+            c.hide(); b.hide(); a.hide();
+        }
+    }
+
+    @Test public void predictedColumnClearsTheSlotBeforeSettleAtNormalCadence() {
+        for (int side=0;side<=1;side++) {
+            Motion bottom=parked(1,side),top=parked(1,side);
+            settle(bottom);
+            float pitch=bottom.y-TOP;
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(1,side));
+            assertTrue(slots.predictRoom(hint,0,false));
+            Motion.Linked a=bottom.roomTrack(),b=top.roomTrack();
+            var pair=new Motion.Linked.Column(new Motion.Linked[]{a,b});
+            float[] prior={TOP};
+            for (int i=1;i<=7;i++) {
+                assertEquals(i<7,pair.submit(i*16_666_667L,(mask,y)->{
+                    assertEquals(3,mask);
+                    assertEquals(pitch,y[0]-y[1],.01f);
+                    assertTrue(y[1]>prior[0] && y[1]-prior[0]<=.22f*pitch);
+                    prior[0]=y[1];
+                }));
+            }
+            bottom.reclaim(a); top.reclaim(b);
+            assertEquals(TOP,top.slotTop,0);
+            assertEquals(TOP+pitch,top.y,.01f);
+            assertFalse(top.animating());
+            assertNotNull(slots.borrow(top,265));
+            slots.expireRoom(hint);
+            settle(bottom); settle(top);
+            assertEquals(TOP,top.y,0);
+            bottom.hide(); top.hide();
+        }
+    }
+
+    @Test public void latePredictedFrameCanRejoinShellWithoutAJump() {
+        Motion p=parked(0,0);
+        var hint=new EdgeSlots.Advance(42,new Object(),landing(0,0));
+        assertTrue(slots.predictRoom(hint,0,false));
+        float pitch=p.projectedY-TOP;
+        var track=p.roomTrack();
+        assertTrue(track.submit(65_000_000L,y->assertEquals(TOP+pitch*.22f,y,.01f)));
+        p.reclaim(track);
+        for (int i=1;i<=5;i++) {
+            float last=p.y;
+            p.stepFrame(65_000_000L+i*16_666_667L);
+            assertTrue(p.y>=last && p.y-last<=.22f*pitch+.01f);
+        }
+        assertEquals(TOP+pitch,p.y,.01f);
+        assertFalse(p.animating());
+        assertNull(slots.settleRoom(hint,1,300));
+        settle(p);
+        assertEquals(TOP,p.y,0);
+    }
+
+    @Test public void mismatchedSettleRollsBackWithoutWaitingForExpiry() {
+        for (int side=0;side<=1;side++) {
+            Motion a=parked(1,side);
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(1,side));
+            assertTrue(slots.predictRoom(hint,0,false));
+            a.step(100_000_000L);
+            assertTrue(a.y>TOP);
+            assertNull(slots.settleRoom(hint,1-side,260));
+            assertNull(slots.settleRoom(hint,side,261));
+            assertEquals(TOP,a.projectedY,0);
+            assertNull(slots.borrow(a,262));
+            settle(a);
+            a.hide();
+        }
+    }
+
+    @Test public void leftReservationIgnoresWrongSideAndInvalidCodes() {
+        Motion a=parked(0,0);
+        for (int side:new int[]{-1,1,2}) {
+            var stage=new RecentLanding.Stage(0,0,(int)a.w,(int)a.h,side,140);
+            assertFalse(slots.predictRoom(new EdgeSlots.Advance(42,new Object(),stage),0,false));
+            assertEquals(TOP,a.projectedY,0);
+        }
+        var hint=new EdgeSlots.Advance(42,new Object(),landing(0,0));
+        assertTrue(slots.predictRoom(hint,0,false));
+        assertNotNull(slots.borrow(a,220));
+        a.beginMove(false);
+        slots.revokeAdvance();
+        assertFalse(a.animating());
+        assertNull(slots.borrow(a,250));
+    }
+
     @Test public void targetWithoutMatchingSettleReturnsToItsOriginalPosition() {
         for (int invalid=0;invalid<4;invalid++) {
             Motion p=parked(1,1);
@@ -76,10 +186,10 @@ public class MiniStackTest {
             p.step(130_000_000L);
             assertTrue(p.y>TOP);
             if (invalid==0) assertFalse(slots.adoptRoom(42,hint.token(),fresh,stage));
-            if (invalid==1) assertNull(slots.settleRoom(hint,stage.at()+481));
+            if (invalid==1) assertNull(slots.settleRoom(hint,1,stage.at()+481));
             if (invalid==2) slots.expireRoom(hint);
             if (invalid==3) slots.revokeAdvance();
-            assertNull(slots.settleRoom(hint,stage.at()+170));
+            assertNull(slots.settleRoom(hint,1,stage.at()+170));
             settle(p);
             assertEquals(TOP,p.y,0);
             p.hide();
@@ -94,9 +204,9 @@ public class MiniStackTest {
         float y=p.y;
         assertTrue(y>TOP);
         long at=hint.stage().at()+390;
-        EdgeSlots.Advance next=slots.settleRoom(hint,at);
+        EdgeSlots.Advance next=slots.settleRoom(hint,1,at);
         assertNotNull(next);
-        assertNull(slots.settleRoom(hint,at+10));
+        assertNull(slots.settleRoom(hint,1,at+10));
         slots.expireRoom(hint);
         assertTrue(slots.adoptRoom(42,hint.token(),fresh,
                 RecentLanding.geometry(0,1,1920,1200,1.75f,1,at+185)));
@@ -206,7 +316,7 @@ public class MiniStackTest {
         bottom.beginMove(false);
         assertNull(slots.borrow(bottom,242));
         assertNotNull(slots.borrow(top,242));
-        assertNotNull(slots.settleRoom(hint,268));
+        assertNotNull(slots.settleRoom(hint,1,268));
         assertNotNull(slots.borrow(top,268));
         assertNull(slots.borrow(top,269+EdgeSlots.Advance.HOLD));
         assertTrue(slots.adoptRoom(42,token,next,new RecentLanding.Stage(stage.user(),0,
@@ -230,7 +340,7 @@ public class MiniStackTest {
             assertNotNull(tap);
             a.beginMove(false);
             assertEquals(before,a.projectedY,0);
-            assertNotNull(slots.settleRoom(hint,282));
+            assertNotNull(slots.settleRoom(hint,1,282));
             tap.releaseTap();
             assertEquals(target,a.projectedY,0);
             assertEquals(before,a.slotTop,0);
@@ -281,7 +391,7 @@ public class MiniStackTest {
             int[] signals={0};
             assertTrue(tap.observe(()->signals[0]++));
             assertFalse(tap.observe(()->fail("replaced")));
-            assertNotNull(slots.settleRoom(hint,255));
+            assertNotNull(slots.settleRoom(hint,1,255));
             assertTrue(slots.adoptRoom(42,hint.token(),c,new RecentLanding.Stage(
                     0,0,(int)a.w,(int)a.h,1,341)));
             assertEquals(0,signals[0]);

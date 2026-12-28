@@ -344,13 +344,13 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         @Override public void run() { close(); }
 
         private EdgeSlots.Advance early;
-        @Override public void target(int id,int target,long issued) {
+        @Override public void target(int id,int target,long issued,int side) {
             if (stack==this && !applied && id==task && layer==target &&
                     Looper.myLooper()==shell.getLooper() &&
-                    order.target(start,issued,android.os.SystemClock.elapsedRealtimeNanos())) advance(true);
+                    order.target(start,issued,android.os.SystemClock.elapsedRealtimeNanos())) advance(true,side);
         }
 
-        @Override public void change(int id,int target,long issued,boolean show,boolean landed,
+        @Override public void change(int id,int target,long issued,boolean show,int landedSide,
                                      android.os.ResultReceiver reply) {
             long now=android.os.SystemClock.elapsedRealtimeNanos();
             if (stack!=this || Looper.myLooper()!=shell.getLooper() || id!=task || layer!=target ||
@@ -358,8 +358,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             if (!show) {
                 pending=null;
                 if (applied) reset();
-                else if (landed && now-issued<=64_000_000L && now-start<=1_500_000_000L)
-                    advance(false);
+                else if (DockLaunch.isCorner(landedSide) && now-issued<=64_000_000L && now-start<=1_500_000_000L)
+                    advance(false,landedSide);
                 if (early!=null) { slots.expireRoom(early); early=null; }
                 return;
             }
@@ -372,18 +372,18 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             return shell.postDelayed(()->owner.expireRoom(hint),delay);
         }
 
-        private void advance(boolean target) {
+        private void advance(boolean target,int side) {
             if (anchor==null || !leash.isValid() || !current.getAsBoolean() ||
                     !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
             if (!target && early!=null) {
-                EdgeSlots.Advance settled=slots.settleRoom(early,android.os.SystemClock.elapsedRealtime());
+                EdgeSlots.Advance settled=slots.settleRoom(early,side,android.os.SystemClock.elapsedRealtime());
                 if (settled!=null) {
                     if (!bound(settled,RecentLanding.Stage.TTL)) slots.expireRoom(settled);
                     else liftPhase(43);
                     return;
                 }
             }
-            RecentLanding.Stage stage=anchor.previewColumn(user);
+            RecentLanding.Stage stage=anchor.previewColumn(user,side);
             if (stage==null) return;
             EdgeSlots.Advance hint=new EdgeSlots.Advance(task,token,stage);
             if (!bound(hint,target ? EdgeSlots.Advance.HOLD : RecentLanding.Stage.TTL)) return;

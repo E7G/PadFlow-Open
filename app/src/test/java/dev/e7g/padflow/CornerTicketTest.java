@@ -6,6 +6,16 @@ import static dev.e7g.padflow.MotionTest.*;
 import static dev.e7g.padflow.Motion.Grip.MOVE;
 
 public class CornerTicketTest {
+    @Test public void spareGripOnlyServesItsOwnValidColumn() {
+        for (int source=-1;source<=2;source++) {
+            var r=new RecentLanding.Reserve(new RecentLanding.Stage(0,1,718,888,source,100));
+            for (int side=-1;side<=2;side++) {
+                var target=new RecentLanding.Stage(0,1,718,888,side,200);
+                assertEquals(source==side && (side==0 || side==1),r.accepts(target,240));
+            }
+        }
+    }
+
     @Test public void reserveDoesNotRenewTheIncomingStage() {
         RecentLanding.Reserve r=new RecentLanding.Reserve(new RecentLanding.Stage(0,1,718,888,1,100));
         RecentLanding.Stage incoming=new RecentLanding.Stage(0,1,718,888,1,9800);

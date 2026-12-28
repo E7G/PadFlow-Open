@@ -1619,9 +1619,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (reserve!=null) reserve.clear();
     }
 
-    private boolean quietMini(int user,int r) {
+    private boolean quietMini(int user,int r,boolean right) {
         return idle() && drawn==Motion.Mode.MINI && m.miniTranslationOnly() &&
-                m.dockedRight() && m.slotUser==user && rotation==r && !exiting &&
+                m.dockedRight()==right && m.slotUser==user && rotation==r && !exiting &&
                 !landing.pending() && !cover.active() && !miniTap.pending() &&
                 driver==null && menu==null && barTransition==null && !viewport.adjusted &&
                 currentInfo!=null && getBooleanField(currentInfo,"isVisible");
@@ -1629,7 +1629,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void miniCommitted() {
         layers.landed(this);
-        if (group.size()!=2 || !focusedMini() || !m.dockedRight() ||
+        if (group.size()!=2 || !focusedMini() ||
                 !"clover".equals(android.os.Build.DEVICE) || m.density!=1.75f) return;
         for (int i=0;i<2;i++) group.valueAt(i).discardReserve();
         reserve=new MiniReserve();
@@ -1638,6 +1638,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private final class MiniReserve implements Runnable,android.os.MessageQueue.IdleHandler {
         final long start=SystemClock.elapsedRealtime();
+        final boolean right=m.dockedRight();
         final Runnable expire=this::clear;
         RecentLanding.Reserve key;
         Configuration config;
@@ -1656,15 +1657,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 long now=SystemClock.elapsedRealtime();
                 int currentRotation=context.getDisplay().getRotation();
                 if (reserve!=this || now-start>900 || group.size()!=2 || !lastFocused ||
-                        !quietMini(m.slotUser,rotation) || rotation!=currentRotation ||
+                        !quietMini(m.slotUser,rotation,right) || rotation!=currentRotation ||
                         group.get(currentInfo.taskId)!=TaskWindow.this ||
                         !group.valueAt(group.valueAt(0)==TaskWindow.this ? 1 : 0)
-                                .quietMini(m.slotUser,rotation) ||
+                                .quietMini(m.slotUser,rotation,right) ||
                         slots.keyboardTop()!=Integer.MAX_VALUE || locked() ||
                         context.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked())
                     return false;
                 RecentLanding.Stage size=RecentLanding.geometry(m.slotUser,rotation,
-                        Math.round(m.displayWidth),Math.round(m.displayHeight),m.density,1,now);
+                        Math.round(m.displayWidth),Math.round(m.displayHeight),m.density,right ? 1 : 0,now);
                 if (size==null || bounds.width()!=size.width() || bounds.height()!=size.height())
                     return false;
                 config=new Configuration(context.getResources().getConfiguration());
@@ -1688,6 +1689,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     !key.accepts(size,SystemClock.elapsedRealtime()) ||
                     !config.equals(context.getResources().getConfiguration()) ||
                     m.slotUser!=size.user() || rotation!=size.rotation() || !compactCandidate() ||
+                    m.dockedRight()!=right ||
                     !getBooleanField(currentInfo,"isVisible")) return null;
             GripLayer result=spare;
             spare=null;
@@ -1705,7 +1707,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private GripLayer borrowMini(RecentLanding.Stage stage) {
-        if (group.size()!=3 || stage.side()!=1) return null;
+        if (group.size()!=3 || !DockLaunch.isCorner(stage.side())) return null;
         for (int i=0;i<3;i++) {
             TaskWindow w=group.valueAt(i);
             if (w!=this && w.reserve!=null) {
@@ -2919,13 +2921,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     };
 
-    RecentLanding.Stage previewColumn(int user) {
+    RecentLanding.Stage previewColumn(int user,int side) {
         int displayRotation=context.getDisplay().getRotation();
         if (!raised || lastFocused || exiting || closed || !m.miniTranslationOnly() ||
-                m.slotUser!=user || !m.slotRightEdge || rotation!=displayRotation ||
+                m.slotUser!=user || m.slotRightEdge!=(side==1) || rotation!=displayRotation ||
                 !task.isValid() || !m.canShift.getAsBoolean() || !aboveRecents(user)) return null;
         return RecentLanding.geometry(user,rotation,(int)m.displayWidth,(int)m.displayHeight,
-                m.density,1,SystemClock.elapsedRealtime());
+                m.density,side,SystemClock.elapsedRealtime());
     }
 
     // A single, idle, already raised window can anchor a transient

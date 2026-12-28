@@ -212,7 +212,8 @@ final class SwipeEntry {
         final android.content.Context context=root.getContext().getApplicationContext();
         final long opened=SystemClock.uptimeMillis();
         int rank;
-        boolean landed,column;
+        int landedSide=-1;
+        boolean column;
         StackReceipt(int layer) { super(main); this.layer=layer; }
         @Override protected void onReceiveResult(int code,android.os.Bundle ignored) {
             if (stack==this && code==CornerRelay.MINI_COLUMN) column=true;
@@ -223,7 +224,7 @@ final class SwipeEntry {
             else if (stack==this) stack=null;
             else return;
             main.removeCallbacks(this);
-            CornerRelay.preview(context,id,layer,null,landed,false);
+            CornerRelay.preview(context,id,layer,null,landedSide,false);
         }
         void restoreFrame(XC_MethodHook.MethodHookParam p) {
             if (p.thisObject!=source || p.hasThrowable()) return;
@@ -261,7 +262,7 @@ final class SwipeEntry {
 
     private void stackFrame(XC_MethodHook.MethodHookParam p) {
         if (!lift.stackedPreview(rotation)) {
-            if (stack!=null && lift.corner!=1 && !lift.compactRetreat()) stack.restoreFrame(p);
+            if (stack!=null && lift.corner<0 && !lift.compactRetreat()) stack.restoreFrame(p);
             return;
         }
         if (stack!=null) return;
@@ -271,7 +272,7 @@ final class SwipeEntry {
             if (id<=0 || !valid()) return;
             if (stackReturn!=null) stackReturn.run();
             stack=new StackReceipt(id);
-            CornerRelay.preview(stack.context,task,id,stack,false,false);
+            CornerRelay.preview(stack.context,task,id,stack,-1,false);
         } catch (RuntimeException | LinkageError unavailable) { /* keep original order */ }
     }
 
@@ -568,11 +569,11 @@ final class SwipeEntry {
                     try {
                         if (valid()) {
                             landingRoot=root;
-                            if (greenReach && lift.corner==1 && stack!=null && stack.column &&
+                            if (greenReach && DockLaunch.isCorner(lift.corner) && stack!=null && stack.column &&
                                     stack.id==task && stack.source==simulator && stack.rank==0 &&
                                     android.animation.ValueAnimator.getDurationScale()==1 &&
                                     sameRelease() && (int)callMethod(gesture,"getTopRunningTaskId")==task) {
-                                CornerRelay.preview(stack.context,task,stack.layer,null,false,true);
+                                CornerRelay.preview(stack.context,task,stack.layer,null,lift.corner,true);
                                 ShellEntry.liftPhase(41);
                             }
                             shadePeers(lift.peerAlpha(true),true);
@@ -664,19 +665,19 @@ final class SwipeEntry {
                     }
                     if (stack!=null && stack.rank>0) startup.stackedLanding();
                     if (stack!=null && stack.id==task && stack.source==simulator &&
-                            lift.corner==1 && lift.canBridge(task) && stack.rank==0 &&
+                            DockLaunch.isCorner(lift.corner) && lift.canBridge(task) && stack.rank==0 &&
                             android.animation.ValueAnimator.getDurationScale()==1) {
-                        stack.landed=true;
+                        stack.landedSide=lift.corner;
                         // Quickstep also starts the capture when no previous
                         // mini needs to move. Keep the column gate for room
                         // making, not for the already requested thumbnail.
-                        captureSettled=QUICK_GUIDE && greenReach && lift.reachClock() &&
-                                lift.waitForLanding() && !startup.serial(true);
+                        captureSettled=QUICK_GUIDE && greenReach && !startup.serial(true) &&
+                                (lift.settledLeft(task,rotation) || lift.reachClock() && lift.waitForLanding());
                         ShellEntry.liftPhase(28);
                     } else if (stack==null && QUICK_GUIDE && greenReach && !startup.serial(true) &&
                             lift.settledLeft(task,rotation) &&
                             android.animation.ValueAnimator.getDurationScale()==1) {
-                        // No right-column preview here. captureOwner still
+                        // No column preview here. captureOwner still
                         // requires this controller's pending single-task request.
                         captureSettled=true;
                     }
@@ -1477,9 +1478,8 @@ final class SwipeEntry {
             boolean original=lift.hasOriginal();
             boolean covered=close && hint.covers(lift,lastX,lastY);
             boolean held=lift.releaseAt(lastX,lastY,time,close,covered,greenLeft);
-            // A retreat to the grid can still be completely behind the
-            // window at UP. Restore only once the host pose takes over.
-            if (lift.leftTarget()) endStack();
+            // Retain either side's receipt across UP. The host still
+            // decides whether to settle, restore the grid or cancel.
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
             boolean green=signalled && hint.readyFor(lift.corner);
             if ((shortTrip || (QUICK_GUIDE && green && lift.rightReach())) &&

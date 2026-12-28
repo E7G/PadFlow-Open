@@ -23,21 +23,23 @@ final class CornerRelay extends BroadcastReceiver {
 
     static final int MINI_COLUMN=-2;
     interface Stack {
-        void target(int task,int layer,long issued);
-        void change(int task,int layer,long issued,boolean show,boolean landed,android.os.ResultReceiver reply);
+        void target(int task,int layer,long issued,int side);
+        void change(int task,int layer,long issued,boolean show,int landedSide,android.os.ResultReceiver reply);
     }
     private Stack stack;
     void stack(Stack value) { stack=value; }
 
-    // Only identities, the temporary leash rank and the settled direction cross processes.
-    static void preview(Context context,int task,int layer,android.os.ResultReceiver reply,boolean landed,boolean target) {
+    // Only identities, the temporary leash rank and the target/settled direction cross processes.
+    static void preview(Context context,int task,int layer,android.os.ResultReceiver reply,int side,boolean target) {
         try {
             Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
                     .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
                     .putExtra("previewLayer",layer).putExtra("task",task)
                     .putExtra("issued",SystemClock.elapsedRealtimeNanos()).putExtra("rankReceipt",reply);
-            if (target && reply==null) hint.putExtra("rightTarget",true);
-            else if (landed && reply==null) hint.putExtra("rightSettled",true);
+            // Opening and cancellation carry no direction. Never infer
+            // either corner from a missing extra (zero means LEFT).
+            if (reply==null && DockLaunch.isCorner(side))
+                hint.putExtra(target ? "targetSide" : "settledSide",side);
             context.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic()
                     .setShareIdentityEnabled(true).toBundle());
         } catch (RuntimeException unavailable) { ShellEntry.report(unavailable); }
@@ -190,9 +192,12 @@ final class CornerRelay extends BroadcastReceiver {
                 if (stack==null) return;
                 int id=intent.getIntExtra("task",-1),layer=intent.getIntExtra("previewLayer",-1);
                 long issued=intent.getLongExtra("issued",0);
-                if (receipt==null && intent.getBooleanExtra("rightTarget",false)) stack.target(id,layer,issued);
-                else stack.change(id,layer,issued,receipt!=null,
-                        receipt==null && intent.getBooleanExtra("rightSettled",false),receipt);
+                if (intent.hasExtra("targetSide")) {
+                    int side=intent.getIntExtra("targetSide",-1);
+                    if (receipt==null && !intent.hasExtra("settledSide") && DockLaunch.isCorner(side))
+                        stack.target(id,layer,issued,side);
+                } else stack.change(id,layer,issued,receipt!=null,
+                        receipt==null ? intent.getIntExtra("settledSide",-1) : -1,receipt);
                 return;
             }
             if (intent.hasExtra("grid")) {

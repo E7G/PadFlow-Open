@@ -30,6 +30,7 @@ final class Motion {
     private static final double TAP_END=response(.4,TAP_DECAY,TAP_FREQ);
     private float tapFraction=-1;
     private float roomFraction=-1;
+    private boolean earlyRoom;
     private long roomPulse;
     private long tapPulse;
     private record HeldTap(float x,float y,float scale,float extra,long elapsed,long duration) {}
@@ -539,7 +540,8 @@ final class Motion {
         slotShifted.run();
     }
 
-    void previewRoom(float next,long now) {
+    void previewRoom(float next,long now,boolean predicting) {
+        earlyRoom=predicting;
         roomPulse=0;
         roomFraction=0;
         projectedY=next;
@@ -1012,6 +1014,7 @@ final class Motion {
                 for (int i=0;i<peers.length;i++) {
                     Linked p=peers[i];
                     if (!p.vertical || p.startNs!=pulse || p.durationNs!=peers[0].durationNs ||
+                            p.earlyRoom!=peers[0].earlyRoom ||
                             p.retired || p.linkedPulse!=Long.MIN_VALUE) throw new IllegalArgumentException();
                     for (int k=0;k<i;k++) if (p==peers[k]) throw new IllegalArgumentException();
                 }
@@ -1032,7 +1035,7 @@ final class Motion {
                 }
                 if (mask==0) return false;
                 if (now<=pulse) return true;
-                float f=roomStep(now-peers[0].startNs,peers[0].durationNs,fraction);
+                float f=roomStep(now-peers[0].startNs,peers[0].durationNs,fraction,peers[0].earlyRoom);
                 for (int k=0;k<peers.length;k++) if ((mask & (1<<k))!=0) {
                     Linked p=peers[k];
                     y[k]=f>=1 ? p.to : p.from+(p.to-p.from)*f;
@@ -1056,13 +1059,14 @@ final class Motion {
         private boolean resumeLinked,retired,primed,sidebar,skipped,spaced;
         private float fraction;
 
-        final boolean vertical;
+        final boolean vertical,earlyRoom;
 
         Linked(long start,long duration,float hz,float from,float to) {
-            this(start,duration,hz,from,to,false);
+            this(start,duration,hz,from,to,false,false);
         }
 
-        private Linked(long start,long duration,float hz,float from,float to,boolean vertical) {
+        private Linked(long start,long duration,float hz,float from,float to,boolean vertical,boolean earlyRoom) {
+            this.earlyRoom=earlyRoom;
             this.vertical=vertical;
             startNs=start; durationNs=duration;
             this.from=from; this.to=to;
@@ -1101,7 +1105,7 @@ final class Motion {
             if (retired || fraction>=1) return false;
             if (vertical) {
                 if (now<=startNs || now<=linkedPulse) return true;
-                float f=roomStep(now-startNs,durationNs,fraction);
+                float f=roomStep(now-startNs,durationNs,fraction,earlyRoom);
                 writer.position(f>=1 ? to : from+(to-from)*f);
                 fraction=f;
                 linkedPulse=now;
@@ -1170,7 +1174,7 @@ final class Motion {
         if (roomFraction!=0 || !animating() || mode!=Mode.MINI ||
                 startX!=targetX || startY>=targetY || startScale!=targetScale ||
                 extraX!=0 || projectedY!=targetY || targetScale!=slotScale) return null;
-        return new Linked(startNs,durationNs,60,startY,targetY,true);
+        return new Linked(startNs,durationNs,60,startY,targetY,true,earlyRoom);
     }
 
     private static float spring(long elapsed,long duration) {
@@ -1178,12 +1182,25 @@ final class Motion {
         return (float)((1-(1+t)*Math.exp(-t))/(1-8*Math.exp(-7)));
     }
 
+    // On a confirmed short swipe, the incoming tile is already moving.
+    // Cruise for 44 ms then brake linearly for 68 ms. The integral is
+    // 78 ms of cruise, i.e. 21.4% per 60 Hz frame. Keep the original
+    // 200 ms deadline as slack for late callbacks, not extra animation.
+    private static float predictedRoom(long elapsed) {
+        if (elapsed>=112_000_000L) return 1;
+        float ms=elapsed*1e-6f;
+        if (ms<=44) return ms/78;
+        float tail=112-ms;
+        return 1-tail*tail/(2*68*78);
+    }
+
     // Bound a late step to one normal peak, subject to the original deadline.
-    private static float roomStep(long elapsed,long duration,float prior) {
+    private static float roomStep(long elapsed,long duration,float prior,boolean early) {
         if (elapsed>=duration) return 1;
         long remaining=1+(duration-elapsed)/FRAME_60;
         float limit=Math.max(.22f,(1-prior)/remaining);
-        return Math.max(prior,Math.min(spring(elapsed,duration),prior+limit));
+        float progress=early ? predictedRoom(elapsed) : spring(elapsed,duration);
+        return Math.max(prior,Math.min(progress,prior+limit));
     }
 
     Linked horizontal() {
@@ -1257,10 +1274,13 @@ final class Motion {
             tapPulse=now;
             tapFraction=f;
         } else {
-            if (roomFraction>=0 && frame) {
-                if (now<=roomPulse) return;
-                roomPulse=now;
-                roomFraction=f=roomStep(elapsed,durationNs,roomFraction);
+            if (roomFraction>=0) {
+                if (frame) {
+                    if (now<=roomPulse) return;
+                    roomPulse=now;
+                    roomFraction=f=roomStep(elapsed,durationNs,roomFraction,earlyRoom);
+                } else f=earlyRoom ? predictedRoom(elapsed) : spring(elapsed,durationNs);
+                if (f>=1) { landAnimation(); return; }
             } else f=spring(elapsed,durationNs);
         }
         x=startX+(targetX-startX)*f;
