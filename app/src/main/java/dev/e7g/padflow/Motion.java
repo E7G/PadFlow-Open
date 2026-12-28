@@ -30,7 +30,8 @@ final class Motion {
     private static final double TAP_END=response(.4,TAP_DECAY,TAP_FREQ);
     private float tapFraction=-1;
     private float roomFraction=-1;
-    private boolean earlyRoom;
+    private enum RoomCurve { SPRING, WIDE, UPRIGHT }
+    private RoomCurve roomCurve=RoomCurve.SPRING;
     private long roomPulse;
     private long tapPulse;
     private record HeldTap(float x,float y,float scale,float extra,long elapsed,long duration) {}
@@ -541,7 +542,8 @@ final class Motion {
     }
 
     void previewRoom(float next,long now,boolean predicting) {
-        earlyRoom=predicting;
+        roomCurve=!predicting ? RoomCurve.SPRING :
+                slotRotation==0 ? RoomCurve.UPRIGHT : RoomCurve.WIDE;
         roomPulse=0;
         roomFraction=0;
         projectedY=next;
@@ -1014,7 +1016,7 @@ final class Motion {
                 for (int i=0;i<peers.length;i++) {
                     Linked p=peers[i];
                     if (!p.vertical || p.startNs!=pulse || p.durationNs!=peers[0].durationNs ||
-                            p.earlyRoom!=peers[0].earlyRoom ||
+                            p.roomCurve!=peers[0].roomCurve ||
                             p.retired || p.linkedPulse!=Long.MIN_VALUE) throw new IllegalArgumentException();
                     for (int k=0;k<i;k++) if (p==peers[k]) throw new IllegalArgumentException();
                 }
@@ -1035,7 +1037,7 @@ final class Motion {
                 }
                 if (mask==0) return false;
                 if (now<=pulse) return true;
-                float f=roomStep(now-peers[0].startNs,peers[0].durationNs,fraction,peers[0].earlyRoom);
+                float f=roomStep(now-peers[0].startNs,peers[0].durationNs,fraction,peers[0].roomCurve);
                 for (int k=0;k<peers.length;k++) if ((mask & (1<<k))!=0) {
                     Linked p=peers[k];
                     y[k]=f>=1 ? p.to : p.from+(p.to-p.from)*f;
@@ -1059,14 +1061,15 @@ final class Motion {
         private boolean resumeLinked,retired,primed,sidebar,skipped,spaced;
         private float fraction;
 
-        final boolean vertical,earlyRoom;
+        final boolean vertical;
+        private final RoomCurve roomCurve;
 
         Linked(long start,long duration,float hz,float from,float to) {
-            this(start,duration,hz,from,to,false,false);
+            this(start,duration,hz,from,to,false,RoomCurve.SPRING);
         }
 
-        private Linked(long start,long duration,float hz,float from,float to,boolean vertical,boolean earlyRoom) {
-            this.earlyRoom=earlyRoom;
+        private Linked(long start,long duration,float hz,float from,float to,boolean vertical,RoomCurve roomCurve) {
+            this.roomCurve=roomCurve;
             this.vertical=vertical;
             startNs=start; durationNs=duration;
             this.from=from; this.to=to;
@@ -1105,7 +1108,7 @@ final class Motion {
             if (retired || fraction>=1) return false;
             if (vertical) {
                 if (now<=startNs || now<=linkedPulse) return true;
-                float f=roomStep(now-startNs,durationNs,fraction,earlyRoom);
+                float f=roomStep(now-startNs,durationNs,fraction,roomCurve);
                 writer.position(f>=1 ? to : from+(to-from)*f);
                 fraction=f;
                 linkedPulse=now;
@@ -1174,7 +1177,7 @@ final class Motion {
         if (roomFraction!=0 || !animating() || mode!=Mode.MINI ||
                 startX!=targetX || startY>=targetY || startScale!=targetScale ||
                 extraX!=0 || projectedY!=targetY || targetScale!=slotScale) return null;
-        return new Linked(startNs,durationNs,60,startY,targetY,true,earlyRoom);
+        return new Linked(startNs,durationNs,60,startY,targetY,true,roomCurve);
     }
 
     private static float spring(long elapsed,long duration) {
@@ -1183,24 +1186,30 @@ final class Motion {
     }
 
     // On a confirmed short swipe, the incoming tile is already moving.
-    // Cruise for 54 ms then brake linearly for 48 ms. Leave less than
-    // half a gutter to move at 92 ms for a 287 px portrait row. The
-    // integral is still 78 ms of cruise, 21.4% per 60 Hz frame. Keep the
-    // 200 ms deadline as slack for late callbacks, not extra animation.
-    private static float predictedRoom(long elapsed) {
+    // Both predictions integrate to 78 ms of cruise and retain the
+    // same peak speed, late-pulse cap and 200 ms fallback deadline.
+    private static float roomTarget(long elapsed,long duration,RoomCurve curve) {
+        if (curve==RoomCurve.SPRING) return spring(elapsed,duration);
         if (elapsed>=102_000_000L) return 1;
         float ms=elapsed*1e-6f;
+        if (curve==RoomCurve.UPRIGHT) {
+            // Clear the new tile's lower edge before it turns in.
+            // 74 ms cruise + 28 ms brake with velocity u^6.
+            if (ms<=74) return ms/78;
+            float u=(102-ms)/28, cube=u*u*u;
+            return 1-(4f/78)*cube*cube*u;
+        }
         if (ms<=54) return ms/78;
         float tail=102-ms;
         return 1-tail*tail/(2*48*78);
     }
 
     // Bound a late step to one normal peak, subject to the original deadline.
-    private static float roomStep(long elapsed,long duration,float prior,boolean early) {
+    private static float roomStep(long elapsed,long duration,float prior,RoomCurve curve) {
         if (elapsed>=duration) return 1;
         long remaining=1+(duration-elapsed)/FRAME_60;
         float limit=Math.max(.22f,(1-prior)/remaining);
-        float progress=early ? predictedRoom(elapsed) : spring(elapsed,duration);
+        float progress=roomTarget(elapsed,duration,curve);
         return Math.max(prior,Math.min(progress,prior+limit));
     }
 
@@ -1279,8 +1288,8 @@ final class Motion {
                 if (frame) {
                     if (now<=roomPulse) return;
                     roomPulse=now;
-                    roomFraction=f=roomStep(elapsed,durationNs,roomFraction,earlyRoom);
-                } else f=earlyRoom ? predictedRoom(elapsed) : spring(elapsed,durationNs);
+                    roomFraction=f=roomStep(elapsed,durationNs,roomFraction,roomCurve);
+                } else f=roomTarget(elapsed,durationNs,roomCurve);
                 if (f>=1) { landAnimation(); return; }
             } else f=spring(elapsed,durationNs);
         }

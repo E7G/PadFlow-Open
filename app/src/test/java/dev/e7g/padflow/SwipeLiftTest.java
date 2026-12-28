@@ -2151,6 +2151,37 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void columnBrakeLeavesOnlyAFineAdjustmentForTheLastDisplay() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            assertEquals(SwipeLift.Route.TURN,s.routeColumn(42,0,side));
+            s.alignPage(42,330,298,1,false);
+            s.alignSettle(42,330,300,1);
+            float end=LiftDock.left(side,1200,1.75f,s.crop.width);
+            // Replay the paired simulator writes seen on the tablet.
+            for (int age:new int[]{10,25,41,58,75,91,109,112,117,118}) {
+                assertTrue(s.project(42,0,0,1200,1920,290+age));
+                float left=s.tx+s.crop.pad,top=s.ty;
+                assertTrue(s.project(42,18,35,1600,1400,290+age));
+                assertEquals(left,s.tx+s.crop.pad+18,.001);
+                assertEquals(top,s.ty+35,.001);
+                if (age>=109) {
+                    assertEquals(70,top,.001);
+                    float distance=Math.abs(left-end);
+                    assertTrue("age="+age+" residual="+distance,
+                            distance<=(age==109 ? 11 : age==112 ? 2 : .01));
+                    if (age<118) {
+                        assertTrue(distance>0);
+                        assertFalse(s.canCommitReach(42,290+age));
+                    } else assertEquals(0,distance,.001);
+                }
+            }
+            assertTrue(s.settle(42,true,409));
+            assertEquals(side==0,s.canStageLeft(42,409,0,true));
+            assertEquals(side==1,s.canStageReach(42,409));
+        }
+    }
+
     @Test public void missedColumnFrameCanSpendItsProgressOnlyOnce() {
         for (int side:new int[]{0,1}) {
             SwipeLift s=uprightColumn(side);

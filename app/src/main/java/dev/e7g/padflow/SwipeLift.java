@@ -1110,7 +1110,7 @@ final class SwipeLift {
             reachFrame=now;
             // A longer path within the same 118 ms budget. Don't grant
             // any additional task, page or static-cover permissions.
-            reachProgress=reachStep(ramped(now-upAt,landingMs,12,0));
+            reachProgress=reachStep(columnProgress(now-upAt));
             return reachProgress;
         }
         if (leftClock()) {
@@ -1157,6 +1157,21 @@ final class SwipeLift {
         float tail=total-elapsed,brake=ramp*(1+carry);
         if (tail<brake) return 1-tail*tail/(2*brake*span);
         return (elapsed-ramp*.5f*(1-carry))/span;
+    }
+
+    // The last display may follow a change in presentation cadence.
+    // Reduce the distance still exposed then, not the host deadline.
+    // A linear 10 ms acceleration and a cubic velocity brake over the
+    // last 13 ms meet cruise at unit speed. Integrating the brake gives
+    // a quartic distance tail; the last real write is still required.
+    private float columnProgress(long elapsed) {
+        if (elapsed>=landingMs) return 1;
+        float span=landingMs-5-13*.75f;
+        if (elapsed<10) return elapsed*elapsed/(20*span);
+        long remaining=landingMs-elapsed;
+        if (remaining>=13) return (elapsed-5)/span;
+        float u=remaining/13f;
+        return 1-(13*.25f/span)*u*u*u*u;
     }
 
     // Travel up the outside of the occupied column and round into its top

@@ -149,6 +149,38 @@ public class MiniStackTest {
         }
     }
 
+    @Test public void portraitPairReservesHalfAGutterAsTheTurnEnters() {
+        for (int side=0;side<2;side++) {
+            Motion lower=parked(0,side),upper=parked(0,side);
+            settle(lower);
+            float pitch=lower.y-upper.y;
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(0,side));
+            assertTrue(slots.predictRoom(hint,0,false));
+            var a=lower.roomTrack();
+            var b=upper.roomTrack();
+            var pair=new Motion.Linked.Column(new Motion.Linked[]{a,b});
+            float[] prior={TOP};
+            for (int ms:new int[]{12,29,46,62,79}) {
+                assertTrue(pair.submit(ms*1_000_000L,(mask,y)->{
+                    assertEquals(3,mask);
+                    assertEquals(pitch,y[0]-y[1],.01f);
+                    assertTrue(y[1]>=prior[0] && y[1]-prior[0]<=.22f*pitch+.01f);
+                    prior[0]=y[1];
+                }));
+            }
+            assertTrue("remaining="+(upper.projectedY-prior[0]),upper.projectedY-prior[0]<=GAP/2);
+            upper.reclaim(b);
+            upper.stepFrame(96_000_000L);
+            assertEquals(upper.projectedY,upper.y,.01f);
+            lower.reclaim(a);
+            slots.expireRoom(hint);
+            settle(lower); settle(upper);
+            assertEquals(TOP,upper.y,.01f);
+            assertEquals(TOP+pitch,lower.y,.01f);
+            lower.hide(); upper.hide();
+        }
+    }
+
     @Test public void latePredictedFrameCanRejoinShellWithoutAJump() {
         Motion p=parked(0,0);
         var hint=new EdgeSlots.Advance(42,new Object(),landing(0,0));
