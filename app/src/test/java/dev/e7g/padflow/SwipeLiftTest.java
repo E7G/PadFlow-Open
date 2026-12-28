@@ -2099,6 +2099,49 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void lateStraightPortraitSampleSharesTheJumpWithoutDelayingTheDock() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            float start=s.ty;
+            s.alignPage(42,330,294,1,false);
+            s.alignSettle(42,330,296,1);
+            assertTrue(s.project(42,0,0,1200,1920,301));
+            float first=s.ty;
+            assertEquals(0,s.reachCorrection());
+            assertTrue(s.project(42,0,0,1200,1920,326));
+            float second=s.ty;
+            assertEquals(.20f,(first-second)/(start-70),.00001);
+            assertTrue(s.reachCorrection()>0 && s.reachCorrection()<=140);
+            for (int t:new int[]{326,318,325}) {
+                assertTrue(s.project(42,0,0,1200,1920,t));
+                assertEquals(second,s.ty,0);
+            }
+            float prev=second;
+            for (int t:new int[]{343,359,376,393,408}) {
+                assertTrue(s.project(42,0,0,1200,1920,t));
+                assertTrue(s.ty<prev && (prev-s.ty)/(start-70)<.20f);
+                prev=s.ty;
+            }
+            assertEquals(70,s.ty,.01);
+            assertEquals(118,s.pageDuration());
+            assertTrue(s.settle(42,true,409));
+            s.clear();
+            assertEquals(0,s.reachCorrection());
+        }
+    }
+
+    @Test public void normalPortraitIntervalsDoNotBuyAnyCorrection() {
+        for (int side:new int[]{0,1}) for (int dt=15;dt<=18;dt++) {
+            SwipeLift s=uprightColumn(side);
+            s.alignPage(42,330,294,1,false);
+            s.alignSettle(42,330,296,1);
+            for (int ms=9;ms<118;ms+=dt) {
+                assertTrue(s.project(42,0,0,1200,1920,290+ms));
+                assertEquals(0,s.reachCorrection());
+            }
+        }
+    }
+
     @Test public void portraitCruiseAndBrakeJoinWithoutASecondImpulse() {
         for (int side:new int[]{0,1}) {
             SwipeLift s=uprightColumn(side);

@@ -8,6 +8,31 @@ public class InsetPassTest {
     private final InsetPass pass=new InsetPass();
     private final Object call=new Object(),owner=new Object();
 
+    @Test public void onlyACompletedPairCanMoveItsRebuild() {
+        pass.begin(call);
+        assertEquals(HOLD,pass.offer(owner,true));
+        assertFalse(pass.defer(owner,true,true,10));
+        assertEquals(MERGE,pass.offer(owner,true));
+        assertTrue(pass.defer(owner,true,true,10));
+        assertTrue(pass.waitingFor(owner));
+        assertFalse(pass.waitingFor(new Object()));
+        assertFalse(pass.defer(new Object(),true,true,11));
+        assertSame(owner,pass.drain());
+        assertFalse(pass.waiting());
+        assertNull(pass.drain());
+    }
+
+    @Test public void staleUnconfirmedAndLandscapeStaySynchronous() {
+        assertFalse(pass.defer(owner,false,true,9));
+        assertFalse(pass.defer(owner,true,false,9));
+        assertFalse(pass.defer(owner,true,true,-1));
+        assertFalse(pass.defer(owner,true,true,25));
+        assertFalse(pass.defer(null,true,true,12));
+        assertFalse(pass.waiting());
+        assertTrue(pass.defer(owner,true,true,24));
+        assertSame(owner,pass.drain());
+    }
+
     @Test public void onlySecondRebuildForSameControllerReplacesFirst() {
         assertEquals(PASS,pass.offer(owner,true));
         pass.begin(call);

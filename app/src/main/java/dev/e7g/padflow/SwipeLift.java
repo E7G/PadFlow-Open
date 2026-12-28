@@ -608,7 +608,7 @@ final class SwipeLift {
         // Keep the original per-step pixel budget on longer turns.
         float limit=columnTurn ? turnLimit : .20f;
         if (remaining>=.5f && target-reachProgress>limit && timed && paged &&
-                (columnTurn || projectedReach || fastLeft()) && !settled && !taken) {
+                (columnTurn || directOpening || projectedReach || fastLeft()) && !settled && !taken) {
             float extra=(target-reachProgress-limit)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
         }
@@ -1137,7 +1137,9 @@ final class SwipeLift {
             // late step twice, or replay it at an earlier timestamp.
             if (now<=reachFrame) return reachProgress;
             float target=straightProgress(now,landingMs-96);
-            reachProgress=fastLeft() ? reachStep(target) : target;
+            // A direct portrait opening can also miss a traversal. Reuse
+            // the same remaining-distance budget, not a second clock.
+            reachProgress=directOpening || fastLeft() ? reachStep(target) : target;
             return reachProgress;
         }
         if (reachClock()) {
@@ -1146,7 +1148,7 @@ final class SwipeLift {
             if (openingFloor>=0 && now>=upAt) now=Math.max(now,openingFloor);
             if (now<=reachFrame) return reachProgress;
             float target=straightProgress(now,Math.min(32,landingMs-cruiseMs()));
-            boolean ease=portraitHold || ((landingMs==SHORT_MS || extendedReach) &&
+            boolean ease=directOpening || portraitHold || ((landingMs==SHORT_MS || extendedReach) &&
                     quick && LiftCue.compactLane(width,height,radius));
             reachProgress=ease ? reachStep(target) : target;
             return reachProgress;

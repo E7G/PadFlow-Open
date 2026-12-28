@@ -755,7 +755,8 @@ final class SwipeEntry {
                         int direct=lift.directAge();
                         if (direct>=0) android.os.Trace.setCounter("PadFlow.directAge",direct);
                     }
-                    if (lift.reachClock() && lift.reachCorrection()>0 && android.os.Trace.isEnabled())
+                    if ((lift.reachClock() || lift.leftClock()) && lift.reachCorrection()>0 &&
+                            android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());
                     // The host copies this matrix into its own SurfaceTransaction.
                     // Restore it immediately after that call, even on exceptions.
@@ -1209,10 +1210,14 @@ final class SwipeEntry {
 
     private final InsetPass insets=new InsetPass();
     private java.lang.reflect.Method insetUpdate;
+    private java.lang.reflect.Method postCommit,removeCommit;
+    private android.view.Choreographer insetClock;
+    private final Runnable commitInsets=()->drainInsets(1);
+    private final Runnable expireInsets=()->drainInsets(2);
 
     // Clover's stash and state changes both request a complete rebuild.
     // The second reads the latest state for all rotations, including touch
-    // regions. Never defer across a frame or outside animateGestureEnd.
+    // regions. A single rebuild still runs before animateGestureEnd returns.
     private void observeInsets(ClassLoader loader) {
         Class<?> controller=findClass("com.android.launcher3.taskbar.TaskbarInsetsController",loader);
         String update="onTaskbarOrBubblebarWindowHeightOrInsetsChanged";
@@ -1225,14 +1230,36 @@ final class SwipeEntry {
         findMethodExact(controller,"setProviderInsets",findClass("android.view.InsetsFrameProvider",loader),
                 int.class,int.class);
         method.setAccessible(true);
+        try {
+            Class<?> clock=android.view.Choreographer.class;
+            if (getStaticIntField(clock,"CALLBACK_COMMIT")==4) {
+                removeCommit=findMethodExact(clock,"removeCallbacks",int.class,Runnable.class,Object.class);
+                java.lang.reflect.Method post=findMethodExact(clock,"postCallback",
+                        int.class,Runnable.class,Object.class);
+                findAndHookMethod(controller,"onDestroy",new XC_MethodHook(){
+                    @Override protected void beforeHookedMethod(MethodHookParam p) {
+                        if (Looper.myLooper()==main.getLooper() && insets.waitingFor(p.thisObject))
+                            drainInsets(3);
+                    }
+                });
+                postCommit=post;
+            }
+        } catch (RuntimeException | LinkageError missing) { /* synchronous merge */ }
         findAndHookMethod(controller,update,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (Looper.myLooper()!=main.getLooper() || !insets.active()) return;
+                if (Looper.myLooper()!=main.getLooper()) return;
+                // A newer complete rebuild supersedes the queued one.
+                if (insets.waitingFor(p.thisObject)) {
+                    drainInsets(0);
+                    return;
+                }
+                if (!insets.active()) return;
                 switch (insets.offer(p.thisObject,finishing && endScope!=null && lift.canBridge(task))) {
                     case HOLD -> p.setResult(null);
                     case MERGE -> {
                         if (android.os.Trace.isEnabled())
                             android.os.Trace.setCounter("PadFlow.insetMerge",1);
+                        if (queueInsets(p.thisObject)) p.setResult(null);
                     }
                     case FLUSH -> flushInsets();
                     case PASS -> { }
@@ -1242,9 +1269,46 @@ final class SwipeEntry {
         insetUpdate=method;
     }
 
+    // Only move the merged, no-argument recomputation, never the task
+    // transaction, pager or gesture. COMMIT follows traversal on clover.
+    private boolean queueInsets(Object owner) {
+        if (postCommit==null || root==null || !root.isAttachedToWindow() ||
+                !insets.defer(owner,rotation==0,greenReach && !lift.turning(),
+                        lift.releaseAge(SystemClock.uptimeMillis()))) return false;
+        try {
+            insetClock=android.view.Choreographer.getInstance();
+            android.os.Message deadline=android.os.Message.obtain(main,expireInsets);
+            deadline.setAsynchronous(true);
+            if (main.sendMessageDelayed(deadline,24)) {
+                postCommit.invoke(insetClock,4,commitInsets,insets);
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.insetQueue",1);
+                return true;
+            }
+        } catch (ReflectiveOperationException | RuntimeException failure) { postCommit=null; }
+        drainInsets(0);
+        return false;
+    }
+
+    private void drainInsets(int reason) {
+        Object owner=insets.drain();
+        if (owner==null) return;
+        main.removeCallbacks(expireInsets);
+        if (reason!=1 && insetClock!=null) {
+            try { removeCommit.invoke(insetClock,4,commitInsets,insets); }
+            catch (ReflectiveOperationException | RuntimeException failure) { postCommit=null; }
+        }
+        insetClock=null;
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.insetDrain",reason);
+        if (reason!=0) rebuildInsets(owner);
+    }
+
     private void flushInsets() {
         Object pending=insets.finish();
         if (pending==null) return;
+        rebuildInsets(pending);
+    }
+
+    private void rebuildInsets(Object pending) {
         try {
             insetUpdate.invoke(pending);
             if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.insetFlush",1);
@@ -2050,6 +2114,7 @@ final class SwipeEntry {
 
     private void clear() {
         endStack();
+        if (insets.waiting()) drainInsets(4);
         if (insets.active()) flushInsets();
         restorePeers();
         submittedAt=-1;

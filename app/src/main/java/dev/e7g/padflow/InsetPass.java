@@ -5,6 +5,22 @@ package dev.e7g.padflow;
 final class InsetPass {
     enum Action { PASS, HOLD, MERGE, FLUSH }
     private Object scope,pending;
+    private Object deferred;
+
+    boolean defer(Object owner,boolean portrait,boolean confirmed,long age) {
+        if (owner==null || active() || deferred!=null || !portrait || !confirmed ||
+                age<0 || age>24) return false;
+        deferred=owner;
+        return true;
+    }
+
+    boolean waiting() { return deferred!=null; }
+    boolean waitingFor(Object owner) { return deferred!=null && deferred==owner; }
+    Object drain() {
+        Object owner=deferred;
+        deferred=null;
+        return owner;
+    }
 
     boolean owns(Object call) { return call!=null && scope==call; }
     boolean active() { return scope!=null; }
