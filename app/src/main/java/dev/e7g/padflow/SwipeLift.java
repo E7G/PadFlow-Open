@@ -323,9 +323,17 @@ final class SwipeLift {
     private long promptedAt=-1;
 
     private boolean thumbLane(int rotation) {
+        return thumbLane(rotation,false);
+    }
+
+    private boolean thumbLane(int rotation,boolean continuing) {
+        // A longer stroke may cross mid-height or refresh stillSince
+        // past the prompt window. Neither is a retreat from a fully
+        // projected corner. Only the ongoing visual cut can outlive it.
         return rotation==1 && quick && !renewed && !rolling && mix==1 &&
-                centralStroke(origin,width,height,density) && y>=height*.5f &&
-                entered-begun>=140 && stillSince>=entered && stillSince-begun<280 &&
+                centralStroke(origin,width,height,density) &&
+                entered-begun>=140 && entered-begun<280 && stillSince>=entered &&
+                (continuing || (y>=height*.5f && stillSince-begun<280)) &&
                 reach(x,y,origin,width,height,density)==1;
     }
 
@@ -333,8 +341,12 @@ final class SwipeLift {
     // Don't wait another traversal for the detector or infer a drop from
     // the preview. Motion, pause loss, failed writes and UP all revoke it.
     boolean previewGrid(int rotation) {
+        return previewGrid(rotation,-1);
+    }
+
+    boolean previewGrid(int rotation,int previousCorner) {
         return live() && !released && !previewVeto && compactHold && anchored && fadePeers() &&
-                LiftCue.compactLane(width,height,radius) && thumbLane(rotation);
+                LiftCue.compactLane(width,height,radius) && thumbLane(rotation,previousCorner==corner);
     }
 
     long promptDue(int rotation) {

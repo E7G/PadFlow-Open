@@ -730,6 +730,49 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void aLongerDiagonalKeepsTheCompactPreviewButNotTheShortPauseClock() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=tick(sign,221);
+            assertTrue(s.project(23,0,0,1920,1200,224));
+            assertTrue(s.previewGrid(1));
+            int side=s.corner;
+            for (int y:new int[]{600,570}) {
+                long time=y==600 ? 282 : 310;
+                assertFalse(s.move(960+sign*370,y,time));
+                assertTrue(s.project(23,0,0,1920,1200,time+3));
+                assertEquals(s.pauseDue(),s.promptDue(1));
+                assertFalse(s.previewGrid(1));
+                assertTrue(s.previewGrid(1,side));
+                assertFalse(s.previewGrid(1,1-side));
+                assertFalse(s.previewGrid(3,side));
+                assertFalse(s.canLead(1,time+34,true,60));
+                assertFalse(s.ready(time+100));
+            }
+            s.releaseAt(960+sign*370,570,440,false,false);
+            assertFalse(s.previewGrid(1,side));
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void continuedPreviewStillRequiresAValidLiveProjection() {
+        for (int mode=0;mode<5;mode++) {
+            SwipeLift s=tick(-1,221);
+            assertTrue(s.project(23,0,0,1920,1200,224));
+            assertTrue(s.previewGrid(1));
+            s.move(590,600,283);
+            assertTrue(s.project(23,0,0,1920,1200,288));
+            assertTrue(s.previewGrid(1,0));
+            switch (mode) {
+                case 0 -> s.move(960,820,302);
+                case 1 -> s.rejectWrite();
+                case 2 -> { s.pause(true); s.pause(false); }
+                case 3 -> s.clear();
+                case 4 -> s.move(1330,600,302);
+            }
+            assertFalse(s.previewGrid(1,0));
+        }
+    }
+
     @Test public void shortStopNeedsTheDrawnDirectionCurrentPoseAndDetector() {
         for (int sign:new int[]{-1,1}) {
             SwipeLift s=tick(sign,181);

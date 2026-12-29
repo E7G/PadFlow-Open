@@ -2101,7 +2101,8 @@ final class SwipeEntry {
     private final android.view.ViewTreeObserver.OnPreDrawListener peerDraw=this::drawPeers;
     private android.view.ViewTreeObserver peerOwner;
     private float peerAlpha=1;
-    private boolean collectPeers,previewingGrid;
+    private boolean collectPeers;
+    private int previewCorner=-1;
     private int childCount;
 
     private float gridAlpha(boolean confirmed) {
@@ -2197,7 +2198,7 @@ final class SwipeEntry {
             // Do not turn a reversible preview into a receipt for UP.
             // Keep peerAlpha owned by the normal gesture/settle path.
             boolean preview=QUICK_GUIDE && !finishing && !signalled && shown &&
-                    consumer!=null && lift.previewGrid(rotation);
+                    consumer!=null && lift.previewGrid(rotation,previewCorner);
             if (QUICK_GUIDE) {
                 quietChrome(preview || lift.quietChrome(signalled));
                 preview&=quiet;
@@ -2206,8 +2207,9 @@ final class SwipeEntry {
             // The first approach scan can run while RecentsView is still
             // invisible. Visibility does not change getChildCount(). Refresh
             // once on entering the compact preview, not on every frame.
-            if (preview!=previewingGrid) {
-                previewingGrid=preview;
+            int nextPreview=preview ? lift.corner : -1;
+            if (nextPreview!=previewCorner) {
+                previewCorner=nextPreview;
                 collectPeers|=preview;
                 if (android.os.Trace.isEnabled())
                     android.os.Trace.setCounter("PadFlow.gridPreview",preview ? 1 : 0);
@@ -2268,7 +2270,7 @@ final class SwipeEntry {
     }
 
     private void restorePeers() {
-        previewingGrid=false;
+        previewCorner=-1;
         quietChrome(false);
         if (peerOwner==null) return;
         if (peerOwner.isAlive()) peerOwner.removeOnPreDrawListener(peerDraw);
