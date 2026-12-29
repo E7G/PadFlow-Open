@@ -441,6 +441,10 @@ final class Motion {
     boolean resizeToMini() { return gridDrag ? grid.mini : scale<miniBoundary; }
 
     float bufferRadius(boolean resizing) {
+        return bufferRadius(resizing,scale);
+    }
+
+    float bufferRadius(boolean resizing,float appliedY) {
         boolean mini=resizing ? resizeToMini() : mode==Mode.MINI;
         float pixels=Math.round((mini ? 12 : 18)*density);
         if (!resizing && tapFraction>=0) {
@@ -449,7 +453,7 @@ final class Motion {
         }
         float sx=scaleX(),zoom=Math.max(scale,sx);
         float taskRadius=Math.min(.25f*Math.min(w,h),pixels/Math.max(.01f,zoom));
-        return bubble.radius(taskRadius,w,h,sx,scale);
+        return bubble.radius(taskRadius,w,h,sx,appliedY);
     }
 
     int resizeHint(Grip edge,float fx,float fy,float dx,float dy) {
@@ -1305,6 +1309,17 @@ final class Motion {
     }
 
     boolean restoringTab() { return tabPrimed && animating(); }
+
+    // Keep the hit/drag trajectory untouched. Only the rendered task uses
+    // a uniform matrix; the bottom clip follows the original lower edge.
+    boolean revealMini() {
+        return restoringTab() && bubble.retireGlyph() && growingMiniTap() &&
+                scale>0 && scaleX()>=scale;
+    }
+
+    int revealHeight(float sx) {
+        return Math.max(1,Math.min((int)h,Math.round(h*scale/sx)));
+    }
 
     // The untagged prime and first timeline transaction can reach separate
     // displays even when submitted 2 ms apart. Give that first pulse one

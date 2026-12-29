@@ -32,6 +32,25 @@ public class OpenFocusTest {
         assertEquals(223f/1057,f.sy,0);
     }
 
+    @Test public void focusChangeUsesOnlyTheLastSubmittedUniformTabClip() {
+        OpenFocus.Front f=new OpenFocus.Front(5,1,1878,220,112f/718,112f/888);
+        assertFalse(f.matchesReveal(740,888));
+        f.submit(1874,215,.159f,.159f,740);
+        assertTrue(f.matchesReveal(740,888));
+        assertFalse(f.matchesReveal(739,888));
+        assertFalse(f.matchesReveal(740,740));
+        assertTrue(f.accept(a,false,35,1));
+        f.submit(1863,203,.167f,.167f,790);
+        assertFalse(f.matchesReveal(740,888));
+        assertTrue(f.matchesReveal(790,888));
+        assertTrue(f.accept(a,true,48,1));
+        f.submit(1863,203,.167f,.15f,790);
+        assertFalse(f.matchesReveal(790,888));
+        f.submit(1833,174,.19f,.19f);
+        assertFalse(f.matchesReveal(790,888));
+        assertFalse(f.matchesReveal(0,888));
+    }
+
     @Test public void frontRejectsStaleOrRotatedPressAndBadTransform() {
         OpenFocus.Front f=new OpenFocus.Front(20,1,645,49,.88f,.88f);
         assertFalse(f.accept(null,false,21,1));

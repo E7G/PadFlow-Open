@@ -39,6 +39,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final PullTarget pullTarget=new PullTarget();
     private final TitleDrop titleDrop=new TitleDrop();
     private int imeCrop;
+    private boolean tabClipped;
     private final ShellBubbleEdge bubbleEdge;
     private final FullCaption caption;
     private final BubbleHit bubbleHit=new BubbleHit();
@@ -792,9 +793,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void updateCrop(SurfaceControl.Transaction tx) {
-        int crop=viewport.height<bounds.height() ? viewport.height : 0;
+        updateCrop(tx,viewport.height);
+    }
+
+    private void updateCrop(SurfaceControl.Transaction tx,int height) {
+        int crop=height<bounds.height() ? height : 0;
         if (crop!=imeCrop) {
-            localCrop.set(0,0,bounds.width(),viewport.height);
+            localCrop.set(0,0,bounds.width(),height);
             tx.setCrop(task,localCrop);
             imeCrop=crop;
         }
@@ -869,17 +874,30 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean hideBars=retireGrips || (barFeedback.mini() && source==footer && visual==Motion.Mode.NORMAL);
         float opacity=hideBars ? 0 : m.tabOpacity();
         // A tap restores the task, not a flying copy of its icon. Hide both
-        // glyph paths in the first transaction, retaining the opaque backing
-        // until the two scale axes match. Drag previews still crossfade.
+        // glyph paths in the first transaction. Only reveal a moving app
+        // early if we can preserve its aspect ratio in that transaction.
         boolean retired=visual==Motion.Mode.TAB && m.bubble.retireGlyph();
         if (visual==Motion.Mode.TAB) header.badge(currentInfo.taskDescription,retired || veil.hasGlyph());
         boolean before=viewport.adjusted;
         viewport.resolve(m,slots.keyboardTop(),lastFocused && !entry.active(),source!=null,commit);
         changeTask|=before || viewport.adjusted;
         if (layout && viewport.height<bounds.height()) imeCrop=-1;
-        updateCrop(frame);
         if (m.lift.rising()) m.lift.step(System.nanoTime());
         float sx=m.scaleX()*m.lift.factor,sy=viewport.sy*m.lift.factor;
+        boolean reveal=retired && m.revealMini() && !hideBars && source==null &&
+                m.lift.factor==1 && !viewport.adjusted && offsetX==0 && offsetY==0 &&
+                m.w==bounds.width() && m.h==bounds.height() && pending.isEmpty() &&
+                !entry.active() && !cover.active() && barTransition==null;
+        // A regrab or repair may repaint without a normal animation pulse.
+        // Undo both the temporary crop and matrix together in that case.
+        changeTask|=tabClipped || reveal;
+        int height=reveal ? m.revealHeight(sx) : viewport.height;
+        tabClipped=reveal && height<viewport.height;
+        updateCrop(frame,height);
+        if (reveal) {
+            sy=sx;
+            opacity=m.bubble.revealOpacity();
+        }
         boolean bar=source==footer && grip==Motion.Grip.BAR && dragged;
         boolean title=directTouch && dragged && grip==Motion.Grip.MOVE;
         if ((bar || title) && lastFocused && visual==Motion.Mode.NORMAL && offsetX==0 && offsetY==0) {
@@ -902,7 +920,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 CornerDrop.hasLabel(lastZone);
         header.opacity(frame,veil.occluded() && !label ? 0 : opacity);
         footer.opacity(frame,hideBars || veil.occluded() ? 0 : 1);
-        float radius=m.bufferRadius(corner)/m.lift.factor;
+        float radius=m.bufferRadius(corner,reveal ? sx : m.scale)/m.lift.factor;
         if (lastRadius!=radius || !changeTask) {
             TaskCurve.apply(frame,task,radius);
             lastRadius=radius;
@@ -2289,7 +2307,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 p.rotation!=rotation || cover.active() || locked()) return;
         if (tx==null) { request(); return; }
         tx.setPosition(task,p.x,p.y).setScale(task,p.sx,p.sy);
-        TaskCurve.apply(tx,task,m.bufferRadius(false)/m.lift.factor);
+        if (tabClipped && imeCrop>0) {
+            localCrop.set(0,0,bounds.width(),imeCrop);
+            tx.setCrop(task,localCrop);
+        }
+        TaskCurve.apply(tx,task,tabClipped ? lastRadius : m.bufferRadius(false)/m.lift.factor);
     }
 
     // A stationary companion is not the app being launched. Only the
@@ -2847,8 +2869,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean frontReady() {
+        return frontReady(false);
+    }
+
+    private boolean frontReady(boolean submittedReveal) {
         return !closed && header!=null && !exiting && !m.departing() && !commit && pending.isEmpty() &&
-                !entry.active() && !cover.active() && !viewport.adjusted && imeCrop==0 && offsetX==0 &&
+                !entry.active() && !cover.active() && !viewport.adjusted && (imeCrop==0 || submittedReveal) && offsetX==0 &&
                 offsetY==0 && slots.keyboardTop()==Integer.MAX_VALUE && barTransition==null &&
                 driver==null && previewToken==null && grabbed==null && task.isValid();
     }
@@ -2856,7 +2882,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // UP can beat Shell. Follow the transform actually submitted by
     // the animation; neither the next spring sample nor the DOWN pose.
     private void submittedFront(float x,float y,float sx,float sy) {
-        if (pressFront.fresh(SystemClock.elapsedRealtime())) pressFront.submit(x,y,sx,sy);
+        if (pressFront.fresh(SystemClock.elapsedRealtime()))
+            pressFront.submit(x,y,sx,sy,tabClipped ? imeCrop : 0);
         else pressFront=null;
     }
 
@@ -2875,13 +2902,22 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         Rect original=(Rect)callMethod(change,"getStartAbsBounds");
         if (original==null || !original.equals(callMethod(change,"getEndAbsBounds"))) return null;
         OpenFocus.Front front=pressFront;
-        if (front!=null && !mini && bounds.equals(original) && frontReady() &&
+        // A same-bounds focus CHANGE can land between UP and the next
+        // pulse. Its start state writes the native matrix and position.
+        boolean clipped=front!=null && tabClipped && m.revealMini() && launchFrame==null &&
+                front.matchesReveal(imeCrop,bounds.height()) && lastRadius>=0;
+        if (front!=null && !mini && bounds.equals(original) && frontReady(clipped) &&
                 getIntField(info,"userId")==m.slotUser && callMethod(change,"getSnapshot")==null &&
                 callMethod(change,"getTopCompatActivityLeash")==null &&
                 projectionDisplay() && !locked() && sameBounds(liveVisibleTask()) &&
                 front.accept(change,end,SystemClock.elapsedRealtime(),rotation)) {
             tx.setScale(task,front.sx,front.sy).setPosition(task,front.x,front.y);
-            TaskCurve.apply(tx,task,m.bufferRadius(false)/m.lift.factor);
+            if (clipped) {
+                localCrop.set(0,0,bounds.width(),imeCrop);
+                tx.setCrop(task,localCrop);
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.frontClip",imeCrop);
+            }
+            TaskCurve.apply(tx,task,clipped ? lastRadius : m.bufferRadius(false)/m.lift.factor);
             if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.frontPose",end ? 2 : 1);
             if (!end) return new Point(Math.round(front.x),Math.round(front.y));
             pressFront=null;
@@ -4660,6 +4696,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void resetTask() {
         launchFrame=null;
+        tabClipped=false;
         if ((transformed || lastRadius>=0 || leadAlpha) && task.isValid()) {
             try (SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
                 restoreLeadAlpha(t);

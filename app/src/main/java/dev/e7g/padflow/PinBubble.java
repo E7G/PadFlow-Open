@@ -95,6 +95,13 @@ final class PinBubble {
         return Math.max(0,Math.min(1,(amount-FADE)/(OPAQUE-FADE)));
     }
 
+    // A uniformly scaled, clipped task needs no opaque stretch guard.
+    // Fade on the very first movement, reaching zero at the same handoff.
+    float revealOpacity() {
+        float left=Math.max(0,Math.min(1,(amount-FADE)/(1-FADE)));
+        return left*left;
+    }
+
     private float square() {
         if (amount<=OPAQUE) return 0;
         float t=Math.min(1,(amount-OPAQUE)/(1-OPAQUE));

@@ -126,6 +126,7 @@ final class OpenFocus {
         private final int turn;
         private java.lang.ref.WeakReference<Object> owner;
         float x,y,sx,sy;
+        private int reveal;
 
         Front(long now,int rotation,float x,float y,float sx,float sy) {
             down=now;
@@ -136,7 +137,17 @@ final class OpenFocus {
         boolean fresh(long now) { return now>=down && now-down<540; }
 
         void submit(float left,float top,float width,float height) {
+            submit(left,top,width,height,0);
+        }
+
+        void submit(float left,float top,float width,float height,int clip) {
             x=left; y=top; sx=width; sy=height;
+            reveal=clip;
+        }
+
+        // Never substitute a keyboard crop, or replay an older reveal.
+        boolean matchesReveal(int crop,int full) {
+            return reveal>0 && reveal<full && reveal==crop && sx>0 && sx==sy;
         }
 
         boolean accept(Object change,boolean end,long now,int rotation) {

@@ -299,6 +299,53 @@ public class PinBubbleTest {
         return m;
     }
 
+    @Test public void clippedRevealRetiresTheBlankPlateFromTheFirstMovingFrame() {
+        for (boolean right:new boolean[]{false,true}) for (int[] task:new int[][]{
+                {718,888},{633,1057},{600,900}}) {
+            Motion m=restoringMini(right,task[0],task[1]);
+            assertFalse(m.revealMini());
+            assertTrue(m.primeTab(60));
+            float opacity=1,bottom=112;
+            int frames=0;
+            for (long t=16_666_667L;m.visualMode()==TAB;t+=16_666_667L) {
+                assertTrue(t<265_000_000L && m.revealMini());
+                float sx=m.scaleX();
+                int clip=m.revealHeight(sx);
+                assertTrue(clip>0 && clip<=m.h);
+                assertEquals(m.h*m.scale,clip*sx,.501f*sx);
+                assertTrue(clip*sx>=bottom);
+                assertTrue(m.bubble.revealOpacity()<opacity);
+                assertTrue(m.bubble.revealOpacity()<=m.tabOpacity());
+                assertTrue(m.bufferRadius(false,sx)*sx<=31.501f);
+                opacity=m.bubble.revealOpacity();
+                bottom=clip*sx;
+                frames++;
+                m.stepTabFrame(t,t+2_000_000L);
+            }
+            assertTrue(frames>=3);
+            assertFalse(m.revealMini());
+            assertEquals(m.scale,m.scaleX(),0);
+            assertEquals(m.h,m.revealHeight(m.scaleX()),0);
+        }
+    }
+
+    @Test public void revealIsNotUsedForOtherTapsOrRegrabs() {
+        for (boolean right:new boolean[]{false,true}) {
+            assertFalse(launchTab(right).revealMini());
+            Motion m=restoringMini(right,718,888);
+            assertFalse(m.primeTab(90));
+            assertFalse(m.revealMini());
+            assertTrue(m.primeTab(60));
+            assertTrue(m.revealMini());
+            assertTrue(m.revealHeight(m.scaleX())<m.h);
+            m.begin();
+            assertFalse(m.revealMini());
+            m.cancel();
+            checkBadge(m,right);
+            assertFalse(m.revealMini());
+        }
+    }
+
     @Test public void pinToMiniGrowsOnBothAxesWithoutAnIntermediateSqueeze() {
         for (boolean right:new boolean[]{false,true}) for (int[] task:new int[][]{
                 {633,1057},{718,888},{600,900},{510,1200},{900,900}}) {
