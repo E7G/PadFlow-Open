@@ -563,7 +563,7 @@ final class SwipeLift {
     private float reachLeft,reachTop;
     private boolean projectedReach,quietReach,guardHeld;
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
-    void rejectWrite() { columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=false; }
+    void rejectWrite() { columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false; }
     // An already docked clover tile may request ONE render-commit callback
     // before settle. Never qualify a moving tile by its wall clock alone.
     boolean canCommitReach(int task,long now) {
@@ -644,7 +644,7 @@ final class SwipeLift {
         // Keep the original per-step pixel budget on longer turns.
         float limit=columnTurn ? turnLimit : .20f;
         if (remaining>=.5f && target-reachProgress>limit && timed && paged &&
-                (columnTurn || directOpening || projectedReach || portraitHold || fastLeft()) && !settled && !taken) {
+                (columnTurn || directOpening || projectedReach || portraitHold || wideLeft || fastLeft()) && !settled && !taken) {
             float extra=(target-reachProgress-limit)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
         }
@@ -786,7 +786,7 @@ final class SwipeLift {
     // A stationary left diagonal needs the same frame time in both
     // simulators, but no rightward grip correction or early staging.
     // Only use a real compact MOVE before this UP.
-    private boolean leftPaced,leftReleaseGrip,physicalHold;
+    private boolean leftPaced,leftReleaseGrip,physicalHold,wideLeft;
     private int quietLeft=-1;
     // The real UP can retire a quiet MOVE (6 dp slop), even with the
     // same green destination. This fact affects motion only, not dwell.
@@ -908,21 +908,31 @@ final class SwipeLift {
 
     int paceHeldLeft(int rotation,float hz,float scale,long now,boolean green) {
         if (!green || !released || recents || settled || taken || leftPaced) return 7;
-        if (quietLeft!=0) return quietLeft;
-        if (!leftTarget() || !quick || !following || rolling || turning() || columnGrip!=0) return 8;
-        if (!physicalHold && (!compactHold || !stationary(upAt))) return 9;
+        // A landscape MOVE never sets the portrait column grip. Use the
+        // real compact stop from before UP, not a newly acquired point.
+        boolean wide=rotation==1 && LiftCue.compactLane(width,height,radius);
+        if (!wide && quietLeft!=0) return quietLeft;
+        if (!leftTarget() || !quick || !following || rolling || turning() ||
+                (wide ? !wideStop : columnGrip!=0)) return 8;
+        // wideStop already checked a stationary compact MOVE and the
+        // UP delta before move() reset its quiet radius. Use that pose for
+        // motion only. canStageHeldWide still checks the post-UP state.
+        if (!wide && !physicalHold && (!compactHold || !stationary(upAt))) return 9;
         if (!ready(upAt) || coverage!=1 || mix!=1 || landingMs!=LANDING_MS ||
                 upAt-begun<=365 || currentReach()!=1) return 10;
         if (density!=1.75f || Math.abs(origin-width*.5f)>56*density ||
-                !LiftCue.portraitLane(width,height,radius,rotation) ||
+                (!wide && !LiftCue.portraitLane(width,height,radius,rotation)) ||
                 !(hz>=59 && hz<=61) || scale!=1) return 11;
         if (now<upAt || now-upAt>16) return 12;
         float dx=lastLeftX-LiftDock.left(0,width,density,crop.width);
         float dy=lastLeftY-LiftDock.top(height,density);
-        if (!(dx>0 && dy>0 && dx*dx+dy*dy<=1024*1024)) return 13;
+        int limit=wide ? 620 : 1024;
+        if (!(dx>0 && dy>0 && dx*dx+dy*dy<=limit*limit)) return 13;
         if (!closeProjection(LiftDock.grip(x,anchorX,crop.width,width)-lastLeftX,
                 LiftDock.grip(y,anchorY,crop.height,height)-lastLeftY,false)) return 14;
-        portraitHold=leftPaced=true;
+        wideLeft=wide;
+        portraitHold=!wide;
+        leftPaced=true;
         paceHold(upAt-begun);
         return 0;
     }
@@ -960,7 +970,7 @@ final class SwipeLift {
     // A held left drop has its own stricter post-settle gate, even when
     // the interpolated duration rounded to the short-trip duration.
     boolean settledLeft(int task,int rotation) {
-        return !portraitHold && settled && leftTarget() && quickReach() && following && canBridge(task) &&
+        return !portraitHold && !wideLeft && settled && leftTarget() && quickReach() && following && canBridge(task) &&
                 (landingMs==SHORT_MS || fastLeft()) && reachLane(rotation);
     }
 
@@ -1099,7 +1109,7 @@ final class SwipeLift {
         columnTurn=false;
         columnGrip=-1;
         quietLeft=-1;
-        leftPaced=leftReleaseGrip=physicalHold=reachPaced=portraitHold=directOpening=false;
+        leftPaced=leftReleaseGrip=physicalHold=reachPaced=portraitHold=wideLeft=directOpening=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -1245,10 +1255,11 @@ final class SwipeLift {
             // Both simulators can write in one frame. Do not charge a
             // late step twice, or replay it at an earlier timestamp.
             if (now<=reachFrame) return reachProgress;
-            float target=straightProgress(now,portraitHold ? Math.min(32,landingMs-cruiseMs()) : landingMs-96);
+            boolean held=portraitHold || wideLeft;
+            float target=straightProgress(now,held ? Math.min(32,landingMs-cruiseMs()) : landingMs-96);
             // A direct portrait opening can also miss a traversal. Reuse
             // the same remaining-distance budget, not a second clock.
-            reachProgress=directOpening || portraitHold || fastLeft() ? reachStep(target) : target;
+            reachProgress=directOpening || held || fastLeft() ? reachStep(target) : target;
             return reachProgress;
         }
         if (reachClock()) {
@@ -1406,7 +1417,7 @@ final class SwipeLift {
         if (released && recents && corner>=0 && Float.isFinite(portraitStart))
             leftGrip=portraitStart;
         float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
-        if ((leftReleaseGrip || portraitHold) && leftClock() && approach==1 && strength==1) {
+        if ((leftReleaseGrip || portraitHold || wideLeft) && leftClock() && approach==1 && strength==1) {
             // Interpolate from the last submitted tile, not an UP-only
             // coordinate. Never do this on an overview veto or a return.
             leftGrip=lastLeftX;
@@ -1722,6 +1733,7 @@ final class SwipeLift {
         float fromX=x,fromY=y;
         long elapsed=time-lastPosition;
         wideStop=compactHold && !close && !covered && !rolling && time-begun>365 &&
+                (side==0 ? px<width*.5f : side==1 && px>=width*.5f) &&
                 lastPosition>=0 && elapsed>=STILL_MS && stationary(time) && closeStep(px,py) &&
                 centralStroke(origin,width,height,density);
         // Remember the quiet interval before move() consumes the UP.

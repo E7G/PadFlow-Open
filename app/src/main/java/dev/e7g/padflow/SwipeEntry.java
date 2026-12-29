@@ -1622,7 +1622,7 @@ final class SwipeEntry {
             boolean shortTrip=lift.landingMs()==SwipeLift.SHORT_MS;
             boolean green=signalled && hint.readyFor(lift.corner);
             int gate=-1;
-            boolean heldLeft=greenLeft && green && rotation==0 && lift.leftTarget();
+            boolean heldLeft=greenLeft && green && (rotation==0 || rotation==1) && lift.leftTarget();
             if ((shortTrip || heldLeft || (QUICK_GUIDE && green && lift.rightReach())) &&
                     root!=null && root.getDisplay()!=null && root.getDisplay().getRotation()==rotation) {
                 float hz=root.getDisplay().getRefreshRate();
@@ -1647,7 +1647,9 @@ final class SwipeEntry {
                 android.os.Trace.setCounter("PadFlow.liftBlocks",lift.releaseBlocks());
                 android.os.Trace.setCounter("PadFlow.liftProof",lift.releaseProof());
                 android.os.Trace.setCounter("PadFlow.liftGreen",green ? 1 : 0);
-                if (heldLeft && !shortTrip) {
+                if (heldLeft && !shortTrip && rotation==1)
+                    android.os.Trace.setCounter("PadFlow.wideLeftMs",gate==0 ? lift.landingMs() : -Math.abs(gate));
+                if (heldLeft && !shortTrip && rotation==0) {
                     android.os.Trace.setCounter("PadFlow.heldGate",gate);
                     android.os.Trace.setCounter("PadFlow.heldLeft",lift.retainedHeldPoint() ? 2 :
                             lift.heldUpright() ? 1 : 0);

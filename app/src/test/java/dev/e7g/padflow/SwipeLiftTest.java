@@ -2802,6 +2802,14 @@ public class SwipeLiftTest {
     }
 
     private SwipeLift wideHold(int sign,int skip) {
+        SwipeLift s=wideRelease(sign,446,skip);
+        s.destination(true);
+        if (skip!=3) s.alignPage(23,330,450,1,false);
+        if (skip!=4) s.alignSettle(23,330,452,1);
+        return s;
+    }
+
+    private SwipeLift wideRelease(int sign,int up,int skip) {
         SwipeLift s=new SwipeLift();
         assertTrue(s.begin(23,1920,1200,1.75f,960,960));
         s.reachable(960,0);
@@ -2811,11 +2819,110 @@ public class SwipeLiftTest {
         s.pause(true);
         if (skip!=1) assertTrue(s.project(23,0,0,1920,1200,262));
         if (skip==2) s.move(x,600,411);
-        s.releaseAt(x,600,446,false,false,true);
-        s.destination(true);
-        if (skip!=3) s.alignPage(23,330,450,1,false);
-        if (skip!=4) s.alignSettle(23,330,452,1);
+        s.releaseAt(x,600,up,false,false,true);
         return s;
+    }
+
+    @Test public void bothWideHoldsShareTheReleaseClockWithoutBorrowingShortCapture() {
+        for (int up:new int[]{366,385,410,446,495,560,580}) {
+            SwipeLift left=wideRelease(-1,up,0),right=wideRelease(1,up,0);
+            assertEquals(0,left.paceHeldLeft(1,60,1,up+4,true));
+            right.paceHeldReach(1,60,1,up+4,true);
+            left.destination(true);
+            right.destination(true);
+            assertTrue(left.leftClock());
+            assertTrue(right.reachClock());
+            assertFalse(left.heldUpright());
+            int ms=right.landingMs();
+            assertEquals(ms,left.landingMs());
+            assertEquals(ms,left.alignPage(23,330,up+6,1,false));
+            assertEquals(ms,left.alignSettle(23,330,up+8,1));
+            float prev=Float.MAX_VALUE;
+            for (int dt=0;dt<=ms;dt++) {
+                assertTrue(left.project(23,0,0,1920,1200,up+dt));
+                assertTrue(right.project(23,0,0,1920,1200,up+dt));
+                assertEquals(right.ty,left.ty,.01);
+                assertTrue(left.ty<=prev);
+                prev=left.ty;
+                assertTrue(left.project(23,0,0,1920,1200,up+dt-1));
+                assertEquals(prev,left.ty,.01);
+            }
+            assertEquals(70,left.ty,.01);
+            assertTrue(left.settle(23,true,up+ms));
+            assertFalse(left.canStageLeft(23,up+ms,1,true));
+            assertFalse(left.coldLeft(23,up+ms,1));
+            assertTrue(left.canStageHeldWide(23,up+ms,1,true));
+        }
+    }
+
+    @Test public void wideLeftKeepsTheSubmittedGripAndHonorsAVeto() {
+        for (boolean accept:new boolean[]{false,true}) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            s.project(23,0,0,1920,1200,0);
+            assertTrue(s.move(590,600,221));
+            s.pause(true);
+            assertTrue(s.project(23,0,0,1920,1200,262));
+            float x=s.tx,y=s.ty;
+            s.releaseAt(596,605,446,false,false,true);
+            assertEquals(0,s.paceHeldLeft(1,60,1,450,true));
+            s.destination(accept);
+            if (accept) {
+                assertTrue(s.project(23,0,0,1920,1200,446));
+                assertEquals(x,s.tx,.01);
+                assertEquals(y,s.ty,.01);
+            } else {
+                assertFalse(s.leftClock());
+                assertFalse(s.watchOpening());
+                assertFalse(s.canBridge(23));
+                assertEquals(160,s.landingMs());
+            }
+        }
+    }
+
+    @Test public void aWideUpCorrectionOnlyPreservesMotionNotCaptureOrSelection() {
+        for (int n=0;n<5;n++) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            s.project(23,0,0,1920,1200,0);
+            assertTrue(s.move(576,590,221));
+            s.pause(true);
+            assertTrue(s.project(23,0,0,1920,1200,262));
+            float x=s.tx,y=s.ty;
+            if (n==1) s.move(590,600,422);
+            if (n==2) s.rejectWrite();
+            s.releaseAt(n==3 ? 610 : n==4 ? 960 : 590,600,446,false,false,true);
+            int gate=s.paceHeldLeft(1,60,1,450,true);
+            if (n==4) assertEquals(-1,s.corner);
+            if (n!=0) { assertNotEquals(0,gate); continue; }
+            assertEquals(0,gate);
+            s.destination(true);
+            int ms=s.landingMs();
+            assertEquals(ms,s.alignPage(23,330,450,1,false));
+            assertEquals(ms,s.alignSettle(23,330,452,1));
+            assertTrue(s.project(23,0,0,1920,1200,446));
+            assertEquals(x,s.tx,.01);
+            assertEquals(y,s.ty,.01);
+            assertTrue(s.project(23,0,0,1920,1200,446+ms));
+            assertTrue(s.settle(23,true,447+ms));
+            assertFalse(s.canStageHeldWide(23,448+ms,1,true));
+            assertFalse(s.canStageLeft(23,448+ms,1,true));
+        }
+    }
+
+    @Test public void wideLeftRequiresTheHeldProjectionGreenAndFreshDisplay() {
+        for (int n=0;n<9;n++) {
+            SwipeLift s=wideRelease(-1,446,n);
+            if (n==3) s.rejectWrite();
+            if (n==4) s.destination(true);
+            assertNotEquals(0,s.paceHeldLeft(n==5 ? 3 : 1,n==6 ? 90 : 60,
+                    n==7 ? 0 : 1,n==8 ? 463 : 450,n!=0));
+            s.destination(true);
+            assertFalse(s.leftClock());
+            assertEquals(160,s.landingMs());
+        }
     }
 
     @Test public void warmWideHoldNeedsBothSettleAndAnAcceptedDockWrite() {
