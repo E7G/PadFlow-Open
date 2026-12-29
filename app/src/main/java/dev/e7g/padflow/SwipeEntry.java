@@ -1654,6 +1654,7 @@ final class SwipeEntry {
                     android.os.Trace.setCounter("PadFlow.heldLeft",lift.retainedHeldPoint() ? 2 :
                             lift.heldUpright() ? 1 : 0);
                 }
+                if (lift.columnSeam()) android.os.Trace.setCounter("PadFlow.columnSeam",1);
                 if (rotation==0 && lift.leftTarget())
                     android.os.Trace.setCounter("PadFlow.leftGrip",lift.retainedLeftGrip()
                             ? (sampled ? 2 : 1) : (sampled ? -1 : 0));

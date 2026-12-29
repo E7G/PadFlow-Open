@@ -365,13 +365,22 @@ final class SwipeLift {
     }
 
     boolean previewGrid(int rotation,int previousCorner) {
+        if (!live() || released || previewVeto || !compactHold || !anchored || !fadePeers())
+            return false;
+        boolean continuing=previousCorner==corner;
+        // Upright has a separate projection receipt. Do not borrow the
+        // landscape near-corner prediction or its early pause check. Hide
+        // peers only once the live tile was actually fitted to this column.
+        if (LiftCue.portraitLane(width,height,radius,rotation))
+            return quick && !renewed && !rolling && mix==1 && columnGrip==corner &&
+                    density==1.75f && Math.abs(origin-width*.5f)<=56*density &&
+                    entered-begun>=140 && currentReach()==1 &&
+                    (continuing || (stillSince-begun<=QUICK_LIMIT && y>height*.5f));
         // The quick lane lasts through 320 ms. The 280 ms limit belongs
         // to the early pause check, not to a tile already drawn at full
         // contraction. Only start late in the lower half; a tile already
         // crossing the midline needs an existing same-side preview.
-        boolean continuing=previousCorner==corner;
-        return live() && !released && !previewVeto && compactHold && anchored && fadePeers() &&
-                LiftCue.compactLane(width,height,radius) && (continuing || stillSince-begun<PROMPT_LIMIT ||
+        return LiftCue.compactLane(width,height,radius) && (continuing || stillSince-begun<PROMPT_LIMIT ||
                         (stillSince-begun<=QUICK_LIMIT && y>height*.5f)) &&
                 compactThumb(rotation,continuing);
     }
@@ -593,6 +602,7 @@ final class SwipeLift {
     void rejectWrite() {
         retireNear();
         columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false;
+        columnRetreat=columnSeam=false;
     }
     // An already docked clover tile may request ONE render-commit callback
     // before settle. Never qualify a moving tile by its wall clock alone.
@@ -817,6 +827,7 @@ final class SwipeLift {
     // simulators, but no rightward grip correction or early staging.
     // Only use a real compact MOVE before this UP.
     private boolean leftPaced,leftReleaseGrip,physicalHold,wideLeft;
+    private boolean columnRetreat,columnSeam;
     private int quietLeft=-1;
     // The real UP can retire a quiet MOVE (6 dp slop), even with the
     // same green destination. This fact affects motion only, not dwell.
@@ -824,13 +835,18 @@ final class SwipeLift {
     // Trace only: distinguish ordinary grip retention from resampling.
     boolean hasColumnSample() { return columnSample; }
     boolean retainedLeftGrip() { return leftPaced && leftReleaseGrip; }
+    boolean columnSeam() { return columnSeam && leftTarget(); }
     void paceLeft(int rotation,float hz,float scale,boolean green) {
         if (!green || !released || recents || settled || !leftTarget() || !quick || !following ||
-                !leftGripReady() || coverage!=1 || mix!=1 || !ready(upAt) ||
+                coverage!=1 || mix!=1 || !ready(upAt) ||
                 (rolling && !leftReleaseGrip) ||
                 landingMs!=SHORT_MS || upAt-begun>365 || currentReach()<.999f ||
                 density!=1.75f || Math.abs(origin-width*.5f)>56*density || !reachLane(rotation) ||
                 !(hz>=59 && hz<=61) || scale!=1) return;
+        if (!leftGripReady()) {
+            columnSeam=columnRetreat && rotation==0 && currentReach()==1;
+            return; // Visual origin only: no clock, overlap or settle credit.
+        }
         reachFrame=upAt;
         leftPaced=true;
     }
@@ -1140,6 +1156,7 @@ final class SwipeLift {
         columnGrip=-1;
         quietLeft=-1;
         leftPaced=leftReleaseGrip=physicalHold=reachPaced=portraitHold=wideLeft=directOpening=false;
+        columnRetreat=columnSeam=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -1457,7 +1474,8 @@ final class SwipeLift {
         if (released && recents && corner>=0 && Float.isFinite(portraitStart))
             leftGrip=portraitStart;
         float topGrip=LiftDock.grip(y,anchorY,crop.height,height);
-        if ((leftReleaseGrip || portraitHold || wideLeft) && leftClock() && approach==1 && strength==1) {
+        if (approach==1 && strength==1 && ((recents && columnSeam()) ||
+                ((leftReleaseGrip || portraitHold || wideLeft) && leftClock()))) {
             // Interpolate from the last submitted tile, not an UP-only
             // coordinate. Never do this on an overview veto or a return.
             leftGrip=lastLeftX;
@@ -1831,6 +1849,13 @@ final class SwipeLift {
         boolean upright=greenLeft && side==0 && columnGrip==0 && elapsed>=stillMs() &&
                 time-begun<=365 && LiftCue.portraitLane(width,height,radius,0);
         boolean physical=upright && closeColumnSample(px,py);
+        // A quiet UP can retreat farther than the 18 dp pacing tolerance.
+        // Keep the projected origin only within 32 dp on two retreating
+        // axes. A real MOVE invalidates compactHold until projected again.
+        float dx=px-fromX,dy=py-fromY,limit=32*density;
+        columnRetreat=upright && !held && !rolling && !close && !covered && compactHold &&
+                ready(time) && currentReach()==1 && mix==1 && dx>=0 && dy>=0 &&
+                dx*dx+dy*dy<=limit*limit;
         boolean leftMove=greenLeft && side==0 && !held && !rolling && quick && compactHold &&
                 ready(time) && (physical || (!columnSample && closeStep(px,py) &&
                         (upright || LiftCue.compactLane(width,height,radius))));

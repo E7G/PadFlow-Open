@@ -65,6 +65,64 @@ public class SwipeLiftTest {
             }
     }
 
+    @Test public void uprightPreviewRequiresAPaintedColumnWithoutAdvancingPause() {
+        for (boolean early:new boolean[]{false,true}) for (int x:new int[]{331,869}) {
+            SwipeLift s=portraitStroke(600,x,1280,early);
+            assertFalse(s.previewGrid(0));
+            assertTrue(s.project(42,0,0,1200,1920,194));
+            assertTrue(s.previewGrid(0));
+            for (int turn:new int[]{-1,1,2,3}) assertFalse(s.previewGrid(turn));
+            assertEquals(.06f,s.peerAlpha(false,0,false),.001f);
+            assertFalse(s.quietChrome(false));
+            assertEquals(244,s.pauseDue());
+            assertEquals(244,s.promptDue(0));
+            assertFalse(s.ready(285));
+            s.releaseAt(x,1280,292,false,false);
+            assertFalse(s.previewGrid(0));
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void uprightPreviewReleasesOnLostGripAndNeverReplacesConfirmation() {
+        for (int x:new int[]{331,869}) for (int action=0;action<7;action++) {
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            assertTrue(s.project(42,0,0,1200,1920,201));
+            assertTrue(s.previewGrid(0));
+            int side=s.corner;
+            switch (action) {
+                case 0 -> s.move(600,1280,215);
+                case 1 -> s.move(x,1440,215);
+                case 2 -> s.rejectWrite();
+                case 3 -> { s.pause(true); s.pause(false); }
+                case 4 -> assertFalse(s.project(43,0,0,1200,1920,215));
+                case 5 -> s.clear();
+                case 6 -> {
+                    s.pause(true);
+                    assertTrue(s.ready(265));
+                    assertEquals(0,s.peerAlpha(true,0,false),0);
+                    s.releaseAt(x,1280,292,false,false);
+                    assertEquals(side,s.corner);
+                }
+            }
+            assertFalse(s.previewGrid(0,side));
+        }
+    }
+
+    @Test public void uprightPreviewStaysOutOfPagingAndLateOverview() {
+        for (int x:new int[]{331,869}) {
+            for (int[] point:new int[][]{{600,1280},{x,1440},{x,1370}}) {
+                SwipeLift s=portraitStroke(600,point[0],point[1],false);
+                s.project(42,0,0,1200,1920,201);
+                assertFalse(s.previewGrid(0));
+            }
+            SwipeLift s=portraitStroke(600,x,1280,true);
+            s.move(600,1280,205);
+            s.move(x,1280,350);
+            assertTrue(s.project(42,0,0,1200,1920,365));
+            assertFalse(s.previewGrid(0));
+        }
+    }
+
     @Test public void portraitReachCannotReplacePauseOrCommitAfterRetreat() {
         for (int dx:new int[]{-269,269}) {
             SwipeLift s=portraitStroke(600,600+dx,1280,false);
@@ -3277,6 +3335,51 @@ public class SwipeLiftTest {
             s.destination(n!=9);
             assertFalse("case "+n,s.leftClock());
             if (n==4 || n==9) assertFalse(s.canBridge(42));
+        }
+    }
+
+    @Test public void uprightSeamCannotReplaceADropVoteOrReviveAnOldPose() {
+        for (int n=0;n<12;n++) {
+            SwipeLift s=portraitStroke(600,323,1262,true);
+            s.pause(true);
+            if (n!=0) assertTrue(s.project(42,0,0,1200,1920,250));
+            if (n==1) s.rejectWrite();
+            if (n==2) s.move(350,1288,279);
+            s.releaseAt(n==3 ? 395 : 364,n==4 ? 1240 : 1292,290,false,false,n!=5);
+            s.paceLeft(n==6 ? 2 : 0,n==7 ? 90 : 60,n==8 ? 0 : 1,n!=9);
+            if (n==10) s.rejectWrite();
+            s.destination(n!=11);
+            assertFalse("case "+n,s.columnSeam());
+            if (n==11) assertFalse(s.canBridge(42));
+        }
+    }
+
+    @Test public void smallUprightReleaseRetreatUsesThePaintedOriginButNotTheFastClock() {
+        for (boolean sample:new boolean[]{true,false}) {
+            SwipeLift s=portraitStroke(600,323,1262,true);
+            s.pause(true);
+            if (sample) s.original(331,1280,175,180);
+            assertTrue(s.project(42,0,0,1200,1920,250));
+            float x=s.tx+s.crop.pad,y=s.ty;
+            s.releaseAt(364,1292,290,false,false,true);
+            assertEquals(0,s.corner);
+            assertTrue(s.withinTile(364,1292,364,1292,365,1293));
+            s.paceLeft(0,60,1,true);
+            s.destination(true);
+            assertFalse(s.leftClock());
+            assertEquals(SwipeLift.SHORT_MS,s.landingMs());
+            assertTrue(s.columnSeam());
+            assertTrue(s.project(42,30,20,1000,1440,290));
+            assertEquals(x,30+s.tx+s.crop.pad,.001f);
+            assertEquals(y,20+s.ty,.001f);
+            for (int i=1;i<=118;i++) {
+                assertTrue(s.project(42,30,20,1000,1440,290+i));
+                float u=30+s.tx+s.crop.pad,v=20+s.ty;
+                assertTrue(u<=x+.001f && v<=y+.001f);
+                x=u; y=v;
+            }
+            assertEquals(21,x,.01f);
+            assertEquals(70,y,.01f);
         }
     }
 
