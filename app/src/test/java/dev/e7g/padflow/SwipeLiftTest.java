@@ -723,10 +723,49 @@ public class SwipeLiftTest {
         s.destination(false);
         assertEquals(1,s.peerAlpha(true,1,false),0);
         assertFalse(s.previewGrid(1));
-        for (long at:new long[]{139,280,320}) {
+        for (long at:new long[]{139,321,365}) {
             SwipeLift late=tick(1,at);
             assertTrue(late.project(23,0,0,1920,1200,at+1));
             assertFalse(late.previewGrid(1));
+        }
+    }
+
+    @Test public void laterCompactProjectionCutsOnlyTheGridNotThePauseClock() {
+        for (int sign:new int[]{-1,1}) for (long at:new long[]{280,307,320}) {
+            SwipeLift s=tick(sign,at);
+            assertFalse(s.previewGrid(1));
+            assertTrue(s.project(23,0,0,1920,1200,at+1));
+            assertTrue(s.previewGrid(1));
+            assertFalse(s.previewGrid(3));
+            assertEquals(s.pauseDue(),s.promptDue(1));
+            assertEquals(s.pauseDue(),s.stillCheck(1));
+            assertFalse(s.canLead(1,at+33,true,60));
+            assertFalse(s.ready(at+168));
+            s.releaseAt(960+sign*288,748,at+168,false,false);
+            assertFalse(s.previewGrid(1));
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void latePreviewRevokesOnRetreatOrFailedProjectionAndNeverOwnsTheDestination() {
+        for (int mode=0;mode<5;mode++) {
+            SwipeLift s=tick(-1,307);
+            assertTrue(s.project(23,0,0,1920,1200,310));
+            assertTrue(s.previewGrid(1));
+            switch (mode) {
+                case 0 -> s.move(960,748,343);
+                case 1 -> s.rejectWrite();
+                case 2 -> { s.pause(true); s.pause(false); }
+                case 3 -> s.move(1248,748,343);
+                case 4 -> {
+                    s.pause(true);
+                    s.releaseAt(672,748,475,false,false);
+                    assertEquals(0,s.corner);
+                    s.destination(false);
+                    assertEquals(1,s.peerAlpha(true,1,true),0);
+                }
+            }
+            assertFalse(s.previewGrid(1,0));
         }
     }
 
