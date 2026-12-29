@@ -1075,7 +1075,8 @@ final class SwipeLift {
         portraitFlush=portraitRim=portraitRelease=false;
         portraitStart=Float.NaN;
         pin=Pin.NONE;
-        original=columnSample=false;
+        original=columnSample=thumbSample=false;
+        releaseBlocks=releaseProof=0;
         id=corner=-1;
         edgeSide=-1;
         lastPosition=stillSince=guideAt=promptedAt=-1;
@@ -1108,7 +1109,7 @@ final class SwipeLift {
         }
         quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS && closeStep(px,py);
-        original=columnSample=false;
+        original=columnSample=thumbSample=false;
         float lane=trackReach(px,py,time,greenLeft);
         x=px; y=py; lastPosition=time;
         float up=oy-y;
@@ -1512,10 +1513,18 @@ final class SwipeLift {
         return amount;
     }
 
-    boolean ready(long now) {
-        return paused && anchored && corner>=0 && (now-entered>=dwellMs() ||
-                (promptedAt>=0 && now>=promptedAt));
+    private boolean dwelt(long now) {
+        return now-entered>=dwellMs() || (promptedAt>=0 && now>=promptedAt);
     }
+
+    boolean ready(long now) {
+        return paused && anchored && corner>=0 && dwelt(now);
+    }
+
+    // Capture the individual blockers before finishRelease clears the corner.
+    // No coordinates or task identities are needed to distinguish them.
+    private int releaseBlocks;
+    int releaseBlocks() { return releaseBlocks; }
 
     // Physical pager edges, not drop sides: a rightward pull stretches
     // the left edge. Never release a second edge or an unrelated overscroll.
@@ -1550,12 +1559,14 @@ final class SwipeLift {
     // A resampled MOVE may extrapolate past the last real point. Only
     // compare its immediate physical predecessor to UP, never to the pause
     // detector. The next MOVE invalidates this one-sample observation.
-    private boolean original,columnSample;
+    private boolean original,columnSample,thumbSample;
+    private int releaseProof;
+    int releaseProof() { return releaseProof; }
     private float originalX,originalY;
     boolean hasOriginal() { return original; }
 
     void original(float px,float py,long sample,long time) {
-        original=columnSample=false;
+        original=columnSample=thumbSample=false;
         if (!live() || released || corner<0 || time!=lastPosition || sample<0 ||
                 time<sample || time-sample>12 || !(px>=0 && px<width && py>=0)) return;
         float edge=corner==0 ? px : width-px;
@@ -1569,6 +1580,24 @@ final class SwipeLift {
                 px>=x && py>=y && closeStep(px,py) && reach(px,py,origin,width,height,density)==1) {
             originalX=px; originalY=py; columnSample=true;
         }
+        // For a short central diagonal, compare the final UP with the
+        // actual sample immediately before Android's predicted endpoint.
+        // Both points must already be inside the same fully acquired lane.
+        if (quick && !rolling && sample<time && centralStroke(origin,width,height,density) &&
+                LiftCue.compactLane(width,height,radius) && lastPosition==stillSince &&
+                (corner==0 ? px>=x && px<width*.5f : px<=x && px>width*.5f) &&
+                py>=y && closeStep(px,py) && reach(px,py,origin,width,height,density)==1) {
+            originalX=px; originalY=py; thumbSample=true;
+        }
+    }
+
+    private boolean sameThumbStop(float px,float py,long time) {
+        if (!thumbSample || !compactHold || !quick || rolling || renewed ||
+                promptedAt<lastPosition || time<promptedAt || time-entered>=dwellMs() ||
+                !ready(time) || !closeStep(px,py) || reach(px,py,origin,width,height,density)!=1)
+            return false;
+        float dx=px-originalX,dy=py-originalY,slop=6*density;
+        return dx*dx+dy*dy<=slop*slop;
     }
 
     // Both the painted grip and the physical UP must be within one slop
@@ -1708,8 +1737,20 @@ final class SwipeLift {
                         (upright || LiftCue.compactLane(width,height,radius))));
         boolean outward=elapsed>0 && elapsed<=64 && py<fromY &&
                 (side==0 ? px<fromX : px>fromX);
+        long grant=promptedAt;
+        boolean stopped=sameThumbStop(px,py,time);
+        releaseProof=(thumbSample ? 1 : 0) | (grant>=0 ? 2 : 0) | (ready(time) ? 4 : 0);
         move(px,py,time,time,greenLeft);
         if (!live()) return false;
+        // Keep only the existing prompt, never the old pose, pause or
+        // corner. The real UP and Quickstep still decide the destination.
+        if (grant>=0 && promptedAt<0) {
+            releaseProof|=8;
+            if (stopped && corner==side && !rolling && following && paused) {
+                promptedAt=grant;
+                releaseProof|=16;
+            }
+        }
         physicalHold=physicalQuiet && corner==0 && !compactHold && stillSince==time;
         held=held && corner==side && mix==1 && (stillSince==time || pin==Pin.RIM);
         if (held) { x=fromX; y=fromY; }
@@ -1764,6 +1805,8 @@ final class SwipeLift {
         if (!live() || released) return;
         upAt=time;
         released=true;
+        releaseBlocks=(paused ? 0 : 1) | (anchored ? 0 : 2) | (corner>=0 ? 0 : 4) |
+                (corner<0 || dwelt(time) ? 0 : 8);
         if (!ready(time) || !anchored) corner=-1;
         else if (quick && following && mix==1 && currentReach()>=.999f && time-begun<=365)
             landingMs=SHORT_MS;

@@ -343,6 +343,8 @@ final class SwipeEntry {
             if (QUICK_GUIDE && lift.quickReach())
                 next.setAsynchronous(true);
             waitingForStill=main.sendMessageAtTime(next,due);
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.stillWait",due-SystemClock.uptimeMillis());
         }
     }
 
@@ -355,6 +357,8 @@ final class SwipeEntry {
         long now=SystemClock.uptimeMillis();
         if (handler==null || consumer==null || finishing || !shown) return;
         long ordinary=lift.pauseDue();
+        if (android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.stillCheck",ordinary<0 ? -999 : now-ordinary);
         if (ordinary<0 || !QUICK_GUIDE) return;
         boolean prompt=ordinary>now;
         boolean lead=false;
@@ -376,8 +380,12 @@ final class SwipeEntry {
             }
         }
         if (!prompt) checkedDue=ordinary;
-        if ((!prompt && !lift.canAskPause(now)) || !hint.drewTargets()) return;
+        if ((!prompt && !lift.canAskPause(now)) || !hint.drewTargets()) {
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.stillGate",1);
+            return;
+        }
         try {
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.stillGate",2);
             if (!valid() || getObjectField(consumer,"mInteractionHandler")!=handler ||
                     getObjectField(handler,"mGestureState")!=gesture ||
                     endTarget(gesture)!=null ||
@@ -389,6 +397,7 @@ final class SwipeEntry {
                     OverviewEntry.isModal(overview)) return;
             if (runningCard(overview)!=card || !OverviewEntry.sameTask(card,task)) return;
             Object detector=getObjectField(consumer,"mMotionPauseDetector");
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.stillGate",3);
             if (detector==null || getBooleanField(detector,"mDisallowPause") ||
                     getBooleanField(detector,"mMakePauseHarderToTrigger") ||
                     getBooleanField(detector,"mIsTrackpadGesture") ||
@@ -397,10 +406,12 @@ final class SwipeEntry {
             if (listener==null || !listener.getClass().getName().equals(Q+"AbsSwipeUpHandler$2") ||
                     getObjectField(listener,"this$0")!=handler) return;
             Object alarm=getObjectField(detector,"mForcePauseTimeout");
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.stillGate",4);
             if (alarm!=null && alarm.getClass().getName().equals("com.android.launcher3.Alarm") &&
                     SwipeLift.ordinaryAlarm(SystemClock.uptimeMillis(),getLongField(alarm,"mAlarmTriggerTime"),
                             (long)callMethod(alarm,"getLastSetTimeout"),(boolean)callMethod(alarm,"alarmPending"))) {
                 callMethod(alarm,"setAlarm",0L);
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.stillGate",5);
                 checkedDue=ordinary;
                 if (prompt) lift.promptRequested(now);
             }
@@ -691,6 +702,8 @@ final class SwipeEntry {
                     if (handler!=getObjectField(p.thisObject,"this$0")) return;
                     boolean retry=lift.pauseChanged((boolean)p.args[0],signalled && shown && consumer!=null,
                             SystemClock.uptimeMillis());
+                    if (android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter("PadFlow.stillGrant",(boolean)p.args[0] ? 1 : 0);
                     if (retry) trackStill();
                     if (lift.corner<0) hint.point(lastX,lastY,lift,false);
                     signal();
@@ -1630,6 +1643,8 @@ final class SwipeEntry {
             // delays Quickstep's first opportunity to submit the release.
             if (android.os.Trace.isEnabled()) {
                 android.os.Trace.setCounter("PadFlow.liftDrop",lift.corner);
+                android.os.Trace.setCounter("PadFlow.liftBlocks",lift.releaseBlocks());
+                android.os.Trace.setCounter("PadFlow.liftProof",lift.releaseProof());
                 android.os.Trace.setCounter("PadFlow.liftGreen",green ? 1 : 0);
                 if (heldLeft && !shortTrip) {
                     android.os.Trace.setCounter("PadFlow.heldGate",gate);

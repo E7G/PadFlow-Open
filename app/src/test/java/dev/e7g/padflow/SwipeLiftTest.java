@@ -811,6 +811,46 @@ public class SwipeLiftTest {
         }
     }
 
+    private SwipeLift predictedThumb(int sign,int variant) {
+        SwipeLift s=tick(sign,181);
+        s.move(960+sign*296,735,190);
+        if (variant!=1) s.original(960+sign*288,748,variant==2 ? 176 : 185,190);
+        assertTrue(s.project(23,0,0,1920,1200,201));
+        assertTrue(s.canLead(1,224,true,60));
+        if (variant!=3) s.promptRequested(224);
+        if (variant!=4) s.pause(true);
+        return s;
+    }
+
+    @Test public void physicalStopPreservesOnlyAnAlreadyEarnedPrompt() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=predictedThumb(sign,0);
+            assertTrue(s.ready(227));
+            s.releaseAt(960+sign*288,748,227,false,false);
+            assertEquals(31,s.releaseProof());
+            assertEquals(0,s.releaseBlocks());
+            assertEquals(sign<0?0:1,s.corner);
+            s.destination(false);
+            assertEquals(-1,s.corner);
+            s.clear();
+            assertEquals(0,s.releaseProof());
+        }
+    }
+
+    @Test public void missingEvidenceRetreatAndQueuedUpCannotKeepPrompt() {
+        for (int v=1;v<=11;v++) {
+            SwipeLift s=predictedThumb(-1,v);
+            if (v==5) s.move(664,735,225);
+            if (v==6) s.rejectWrite();
+            if (v==7) { s.pause(false); s.pause(true); }
+            s.releaseAt(v==8 ? 960 : v==9 ? 1248 : 672,v==10 ? 760 : 748,
+                    v==11 ? 223 : 227,false,false);
+            assertEquals("case "+v,-1,s.corner);
+            assertNotEquals(0,s.releaseBlocks());
+            assertEquals(0,s.releaseProof()&16);
+        }
+    }
+
     @Test public void shortDiagonalArmsBothDirectionsAndCancelsAtCentre() {
         for (int dir:new int[]{-1,1}) {
             SwipeLift s=new SwipeLift();
