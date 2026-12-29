@@ -602,7 +602,7 @@ final class SwipeLift {
     void rejectWrite() {
         retireNear();
         columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false;
-        columnRetreat=columnSeam=false;
+        columnRetreat=columnSeam=seamFrames=false;
     }
     // An already docked clover tile may request ONE render-commit callback
     // before settle. Never qualify a moving tile by its wall clock alone.
@@ -684,7 +684,8 @@ final class SwipeLift {
         // Keep the original per-step pixel budget on longer turns.
         float limit=columnTurn ? turnLimit : .20f;
         if (remaining>=.5f && target-reachProgress>limit && timed && paged &&
-                (columnTurn || directOpening || projectedReach || portraitHold || wideLeft || fastLeft()) && !settled && !taken) {
+                (columnTurn || directOpening || projectedReach || portraitHold || wideLeft ||
+                        fastLeft() || columnSeam()) && !settled && !taken) {
             float extra=(target-reachProgress-limit)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
         }
@@ -712,13 +713,13 @@ final class SwipeLift {
     // A single next-frame opportunity. A real projection (from either
     // simulator) wins. Never move a paused, canceled or superseded task.
     boolean watchOpening() {
-        return leftClock() || reachClock() && (portraitHold || landingMs<SHORT_MS);
+        return leftMotion() || reachClock() && (portraitHold || landingMs<SHORT_MS);
     }
 
     boolean needsOpeningFrame(int task,long frame) {
         boolean held=portraitHold && reachClock() && projectedReach && canBridge(task) &&
                 !settled && !taken && rightReach() && waitForLanding();
-        boolean left=leftClock() && canBridge(task) && !settled && !taken;
+        boolean left=leftMotion() && canBridge(task) && !settled && !taken;
         return timed && paged && (left || held || rapidReach(task)) && reachFrame==upAt &&
                 frame>upAt && frame-upAt<=24;
     }
@@ -827,7 +828,7 @@ final class SwipeLift {
     // simulators, but no rightward grip correction or early staging.
     // Only use a real compact MOVE before this UP.
     private boolean leftPaced,leftReleaseGrip,physicalHold,wideLeft;
-    private boolean columnRetreat,columnSeam;
+    private boolean columnRetreat,columnSeam,seamFrames;
     private int quietLeft=-1;
     // The real UP can retire a quiet MOVE (6 dp slop), even with the
     // same green destination. This fact affects motion only, not dwell.
@@ -836,6 +837,9 @@ final class SwipeLift {
     boolean hasColumnSample() { return columnSample; }
     boolean retainedLeftGrip() { return leftPaced && leftReleaseGrip; }
     boolean columnSeam() { return columnSeam && leftTarget(); }
+    // The seam can use the host's frame time but never its fast-trip
+    // eligibility. Duration, page credit and capture keep their own gates.
+    boolean leftMotion() { return leftClock() || (seamFrames && recents && columnSeam()); }
     void paceLeft(int rotation,float hz,float scale,boolean green) {
         if (!green || !released || recents || settled || !leftTarget() || !quick || !following ||
                 coverage!=1 || mix!=1 || !ready(upAt) ||
@@ -845,7 +849,8 @@ final class SwipeLift {
                 !(hz>=59 && hz<=61) || scale!=1) return;
         if (!leftGripReady()) {
             columnSeam=columnRetreat && rotation==0 && currentReach()==1;
-            return; // Visual origin only: no clock, overlap or settle credit.
+            if (columnSeam) reachFrame=upAt;
+            return; // No speed or settle credit from the release sample.
         }
         reachFrame=upAt;
         leftPaced=true;
@@ -1156,7 +1161,7 @@ final class SwipeLift {
         columnGrip=-1;
         quietLeft=-1;
         leftPaced=leftReleaseGrip=physicalHold=reachPaced=portraitHold=wideLeft=directOpening=false;
-        columnRetreat=columnSeam=false;
+        columnRetreat=columnSeam=seamFrames=false;
         openingFloor=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
@@ -1307,7 +1312,7 @@ final class SwipeLift {
             reachProgress=reachStep(columnProgress(now-upAt));
             return reachProgress;
         }
-        if (leftClock()) {
+        if (leftMotion()) {
             // Both simulators can write in one frame. Do not charge a
             // late step twice, or replay it at an earlier timestamp.
             if (now<=reachFrame) return reachProgress;
@@ -1336,7 +1341,14 @@ final class SwipeLift {
             // original clock. A missing target still expires on time.
             int hold=!recents && waitForLanding() ? 32 : 0;
             float t=Math.min(1,Math.max(0,(now-upAt-hold)/(float)(landingMs-hold)));
-            return t*t*(3-2*t);
+            float target=t*t*(3-2*t);
+            if (!recents || !columnSeam()) return target;
+            // Late host: stay on uptime and the original smoothstep. Count
+            // each pose once and spread only excess early displacement.
+            if (now<=reachFrame) return reachProgress;
+            reachFrame=now;
+            reachProgress=reachStep(target);
+            return reachProgress;
         }
         edgeFrame=Math.max(edgeFrame,now);
         return ramped(edgeFrame-upAt,EDGE_MS,16,0);
@@ -1370,7 +1382,7 @@ final class SwipeLift {
     // Trace the pose actually used by the monotonic simulator clock, not
     // the caller's possibly older timestamp. Never evidence of presentation.
     int directAge() {
-        return directOpening && !columnTurn && (leftClock() || reachClock())
+        return directOpening && !columnTurn && (leftMotion() || reachClock())
                 ? (int)(reachFrame-upAt) : -1;
     }
 
@@ -1554,7 +1566,7 @@ final class SwipeLift {
                 }
             }
         }
-        if (landing==1) dockPose=leftClock() ? reachFrame : now;
+        if (landing==1) dockPose=leftMotion() ? reachFrame : now;
         return true;
     }
 
@@ -1974,6 +1986,9 @@ final class SwipeLift {
     long alignSettle(int task,long duration,long now,float animatorScale) {
         if (!alignable(task,duration,now,animatorScale)) return duration;
         timed=true;
+        // The ordinary 118 ms seam used to miss the first host update.
+        // Join only before motion, within the existing opening deadline.
+        seamFrames=columnSeam() && paged && reachFrame==upAt && now-upAt<=24;
         return pageDuration();
     }
 

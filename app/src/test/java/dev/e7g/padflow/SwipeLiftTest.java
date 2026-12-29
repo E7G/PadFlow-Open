@@ -3383,6 +3383,102 @@ public class SwipeLiftTest {
         }
     }
 
+    private SwipeLift uprightRetreat() {
+        SwipeLift s=portraitStroke(600,323,1262,true);
+        s.pause(true);
+        s.original(331,1280,175,180);
+        assertTrue(s.project(42,0,0,1200,1920,250));
+        s.releaseAt(364,1292,290,false,false,true);
+        s.paceLeft(0,60,1,true);
+        s.destination(true);
+        assertTrue(s.columnSeam());
+        return s;
+    }
+
+    @Test public void seamOpeningUsesOneHostFrameWithoutEarlierHandoff() {
+        SwipeLift s=uprightRetreat();
+        assertFalse(s.watchOpening());
+        assertEquals(118,s.alignPage(42,330,298,1,false));
+        assertFalse(s.watchOpening());
+        assertEquals(118,s.alignSettle(42,330,300,1));
+        assertTrue(s.watchOpening());
+        assertFalse(s.needsOpeningFrame(41,302));
+        assertFalse(s.needsOpeningFrame(42,290));
+        assertFalse(s.needsOpeningFrame(42,315));
+        assertTrue(s.needsOpeningFrame(42,302));
+        float start=s.ty;
+        assertTrue(s.project(42,0,0,1200,1920,302));
+        float y=s.ty;
+        assertTrue(start-y>46 && start-y<66);
+        assertFalse(s.needsOpeningFrame(42,305));
+        for (int dt:new int[]{12,9,12}) {
+            assertTrue(s.project(42,0,20,1200,1920,290+dt));
+            assertEquals(y,20+s.ty,.001f);
+        }
+        for (int dt=13;dt<=118;dt++) {
+            assertTrue(s.project(42,0,0,1200,1920,290+dt));
+            assertTrue(s.ty<=y+.001f);
+            y=s.ty;
+        }
+        assertEquals(70,y,.001f);
+        assertFalse(s.leftClock());
+        assertFalse(s.canCommitReach(42,408));
+        assertFalse(s.canStageLeft(42,408,0,true));
+        assertTrue(s.settle(42,true,410));
+        assertTrue(s.canStageLeft(42,410,0,true));
+    }
+
+    @Test public void seamOpeningRequiresBothEarlyHostReceiptsBeforeMotion() {
+        for (int n=0;n<9;n++) {
+            SwipeLift s=uprightRetreat();
+            if (n!=0) s.alignPage(42,330,298,1,n==1);
+            if (n==2) assertTrue(s.project(42,0,0,1200,1920,299));
+            if (n!=3) s.alignSettle(n==4 ? 41 : 42,330,n==5 ? 315 : 300,n==6 ? .5f : 1);
+            if (n==7) s.rejectWrite();
+            if (n==8) s.destination(false);
+            assertFalse("case "+n,s.watchOpening());
+            assertFalse("case "+n,s.needsOpeningFrame(42,302));
+            assertFalse(s.leftClock());
+        }
+    }
+
+    @Test public void lateSeamSpreadsAnOversizedFirstStepWithoutChangingTheDeadline() {
+        for (int dt:new int[]{32,38,41,49,60}) {
+            SwipeLift s=uprightRetreat();
+            s.alignPage(42,330,313,1,false);
+            s.alignSettle(42,330,318,1);
+            assertFalse(s.watchOpening());
+            float start=s.ty;
+            assertTrue(s.project(42,0,0,1200,1920,290+dt));
+            float first=(start-s.ty)/(start-70);
+            float t=dt/118f,base=t*t*(3-2*t);
+            assertEquals(dt<=59 ? Math.min(base,Math.max(.2f,base-.14f*(1-base))) : base,first,.0001f);
+            float prev=s.ty;
+            for (int age=dt;age<=118;age++) {
+                assertTrue(s.project(42,30,40,1050,1600,290+age));
+                float y=40+s.ty;
+                assertTrue(y<=prev+.001f);
+                if (age==dt) assertEquals(prev,y,.001f);
+                prev=y;
+            }
+            assertEquals(70,prev,.001f);
+            assertEquals(118,s.pageDuration());
+            assertFalse(s.leftClock());
+            assertFalse(s.canStageLeft(42,408,0,true));
+        }
+    }
+
+    @Test public void lateSeamNeverChargesProgressBeforeBothReceipts() {
+        for (int n=0;n<3;n++) {
+            SwipeLift s=uprightRetreat();
+            if (n!=0) s.alignPage(42,330,313,1,false);
+            if (n!=1) s.alignSettle(42,330,318,1);
+            if (n==2) s.rejectWrite();
+            assertTrue(s.project(42,0,0,1200,1920,328));
+            assertEquals(0,s.reachCorrection());
+        }
+    }
+
     @Test public void portraitLeftClockNeverReusesARightProjection() {
         SwipeLift s=portraitStroke(600,331,1280,true);
         s.pause(true);

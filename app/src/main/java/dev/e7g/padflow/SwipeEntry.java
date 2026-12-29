@@ -847,13 +847,13 @@ final class SwipeEntry {
                     mapped.set(clip);
                     if (!transform.mapRect(mapped)) return;
                     dirty=false;
-                    long clock=lift.paced() || lift.reachClock() || lift.leftClock() || lift.turning()
+                    long clock=lift.paced() || lift.reachClock() || lift.leftMotion() || lift.turning()
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
                     if (lift.turning() && lift.releaseAge(clock)<=72 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.columnStep",lift.releaseAge(clock));
-                    if ((lift.leftClock() || ((greenReach || lift.heldUpright()) && lift.reachClock())) &&
+                    if ((lift.leftMotion() || ((greenReach || lift.heldUpright()) && lift.reachClock())) &&
                             lift.releaseAge(clock)<=32 &&
                             android.os.Trace.isEnabled()) {
                         android.os.Trace.setCounter("PadFlow.liftAge",lift.releaseAge(clock));
@@ -861,7 +861,7 @@ final class SwipeEntry {
                         int direct=lift.directAge();
                         if (direct>=0) android.os.Trace.setCounter("PadFlow.directAge",direct);
                     }
-                    if ((lift.reachClock() || lift.leftClock()) && lift.reachCorrection()>0 &&
+                    if (lift.reachCorrection()>0 && (lift.reachClock() || lift.leftClock() || lift.columnSeam()) &&
                             android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());
                     // The host copies this matrix into its own SurfaceTransaction.
