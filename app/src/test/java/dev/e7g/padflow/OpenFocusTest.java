@@ -51,6 +51,27 @@ public class OpenFocusTest {
         assertFalse(f.matchesReveal(0,888));
     }
 
+    @Test public void onlyTheAcceptedChangeCanReplayTheSubmittedRevealHeight() {
+        OpenFocus.Front f=new OpenFocus.Front(5,0,-70,429,112f/718,112f/888);
+        float sx=114f/718;
+        f.submit(-68,426,sx,sx,741);
+        assertEquals(888,f.changeHeight(a,741,888));
+        assertTrue(f.accept(a,false,35,0));
+        assertEquals(888,f.changeHeight(b,741,888));
+        assertEquals(888,f.changeHeight(null,741,888));
+        assertEquals(888,f.changeHeight(a,0,888));
+        assertEquals(888,f.changeHeight(a,790,888));
+        assertEquals(741,f.changeHeight(a,741,888));
+        assertEquals(118,Math.round(sx*f.changeHeight(a,741,888)));
+        assertEquals(141,Math.round(sx*888));
+        f.submit(-55,408,.18f,.18f,856);
+        assertEquals(888,f.changeHeight(a,741,888));
+        assertEquals(856,f.changeHeight(a,856,888));
+        f.submit(21,347,.312f,.312f);
+        assertEquals(888,f.changeHeight(a,856,888));
+        assertTrue(f.accept(a,true,55,0));
+    }
+
     @Test public void frontRejectsStaleOrRotatedPressAndBadTransform() {
         OpenFocus.Front f=new OpenFocus.Front(20,1,645,49,.88f,.88f);
         assertFalse(f.accept(null,false,21,1));

@@ -231,6 +231,17 @@ final class ShellHandoff {
                 Object fit=((List<?>)callMethod(copy,"getChanges")).get(i);
                 Rect target=new Rect((Rect)callMethod(c,"getEndAbsBounds"));
                 target.offsetTo(pose.x,pose.y);
+                // DefaultTransitionHandler re-crops the leash AFTER our
+                // start transaction edits. Use the submitted local height
+                // on both ends of this private, same-size focus CHANGE.
+                if (held!=null) {
+                    int height=w.heldHeight(c,target.height());
+                    if (height!=target.height()) {
+                        target.bottom=target.top+height;
+                        if (android.os.Trace.isEnabled())
+                            android.os.Trace.setCounter("PadFlow.frontBounds",height);
+                    }
+                }
                 callMethod(fit,"setStartAbsBounds",target);
                 callMethod(fit,"setEndAbsBounds",target);
                 callMethod(fit,"setEndRelOffset",pose.x,pose.y);

@@ -2887,6 +2887,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         else pressFront=null;
     }
 
+    int heldHeight(Object change,int full) {
+        return pressFront!=null && tabClipped && m.revealMini() && launchFrame==null &&
+                bounds.height()==full ? pressFront.changeHeight(change,imeCrop,full) : full;
+    }
+
     // The reorder requested on DOWN can arrive after OPEN finished.
     // A same-bounds CHANGE can still reset the leash at BOTH ends.
     Point reorderGrab(RunningTaskInfo info,Object change,SurfaceControl.Transaction tx,boolean end) {

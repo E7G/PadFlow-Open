@@ -150,6 +150,13 @@ final class OpenFocus {
             return reveal>0 && reveal<full && reveal==crop && sx>0 && sx==sy;
         }
 
+        // Only the CHANGE whose start transaction we just corrected may
+        // inherit this clip. Other transitions see native task bounds.
+        int changeHeight(Object change,int crop,int full) {
+            return change!=null && owner!=null && owner.get()==change &&
+                    matchesReveal(crop,full) ? crop : full;
+        }
+
         boolean accept(Object change,boolean end,long now,int rotation) {
             if (change==null || turn!=rotation || turn<0 || turn>3 || !fresh(now) ||
                     !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(sx) ||
