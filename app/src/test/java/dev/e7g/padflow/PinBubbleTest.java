@@ -383,6 +383,60 @@ public class PinBubbleTest {
         assertFalse(restoringMini(true,320,1200).primeTab(60));
     }
 
+    @Test public void delayedMiniCommitsLimitMergedStepWithoutAOneFrameCatchUp() {
+        // Two adjacent unacknowledged transactions, then the fourth
+        // pulse. A delayed commit is not a display acknowledgement.
+        for (boolean right:new boolean[]{true,false}) {
+            Motion m=restoringMini(right,633,1057);
+            assertTrue(m.primeTab(60));
+            assertFalse(m.watchTap());
+            MiniTap.Launch pending=m.tapLaunch;
+            assertNotNull(pending);
+            float prev=m.x,dir=right ? -1 : 1,first=0;
+            long[] stamps={10_500_000L,27_100_000L,43_800_000L,60_800_000L,
+                    77_400_000L,94_000_000L,110_700_000L,127_400_000L};
+            for (int i=0;i<stamps.length;i++) {
+                long time=stamps[i],now=time+1_000_000L;
+                m.stepTabFrame(time,now);
+                float dx=(m.x-prev)*dir;
+                assertTrue(dx>0);
+                if (i==0) first=m.x;
+                if (i==2 || i==3) assertTrue(dx<10);
+                if (i==3) assertTrue((m.x-first)*dir<41);
+                if (i>=4) assertTrue(dx<29);
+                if (m.watchTap() && pending.sent(now)==null) m.tapLaunch=null;
+                prev=m.x;
+            }
+            assertNull(m.tapLaunch);
+            m.stepTabFrame(264_000_000L,265_000_000L);
+            assertTrue(m.restoringTab());
+            m.stepTabFrame(265_000_000L,266_000_000L);
+            at(m,m.projectedX,m.projectedY,m.projectedScale);
+            assertFalse(m.restoringTab());
+        }
+    }
+
+    @Test public void promptMiniReceiptsKeepTheSpringAndNeverOwnANewGesture() {
+        Motion m=restoringMini(true,633,1057),control=restoringMini(true,633,1057);
+        assertTrue(m.primeTab(60));
+        assertTrue(control.primeTab(60));
+        assertNotNull(m.tapLaunch);
+        MiniTap.Launch.Receipt late=null;
+        for (long t=11_000_000L;t<55_000_000L;t+=16_666_667L) {
+            m.stepTabFrame(t,t+1_000_000L);
+            control.stepTabFrame(t,t+1_000_000L);
+            at(m,control.x,control.y,control.scale);
+            assertTrue(m.watchTap());
+            late=m.tapLaunch.sent(t+1_000_000L);
+            if (t<40_000_000L) late.commit();
+        }
+        m.begin();
+        late.commit();
+        assertNull(m.tapLaunch);
+        assertFalse(m.watchTap());
+        assertFalse(launchTab(true).watchTap());
+    }
+
     @Test public void miniAspectDoesNotReleaseItsHeightInOnePulse() {
         Motion m=restoringMini(false,633,1057);
         for (int i=0;i<=80;i++) {

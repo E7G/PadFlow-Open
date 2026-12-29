@@ -12,7 +12,7 @@ final class Motion {
     private float startX, startY, startScale, targetX, targetY, targetScale;
     private long startNs, durationNs;
     private boolean tabPrimed;
-    private long tabPulse,tabLead;
+    private long tabPulse,tabLead,tabSpan,tabSample;
     private float tabProgress;
     private static final long FRAME_60=16_666_667L, LINKED_MISS=10_400_000L;
     private Linked linked;
@@ -1298,7 +1298,8 @@ final class Motion {
         tabPrimed=true;
         tabProgress=spring(tabHead(),durationNs);
         place(tabProgress);
-        tabLead=-1;
+        if (mode==Mode.MINI) tapLaunch=new MiniTap.Launch();
+        tabSample=tabHead();
         tabPulse=Long.MIN_VALUE;
         return true;
     }
@@ -1314,18 +1315,35 @@ final class Motion {
         long elapsed=pulse-startNs;
         if (elapsed>=durationNs) { landAnimation(); return; }
         if (elapsed<=-FRAME_60 || receipt<startNs) return;
+        if (tabPulse==Long.MIN_VALUE) {
+            tabLead=Math.max(0,FRAME_60-elapsed);
+            tabSpan=durationNs-FRAME_60+tabLead;
+        }
         tabPulse=pulse;
-        if (tabLead<0) tabLead=Math.max(0,FRAME_60-elapsed);
-        long lead=tabLead*(durationNs-elapsed)/(durationNs-FRAME_60+tabLead);
+        long remaining=durationNs-elapsed;
+        long lead=tabLead*remaining/tabSpan;
         long sample=Math.min(receipt-startNs+FRAME_60,elapsed+lead);
+        // Two pending updates can merge with this one. Share one beat
+        // across the three, without waiting for a compositor callback.
+        // Re-anchor the remaining curve so the next frame does not jump.
+        if (tapLaunch!=null && remaining>=8*FRAME_60 && tapLaunch.pressure(receipt) &&
+                sample>tabSample+FRAME_60/3) {
+            sample=tabSample+FRAME_60/3;
+            tabLead=sample-elapsed;
+            tabSpan=remaining;
+        }
+        tabSample=Math.max(tabSample,sample);
         // Same critical spring and peak-step bound as a late room pulse.
-        tabProgress=roomStep(Math.max(tabHead(),sample),durationNs,tabProgress,RoomCurve.SPRING);
+        tabProgress=roomStep(tabSample,durationNs,tabProgress,RoomCurve.SPRING);
         place(tabProgress);
     }
 
     boolean startingTap() { return tapFraction==0 && animating(); }
     boolean restoringTap() { return tapFraction>=0 && animating(); }
-    boolean watchTap() { return tapLaunch!=null && tapFraction>.004f && animating(); }
+    boolean watchTap() {
+        return tapLaunch!=null && animating() && (tapFraction>.004f ||
+                (tabPrimed && mode==Mode.MINI && tabPulse!=Long.MIN_VALUE));
+    }
 
     // Only real display callbacks consume a step. Absolute seeks (including
     // animation-disabled completion) retain their original semantics.
