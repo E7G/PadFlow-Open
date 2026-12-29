@@ -673,6 +673,63 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void previewOnlyHidesAfterARealCompactProjectionAndCannotGrantDrop() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=tick(sign,181);
+            assertFalse(s.previewGrid(1));
+            assertTrue(s.project(23,0,0,1920,1200,190));
+            assertTrue(s.previewGrid(1));
+            assertFalse(s.previewGrid(0));
+            assertFalse(s.previewGrid(3));
+            assertTrue(s.peerAlpha(false,1,false)>0);
+            assertEquals(215,s.stillCheck(1));
+            assertFalse(s.ready(280));
+            s.releaseAt(960+sign*288,748,280,false,false);
+            assertFalse(s.previewGrid(1));
+            assertEquals(-1,s.corner);
+            s.destination(true);
+            assertFalse(s.quietChrome(true));
+        }
+    }
+
+    @Test public void previewStopsOnRetreatInvalidWriteOrRevokedPause() {
+        for (int mode=0;mode<6;mode++) {
+            SwipeLift s=tick(-1,181);
+            assertTrue(s.project(23,0,0,1920,1200,190));
+            assertTrue(s.previewGrid(1));
+            switch (mode) {
+                case 0 -> s.move(960,748,212);
+                case 1 -> s.rejectWrite();
+                case 2 -> { s.pause(true); s.pause(false); }
+                case 3 -> s.clear();
+                case 4 -> s.move(1248,748,215);
+                case 5 -> s.project(24,0,0,1920,1200,215);
+            }
+            assertFalse(s.previewGrid(1));
+        }
+    }
+
+    @Test public void previewDoesNotAffectTheClockOrOverrideHostVeto() {
+        SwipeLift s=tick(1,181);
+        assertTrue(s.project(23,0,0,1920,1200,190));
+        assertTrue(s.previewGrid(1));
+        assertTrue(s.canLead(1,215,true,60));
+        s.promptRequested(215);
+        s.pause(true);
+        s.releaseAt(1248,748,226,false,false);
+        assertEquals(1,s.corner);
+        assertFalse(s.previewGrid(1));
+        assertFalse(s.quietChrome(true));
+        s.destination(false);
+        assertEquals(1,s.peerAlpha(true,1,false),0);
+        assertFalse(s.previewGrid(1));
+        for (long at:new long[]{139,280,320}) {
+            SwipeLift late=tick(1,at);
+            assertTrue(late.project(23,0,0,1920,1200,at+1));
+            assertFalse(late.previewGrid(1));
+        }
+    }
+
     @Test public void shortStopNeedsTheDrawnDirectionCurrentPoseAndDetector() {
         for (int sign:new int[]{-1,1}) {
             SwipeLift s=tick(sign,181);

@@ -319,15 +319,27 @@ final class SwipeLift {
     // A short thumb stroke can end after the direction was drawn but
     // before the usual 64 ms quiet check. Schedule by real MOVE time;
     // only the check, not a pause or a chosen destination, is earned.
-    private boolean compactHold;
+    private boolean compactHold,previewVeto;
     private long promptedAt=-1;
+
+    private boolean thumbLane(int rotation) {
+        return rotation==1 && quick && !renewed && !rolling && mix==1 &&
+                centralStroke(origin,width,height,density) && y>=height*.5f &&
+                entered-begun>=140 && stillSince>=entered && stillSince-begun<280 &&
+                reach(x,y,origin,width,height,density)==1;
+    }
+
+    // Presentation only: the host has already projected a compact task.
+    // Don't wait another traversal for the detector or infer a drop from
+    // the preview. Motion, pause loss, failed writes and UP all revoke it.
+    boolean previewGrid(int rotation) {
+        return live() && !released && !previewVeto && compactHold && anchored && fadePeers() &&
+                LiftCue.compactLane(width,height,radius) && thumbLane(rotation);
+    }
 
     long promptDue(int rotation) {
         long due=pauseDue();
-        if (due<0 || rotation!=1 || !quick || renewed || rolling || mix!=1 ||
-                !centralStroke(origin,width,height,density) || y<height*.5f ||
-                entered-begun<140 || stillSince<entered || stillSince-begun>=280 ||
-                reach(x,y,origin,width,height,density)<1) return due;
+        if (due<0 || !thumbLane(rotation)) return due;
         float u=Math.max(0,(stillSince-begun-200)/80f);
         int quiet=40+Math.round(24*u*u*(3-2*u));
         return stillSince+quiet;
@@ -1081,7 +1093,7 @@ final class SwipeLift {
         edgeSide=-1;
         lastPosition=stillSince=guideAt=promptedAt=-1;
         compactHold=false;
-        quietStep=renewed=false;
+        quietStep=renewed=previewVeto=false;
         guidePeakY=Float.NaN;
         guiding=false;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
@@ -1147,7 +1159,7 @@ final class SwipeLift {
         if (old!=corner) projectedReach=false;
         if (old!=corner) quick=reachable && corner>=0 && time>=begun && time-begun<=320;
         trackGuide(time,lastMove);
-        if (old!=corner) { entered=time; recoiling=quietStep=renewed=false; }
+        if (old!=corner) { entered=time; recoiling=quietStep=renewed=previewVeto=false; }
         if (corner<0) { stillSince=promptedAt=-1; compactHold=false; }
         else {
             float dx=px-stillX,dy=py-stillY,slop=6*density;
@@ -1483,6 +1495,7 @@ final class SwipeLift {
     // The host alone grants a pause, and can revoke it while paging.
     void pause(boolean current) {
         if (!live() || released) return;
+        if (paused && !current) previewVeto=true;
         paused=current;
         if (!current) promptedAt=-1;
         if (current) { guideAt=-1; guiding=false; }

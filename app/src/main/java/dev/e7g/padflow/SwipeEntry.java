@@ -2101,7 +2101,7 @@ final class SwipeEntry {
     private final android.view.ViewTreeObserver.OnPreDrawListener peerDraw=this::drawPeers;
     private android.view.ViewTreeObserver peerOwner;
     private float peerAlpha=1;
-    private boolean collectPeers;
+    private boolean collectPeers,previewingGrid;
     private int childCount;
 
     private float gridAlpha(boolean confirmed) {
@@ -2194,17 +2194,32 @@ final class SwipeEntry {
                 restorePeers();
                 return true;
             }
+            // Do not turn a reversible preview into a receipt for UP.
+            // Keep peerAlpha owned by the normal gesture/settle path.
+            boolean preview=QUICK_GUIDE && !finishing && !signalled && shown &&
+                    consumer!=null && lift.previewGrid(rotation);
             if (QUICK_GUIDE) {
-                quietChrome(lift.quietChrome(signalled));
+                quietChrome(preview || lift.quietChrome(signalled));
+                preview&=quiet;
                 traceChrome();
+            }
+            // The first approach scan can run while RecentsView is still
+            // invisible. Visibility does not change getChildCount(). Refresh
+            // once on entering the compact preview, not on every frame.
+            if (preview!=previewingGrid) {
+                previewingGrid=preview;
+                collectPeers|=preview;
+                if (android.os.Trace.isEnabled())
+                    android.os.Trace.setCounter("PadFlow.gridPreview",preview ? 1 : 0);
             }
             // The last live tile can arrive between the ready signal and
             // this traversal. Never schedule an extra traversal for it.
             if (!finishing && signalled && QUICK_GUIDE)
                 peerAlpha=gridAlpha(true);
+            float drawAlpha=preview ? 0 : peerAlpha;
             for (int i=peers.size()-1;i>=0;i--) {
                 Peer peer=peers.get(i);
-                if (!peer.apply(peerAlpha)) {
+                if (!peer.apply(drawAlpha)) {
                     relinquished.add(peer.view);
                     peers.remove(i);
                     peer.release();
@@ -2213,24 +2228,37 @@ final class SwipeEntry {
             if (collectPeers || childCount!=grid.getChildCount()) {
                 collectPeers=false;
                 childCount=grid.getChildCount();
+                int scan=0;
                 for (int i=0;i<childCount;i++) {
                     View v=grid.getChildAt(i);
-                    if (v==card || !SwipeLift.peerType(card.getClass(),v.getClass(),groupedPeer,desktopPeer) ||
-                            !v.isShown() ||
-                            v.getTransitionAlpha()!=1 || v.getAnimation()!=null ||
+                    if (v==card || !SwipeLift.peerType(card.getClass(),v.getClass(),groupedPeer,desktopPeer))
+                        continue;
+                    boolean visible=v.isShown();
+                    scan|=visible ? 1 : 2;
+                    // isShown includes all ancestors. A laid-out card can
+                    // become visible with the grid without another attach.
+                    // Prime only the transition alpha; never change host
+                    // visibility or take an animated/relinquished view.
+                    if (!visible && !(preview && v.isAttachedToWindow() && v.isLaidOut() &&
+                            v.getVisibility()!=View.GONE && v.getWidth()>0 && v.getHeight()>0))
+                        continue;
+                    if (v.getTransitionAlpha()!=1 || v.getAnimation()!=null ||
                             relinquished.contains(v)) continue;
                     // RenderNode allocates even when returning null. Peer.apply
                     // checks ownership after listener registration, before any write.
                     Peer peer=new Peer(v);
-                    if (peer.apply(peerAlpha)) {
+                    if (peer.apply(drawAlpha)) {
                         peers.add(peer);
+                        if (!visible) scan|=4;
                         if (v.getClass()!=card.getClass() && android.os.Trace.isEnabled())
                             android.os.Trace.setCounter("PadFlow.groupPeer",v.getClass()==groupedPeer ? 1 : 2);
                     }
                     else peer.release();
                 }
+                if (preview && android.os.Trace.isEnabled())
+                    android.os.Trace.setCounter("PadFlow.gridScan",scan);
             }
-            if (peerAlpha!=0 || peers.isEmpty()) noteGrid(false);
+            if (drawAlpha!=0 || peers.isEmpty()) noteGrid(false);
             else if (!gridQuiet && peers.get(0).view.getTransitionAlpha()==0) noteGrid(true);
         } catch (RuntimeException | LinkageError failure) {
             restorePeers();
@@ -2240,6 +2268,7 @@ final class SwipeEntry {
     }
 
     private void restorePeers() {
+        previewingGrid=false;
         quietChrome(false);
         if (peerOwner==null) return;
         if (peerOwner.isAlive()) peerOwner.removeOnPreDrawListener(peerDraw);
