@@ -138,6 +138,82 @@ public class PinBubbleTest {
         at(m,644,49,1053f/1057);
     }
 
+    private static Motion launchTab(boolean right) {
+        Motion m=pin(right);
+        m.begin();
+        m.end(MOVE,0,0,0,0,0,0,true,0);
+        assertTrue(m.primeTab(60));
+        return m;
+    }
+
+    @Test public void queuedPulseThenRealBeatDoesNotHoldTheFirstPoseTwice() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion m=launchTab(right);
+            float head=m.x;
+            m.stepTabFrame(-11_000_000L,8_000_000L);
+            Motion limit=launchTab(right);
+            limit.stepFrame(16_666_667L);
+            at(m,limit.x,limit.y,limit.scale);
+            assertTrue((m.x-head)*(right ? -1 : 1)>20);
+            m.stepTabFrame(5_666_667L,23_000_000L);
+            float second=m.x;
+            assertTrue((second-head)*(right ? -1 : 1)>20);
+            m.stepTabFrame(5_666_667L,45_000_000L);
+            m.stepTabFrame(4_000_000L,46_000_000L);
+            assertEquals(second,m.x,0);
+            m.stepTabFrame(200_000_000L,212_000_000L);
+            assertFalse(m.restoringTab());
+            at(m,250,270,1);
+        }
+    }
+
+    @Test public void callbackStallDoesNotPullTheSpringOrChangeItsDeadline() {
+        Motion m=launchTab(true),control=launchTab(true);
+        float span=m.x-250;
+        for (Motion w:new Motion[]{m,control}) w.stepTabFrame(4_000_000L,16_000_000L);
+        m.stepTabFrame(20_666_667L,68_000_000L);
+        control.stepTabFrame(20_666_667L,32_666_667L);
+        at(m,control.x,control.y,control.scale);
+        float before=m.x;
+        m.stepTabFrame(70_666_668L,83_000_000L);
+        assertTrue(before-m.x>0 && before-m.x<span*.225f);
+        m.stepTabFrame(185_000_000L,206_000_000L);
+        assertTrue(m.animating());
+        m.stepTabFrame(200_000_000L,214_000_000L);
+        at(m,250,270,1);
+    }
+
+    @Test public void tabPredictionIsBoundedToOneIntervalAndStopsOnRegrab() {
+        Motion m=launchTab(true),reference=launchTab(true);
+        m.stepTabFrame(-10_000_000L,10_000_000L);
+        m.stepTabFrame(6_666_667L,10_500_000L);
+        reference.stepFrame(27_166_667L);
+        at(m,reference.x,reference.y,reference.scale);
+        m.begin();
+        assertFalse(m.restoringTab());
+    }
+
+    @Test public void separateDisplayAfterPrimeAndSameDisplayMergeShareOneFrameBudget() {
+        for (long first:new long[]{-16_666_666L,-1,0,1_500_000L,2_500_000L,16_666_667L}) {
+            Motion m=launchTab(true),reference=launchTab(true);
+            float head=m.x;
+            m.stepTabFrame(-20_000_000L,2_000_000L);
+            assertEquals(head,m.x,0);
+            m.stepTabFrame(first,Math.max(3_000_000L,first+1_000_000L));
+            reference.stepFrame(16_666_667L);
+            at(m,reference.x,reference.y,reference.scale);
+            float prior=m.x;
+            for (long t=first+16_666_667L;t<200_000_000L;t+=16_666_667L) {
+                m.stepTabFrame(t,t+3_000_000L);
+                assertTrue(m.x<=prior && m.x>=250);
+                prior=m.x;
+            }
+            assertTrue(prior<255);
+            m.stepTabFrame(200_000_000L,203_000_000L);
+            at(m,250,270,1);
+        }
+    }
+
     @Test public void restoreTapReturnsToOriginalRectangle() {
         Motion m=pin(false); tap(m);
         assertEquals(NORMAL,m.mode); at(m,250,270,1);

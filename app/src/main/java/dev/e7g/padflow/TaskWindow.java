@@ -4335,7 +4335,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     android.os.Trace.setCounter("PadFlow.launchPending",m.tapLaunch.queued());
                     if (pressure) android.os.Trace.setCounter("PadFlow.launchPressure",1);
                 }
-                m.stepFrame(pulse.getFrameTimeNanos(),pressure);
+                if (m.restoringTab()) {
+                    long stamp=pulse.getFrameTimeNanos(),received=System.nanoTime();
+                    m.stepTabFrame(stamp,received);
+                    if (android.os.Trace.isEnabled()) {
+                        android.os.Trace.setCounter("PadFlow.tabLagUs",(received-stamp)/1000);
+                        android.os.Trace.setCounter("PadFlow.tabLeft",Math.round(m.x));
+                    }
+                } else m.stepFrame(pulse.getFrameTimeNanos(),pressure);
             }
             if (lateMove(pulse)) return;
             if (linked && firstStep!=null) firstStep.watch(pulse.getFrameTimeNanos());

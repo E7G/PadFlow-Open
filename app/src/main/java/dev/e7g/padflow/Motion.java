@@ -12,6 +12,8 @@ final class Motion {
     private float startX, startY, startScale, targetX, targetY, targetScale;
     private long startNs, durationNs;
     private boolean tabPrimed;
+    private long tabPulse,tabLead;
+    private float tabProgress;
     private static final long FRAME_60=16_666_667L, LINKED_MISS=10_400_000L;
     private Linked linked;
     private float minScale, resizeTarget, miniScale, miniBoundary;
@@ -1281,8 +1283,31 @@ final class Motion {
                 !(hz>=59 && hz<=61) || scale!=startScale || x!=startX || y!=startY ||
                 startScale>=targetScale || Math.abs(targetX-startX)<bubble.size) return false;
         tabPrimed=true;
-        step(startNs+TAB_HEAD,true,false);
+        tabProgress=spring(TAB_HEAD,durationNs);
+        place(tabProgress);
+        tabLead=-1;
+        tabPulse=Long.MIN_VALUE;
         return true;
+    }
+
+    boolean restoringTab() { return tabPrimed && animating(); }
+
+    // The untagged prime and first timeline transaction can reach separate
+    // displays even when submitted 2 ms apart. Give that first pulse one
+    // normal spring interval (not an extra interval on top of the prime).
+    // Discharge the phase lead linearly by the original deadline.
+    void stepTabFrame(long pulse,long receipt) {
+        if (!restoringTab() || pulse<=tabPulse) return;
+        long elapsed=pulse-startNs;
+        if (elapsed>=durationNs) { landAnimation(); return; }
+        if (elapsed<=-FRAME_60 || receipt<startNs) return;
+        tabPulse=pulse;
+        if (tabLead<0) tabLead=Math.max(0,FRAME_60-elapsed);
+        long lead=tabLead*(durationNs-elapsed)/(durationNs-FRAME_60+tabLead);
+        long sample=Math.min(receipt-startNs+FRAME_60,elapsed+lead);
+        // Same critical spring and peak-step bound as a late room pulse.
+        tabProgress=roomStep(Math.max(TAB_HEAD,sample),durationNs,tabProgress,RoomCurve.SPRING);
+        place(tabProgress);
     }
 
     boolean startingTap() { return tapFraction==0 && animating(); }
@@ -1345,6 +1370,10 @@ final class Motion {
                 if (f>=1) { landAnimation(); return; }
             } else f=spring(elapsed,durationNs);
         }
+        place(f);
+    }
+
+    private void place(float f) {
         x=startX+(targetX-startX)*f;
         y=startY+(targetY-startY)*f;
         scale=startScale+(targetScale-startScale)*f;
