@@ -2109,6 +2109,7 @@ final class SwipeEntry {
     private float peerAlpha=1;
     private boolean collectPeers;
     private int previewCorner=-1;
+    private static final int NEAR_GRID=-2;
     private int childCount;
 
     private float gridAlpha(boolean confirmed) {
@@ -2203,8 +2204,10 @@ final class SwipeEntry {
             }
             // Do not turn a reversible preview into a receipt for UP.
             // Keep peerAlpha owned by the normal gesture/settle path.
-            boolean preview=QUICK_GUIDE && !finishing && !signalled && shown &&
-                    consumer!=null && lift.previewGrid(rotation,previewCorner);
+            boolean eligible=QUICK_GUIDE && !finishing && !signalled && shown && consumer!=null;
+            long now=eligible && lift.corner<0 ? SystemClock.uptimeMillis() : 0;
+            long near=now!=0 ? lift.nearGridUntil(rotation,now) : 0;
+            boolean preview=near>0 || (eligible && lift.previewGrid(rotation,previewCorner));
             if (QUICK_GUIDE) {
                 quietChrome(preview || lift.quietChrome(signalled));
                 preview&=quiet;
@@ -2213,12 +2216,20 @@ final class SwipeEntry {
             // The first approach scan can run while RecentsView is still
             // invisible. Visibility does not change getChildCount(). Refresh
             // once on entering the compact preview, not on every frame.
-            int nextPreview=preview ? lift.corner : -1;
+            int nextPreview=!preview ? -1 : near>0 ? NEAR_GRID : lift.corner;
             if (nextPreview!=previewCorner) {
+                // No new scan on promotion: the same cards are already
+                // hidden. Invalidate once at expiry if the finger stops
+                // short. No delayed callback owns the grid or a gesture.
+                if (nextPreview==NEAR_GRID) overview.postInvalidateDelayed(near-now);
+                collectPeers|=preview && previewCorner!=NEAR_GRID;
+                if (android.os.Trace.isEnabled()) {
+                    if (nextPreview==NEAR_GRID || previewCorner==NEAR_GRID)
+                        android.os.Trace.setCounter("PadFlow.nearGrid",nextPreview==NEAR_GRID ? 1 : 0);
+                    if (previewCorner==-1 || nextPreview==-1)
+                        android.os.Trace.setCounter("PadFlow.gridPreview",preview ? 1 : 0);
+                }
                 previewCorner=nextPreview;
-                collectPeers|=preview;
-                if (android.os.Trace.isEnabled())
-                    android.os.Trace.setCounter("PadFlow.gridPreview",preview ? 1 : 0);
             }
             // The last live tile can arrive between the ready signal and
             // this traversal. Never schedule an extra traversal for it.

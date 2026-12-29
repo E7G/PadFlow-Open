@@ -673,6 +673,119 @@ public class SwipeLiftTest {
         return s;
     }
 
+    private static SwipeLift near(int sign,int dx,int y,long time) {
+        SwipeLift s=new SwipeLift();
+        SwipeLift.Approach a=new SwipeLift.Approach();
+        a.start(960,1195);
+        assertTrue(a.sample(960+sign*151,960,1920,1200,1.75f,100));
+        assertTrue(s.begin(23,1920,1200,1.75f,a.x,a.y));
+        s.reachable(960,0);
+        s.move(960+sign*dx,y,time);
+        return s;
+    }
+
+    @Test public void approachingTileCutsOnlyAfterProjectionAndCannotDrop() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=near(sign,264,781,159);
+            assertEquals(-1,s.corner);
+            assertEquals(0,s.nearGridUntil(1,160));
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            assertTrue(s.mix>.95f && s.mix<1);
+            assertFalse(s.previewGrid(1));
+            assertEquals(0,s.nearGridUntil(3,163));
+            assertEquals(207,s.nearGridUntil(1,163));
+            assertEquals(-1,s.promptDue(1));
+            assertFalse(s.ready(206));
+            assertEquals(0,s.nearGridUntil(1,207));
+            s.pause(true);
+            s.releaseAt(960+sign*264,781,390,false,false);
+            assertEquals(-1,s.corner);
+            assertEquals(1,s.peerAlpha(false,1,true),0);
+        }
+    }
+
+    @Test public void approachCanGiveWayToARegularPreviewWithoutLendingTime() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=near(sign,264,781,159);
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            assertEquals(207,s.nearGridUntil(1,163));
+            assertTrue(s.move(960+sign*288,748,181));
+            assertTrue(s.project(23,0,0,1650,1031,190));
+            assertEquals(0,s.nearGridUntil(1,190));
+            assertTrue(s.previewGrid(1));
+            assertEquals(tick(sign,181).promptDue(1),s.promptDue(1));
+            s.pause(true);
+            assertFalse(s.ready(224));
+            assertTrue(s.ready(233));
+        }
+    }
+
+    @Test public void approachNeverRearmsOnReversalPauseOrFailedWrite() {
+        for (int mode=0;mode<7;mode++) {
+            SwipeLift s=near(-1,264,781,159);
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            assertEquals(207,s.nearGridUntil(1,163));
+            switch (mode) {
+                case 0 -> s.rejectWrite();
+                case 1 -> s.pause(true);
+                case 2 -> s.move(704,786,169);
+                case 3 -> s.move(1224,781,169);
+                case 4 -> s.project(24,0,0,1650,1031,169);
+                case 5 -> s.clear();
+                case 6 -> s.releaseAt(696,781,169,false,false);
+            }
+            assertEquals(0,s.nearGridUntil(1,170));
+            s.pause(false);
+            s.move(689,770,177);
+            s.project(23,0,0,1650,1031,180);
+            assertEquals(0,s.nearGridUntil(1,181));
+        }
+    }
+
+    @Test public void moreSamplesCannotRenewAProvisionalCut() {
+        SwipeLift s=near(1,264,781,159);
+        assertTrue(s.project(23,0,0,1650,1031,162));
+        assertEquals(207,s.nearGridUntil(1,163));
+        s.move(1231,770,199);
+        assertEquals(0,s.nearGridUntil(1,199));
+        assertTrue(s.project(23,0,0,1650,1031,200));
+        assertEquals(207,s.nearGridUntil(1,201));
+        assertEquals(0,s.nearGridUntil(1,207));
+        s.clear();
+        assertTrue(s.begin(24,1920,1200,1.75f,960,960));
+        s.reachable(960,300);
+        s.move(1224,781,459);
+        assertTrue(s.project(24,0,0,1650,1031,460));
+        assertEquals(507,s.nearGridUntil(1,461));
+    }
+
+    @Test public void approachNeedsFastTravelAndSmallActualCrop() {
+        for (int[] p:new int[][]{{264,781,139},{264,781,221},{0,745,162},
+                {270,915,160},{220,786,164},{288,748,170}}) {
+            SwipeLift s=near(1,p[0],p[1],p[2]);
+            s.project(23,0,0,1650,1031,p[2]+1);
+            assertEquals(0,s.nearGridUntil(1,p[2]+2));
+        }
+        SwipeLift s=near(1,255,795,160);
+        assertTrue(s.project(23,0,0,6000,3750,162));
+        assertTrue(s.crop.width>448);
+        assertEquals(0,s.nearGridUntil(1,163));
+    }
+
+    @Test public void approachFollowsTheRealWorkingBandNotTheOriginOfTheSwipe() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=near(sign,250,795,158);
+            assertTrue(s.project(23,0,0,1650,1031,160));
+            assertTrue(s.crop.width>336 && s.crop.width<=448);
+            assertTrue(s.mix<1);
+            assertEquals(-1,s.corner);
+            assertEquals(206,s.nearGridUntil(1,163));
+            SwipeLift large=near(sign,242,803,158);
+            assertTrue(large.project(23,0,0,1650,1031,160));
+            assertEquals(0,large.nearGridUntil(1,163));
+        }
+    }
+
     @Test public void previewOnlyHidesAfterARealCompactProjectionAndCannotGrantDrop() {
         for (int sign:new int[]{-1,1}) {
             SwipeLift s=tick(sign,181);

@@ -324,6 +324,24 @@ final class SwipeLift {
 
     private static final int PROMPT_LIMIT=280, QUICK_LIMIT=320;
 
+    // A live tile may already be nearly mini-sized one traversal before
+    // the corner exists. Borrow only a reversible visual cut. Never let
+    // the provisional side qualify a corner, a prompt or a dwell.
+    private long nearEnd=-1;
+    private boolean nearStroke,nearPose;
+
+    long nearGridUntil(int rotation,long now) {
+        if (!live() || rotation!=1 || !nearPose || corner>=0 || released ||
+                paused || previewVeto || nearEnd==0 || now<lastPosition) return 0;
+        if (nearEnd<0) nearEnd=lastPosition+48;
+        return now<nearEnd ? nearEnd : 0;
+    }
+
+    private void retireNear() {
+        nearEnd=0;
+        nearStroke=nearPose=false;
+    }
+
     private boolean thumbLane(int rotation) {
         return entered-begun<PROMPT_LIMIT && stillSince-begun<PROMPT_LIMIT && compactThumb(rotation,false);
     }
@@ -572,7 +590,10 @@ final class SwipeLift {
     private float reachLeft,reachTop;
     private boolean projectedReach,quietReach,guardHeld;
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
-    void rejectWrite() { columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false; }
+    void rejectWrite() {
+        retireNear();
+        columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false;
+    }
     // An already docked clover tile may request ONE render-commit callback
     // before settle. Never qualify a moving tile by its wall clock alone.
     boolean canCommitReach(int task,long now) {
@@ -1134,6 +1155,8 @@ final class SwipeLift {
         id=corner=-1;
         edgeSide=-1;
         lastPosition=stillSince=guideAt=promptedAt=-1;
+        nearEnd=-1;
+        nearStroke=nearPose=false;
         compactHold=false;
         quietStep=renewed=previewVeto=wideStop=false;
         guidePeakY=Float.NaN;
@@ -1165,6 +1188,12 @@ final class SwipeLift {
                 time-lastPosition>=STILL_MS && closeStep(px,py);
         original=columnSample=thumbSample=false;
         float lane=trackReach(px,py,time,greenLeft);
+        nearPose=false;
+        nearStroke=nearEnd!=0 && lane>=.70f && lane<.999f && corner<0 &&
+                time-begun>=140 && time-begun<=220 && py>height*.5f && py<y &&
+                (px-origin)*(px-x)>0 && (nearEnd<0 || (px-origin)*(x-origin)>0) &&
+                LiftCue.compactLane(width,height,radius) && centralStroke(origin,width,height,density);
+        if (!nearStroke && nearEnd>0) retireNear();
         x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.
@@ -1199,6 +1228,7 @@ final class SwipeLift {
         boolean diagonal=following && lane>=.999f;
         corner=up>=holdSlop*2 && (tip || diagonal) ? (x<width*.5f?0:1) : -1;
         if (old!=corner) projectedReach=false;
+        if (corner>=0 && nearEnd!=0) retireNear();
         if (old!=corner) quick=reachable && corner>=0 && time>=begun && time-begun<=QUICK_LIMIT;
         trackGuide(time,lastMove);
         if (old!=corner) { entered=time; recoiling=quietStep=renewed=previewVeto=false; }
@@ -1383,13 +1413,14 @@ final class SwipeLift {
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
         dockPose=-1;
+        nearPose=false;
         boolean hadGrip=projectedReach;
         if (!released) {
             columnGrip=-1;
             projectedReach=portraitFlush=portraitRim=compactHold=false;
         }
         if (task!=id || !live() || !(w>0 && h>0) ||
-                !Float.isFinite(left+top+w+h)) return false;
+                !Float.isFinite(left+top+w+h)) { retireNear(); return false; }
         if (!anchored) {
             anchorX=Math.max(.1f,Math.min(.9f,(ox-left)/w));
             anchorY=Math.max(.1f,Math.min(.9f,(oy-top)/h));
@@ -1484,6 +1515,13 @@ final class SwipeLift {
             crop.trim*=remaining;
         }
         if (!(scale>0 && Float.isFinite(scale+tx+ty))) return false;
+        // The grip starts at the working-band crossing, not at DOWN.
+        // On a steep diagonal the visible crop can already be a mini
+        // while the travel latch still lacks the final horizontal pixels.
+        // The crop can quiet the grid; only the latch can choose a corner.
+        nearPose=nearStroke && !released && coverage>=.8f && !rolling &&
+                crop.width>0 && crop.width<=2*DockLaunch.coverWidth(1,width,height) &&
+                crop.height>0 && crop.height<=4f/3*DockLaunch.COVER_HEIGHT;
         if (!released && corner>=0 && strength==1 && approach==1) {
             if (width<height) {
                 columnGrip=corner;
@@ -1538,6 +1576,7 @@ final class SwipeLift {
     // The host alone grants a pause, and can revoke it while paging.
     void pause(boolean current) {
         if (!live() || released) return;
+        if (current) retireNear();
         if (paused && !current) previewVeto=true;
         paused=current;
         if (!current) promptedAt=-1;
