@@ -651,6 +651,16 @@ final class SwipeLift {
                 dockPose>=upAt+landingMs && now-upAt<=landingMs+80;
     }
 
+    // A right hold already prepares the settled cover through canStageReach.
+    // Reuse only an outstanding host switch, never start preparation sooner.
+    boolean canReuseHeldRight(int task,long now,int rotation,boolean warmSolo) {
+        return warmSolo && portraitHold && quietReach && projectedReach && reachClock() &&
+                LiftCue.portraitLane(width,height,radius,rotation) && columnGrip==1 &&
+                !turning() && !rolling && upAt-begun>365 && mix==1 &&
+                dockPose>=upAt+landingMs && now-upAt<=landingMs+80 &&
+                canStageReach(task,now);
+    }
+
     // Share a pending thumbnail only after the pager, settle and final
     // transform all agree. The held path never borrows a pre-settle frame.
     private boolean wideStop;

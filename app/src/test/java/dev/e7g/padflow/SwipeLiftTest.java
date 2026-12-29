@@ -2920,6 +2920,40 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void uprightRightHoldOnlyReusesFreshAlreadyEligibleSettledCover() {
+        for (int up:new int[]{366,448,565}) {
+            SwipeLift s=pacedHold(false,up);
+            long end=up+s.landingMs();
+            assertTrue(s.project(42,0,0,1200,1920,end-1));
+            assertFalse(s.canReuseHeldRight(42,end,0,true));
+            assertTrue(s.settle(42,true,end));
+            assertFalse(s.canReuseHeldRight(42,end,0,true));
+            assertTrue(s.project(42,0,0,1200,1920,end));
+            assertTrue(s.canStageReach(42,end));
+            assertFalse(s.canReuseHeldRight(42,end,0,false));
+            assertFalse(s.canReuseHeldRight(42,end,1,true));
+            assertFalse(s.canReuseHeldRight(43,end,0,true));
+            assertFalse(s.canReuseHeldRight(42,end-1,0,true));
+            assertTrue(s.canReuseHeldRight(42,end,0,true));
+            assertTrue(s.canReuseHeldRight(42,end+40,0,true));
+            assertFalse(s.canReuseHeldRight(42,end+41,0,true));
+            s.rejectWrite();
+            assertFalse(s.canReuseHeldRight(42,end,0,true));
+        }
+    }
+
+    @Test public void heldReuseCannotFollowACanceledTakenOrWrongCornerTask() {
+        for (int n=0;n<5;n++) {
+            SwipeLift s=pacedHold(n==0,448);
+            assertTrue(s.project(42,0,0,1200,1920,582));
+            if (n!=1) assertTrue(s.settle(42,true,583));
+            if (n==2) s.destination(false);
+            if (n==3) assertEquals(1,s.take(42,true,584));
+            if (n==4) assertTrue(s.project(42,0,0,1200,1920,664));
+            assertFalse("case "+n,s.canReuseHeldRight(42,n==4 ? 665 : 585,0,true));
+        }
+    }
+
     @Test public void deliberateLeftDurationDoesNotGrantShortOrEarlyCapture() {
         for (int up:new int[]{366,448,565}) {
             SwipeLift s=pacedHold(true,up);
