@@ -9,6 +9,13 @@ final class GripProjection {
     private float lastX,lastY,lastWidth;
     private int lastBottom,headWidth,headHeight,footWidth,footHeight;
 
+    // The independently drawn glyph is NOT part of this buffer. Reuse
+    // just the already laid-out clover title for a solid tab backdrop.
+    // A new host, a mini raster, or an inline icon still needs a square.
+    static boolean tabRaster(boolean separate,int w,int h,int side) {
+        return separate && w==133 && h==42 && side==112;
+    }
+
     // Only native-size, unscaled buffers survive a position-only WM ack.
     // A live resize or a cropped footer must still restore both child layers.
     boolean nativeAt(int width,int height) {

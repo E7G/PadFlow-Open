@@ -850,11 +850,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // first visible mini frame still carries a 133x42 header buffer.
             boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
             if (mounting!=null && arrivingSide>=0) ShellEntry.liftPhase(66);
-            header.layoutFor(m,frame,prepare ? Motion.Mode.MINI : visual);
+            header.layoutFor(m,frame,prepare ? Motion.Mode.MINI : visual,veil.hasGlyph());
             if (mounting!=null && arrivingSide>=0) ShellEntry.liftPhase(13);
             if (mounting!=null && !prepare && visual==Motion.Mode.NORMAL)
                 mounting.mounting(currentInfo,token,rotation,bounds,SideArrival.TOP_LAYOUT);
-            footer.layoutFor(m,frame,visual);
+            footer.layoutFor(m,frame,visual,false);
             if (mounting!=null && !prepare && visual==Motion.Mode.NORMAL)
                 mounting.mounting(currentInfo,token,rotation,bounds,SideArrival.BOTH_LAYOUTS);
             if (barTransition!=null) {

@@ -27,7 +27,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     private FooterGeometry strip;
     private Motion.Mode mode;
     private Motion motion;
-    private boolean rightSide;
+    private boolean rightSide,parkedFooter;
     private boolean dotLight,dotFocused;
     private int zone=-1;
     private Bitmap icon;
@@ -160,9 +160,13 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         width=w; height=h; inert=disabled;
     }
 
-    void layoutFor(Motion m, SurfaceControl.Transaction tx,Motion.Mode visual) {
+    void layoutFor(Motion m,SurfaceControl.Transaction tx,Motion.Mode visual,boolean separateGlyph) {
         boolean compact=visual!=Motion.Mode.NORMAL;
-        if (lower && compact) { hideUntilReady(tx); return; }
+        if (lower && compact) {
+            parkedFooter=visual==Motion.Mode.TAB;
+            hideUntilReady(tx);
+            return;
+        }
         // Stretch a small, mostly transparent input surface over a compact task. No
         // full task-sized buffer, screenshot, readback or second app instance.
         // A fitted parent has a smaller matrix, not a smaller task buffer.
@@ -173,8 +177,15 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int w=lower ? strip.buffer : Math.min(visibleWidth,Math.round((compact ? 156 : 76)*d));
         int h=compact ? compactHeight(w,m.w,m.h) :
                 lower ? cornerHeight : Math.round(24*d);
-        if (visual==Motion.Mode.TAB) w=h=m.bubble.size;
-        else if (compact && PIXEL_MINI) {
+        if (visual==Motion.Mode.TAB) {
+            // The full host is the hit target. Both dimensions cancel out
+            // in the child scale below, including the physical touch bounds.
+            if (motion==m && !inert && (mode==Motion.Mode.NORMAL || mode==Motion.Mode.TAB) &&
+                    GripProjection.tabRaster(separateGlyph,width,height,m.bubble.size)) {
+                w=width;
+                h=height;
+            } else w=h=m.bubble.size;
+        } else if (compact && PIXEL_MINI) {
             int raster=LiftDock.miniRaster(m.displayWidth,m.displayHeight,d,m.w,m.h);
             if (raster!=0) {
                 w=raster;
@@ -182,7 +193,17 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
             }
         }
         boolean staged=lower && inert;
-        boolean reuseInk=staged && strip.visible==visibleWidth && width==w && height==h;
+        // A parked footer was hidden, not detached. A focus repaint
+        // does not change its neutral bar or corner artwork.
+        boolean sameStrip=lower && strip.visible==visibleWidth && width==w && height==h;
+        boolean reuseInk=sameStrip && (staged || (parkedFooter && reusable(m) &&
+                !pressStart && isLaidOut() && !isLayoutRequested() && !isDirty()));
+        if (android.os.Trace.isEnabled()) {
+            if (!lower && mode==Motion.Mode.TAB && visual==Motion.Mode.NORMAL)
+                android.os.Trace.setCounter("PadFlow.tabRaster",w==width && h==height ? 1 : 0);
+            if (parkedFooter) android.os.Trace.setCounter("PadFlow.tabFooter",reuseInk ? 1 : 0);
+        }
+        parkedFooter=false;
         if (staged) setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         sizeHost(w,h,false);
         if (lower && (strip.update(visibleWidth,span,barSpan) || staged)) {
@@ -207,7 +228,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         if (!lower) setContentDescription(mode==Motion.Mode.MINI ?
                 "轻点还原，双击全屏，拖动下角放大，向上甩出最小化" :
                 mode==Motion.Mode.TAB ? "轻点还原，向内拉展开，拖到另一侧边缘换边" : "拖动小窗，轻点打开窗口菜单，向侧面甩动收纳");
-        // A staged strip was drawn with the same neutral corners and bar.
+        // A staged or reused strip has the same neutral corners and bar.
         // Always arm the input region above, but don't dirty it again.
         if (!reuseInk) invalidate();
         tx.setLayer(layer,1_000_000+(lower?0:1)).setVisibility(layer,true);
@@ -454,6 +475,11 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         if (mode==Motion.Mode.TAB) {
             // Back the task completely. The task leash rounds both the
             // background and the independent glyph in one operation.
+            // Host resolution and display aspect are independent. Keep
+            // preview strokes and a late icon fallback in square space.
+            int save=c.save();
+            if (getWidth()!=getHeight()) c.scale(1,getHeight()/(float)getWidth());
+            cy=cx;
             float u=getWidth()/64f;
             boolean night=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     ==Configuration.UI_MODE_NIGHT_YES;
@@ -480,8 +506,9 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(3*u);
                 paint.setColor(0xff63e4c8);
-                c.drawRoundRect(2*u,2*u,getWidth()-2*u,getHeight()-2*u,16*u,16*u,paint);
+                c.drawRoundRect(2*u,2*u,getWidth()-2*u,getWidth()-2*u,16*u,16*u,paint);
             }
+            c.restoreToCount(save);
         } else if (mode==Motion.Mode.MINI) {
             // Reuse the mini border buffer. No resize or change of hit area
             // while the recognizer still accepts a second tap or a drag.
