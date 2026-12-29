@@ -1382,22 +1382,46 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return null;
     }
 
+    // The clover organizer's getRunningTasks(display) reads its own mTasks,
+    // not ActivityTaskManager. A cached last-focused task alone is not proof:
+    // Shell can also set it when Home is visible but not focused.
+    private boolean idleHomeTab() {
+        Object transitions=getObjectField(decor,"mTransitions");
+        if (!((java.util.Map<?,?>)getObjectField(transitions,"mKnownTransitions")).isEmpty() ||
+                !((java.util.List<?>)getObjectField(transitions,"mPendingTransitions")).isEmpty() ||
+                !((java.util.List<?>)getObjectField(transitions,"mReadyDuringSync")).isEmpty()) return false;
+        for (Object track:(Iterable<?>)getObjectField(transitions,"mTracks"))
+            if (getObjectField(track,"mActiveTransition")!=null ||
+                    !((java.util.List<?>)getObjectField(track,"mReadyTransitions")).isEmpty()) return false;
+        OpenFocus.HomeTab proof=new OpenFocus.HomeTab(currentInfo.taskId,m.slotUser);
+        for (Object item:(Iterable<?>)callMethod(organizer,"getRunningTasks",0)) {
+            if (!(item instanceof RunningTaskInfo info)) return false;
+            if (!getBooleanField(info,"isVisible")) continue;
+            proof.visible(info.taskId,getIntField(info,"userId"),getIntField(info,"displayId"),
+                    (int)callMethod(info,"getActivityType"),(int)callMethod(info,"getWindowingMode"),
+                    getBooleanField(info,"isFocused"),info.topActivity!=null &&
+                    "com.android.launcher3".equals(info.topActivity.getPackageName()));
+        }
+        return proof.ready();
+    }
+
     // DesktopTasksController.addMoveTaskToFrontChanges: without a desk
     // or a tiling delegate this is exactly one reorder(token,true,true).
     // Don't start a competing TO_FRONT on top of Quickstep's OPEN.
     private Object tabOrder() {
-        if (launchFrame==null || !hasTab() || !idle() || !frontReady() || lastFocused ||
+        if (!hasTab() || !idle() || !frontReady() || lastFocused ||
                 group.size()!=1 || group.get(currentInfo.taskId)!=this || !OrderWriter.supported(organizer) ||
                 !m.launcherProjection(drawn,transformed) || landing.pending() || menu!=null ||
                 barPose!=null || viewport.resizing() || !veil.hasGlyph()) return null;
         try {
-            if (!projectionDisplay() || !liveBounds(false)) return null;
+            if (!projectionDisplay() || !liveBounds(false) ||
+                    (launchFrame==null && !idleHomeTab())) return null;
             Object controller=getObjectField(decor,"mDesktopTasksController");
             Object repos=getObjectField(controller,"userRepositories");
             Object repo=callMethod(repos,"getProfile",m.slotUser);
             Object pinned=getObjectField(decor,"mPinnedLayerController");
             if (!OpenFocus.tabOrder(group.size(),currentInfo.taskId,m.slotUser,
-                    getIntField(currentInfo,"userId"),rotation,launchFrame.rotation,
+                    getIntField(currentInfo,"userId"),rotation,launchFrame==null ? m.slotRotation : launchFrame.rotation,
                     managedRoot(repo,pinned,currentInfo.taskId),
                     callMethod(callMethod(repos,"getCurrent"),"getActiveDeskId",0)!=null)) return null;
             Object order=newInstance(findClass("android.window.WindowContainerTransaction",null));
@@ -1410,11 +1434,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private OpenFocus.Dispatch focus(boolean titleFinger,boolean headerDown,boolean fingerTab) {
         if (getBooleanField(currentInfo,"isFocused")) return null;
-        if (fingerTab && headerDown && titleFinger && hasTab() && launchFrame!=null) {
+        if (fingerTab && headerDown && titleFinger && hasTab()) {
             boolean trace=android.os.Trace.isEnabled();
-            if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",3);
+            boolean home=launchFrame==null;
+            if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",home ? 5 : 3);
             Object txn=tabOrder();
             if (txn!=null) {
+                if (home) {
+                    // Keep the order synchronous here. There is no competing
+                    // launch and no reason to spin up or wait on a worker.
+                    if (trace) android.os.Trace.setCounter("PadFlow.tabIpc",5);
+                    callMethod(organizer,"applyTransaction",txn);
+                    if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",6);
+                    return null;
+                }
                 OpenFocus.Dispatch sent=OrderWriter.offer(organizer,txn,"tab",false);
                 if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",4);
                 return sent;

@@ -17,6 +17,52 @@ public class OpenFocusTest {
         assertFalse(OpenFocus.tabOrder(1,21,0,0,1,1,true,false));
     }
 
+    private static OpenFocus.HomeTab parked() {
+        var proof=new OpenFocus.HomeTab(7,0);
+        proof.visible(7,0,0,1,5,false,false);
+        return proof;
+    }
+
+    @Test public void visibleHomeIsNotNecessarilyFocused() {
+        var proof=parked();
+        assertFalse(proof.ready());
+        proof.visible(1,0,0,2,1,false,true);
+        assertFalse(proof.ready());
+        proof.visible(27,0,0,2,1,true,true);
+        assertTrue(proof.ready());
+        proof.visible(8,0,0,1,1,false,false);
+        assertFalse(proof.ready());
+    }
+
+    @Test public void homeOrderRequiresOneMatchingUnfocusedTab() {
+        var proof=new OpenFocus.HomeTab(7,0);
+        proof.visible(1,0,0,2,1,true,true);
+        assertFalse(proof.ready());
+        proof.visible(7,0,0,1,5,false,false);
+        assertTrue(proof.ready());
+        proof.visible(7,0,0,1,5,false,false);
+        assertFalse(proof.ready());
+        for (int i=0;i<3;i++) {
+            var bad=new OpenFocus.HomeTab(7,0);
+            bad.visible(7,0,0,i==0 ? 2 : 1,i==1 ? 1 : 5,i==2,false);
+            bad.visible(1,0,0,2,1,true,true);
+            assertFalse(bad.ready());
+        }
+    }
+
+    @Test public void ambiguousOrForeignHomeCannotClaimATab() {
+        for (int i=0;i<7;i++) {
+            var proof=parked();
+            proof.visible(1,i==0 ? 10 : 0,i==1 ? 1 : 0,i==2 ? 3 : 2,i==3 ? 5 : 1,true,i!=4);
+            if (i==5) proof.visible(2,0,0,2,1,true,true);
+            if (i==6) {
+                proof.visible(2,0,0,2,1,false,true);
+                proof.visible(3,0,0,2,1,false,true);
+            }
+            assertFalse(proof.ready());
+        }
+    }
+
     @Test public void restoreKeepsRadiusAndMatrixTogetherAcrossFocusFinish() {
         OpenFocus.Front f=new OpenFocus.Front(5,1,1878,244,112f/718,112f/888,223.31f);
         assertTrue(f.accept(a,false,20,1));

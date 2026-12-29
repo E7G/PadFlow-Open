@@ -12,6 +12,31 @@ final class OpenFocus {
                 turn>=0 && turn<=3 && parentTurn==turn && !managed && !activeDesk;
     }
 
+    // Visible roots from ShellTaskOrganizer, scoped to one real finger DOWN.
+    // The Home container and its launcher child can both be listed. Never
+    // infer focus just because a Home record is visible behind another app.
+    static final class HomeTab {
+        private final int task,user;
+        private boolean rejected,found;
+        private int focused=-1,homes;
+
+        HomeTab(int task,int user) { this.task=task; this.user=user; }
+
+        void visible(int id,int owner,int display,int type,int mode,boolean focus,boolean launcher) {
+            if (id<0 || owner!=user || display!=0) rejected=true;
+            else if (id==task) {
+                if (found || focus || type!=1 || mode!=5) rejected=true;
+                found=true;
+            } else if (type!=2 || mode!=1 || !launcher || ++homes>2) rejected=true;
+            else if (focus) {
+                if (focused>=0) rejected=true;
+                focused=id;
+            }
+        }
+
+        boolean ready() { return task>=0 && user>=0 && !rejected && found && focused>=0; }
+    }
+
     // Request focus, not another launch, only for two ordinary roots.
     // This policy grants neither focus nor a license to operate on a new task.
     static boolean directPair(int count,int backId,int frontId,int user,int frontUser,
