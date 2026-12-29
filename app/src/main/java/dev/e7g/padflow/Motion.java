@@ -710,10 +710,13 @@ final class Motion {
     }
 
     // Only a settled projection can lend Quickstep a stationary parent.
-    // A tab follows its existing badge path; a normal 1:1 task needs none.
+    // A square tab has two different scales; a normal 1:1 task needs none.
     boolean launcherProjection(Mode drawn,boolean transformed) {
         if (!transformed || drawn!=mode || departing || projectionPending ||
                 lift.rising() || lift.factor!=1) return false;
+        if (mode==Mode.TAB) return visualMode()==Mode.TAB && !animating() &&
+                !gridDrag && !carrySize && extraX==0 && scale>0 && scaleX()>0 &&
+                x==projectedX && y==projectedY && scale==projectedScale;
         if (mode==Mode.MINI) return miniTranslationOnly() &&
                 x==projectedX && y==projectedY && scale==projectedScale;
         return mode==Mode.NORMAL && fit.active() && atHome() && scaleX()==scale;

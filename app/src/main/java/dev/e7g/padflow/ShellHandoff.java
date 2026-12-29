@@ -331,8 +331,9 @@ final class ShellHandoff {
                         if (merged==null || merged.isEmpty()) {
                             finish(record,aborted,null);
                         } else {
-                            // Shell merges start/finish transactions AFTER observer
-                            // callbacks. Repaint merged tasks next frame instead.
+                            // Repaint merged tasks next frame. Only a proven
+                            // empty focus tail may carry the launcher's pose
+                            // through the parent's in-flight transaction.
                             SparseBooleanArray seen=new SparseBooleanArray();
                             for (int i=merged.size()-1;i>=0;i--) finish(merged.get(i),aborted,seen);
                             finish(record,aborted,seen);
@@ -429,6 +430,28 @@ final class ShellHandoff {
         });
     }
 
+    // clover Transitions.onFinish submits parent.finish, then each
+    // merged start and finish in list order. Even a rootless, aborted
+    // TO_FRONT can leave the native task bounds as the last writer.
+    // Never edit a live child transition or apply a transaction here.
+    private SurfaceControl.Transaction focusTail(Object record) {
+        List<?> list=(List<?>)getObjectField(record,"mMerged");
+        if (list==null || list.size()!=1) return null;
+        Object child=list.get(0);
+        Object info=getObjectField(child,"mInfo");
+        if (info==null || !SideArrival.LaunchFrame.emptyFront(list.size(),getBooleanField(child,"mAborted"),
+                (int)callMethod(info,"getType"),(int)callMethod(info,"getFlags"),
+                (int)callMethod(info,"getRootCount"),((List<?>)callMethod(info,"getChanges")).size()))
+            return null;
+        SurfaceControl.Transaction parent=(SurfaceControl.Transaction)getObjectField(record,"mFinishT");
+        SurfaceControl.Transaction start=(SurfaceControl.Transaction)getObjectField(child,"mStartT");
+        SurfaceControl.Transaction finish=(SurfaceControl.Transaction)getObjectField(child,"mFinishT");
+        SurfaceControl.Transaction tail=SideArrival.LaunchFrame.last(parent,start,finish);
+        if (tail!=null && android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.focusTail",finish!=null ? 3 : start!=null ? 2 : 1);
+        return tail;
+    }
+
     private void finish(Object record,boolean parentAborted,SparseBooleanArray seen) {
         Object info=getObjectField(record,"mInfo");
         boolean aborted=parentAborted || info==null || getBooleanField(record,"mAborted");
@@ -436,8 +459,15 @@ final class ShellHandoff {
                 (SurfaceControl.Transaction)getObjectField(record,"mFinishT") : null;
         for (int i=0;i<windows.size();i++) {
             TaskWindow w=windows.valueAt(i);
-            if (w.inLauncher()) try { w.finishLauncher(getObjectField(record,"mToken"),tx); }
-            catch (Throwable failure) { ShellEntry.report(failure); }
+            if (!w.inLauncher()) continue;
+            try {
+                Object binder=getObjectField(record,"mToken");
+                if (!w.launcherOwner(binder)) continue;
+                SurfaceControl.Transaction pose=tx;
+                if (seen!=null && !aborted) try { pose=focusTail(record); }
+                catch (Throwable failure) { ShellEntry.report(failure); }
+                w.finishLauncher(binder,pose);
+            } catch (Throwable failure) { ShellEntry.report(failure); }
         }
         if (info==null) return;
         releaseSidebarCopy(info);

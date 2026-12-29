@@ -39,13 +39,51 @@ public class MotionTest {
         assertFalse(m.launcherProjection(MINI,true));
     }
 
+    @Test public void parkedGlyphAndGripShareLocalOriginAndIndependentAxes() {
+        for (int x:new int[]{8,1192}) {
+            Motion m=pad();
+            m.end(MOVE,x,1250,0,0,0,0,false,0);
+            assertFalse(m.launcherProjection(TAB,true));
+            settle(m);
+            assertTrue(m.launcherProjection(TAB,true));
+            assertFalse(m.launcherProjection(TAB,false));
+            assertFalse(m.launcherProjection(NORMAL,true));
+            SideArrival.LaunchFrame p=new SideArrival.LaunchFrame(new Object(),0,
+                    Math.round(m.x),Math.round(m.y),m.scaleX(),m.scale);
+            assertEquals(0,p.localX(m.x),.001f);
+            assertEquals(0,p.localY(m.y),.001f);
+            assertEquals(112,m.w*p.sx,.001f);
+            assertEquals(112,m.h*p.sy,.001f);
+            m.projectionPending=true;
+            assertFalse(m.launcherProjection(TAB,true));
+            m.projectionPending=false;
+            m.begin(); m.drag(MOVE,x<600 ? 200 : -200,0);
+            assertFalse(m.launcherProjection(TAB,true));
+        }
+    }
+
+    @Test public void onlyOneEmptyAbortedFocusMaySupplyTheLastPose() {
+        assertTrue(SideArrival.LaunchFrame.emptyFront(1,true,3,0,0,0));
+        assertFalse(SideArrival.LaunchFrame.emptyFront(2,true,3,0,0,0));
+        assertFalse(SideArrival.LaunchFrame.emptyFront(1,false,3,0,0,0));
+        assertFalse(SideArrival.LaunchFrame.emptyFront(1,true,1,0,0,0));
+        assertFalse(SideArrival.LaunchFrame.emptyFront(1,true,3,4,0,0));
+        assertFalse(SideArrival.LaunchFrame.emptyFront(1,true,3,0,1,0));
+        assertFalse(SideArrival.LaunchFrame.emptyFront(1,true,3,0,0,1));
+        Object parent=new Object(),start=new Object(),finish=new Object();
+        assertSame(finish,SideArrival.LaunchFrame.last(parent,start,finish));
+        assertSame(start,SideArrival.LaunchFrame.last(parent,start,null));
+        assertSame(parent,SideArrival.LaunchFrame.last(parent,null,null));
+        assertNull(SideArrival.LaunchFrame.last(null,null,null));
+    }
+
     @Test public void rotatedParentIsNotAddedTwiceDuringFocusPaint() {
         Motion m=new Motion(1.75f);
         m.sync(0,49,1200,1822,721,1200,240,384,1200,1920);
         m.sync(0,49,1920,1102,721,1200,240,384,1920,1200);
         assertTrue(m.launcherProjection(NORMAL,true));
         Object owner=new Object();
-        SideArrival.LaunchFrame p=new SideArrival.LaunchFrame(owner,1,645,49,m.scale);
+        SideArrival.LaunchFrame p=new SideArrival.LaunchFrame(owner,1,645,49,m.scaleX(),m.scale);
         assertEquals(0,p.localX(645),0);
         assertEquals(0,p.localY(49),0);
         assertFalse(p.owns(null));

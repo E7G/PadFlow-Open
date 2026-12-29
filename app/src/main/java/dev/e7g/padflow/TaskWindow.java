@@ -2221,13 +2221,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     boolean inLauncher() { return launchFrame!=null; }
+    boolean launcherOwner(Object binder) { return launchFrame!=null && launchFrame.owns(binder); }
 
     void launcherSent(Object binder,RunningTaskInfo info,Rect dst) {
         if (!token.equals(getObjectField(info,"token")) || dst.left!=Math.round(m.x) ||
                 dst.top!=Math.round(m.y) || dst.width()!=bounds.width() || dst.height()!=bounds.height()) return;
-        launchFrame=new SideArrival.LaunchFrame(binder,rotation,dst.left,dst.top,m.scale);
+        // Also retain the parent of an already parked badge. Otherwise
+        // its first focus repaint adds the full side offset a second time
+        // and the input region disappears with the task.
+        launchFrame=new SideArrival.LaunchFrame(binder,rotation,dst.left,dst.top,m.scaleX(),m.scale);
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.launchParent",
-                drawn==Motion.Mode.MINI ? 1 : 2);
+                drawn==Motion.Mode.TAB ? 3 : drawn==Motion.Mode.MINI ? 1 : 2);
     }
 
     // Finish reparents the child back to the display. Restore the last

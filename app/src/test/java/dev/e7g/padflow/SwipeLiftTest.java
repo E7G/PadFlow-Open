@@ -186,6 +186,37 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void landscapeGridCutsOnTheConfirmedProjectionNotOnUp() {
+        for (int x:new int[]{590,1330}) {
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+            s.reachable(960,0);
+            assertFalse(s.project(23,0,0,1920,1200,0)); // Anchor without coverage.
+            s.move(x,600,180);
+            s.pause(true);
+            assertTrue(s.ready(270));
+            assertTrue(s.peerAlpha(true,1,false)>0);
+            assertTrue(s.project(23,0,0,1920,1200,271));
+            assertTrue(s.peerAlpha(false,1,false)>0);
+            assertTrue(s.peerAlpha(true,0,false)>0);
+            assertTrue(s.peerAlpha(true,-1,false)>0);
+            assertEquals(0,s.peerAlpha(true,1,false),0);
+            assertEquals(0,s.peerAlpha(true,3,false),0);
+            s.rejectWrite();
+            assertTrue(s.peerAlpha(true,1,true)>0);
+            assertTrue(s.project(23,0,0,1920,1200,276));
+            s.pause(false);
+            assertTrue(s.peerAlpha(true,1,true)>0);
+            s.pause(true);
+            assertEquals(0,s.peerAlpha(true,1,false),0);
+            s.releaseAt(x,600,290,false,false);
+            assertEquals(0,s.peerAlpha(true,1,true),0);
+            assertTrue(s.peerAlpha(true,1,false)>0);
+            s.destination(false);
+            assertEquals(1,s.peerAlpha(true,1,true),0);
+        }
+    }
+
     @Test public void onlyConfirmedCornerLandingCanHideTheGridPeers() {
         for (boolean paused:new boolean[]{false,true})
             for (int x:new int[]{590,960,1330}) {

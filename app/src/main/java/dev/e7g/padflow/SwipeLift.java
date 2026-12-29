@@ -976,11 +976,17 @@ final class SwipeLift {
     boolean rightReach() { return corner==1 && fadePeers(); }
 
     float peerAlpha(boolean confirmed,int rotation,boolean hidden) {
-        // A green, already compact upright tile no longer needs the faint
-        // grid behind it. Never start hiding on UP before Quickstep decides.
-        if (confirmed && quick && paused && anchored && fadePeers() && mix==1 &&
-                columnGrip==corner && LiftCue.portraitLane(width,height,radius,rotation) &&
-                (released ? hidden : compactHold && currentReach()==1)) return 0;
+        // A confirmed compact tile no longer needs the faint grid behind
+        // it. columnGrip is only assigned by a portrait projection. In
+        // landscape compactHold is cleared on motion, side change and
+        // rejected writes. Never start hiding on an undecided UP.
+        if (confirmed && paused && anchored && fadePeers() && mix==1 &&
+                (released ? hidden : compactHold && currentReach()==1)) {
+            if ((rotation==1 || rotation==3) && LiftCue.compactLane(width,height,radius))
+                return 0;
+            if (quick && columnGrip==corner && LiftCue.portraitLane(width,height,radius,rotation))
+                return 0;
+        }
         return peerAlpha(confirmed);
     }
 

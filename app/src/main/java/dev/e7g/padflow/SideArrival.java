@@ -176,12 +176,21 @@ final class SideArrival {
         final int rotation;
         float x,y,sx,sy;
 
-        LaunchFrame(Object owner,int rotation,int left,int top,float scale) {
+        LaunchFrame(Object owner,int rotation,int left,int top,float scaleX,float scaleY) {
             transition=owner;
             this.rotation=rotation;
             this.left=left;
             this.top=top;
-            submitted(left,top,scale,scale);
+            submitted(left,top,scaleX,scaleY);
+        }
+
+        // A focus change with no visual participants may be folded into
+        // the OPEN. A real second transition must retain its own geometry.
+        static boolean emptyFront(int count,boolean aborted,int type,int flags,int roots,int changes) {
+            return count==1 && aborted && type==3 && flags==0 && roots==0 && changes==0;
+        }
+        static <T> T last(T parent,T start,T finish) {
+            return finish!=null ? finish : start!=null ? start : parent;
         }
 
         boolean owns(Object owner) { return owner!=null && owner==transition; }

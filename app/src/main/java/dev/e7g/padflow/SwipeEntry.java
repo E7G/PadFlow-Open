@@ -2185,7 +2185,7 @@ final class SwipeEntry {
             }
             // The last live tile can arrive between the ready signal and
             // this traversal. Never schedule an extra traversal for it.
-            if (!finishing && signalled && QUICK_GUIDE && rotation==0)
+            if (!finishing && signalled && QUICK_GUIDE)
                 peerAlpha=gridAlpha(true);
             for (int i=peers.size()-1;i>=0;i--) {
                 Peer peer=peers.get(i);
