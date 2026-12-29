@@ -11,6 +11,7 @@ final class Motion {
     float x, y, scale = 1, homeX, homeY;
     private float startX, startY, startScale, targetX, targetY, targetScale;
     private long startNs, durationNs;
+    private boolean tabPrimed;
     private static final long FRAME_60=16_666_667L, LINKED_MISS=10_400_000L;
     private Linked linked;
     private float minScale, resizeTarget, miniScale, miniBoundary;
@@ -179,6 +180,7 @@ final class Motion {
     }
 
     private void resetTransient() {
+        tabPrimed=false;
         tapLaunch=null;
         roomFraction=-1;
         heldTap=null;
@@ -938,6 +940,7 @@ final class Motion {
         targetX=x; targetY=y; targetScale=scale;
         targetExtra=extraX;
         if (x!=fromX || y!=fromY || scale!=fromScale || extraX!=fromExtra || bubble.changing(mode==Mode.TAB)) {
+            tabPrimed=false;
             bubble.begin(tabTap && mode!=Mode.TAB);
             startX=x=fromX; startY=y=fromY; startScale=scale=fromScale;
             startExtra=extraX=fromExtra;
@@ -982,6 +985,7 @@ final class Motion {
     }
 
     private void landAnimation() {
+        tabPrimed=false;
         tapLaunch=null;
         roomFraction=-1;
         tapFraction=-1;
@@ -1264,6 +1268,23 @@ final class Motion {
         y=startY+(targetY-startY)*f;
     }
 
+    // On clover a queued callback can carry a timestamp from BEFORE
+    // the click. Retiring the badge at fraction zero leaves a blank,
+    // stationary tab. Submit a small first pose on the confirmed click,
+    // then let the original clock catch up without moving backwards.
+    private static final long TAB_HEAD=FRAME_60/3;
+    boolean primeTab(float hz) {
+        if (tabPrimed || mode!=Mode.NORMAL || !bubble.retireGlyph() ||
+                !bubble.canPreview() || durationNs!=200_000_000L ||
+                returning!=null || carrySize || projectionPending ||
+                targetScale!=fit.zoom || targetExtra!=0 || targetX!=homeX || targetY!=homeY ||
+                !(hz>=59 && hz<=61) || scale!=startScale || x!=startX || y!=startY ||
+                startScale>=targetScale || Math.abs(targetX-startX)<bubble.size) return false;
+        tabPrimed=true;
+        step(startNs+TAB_HEAD,true,false);
+        return true;
+    }
+
     boolean startingTap() { return tapFraction==0 && animating(); }
     boolean restoringTap() { return tapFraction>=0 && animating(); }
     boolean watchTap() { return tapLaunch!=null && tapFraction>.004f && animating(); }
@@ -1279,7 +1300,7 @@ final class Motion {
             landAnimation();
             return;
         }
-        long elapsed=Math.max(0,now-startNs);
+        long elapsed=Math.max(frame && tabPrimed ? TAB_HEAD : 0,now-startNs);
         float f;
         if (returning!=null) {
             double seconds=elapsed*1e-9;

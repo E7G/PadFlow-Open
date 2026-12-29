@@ -7,6 +7,16 @@ public class OpenFocusTest {
     private final OpenFocus gate=new OpenFocus();
     private final Object a=new Object(),b=new Object();
 
+    @Test public void tabOrderNeverSubstitutesForADeskOrAnotherDisplayTurn() {
+        assertTrue(OpenFocus.tabOrder(1,21,0,0,1,1,false,false));
+        assertFalse(OpenFocus.tabOrder(2,21,0,0,1,1,false,false));
+        assertFalse(OpenFocus.tabOrder(1,-1,0,0,1,1,false,false));
+        assertFalse(OpenFocus.tabOrder(1,21,0,10,1,1,false,false));
+        assertFalse(OpenFocus.tabOrder(1,21,0,0,1,3,false,false));
+        assertFalse(OpenFocus.tabOrder(1,21,0,0,1,1,false,true));
+        assertFalse(OpenFocus.tabOrder(1,21,0,0,1,1,true,false));
+    }
+
     @Test public void frontTapPreservesBothAxesUntilItsOwnFinish() {
         OpenFocus.Front f=new OpenFocus.Front(5,1,1878,220,112f/633,112f/1057);
         assertFalse(f.accept(a,true,6,1));

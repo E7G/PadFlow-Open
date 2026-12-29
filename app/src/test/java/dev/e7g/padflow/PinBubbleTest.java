@@ -72,6 +72,72 @@ public class PinBubbleTest {
         m.end(MOVE,310,840,310,40,0,0,false,0);
         assertFalse(m.bubble.retireGlyph());
     }
+    @Test public void clickHeadSurvivesStalePulsesWithoutStealingTheLandingClock() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion m=pin(right),control=pin(right);
+            long up=1_000_000_000L;
+            for (Motion v:new Motion[]{m,control}) {
+                v.begin();
+                v.end(MOVE,0,0,0,0,0,0,true,up);
+            }
+            float parked=m.x;
+            assertTrue(m.primeTab(60));
+            assertFalse(m.primeTab(60));
+            assertTrue(m.bubble.retireGlyph());
+            assertEquals(TAB,m.visualMode());
+            assertEquals(1,m.tabOpacity(),0);
+            float head=m.x,y=m.y,scale=m.scale,sx=m.scaleX();
+            float lead=(right ? -1 : 1)*(head-parked);
+            assertTrue(lead>1 && lead<20);
+            for (long t:new long[]{-12_000_000L,0L,3_000_000L}) {
+                m.stepFrame(up+t);
+                at(m,head,y,scale);
+                assertEquals(sx,m.scaleX(),0);
+            }
+            for (long t:new long[]{16_666_667L,50_000_000L,199_999_999L,200_000_000L}) {
+                m.stepFrame(up+t); control.stepFrame(up+t);
+                at(m,control.x,control.y,control.scale);
+                assertEquals(control.scaleX(),m.scaleX(),0);
+                assertEquals(t<200_000_000L,m.animating());
+            }
+            assertFalse(m.primeTab(60));
+        }
+    }
+
+    @Test public void firstPoseRequiresSettledTapAndResetsOnInterrupt() {
+        Motion m=pin(false);
+        assertFalse(m.primeTab(60));
+        m.begin(); m.end(MOVE,0,0,0,0,0,0,true,0);
+        for (float hz:new float[]{0,Float.NaN,50,90,120}) assertFalse(m.primeTab(hz));
+        assertTrue(m.primeTab(59.94f));
+        m.begin();
+        assertFalse(m.primeTab(60));
+        m.cancel(); checkBadge(m,false);
+        m.begin(); m.drag(MOVE,310,40); m.previewTab(310,840,false);
+        m.end(MOVE,310,840,310,40,0,0,false,0);
+        assertFalse(m.primeTab(60));
+        m.step(Long.MAX_VALUE);
+        assertFalse(m.animating());
+        Motion mini=pad();
+        tap(mini);
+        mini.begin(); mini.end(MOVE,0,0,0,0,0,0,true,0);
+        assertFalse(mini.primeTab(60));
+    }
+
+    @Test public void cloverDesktopHeightFitStillUsesTheSameTabRelease() {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1920,1102,633,1057,644,96,1920,1200);
+        assertTrue(m.fit.active());
+        m.begin(); m.end(MOVE,1918,220,0,0,0,0,false,0); settle(m);
+        checkBadge(m,true);
+        assertEquals(1878,m.x,.01);
+        m.begin(); assertEquals(NONE,m.end(MOVE,0,0,0,0,0,0,true,0));
+        assertTrue(m.primeTab(60));
+        assertTrue(m.x>=1850 && m.x<1878);
+        m.stepFrame(200_000_000L);
+        at(m,644,49,1053f/1057);
+    }
+
     @Test public void restoreTapReturnsToOriginalRectangle() {
         Motion m=pin(false); tap(m);
         assertEquals(NORMAL,m.mode); at(m,250,270,1);

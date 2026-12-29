@@ -4,6 +4,14 @@ package dev.e7g.padflow;
  * only. Keys identify individual listener lifetimes, never task numbers or
  * references to windows. No timer, no rearming on an ordinary focus change. */
 final class OpenFocus {
+    // One stationary, unmanaged companion under a known launcher root.
+    // An active desk may be tiling another task through SnapController.
+    static boolean tabOrder(int count,int task,int slotUser,int user,int turn,int parentTurn,
+                            boolean managed,boolean activeDesk) {
+        return count==1 && task>=0 && slotUser>=0 && user==slotUser &&
+                turn>=0 && turn<=3 && parentTurn==turn && !managed && !activeDesk;
+    }
+
     // Request focus, not another launch, only for two ordinary roots.
     // This policy grants neither focus nor a license to operate on a new task.
     static boolean directPair(int count,int backId,int frontId,int user,int frontUser,

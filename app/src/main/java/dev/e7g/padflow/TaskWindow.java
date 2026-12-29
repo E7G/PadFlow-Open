@@ -1299,6 +1299,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             long start=System.nanoTime();
             OpenFocus.Dispatch job=new OpenFocus.Dispatch(worker->{
                 long then=System.nanoTime();
+                boolean trace="tab".equals(phase) && android.os.Trace.isEnabled();
+                if (trace) android.os.Trace.setCounter("PadFlow.tabIpc",worker ? 1 : 3);
                 try { callMethod(owner,"applyTransaction",order); }
                 catch (Throwable failure) {
                     // A failed reply is not evidence that WM rejected the request.
@@ -1306,6 +1308,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     android.util.Log.d("PadFlowPlace","order IPC failed");
                     return;
                 }
+                if (trace) android.os.Trace.setCounter("PadFlow.tabIpc",worker ? 2 : 4);
                 if (log) android.util.Log.d("PadFlowPlace",phase+" focus us="+
                         (System.nanoTime()-then)/1000+" worker="+worker+" claimUs="+(then-start)/1000);
             });
@@ -1357,10 +1360,44 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return null;
     }
 
-    private OpenFocus.Dispatch focus(boolean titleFinger) { return focus(titleFinger,false); }
+    // DesktopTasksController.addMoveTaskToFrontChanges: without a desk
+    // or a tiling delegate this is exactly one reorder(token,true,true).
+    // Don't start a competing TO_FRONT on top of Quickstep's OPEN.
+    private Object tabOrder() {
+        if (launchFrame==null || !hasTab() || !idle() || !frontReady() || lastFocused ||
+                group.size()!=1 || group.get(currentInfo.taskId)!=this || !OrderWriter.supported(organizer) ||
+                !m.launcherProjection(drawn,transformed) || landing.pending() || menu!=null ||
+                barPose!=null || viewport.resizing() || !veil.hasGlyph()) return null;
+        try {
+            if (!projectionDisplay() || !liveBounds(false)) return null;
+            Object controller=getObjectField(decor,"mDesktopTasksController");
+            Object repos=getObjectField(controller,"userRepositories");
+            Object repo=callMethod(repos,"getProfile",m.slotUser);
+            Object pinned=getObjectField(decor,"mPinnedLayerController");
+            if (!OpenFocus.tabOrder(group.size(),currentInfo.taskId,m.slotUser,
+                    getIntField(currentInfo,"userId"),rotation,launchFrame.rotation,
+                    managedRoot(repo,pinned,currentInfo.taskId),
+                    callMethod(callMethod(repos,"getCurrent"),"getActiveDeskId",0)!=null)) return null;
+            Object order=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            callMethod(order,"reorder",token,true,true);
+            return order;
+        } catch (RuntimeException | LinkageError unavailable) { return null; } // nothing submitted
+    }
 
-    private OpenFocus.Dispatch focus(boolean titleFinger,boolean headerDown) {
+    private OpenFocus.Dispatch focus(boolean titleFinger) { return focus(titleFinger,false,false); }
+
+    private OpenFocus.Dispatch focus(boolean titleFinger,boolean headerDown,boolean fingerTab) {
         if (getBooleanField(currentInfo,"isFocused")) return null;
+        if (fingerTab && headerDown && titleFinger && hasTab() && launchFrame!=null) {
+            boolean trace=android.os.Trace.isEnabled();
+            if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",3);
+            Object txn=tabOrder();
+            if (txn!=null) {
+                OpenFocus.Dispatch sent=OrderWriter.offer(organizer,txn,"tab",false);
+                if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",4);
+                return sent;
+            }
+        }
         Object service=titleFinger ? directTitleService() : null;
         if (service!=null) return focusTitle(service,true);
         Class<?> reason=findClass("com.android.wm.shell.desktopmode.DesktopModeEventLogger$Companion$UnminimizeReason",
@@ -1371,8 +1408,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 (drawn==Motion.Mode.NORMAL && m.atHome() &&
                         (m.x!=bounds.left || m.y!=bounds.top || m.scaleX()!=1 || m.scale!=1))))
             pressFront=new OpenFocus.Front(SystemClock.elapsedRealtime(),rotation,m.x,m.y,m.scaleX(),m.scale);
+        boolean traceOrder=headerDown && hasTab() && android.os.Trace.isEnabled();
+        if (traceOrder) android.os.Trace.setCounter("PadFlow.tabOrder",1);
         callMethod(getObjectField(decor,"mDesktopTasksController"),"moveTaskToFront",
                 currentInfo,null,getStaticObjectField(reason,"UNKNOWN"));
+        if (traceOrder) android.os.Trace.setCounter("PadFlow.tabOrder",2);
         return null;
     }
 
@@ -2230,6 +2270,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // its first focus repaint adds the full side offset a second time
         // and the input region disappears with the task.
         launchFrame=new SideArrival.LaunchFrame(binder,rotation,dst.left,dst.top,m.scaleX(),m.scale);
+        if (drawn==Motion.Mode.TAB && group.size()==1 && OrderWriter.supported(organizer)) {
+            try { OrderWriter.pool.prestartCoreThread(); }
+            catch (RuntimeException unavailable) { /* no backlog; synchronous fallback */ }
+        }
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.launchParent",
                 drawn==Motion.Mode.TAB ? 3 : drawn==Motion.Mode.MINI ? 1 : 2);
     }
@@ -3217,7 +3261,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             m.begin();
             commit=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,System.nanoTime())==Motion.Action.COMMIT;
             if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
-            else if (m.startingTap() && drawn==Motion.Mode.MINI && arrivingSide<0 &&
+            else if (drawn==Motion.Mode.TAB && frontReady() && arrivingSide<0 &&
+                    barPose==null && !landing.pending() && !viewport.resizing() &&
+                    "clover".equals(android.os.Build.DEVICE) && android.os.Build.VERSION.SDK_INT==37 &&
+                    veil.hasGlyph() && m.primeTab(context.getDisplay().getRefreshRate())) {
+                // One transaction retires the independent glyph AND moves
+                // the real task and hit surface. Never borrow a vsync ID.
+                boolean trace=android.os.Trace.isEnabled();
+                if (trace) android.os.Trace.setCounter("PadFlow.tabStart",m.fit.active() ? 3 : 1);
+                paint(true,null);
+                if (trace) android.os.Trace.setCounter("PadFlow.tabStart",2);
+            } else if (m.startingTap() && drawn==Motion.Mode.MINI && arrivingSide<0 &&
                     barTransition==null && barPose==null && task.isValid() &&
                     "clover".equals(android.os.Build.DEVICE)) {
                 // The single tap is confirmed. Lay out the normal input hosts
@@ -3422,7 +3476,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (borrowedDrag!=null) {
                     ShellEntry.liftPhase(50);
                     miniGrab.begin(e.getEventTimeNanos(),context.getDisplay().getRefreshRate());
-                } else order=focus(titleFinger,view==header && startGrip==Motion.Grip.MOVE);
+                } else order=focus(titleFinger,view==header && startGrip==Motion.Grip.MOVE,
+                        (e.getFlags()&3)==0);
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
