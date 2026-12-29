@@ -837,6 +837,7 @@ final class SwipeLift {
     boolean hasColumnSample() { return columnSample; }
     boolean retainedLeftGrip() { return leftPaced && leftReleaseGrip; }
     boolean columnSeam() { return columnSeam && leftTarget(); }
+    boolean rightSeam() { return columnSeam && corner==1 && projectedReach; }
     // The seam can use the host's frame time but never its fast-trip
     // eligibility. Duration, page credit and capture keep their own gates.
     boolean leftMotion() { return leftClock() || (seamFrames && recents && columnSeam()); }
@@ -896,6 +897,12 @@ final class SwipeLift {
     // cue. Neither delayed UP delivery nor a stale projection earns time.
     void tuneReach(long now,boolean greenDrawn) {
         long duration=upAt-begun;
+        // The right lane already has a clock. Mirror only the visual
+        // origin, never the left callback or the landscape page credit.
+        if (columnRetreat && columnGrip==1 && reachPaced && greenDrawn && !recents &&
+                !settled && !taken && quick && !rolling && rightReach() && ready(upAt) &&
+                coverage==1 && mix==1 && currentReach()==1 && density==1.75f &&
+                Math.abs(origin-width*.5f)<=56*density) columnSeam=true;
         if (!reachPaced || recents || settled || taken || !greenDrawn || !projectedReach ||
                 !quick || !rightReach() || !ready(upAt) || mix!=1 || coverage!=1 ||
                 !LiftCue.compactLane(width,height,radius) || !(currentReach()>=.999f) ||
@@ -1516,7 +1523,8 @@ final class SwipeLift {
                 reachTop=topGrip;
             } else if (projectedReach && (landingMs==SHORT_MS || reachPaced || guardHeld)) {
                 float dx=leftGrip-reachLeft,dy=topGrip-reachTop;
-                if (closeProjection(dx,dy,guardHeld)) {
+                if (closeProjection(dx,dy,guardHeld) ||
+                        (recents && rightSeam() && smallRetreat(-dx,dy))) {
                     // A continued thumb stroke has no frame at its UP-only
                     // offset. Start the landing at the submitted MOVE instead.
                     leftGrip=rolling || portraitHold ? reachLeft : Math.max(leftGrip,reachLeft);
@@ -1576,6 +1584,11 @@ final class SwipeLift {
                 factor<=.001f || !Float.isFinite(original)) return original;
         float radius=Math.min(cropWidth*.25f,Math.round(12*density)/factor);
         return original+(radius-original)*coverage;
+    }
+
+    private boolean smallRetreat(float inward,float down) {
+        float limit=32*density;
+        return inward>=0 && down>=0 && inward*inward+down*down<=limit*limit;
     }
 
     private boolean closeProjection(float dx,float dy,boolean diagonal) {
@@ -1858,16 +1871,17 @@ final class SwipeLift {
         // A quiet portrait UP may reset compactHold even when the same
         // painted MOVE still owns the left corner. Require a real upright
         // projection and quiet interval; never extend landscape roll carry.
-        boolean upright=greenLeft && side==0 && columnGrip==0 && elapsed>=stillMs() &&
+        boolean uprightColumn=side>=0 && columnGrip==side && elapsed>=stillMs() &&
                 time-begun<=365 && LiftCue.portraitLane(width,height,radius,0);
+        boolean upright=greenLeft && side==0 && uprightColumn;
         boolean physical=upright && closeColumnSample(px,py);
         // A quiet UP can retreat farther than the 18 dp pacing tolerance.
         // Keep the projected origin only within 32 dp on two retreating
         // axes. A real MOVE invalidates compactHold until projected again.
-        float dx=px-fromX,dy=py-fromY,limit=32*density;
-        columnRetreat=upright && !held && !rolling && !close && !covered && compactHold &&
-                ready(time) && currentReach()==1 && mix==1 && dx>=0 && dy>=0 &&
-                dx*dx+dy*dy<=limit*limit;
+        columnRetreat=(upright || (uprightColumn && side==1 && projectedReach)) &&
+                !held && !rolling && !close && !covered && compactHold &&
+                ready(time) && currentReach()==1 && mix==1 &&
+                smallRetreat(side==1 ? fromX-px : px-fromX,py-fromY);
         boolean leftMove=greenLeft && side==0 && !held && !rolling && quick && compactHold &&
                 ready(time) && (physical || (!columnSample && closeStep(px,py) &&
                         (upright || LiftCue.compactLane(width,height,radius))));

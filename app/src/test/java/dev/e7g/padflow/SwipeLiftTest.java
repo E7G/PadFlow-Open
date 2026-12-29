@@ -3383,6 +3383,57 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void rightUprightRetreatLandsFromTheLastDrawnGrip() {
+        for (int dx:new int[]{33,41}) {
+            SwipeLift s=portraitStroke(600,877,1262,true);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,250));
+            float x=s.tx+s.crop.pad,y=s.ty;
+            s.releaseAt(877-dx,1274,290,false,false);
+            assertEquals(1,s.corner);
+            assertTrue(s.withinTile(877-dx,1274,877-dx,1274,878-dx,1275));
+            s.paceReach(0,60,1);
+            s.tuneReach(296,true);
+            s.destination(true);
+            assertTrue(s.reachClock());
+            assertFalse(s.leftClock());
+            assertEquals(118,s.alignPage(42,300,298,1,false));
+            assertEquals(118,s.alignSettle(42,300,301,1));
+            assertFalse(s.watchOpening());
+            for (int i=0;i<=118;i++) {
+                assertTrue(s.project(42,30,20,1000,1440,290+i));
+                float u=30+s.tx+s.crop.pad,v=20+s.ty;
+                if (i==0) {
+                    assertEquals(x,u,.001f);
+                    assertEquals(y,v,.001f);
+                }
+                assertTrue(u>=x-.001f && v<=y+.001f);
+                x=u; y=v;
+            }
+            assertTrue(s.rightSeam());
+            assertEquals(1179,x+s.crop.width,.001f);
+            assertEquals(987,Math.round(x));
+            assertEquals(70,y,.01f);
+        }
+    }
+
+    @Test public void rightUprightRetreatNeedsAQuietLiveSameSideProjection() {
+        for (int n=0;n<14;n++) {
+            SwipeLift s=portraitStroke(600,877,1262,true);
+            s.pause(true);
+            if (n!=0) assertTrue(s.project(42,0,0,1200,1920,240));
+            if (n==1) s.rejectWrite();
+            if (n==2) s.move(851,1282,278);
+            int x=n==3 ? 810 : n==4 ? 920 : n==5 ? 600 : 844;
+            s.releaseAt(x,n==6 ? 1250 : 1274,n==7 ? 243 : 290,false,n==8);
+            s.paceReach(n==9 ? 2 : 0,n==10 ? 90 : 60,n==11 ? 0 : 1);
+            s.tuneReach(296,n!=12);
+            s.destination(n!=13);
+            assertFalse("case "+n,s.rightSeam());
+            if (n==5 || n==13) assertFalse(s.canBridge(42));
+        }
+    }
+
     private SwipeLift uprightRetreat() {
         SwipeLift s=portraitStroke(600,323,1262,true);
         s.pause(true);
