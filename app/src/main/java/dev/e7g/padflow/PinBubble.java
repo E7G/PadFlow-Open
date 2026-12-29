@@ -7,6 +7,9 @@ final class PinBubble {
     private float amount,start;
     private boolean tappedOut;
     boolean retireGlyph() { return tappedOut && showing(); }
+    // Unlike retireGlyph this survives the end of the mask fade, so the
+    // two size tracks keep the same endpoints until the frame lands.
+    boolean fromSquareTap() { return tappedOut && start==1; }
     private static final float FADE=.62f, OPAQUE=.84f;
     private static final float FRICTION=4.2f*4;
     float centerX,centerY,edgeY;
@@ -76,6 +79,16 @@ final class PinBubble {
     void begin(boolean tapExit) { start=amount; tappedOut=tapExit; }
     void step(boolean pinned,float f) {
         amount=start+((pinned ? 1 : 0)-start)*f;
+    }
+
+    // A spring already has a slow (quadratic) head. Feeding that straight
+    // into square() adds a second slow head and releases nearly the whole
+    // height in one pulse. Spread the masked part across twice the progress
+    // and undo the quadratic onset, without extending the landing clock.
+    void stepMiniTap(float f) {
+        final float span=2*(1-OPAQUE);
+        amount=f<span ? 1-(1-OPAQUE)*(float)Math.sqrt(f/span) :
+                OPAQUE*((1-f)/(1-span));
     }
 
     float opacity() {

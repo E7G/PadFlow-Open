@@ -1274,16 +1274,29 @@ final class Motion {
     // the click. Retiring the badge at fraction zero leaves a blank,
     // stationary tab. Submit a small first pose on the confirmed click,
     // then let the original clock catch up without moving backwards.
-    private static final long TAB_HEAD=FRAME_60/3;
+    // The 265 ms mini spring covers less than a pixel on the left
+    // edge in a third of a frame. Keep both starts inside one pulse.
+    private long tabHead() { return mode==Mode.MINI ? FRAME_60/2 : FRAME_60/3; }
     boolean primeTab(float hz) {
-        if (tabPrimed || mode!=Mode.NORMAL || !bubble.retireGlyph() ||
-                !bubble.canPreview() || durationNs!=200_000_000L ||
-                returning!=null || carrySize || projectionPending ||
-                targetScale!=fit.zoom || targetExtra!=0 || targetX!=homeX || targetY!=homeY ||
+        if (tabPrimed || !bubble.retireGlyph() || !bubble.canPreview() ||
+                returning!=null || carrySize || projectionPending || targetExtra!=0 ||
                 !(hz>=59 && hz<=61) || scale!=startScale || x!=startX || y!=startY ||
-                startScale>=targetScale || Math.abs(targetX-startX)<bubble.size) return false;
+                startScale>=targetScale) return false;
+        if (mode==Mode.MINI) {
+            // Restore the reserved slot, never the native task bounds. If
+            // another window moved the slot, let its regular frame catch up.
+            // Compare centers: a wider mini moves its left edge less when
+            // restoring from the left side, even for a symmetric pair.
+            float travel=targetX-startX+(w*targetScale-h*startScale)*.5f;
+            if (!tabFromMini || durationNs!=265_000_000L || !growingMiniTap() ||
+                    (edgeRight ? -travel : travel)<bubble.size ||
+                    targetScale!=projectedScale || targetX!=projectedX || targetY!=projectedY)
+                return false;
+        } else if (mode!=Mode.NORMAL || durationNs!=200_000_000L ||
+                Math.abs(targetX-startX)<bubble.size ||
+                targetScale!=fit.zoom || targetX!=homeX || targetY!=homeY) return false;
         tabPrimed=true;
-        tabProgress=spring(TAB_HEAD,durationNs);
+        tabProgress=spring(tabHead(),durationNs);
         place(tabProgress);
         tabLead=-1;
         tabPulse=Long.MIN_VALUE;
@@ -1306,7 +1319,7 @@ final class Motion {
         long lead=tabLead*(durationNs-elapsed)/(durationNs-FRAME_60+tabLead);
         long sample=Math.min(receipt-startNs+FRAME_60,elapsed+lead);
         // Same critical spring and peak-step bound as a late room pulse.
-        tabProgress=roomStep(Math.max(TAB_HEAD,sample),durationNs,tabProgress,RoomCurve.SPRING);
+        tabProgress=roomStep(Math.max(tabHead(),sample),durationNs,tabProgress,RoomCurve.SPRING);
         place(tabProgress);
     }
 
@@ -1325,7 +1338,7 @@ final class Motion {
             landAnimation();
             return;
         }
-        long elapsed=Math.max(frame && tabPrimed ? TAB_HEAD : 0,now-startNs);
+        long elapsed=Math.max(frame && tabPrimed ? tabHead() : 0,now-startNs);
         float f;
         if (returning!=null) {
             double seconds=elapsed*1e-9;
@@ -1373,12 +1386,30 @@ final class Motion {
         place(f);
     }
 
+    private boolean growingMiniTap() {
+        return mode==Mode.MINI && bubble.fromSquareTap() && h>w &&
+                startExtra==0 && targetExtra==0 && targetScale>startScale &&
+                w*targetScale>=h*startScale;
+    }
+
     private void place(float f) {
         x=startX+(targetX-startX)*f;
         y=startY+(targetY-startY)*f;
         scale=startScale+(targetScale-startScale)*f;
         extraX=startExtra+(targetExtra-startExtra)*f;
-        bubble.step(mode==Mode.TAB,f);
+        // When restoring a tall mini, easing height and then removing
+        // the square aspect squeezes the width below the parked badge.
+        // Interpolate screen width directly. Resolve height through the
+        // current masked aspect and use its own progress for both Y edges.
+        // After the mask releases both scales are identical as usual.
+        if (growingMiniTap() && f>0) {
+            bubble.stepMiniTap(f);
+            float side=h*startScale;
+            float width=side+(w*targetScale-side)*f;
+            scale=clamp(width/(w*bubble.scaleX(w,h,1)),startScale,targetScale);
+            float vertical=(scale-startScale)/(targetScale-startScale);
+            y=startY+(targetY-startY)*vertical;
+        } else bubble.step(mode==Mode.TAB,f);
         if (mode==Mode.TAB) {
             float width=w*scaleX(),keep=Math.min(width,bubble.visible(h*targetScale));
             x=clamp(x,left-width+keep,right-keep);

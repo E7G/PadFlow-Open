@@ -11,9 +11,16 @@ final class GripProjection {
 
     // The independently drawn glyph is NOT part of this buffer. Reuse
     // just the already laid-out clover title for a solid tab backdrop.
-    // A new host, a mini raster, or an inline icon still needs a square.
+    // A new host or an inline icon still needs a square.
     static boolean tabRaster(boolean separate,int w,int h,int side) {
         return separate && w==133 && h==42 && side==112;
+    }
+
+    // Compact hit testing covers the whole buffer in both modes. Keep
+    // only an exact, bounded mini raster; no allocation or size guessing.
+    static boolean miniBackdrop(boolean separate,int w,int h,int miniW,int miniH,int side) {
+        return separate && side==112 && w==miniW && h==miniH &&
+                w>=side && w<=273 && h>=side && h<=456;
     }
 
     // Only native-size, unscaled buffers survive a position-only WM ack.

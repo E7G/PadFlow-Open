@@ -3268,7 +3268,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // One transaction retires the independent glyph AND moves
                 // the real task and hit surface. Never borrow a vsync ID.
                 boolean trace=android.os.Trace.isEnabled();
-                if (trace) android.os.Trace.setCounter("PadFlow.tabStart",m.fit.active() ? 3 : 1);
+                if (trace) android.os.Trace.setCounter("PadFlow.tabStart",
+                        m.mode==Motion.Mode.MINI ? 4 : m.fit.active() ? 3 : 1);
                 paint(true,null);
                 if (trace) android.os.Trace.setCounter("PadFlow.tabStart",2);
             } else if (m.startingTap() && drawn==Motion.Mode.MINI && arrivingSide<0 &&

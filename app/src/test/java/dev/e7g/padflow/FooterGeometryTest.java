@@ -21,6 +21,22 @@ public class FooterGeometryTest {
         assertFalse(GripProjection.tabRaster(true,0,0,112));
     }
 
+    @Test public void miniBackdropRequiresTheSameBoundedRasterAndASeparateGlyph() {
+        assertFalse(GripProjection.miniBackdrop(false,273,456,273,456,112));
+        assertFalse(GripProjection.miniBackdrop(true,273,455,273,456,112));
+        assertFalse(GripProjection.miniBackdrop(true,224,277,223,277,112));
+        assertFalse(GripProjection.miniBackdrop(true,273,640,273,640,112));
+        assertFalse(GripProjection.miniBackdrop(true,0,0,0,0,112));
+        assertFalse(GripProjection.miniBackdrop(true,273,456,273,456,96));
+        for (int[] pair:new int[][]{{273,456},{224,277}}) {
+            int w=pair[0],h=pair[1];
+            assertTrue(GripProjection.miniBackdrop(true,w,h,w,h,112));
+            for (int x:new int[]{0,41,70,111}) for (int y:new int[]{0,55,111})
+                assertEquals(MOVE,GripPointer.hit(null,Motion.Mode.TAB,false,w,h,0,0,0,x*w/112f,y*h/112f));
+            assertNull(GripPointer.hit(null,Motion.Mode.TAB,false,w,h,0,0,0,w,h-1));
+        }
+    }
+
     @Test public void parkedTitleCoversBothEdgesAndDoesNotLoseItsNativeReset() {
         int w=133,h=42;
         for (int[] task:new int[][]{{631,1053},{718,888},{721,1200}}) {

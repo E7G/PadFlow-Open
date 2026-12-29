@@ -177,20 +177,25 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int w=lower ? strip.buffer : Math.min(visibleWidth,Math.round((compact ? 156 : 76)*d));
         int h=compact ? compactHeight(w,m.w,m.h) :
                 lower ? cornerHeight : Math.round(24*d);
-        if (visual==Motion.Mode.TAB) {
-            // The full host is the hit target. Both dimensions cancel out
-            // in the child scale below, including the physical touch bounds.
-            if (motion==m && !inert && (mode==Motion.Mode.NORMAL || mode==Motion.Mode.TAB) &&
-                    GripProjection.tabRaster(separateGlyph,width,height,m.bubble.size)) {
-                w=width;
-                h=height;
-            } else w=h=m.bubble.size;
-        } else if (compact && PIXEL_MINI) {
+        if (compact && PIXEL_MINI) {
             int raster=LiftDock.miniRaster(m.displayWidth,m.displayHeight,d,m.w,m.h);
             if (raster!=0) {
                 w=raster;
                 h=DockLaunch.COVER_HEIGHT;
             }
+        }
+        if (visual==Motion.Mode.TAB) {
+            // The full host is the hit target. Both dimensions cancel out
+            // in the child scale below, including the physical touch bounds.
+            boolean mini=PIXEL_MINI && (mode==Motion.Mode.MINI || mode==Motion.Mode.TAB) &&
+                    GripProjection.miniBackdrop(separateGlyph,width,height,w,h,m.bubble.size) &&
+                    isLaidOut() && !isLayoutRequested() && getWidth()==width && getHeight()==height;
+            boolean title=(mode==Motion.Mode.NORMAL || mode==Motion.Mode.TAB) &&
+                    GripProjection.tabRaster(separateGlyph,width,height,m.bubble.size);
+            if (motion==m && !inert && (mini || title)) {
+                w=width;
+                h=height;
+            } else w=h=m.bubble.size;
         }
         boolean staged=lower && inert;
         // A parked footer was hidden, not detached. A focus repaint
@@ -201,6 +206,8 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         if (android.os.Trace.isEnabled()) {
             if (!lower && mode==Motion.Mode.TAB && visual==Motion.Mode.NORMAL)
                 android.os.Trace.setCounter("PadFlow.tabRaster",w==width && h==height ? 1 : 0);
+            if (!lower && mode==Motion.Mode.TAB && visual==Motion.Mode.MINI)
+                android.os.Trace.setCounter("PadFlow.tabMiniRaster",w==width && h==height ? 1 : 0);
             if (parkedFooter) android.os.Trace.setCounter("PadFlow.tabFooter",reuseInk ? 1 : 0);
         }
         parkedFooter=false;

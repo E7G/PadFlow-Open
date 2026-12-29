@@ -284,6 +284,116 @@ public class PinBubbleTest {
         b.release(450,1920,410,1921,112,0,0,1200,1920);
         assertTrue(b.edge);
     }
+    private static Motion restoringMini(boolean right,int w,int h) {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1920,1102,w,h,644,96,1920,1200);
+        tap(m);
+        assertEquals(MINI,m.mode);
+        m.begin();
+        m.end(MOVE,right?1919:1,220,0,0,right?1400:-1400,0,false,0);
+        settle(m);
+        checkBadge(m,right);
+        m.begin();
+        assertEquals(NONE,m.end(MOVE,0,0,0,0,0,0,true,0));
+        assertEquals(MINI,m.mode);
+        return m;
+    }
+
+    @Test public void pinToMiniGrowsOnBothAxesWithoutAnIntermediateSqueeze() {
+        for (boolean right:new boolean[]{false,true}) for (int[] task:new int[][]{
+                {633,1057},{718,888},{600,900},{510,1200},{900,900}}) {
+            Motion m=restoringMini(right,task[0],task[1]);
+            float w=112,h=112,x=m.x,y=m.y;
+            float endX=m.projectedX,endY=m.projectedY;
+            for (int i=0;i<=265;i++) {
+                m.stepFrame(i*1_000_000L);
+                float width=m.scaleX()*m.w,height=m.scale*m.h;
+                assertTrue(i+" ms: "+w+" -> "+width,width+.001f>=w);
+                assertTrue(height+.001f>=h);
+                assertTrue((endX-x)*(m.x-x)>=-.001f);
+                assertTrue((endY-y)*(m.y-y)>=-.001f);
+                if (m.tabOpacity()<1 || m.visualMode()!=TAB)
+                    assertEquals(m.scale,m.scaleX(),.00001);
+                assertEquals(i<265,m.animating());
+                w=width; h=height; x=m.x; y=m.y;
+            }
+            at(m,endX,endY,m.projectedScale);
+            assertEquals(MINI,m.visualMode());
+        }
+    }
+
+    @Test public void regrabWhileReleasingSquareKeepsExactGeometry() {
+        for (int t:new int[]{4,12,22,30}) {
+            Motion m=restoringMini(true,633,1057);
+            m.stepFrame(t*1_000_000L);
+            assertEquals(TAB,m.visualMode());
+            float x=m.x,y=m.y,sx=m.scaleX(),sy=m.scale;
+            m.begin();
+            at(m,x,y,sy);
+            assertEquals(sx,m.scaleX(),.00001);
+            assertFalse(m.bubble.retireGlyph());
+            m.cancel();
+            checkBadge(m,true);
+        }
+    }
+
+    @Test public void miniTapRetiresTheIconOnAMovingFrameAndKeepsItsOwnSlot() {
+        for (boolean right:new boolean[]{true,false}) {
+            Motion m=restoringMini(right,633,1057);
+            float x=m.x,dir=right ? -1 : 1;
+            assertFalse(m.primeTab(90));
+            assertTrue(m.primeTab(60));
+            assertTrue(m.bubble.retireGlyph());
+            assertTrue(dir*(m.x-x)>1 && dir*(m.x-x)<5);
+            assertTrue(m.scaleX()*m.w>=112-.001f);
+            float head=m.x;
+            m.stepTabFrame(-19_000_000L,1);
+            assertEquals(head,m.x,0);
+            m.stepTabFrame(-8_000_000L,4_000_000L);
+            assertTrue(dir*(m.x-head)>0);
+            assertTrue(m.scale*m.h<150);
+            float prev=m.x;
+            for (long t=8_666_667L;t<265_000_000L;t+=16_666_667L) {
+                m.stepTabFrame(t,t+3_000_000L);
+                assertTrue(dir*(m.x-prev)>=0);
+                assertTrue(m.scaleX()*m.w>=112-.001f);
+                prev=m.x;
+            }
+            assertTrue(m.restoringTab());
+            m.stepTabFrame(265_000_000L,270_000_000L);
+            assertFalse(m.animating());
+            at(m,m.projectedX,m.projectedY,m.projectedScale);
+        }
+    }
+
+    @Test public void staleMiniSlotsAndATakenOverTapCannotPrime() {
+        Motion m=restoringMini(true,633,1057);
+        m.projectionPending=true;
+        assertFalse(m.primeTab(60));
+        m.projectionPending=false;
+        float y=m.projectedY;
+        m.projectedY+=20;
+        assertFalse(m.primeTab(60));
+        m.projectedY=y;
+        assertTrue(m.primeTab(60));
+        m.begin();
+        assertFalse(m.restoringTab());
+        m.cancel();
+        checkBadge(m,true);
+        assertFalse(restoringMini(true,320,1200).primeTab(60));
+    }
+
+    @Test public void miniAspectDoesNotReleaseItsHeightInOnePulse() {
+        Motion m=restoringMini(false,633,1057);
+        for (int i=0;i<=80;i++) {
+            long t=i*1_000_000L;
+            m.step(t);
+            float height=m.h*m.scale;
+            m.step(t+16_666_667L);
+            assertTrue(m.h*m.scale-height<56);
+        }
+    }
+
     @Test public void miniPullStaysMiniAndCanLandOnOtherSide() {
         Motion m=pad(); tap(m);
         m.begin(); m.end(MOVE,0,800,0,0,0,0,false,0);
