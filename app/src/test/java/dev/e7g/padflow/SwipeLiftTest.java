@@ -2801,6 +2801,59 @@ public class SwipeLiftTest {
         assertFalse(s.heldUpright());
     }
 
+    private SwipeLift wideHold(int sign,int skip) {
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,1920,1200,1.75f,960,960));
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0); // acquisition anchor only
+        int x=960+370*sign;
+        assertTrue(s.move(x,600,221));
+        s.pause(true);
+        if (skip!=1) assertTrue(s.project(23,0,0,1920,1200,262));
+        if (skip==2) s.move(x,600,411);
+        s.releaseAt(x,600,446,false,false,true);
+        s.destination(true);
+        if (skip!=3) s.alignPage(23,330,450,1,false);
+        if (skip!=4) s.alignSettle(23,330,452,1);
+        return s;
+    }
+
+    @Test public void warmWideHoldNeedsBothSettleAndAnAcceptedDockWrite() {
+        for (int sign:new int[]{-1,1}) {
+            for (boolean first:new boolean[]{false,true}) {
+                SwipeLift s=wideHold(sign,0);
+                assertTrue(s.project(23,0,0,1920,1200,605));
+                if (first) assertTrue(s.settle(23,true,606));
+                assertFalse(s.canStageHeldWide(23,607,1,true));
+                assertTrue(s.project(23,0,0,1920,1200,608));
+                assertEquals(first,s.canStageHeldWide(23,609,1,true));
+                if (!first) assertTrue(s.settle(23,true,610));
+                assertTrue(s.canStageHeldWide(23,648,1,true));
+                assertFalse(s.canStageHeldWide(23,649,1,true));
+                assertFalse(s.canStageHeldWide(23,611,1,false));
+                assertFalse(s.canStageHeldWide(23,611,3,true));
+                assertFalse(s.canStageHeldWide(22,611,1,true));
+                assertFalse(s.canStageHeldWide(23,607,1,true));
+                s.rejectWrite();
+                assertFalse(s.canStageHeldWide(23,612,1,true));
+            }
+        }
+    }
+
+    @Test public void wideHoldExcludesNewMotionWrongLaneOrAnUnconfirmedOwner() {
+        for (int sign:new int[]{-1,1}) {
+            for (int skip=1;skip<=7;skip++) {
+                SwipeLift s=wideHold(sign,skip);
+                assertTrue(s.settle(23,true,607));
+                long time=skip==7 ? 689 : 610;
+                assertTrue(s.project(23,0,0,1920,1200,time));
+                if (skip==5) s.destination(false);
+                if (skip==6) s.take(23,true,612);
+                assertFalse("skip "+skip,s.canStageHeldWide(23,time+3,1,true));
+            }
+        }
+    }
+
     private SwipeLift heldLeft(int x,boolean grip,boolean pager,boolean timed) {
         SwipeLift s=portraitStroke(600,x,1280,true);
         s.pause(true);

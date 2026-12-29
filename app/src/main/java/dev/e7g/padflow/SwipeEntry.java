@@ -286,7 +286,7 @@ final class SwipeEntry {
     private Object preparingController;
     private boolean attempted;
     private boolean overlapQueued,awaitingSettle,greenReach,confirmedLeft;
-    private boolean soloHold,heldCover;
+    private boolean soloHold,heldCover,confirmedWideRight;
     private long coverGeneration;
     private final Runnable overlap=this::overlap;
     private float lastX,lastY;
@@ -758,7 +758,8 @@ final class SwipeEntry {
                             DockLaunch.isCorner(lift.corner) && lift.canBridge(task) && stack.rank==0 &&
                             android.animation.ValueAnimator.getDurationScale()==1) {
                         stack.landedSide=lift.corner;
-                        soloHold=QUICK_GUIDE && confirmedLeft && !stack.column && !startup.serial(true);
+                        soloHold=QUICK_GUIDE && (confirmedLeft || confirmedWideRight) &&
+                                !stack.column && !startup.serial(true);
                         // Quickstep also starts the capture when no previous
                         // mini needs to move. Keep the column gate for room
                         // making, not for the already requested thumbnail.
@@ -1660,6 +1661,7 @@ final class SwipeEntry {
             shadePeers(gridAlpha(green),false);
             greenReach=green && shortTrip;
             confirmedLeft=green && greenLeft && lift.leftTarget();
+            confirmedWideRight=green && !shortTrip && rotation==1 && lift.rightReach();
             releaseGeneration=RemoteDock.generation();
             finishing=true;
             consumer=null;
@@ -1933,7 +1935,9 @@ final class SwipeEntry {
                     !sameRelease())) { reject("serial owner"); return; }
             boolean ready=preparation==null && chip.swipeReady(task);
             if (startup.canPrepare(QUICK_GUIDE,ready,attempted)) {
-                boolean held=lift.canStageHeldLeft(task,now,rotation,soloHold && drawHook);
+                boolean held=rotation==1 ?
+                        lift.canStageHeldWide(task,now,rotation,soloHold && drawHook) :
+                        lift.canStageHeldLeft(task,now,rotation,soloHold && drawHook);
                 // A warm short diagonal still needs its actual controller,
                 // settle and draw. A cold one never borrows this shortcut.
                 if (!serial) prepare(now,false);
@@ -2294,7 +2298,7 @@ final class SwipeEntry {
         forgetSnap();
         if (overlapQueued) main.removeCallbacks(overlap);
         captureSettled=greenReach=confirmedLeft=overlapQueued=awaitingSettle=false;
-        soloHold=heldCover=false;
+        soloHold=heldCover=confirmedWideRight=false;
         releasedEdge=null;
         if (preparation!=null) snapshot.reset();
         preparation=null; preparingController=null; serialController=null; attempted=false;

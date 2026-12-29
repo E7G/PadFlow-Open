@@ -611,6 +611,17 @@ final class SwipeLift {
                 dockPose>=upAt+landingMs && now-upAt<=landingMs+80;
     }
 
+    // Share a pending thumbnail only after the pager, settle and final
+    // transform all agree. The held path never borrows a pre-settle frame.
+    private boolean wideStop;
+    boolean canStageHeldWide(int task,long now,int rotation,boolean warmSolo) {
+        return warmSolo && wideStop && rotation==1 && settled && canBridge(task) &&
+                LiftCue.compactLane(width,height,radius) && recentDock(now) &&
+                quickReach() && following && !rolling && !turning() && compactHold &&
+                stationary(upAt) && mix==1 && coverage==1 && currentReach()==1 &&
+                dockPose>=upAt+landingMs && now-upAt<=landingMs+80;
+    }
+
     // A first rolling or upright left drop can lose the prepared cover
     // between commit and draw. Wait for binding and use the ordinary
     // ready-chip path with its one-shot serial realignment instead.
@@ -1105,7 +1116,7 @@ final class SwipeLift {
         edgeSide=-1;
         lastPosition=stillSince=guideAt=promptedAt=-1;
         compactHold=false;
-        quietStep=renewed=previewVeto=false;
+        quietStep=renewed=previewVeto=wideStop=false;
         guidePeakY=Float.NaN;
         guiding=false;
         anchored=released=settled=recents=following=paused=taken=timed=paged=recoiling=false;
@@ -1710,6 +1721,9 @@ final class SwipeLift {
         int side=corner;
         float fromX=x,fromY=y;
         long elapsed=time-lastPosition;
+        wideStop=compactHold && !close && !covered && !rolling && time-begun>365 &&
+                lastPosition>=0 && elapsed>=STILL_MS && stationary(time) && closeStep(px,py) &&
+                centralStroke(origin,width,height,density);
         // Remember the quiet interval before move() consumes the UP.
         // A real MOVE back towards the centre must never qualify as jitter.
         boolean quiet=projectedReach && corner==1 && lastPosition>=0 &&
