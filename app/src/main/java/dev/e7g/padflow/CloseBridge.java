@@ -30,7 +30,7 @@ final class CloseBridge implements Runnable {
     private CloseTrack pending;
     private Primer primer;
 
-    void install(ClassLoader loader) {
+    void install(ClassLoader loader,ShellHandoff handoff) {
         try {
             update=findClass(HOST+"$createAlphaCloseAnimation$1$1",loader);
             findField(update,"$change");
@@ -71,7 +71,9 @@ final class CloseBridge implements Runnable {
                             // Weak attachment to this exact Change, not a task-id
                             // lookup on the animation thread.
                             setAdditionalInstanceField(c,KEY,track);
-                            apply((SurfaceControl.Transaction)p.args[2],leash,track);
+                            SurfaceControl.Transaction start=(SurfaceControl.Transaction)p.args[2];
+                            apply(start,leash,track);
+                            handoff.parkedClose(p.args[1],start,a);
                             return;
                         }
                     } catch (Throwable e) { ShellEntry.report(e); }

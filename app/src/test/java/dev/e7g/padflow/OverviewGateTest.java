@@ -4,6 +4,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void gestureSeesThroughFreeformsToOneOpaqueFullscreenRoot() {
+        assertEquals(0,OverviewGate.gestureLayer(0,0,0,5,1,true,false,false));
+        assertEquals(1,OverviewGate.gestureLayer(0,0,0,1,1,true,false,false));
+        for (int mode:new int[]{0,2,3,4,6})
+            assertEquals(-1,OverviewGate.gestureLayer(0,0,0,mode,1,true,false,false));
+        assertEquals(-1,OverviewGate.gestureLayer(0,0,0,1,2,true,false,false));
+        assertEquals(-1,OverviewGate.gestureLayer(0,0,0,1,1,true,false,true));
+        assertEquals(-1,OverviewGate.gestureLayer(0,0,0,5,1,false,false,false));
+        assertEquals(-1,OverviewGate.gestureLayer(0,0,0,1,1,true,true,false));
+        assertEquals(-1,OverviewGate.gestureLayer(0,10,0,1,1,true,false,false));
+        assertEquals(-1,OverviewGate.gestureLayer(0,0,1,5,1,true,false,false));
+    }
+
     private static class Live {
         Object value;
         int calls;

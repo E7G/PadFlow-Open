@@ -178,6 +178,15 @@ final class OverviewGate {
         void reset() { armed=due=-1; }
     }
 
+    // Compare a cached root and a closing target, never task history.
+    // A home, split, translucent host or foreign root is a hard stop.
+    static int gestureLayer(int user,int owner,int display,int mode,int type,
+                            boolean valid,boolean child,boolean transparent) {
+        if (user<0 || user!=owner || display!=0 || type!=1 || !valid || child) return -1;
+        if (mode==5) return 0;
+        return mode==1 && !transparent ? 1 : -1;
+    }
+
     static boolean omitCard(int mode,int display) {
         return mode==5 && (display==0 || display==-1);
     }

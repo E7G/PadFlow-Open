@@ -274,6 +274,66 @@ final class OverviewEntry {
         });
     }
 
+    // The last focused task can be a floating sibling, even though the
+    // only app closing to HOME is the full-size task underneath it.
+    // Resolve the icon from the animation's own target and cookies. Never
+    // rewrite the tracker's task list or run a task query on gesture DOWN.
+    private static void installGestureOwner(ClassLoader loader) {
+        Class<?> stable=findClass("com.android.launcher3.util.StableViewInfo",loader);
+        findAndHookMethod(QUICK+"LauncherSwipeHandlerV2",loader,"findWorkspaceView",
+                List.class,QUICK+"views.TaskView",new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Object h=p.thisObject;
+                try {
+                    if (getBooleanField(h,"mIsSwipingPipToHome") || getBooleanField(h,"mIsSwipeForSplit")) return;
+                    Object targets=getObjectField(h,"mRecentsAnimationTargets");
+                    if (targets==null) return;
+                    Object[] apps=(Object[])getObjectField(targets,"apps");
+                    if (apps==null) return;
+                    homeTrace("PadFlow.homeCount",apps.length);
+                    if (apps.length!=1 || apps[0]==null) return;
+                    Object target=apps[0];
+                    if (!(getObjectField(target,"taskInfo") instanceof android.app.ActivityManager.RunningTaskInfo info) ||
+                            info.taskId!=getIntField(target,"taskId") || getIntField(target,"mode")!=1) return;
+                    int user=getIntField(info,"userId");
+                    if (user!=(int)callStaticMethod(android.os.UserHandle.class,"myUserId") ||
+                            OverviewGate.gestureLayer(user,user,getIntField(info,"displayId"),
+                                    (int)callMethod(info,"getWindowingMode"),(int)callMethod(info,"getActivityType"),
+                                    getObjectField(target,"leash") instanceof android.view.SurfaceControl leash && leash.isValid(),
+                                    (boolean)callMethod(info,"hasParentTask"),getBooleanField(target,"isTranslucent"))!=1)
+                        return;
+                    Object running=callMethod(getObjectField(h,"mGestureState"),"getRunningTask");
+                    if (running==null) return;
+                    Object top=getObjectField(running,"mTopTask");
+                    if (top==null) return;
+                    int mode=(int)callMethod(top,"getWindowingMode");
+                    homeTrace("PadFlow.homeTop",mode);
+                    if (getIntField(top,"taskId")==info.taskId ||
+                            OverviewGate.gestureLayer(user,getIntField(top,"userId"),getIntField(top,"displayId"),
+                                    mode,(int)callMethod(top,"getActivityType"),true,
+                                    (boolean)callMethod(top,"hasParentTask"),false)!=0) return;
+                    // No shortcut is better than flying into an unrelated
+                    // app. Let the original factory do its normal fallback.
+                    p.setResult(null);
+                    homeTrace("PadFlow.homePick",1);
+                    android.content.ComponentName app=info.baseIntent==null ? null : info.baseIntent.getComponent();
+                    if (app==null) app=info.baseActivity;
+                    if (app==null) return;
+                    Object cookies=getObjectField(info,"launchCookies");
+                    Object key=callStaticMethod(stable,"fromLaunchCookies",cookies==null ? List.of() : cookies);
+                    Object view=callMethod(getObjectField(h,"mContainer"),"getFirstHomeElementForAppClose",
+                            key,app.getPackageName(),callStaticMethod(android.os.UserHandle.class,"of",user));
+                    p.setResult(view);
+                    homeTrace("PadFlow.homePick",view==null ? 2 : 3);
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            }
+        });
+    }
+
+    private static void homeTrace(String key,int value) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter(key,value);
+    }
+
     private record SwitchReceipt(int id,long time) {}
     private static volatile SwitchReceipt switchReceipt;
 
@@ -377,6 +437,8 @@ final class OverviewEntry {
         shortcuts.setAccessible(true);
         if ("clover".equals(android.os.Build.DEVICE)) {
             if (android.os.Build.VERSION.SDK_INT==37) {
+                try { installGestureOwner(loader); }
+                catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                 try { cardId=new OverviewGate.CardId(task,findClass(QUICK+"views.TaskContainer",loader)); }
                 catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
                     cardId=null;

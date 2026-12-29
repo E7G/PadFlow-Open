@@ -29,6 +29,10 @@ final class ClosePose {
                 l==left && t==top && w==width && h==height && now>=issued && now-issued<=750;
     }
 
+    boolean peer(int task,int owner,int mode,boolean parked,boolean launching) {
+        return task>=0 && task!=id && user>=0 && owner==user && mode==6 && parked && !launching;
+    }
+
     float x(float f) { return x+(endX-x)*f; }
     float y(float f) { return y+(endY-y)*f; }
     float scale(float f) { return scale+(endScale-scale)*f; }

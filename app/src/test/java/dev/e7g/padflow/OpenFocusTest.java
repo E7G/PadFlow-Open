@@ -17,14 +17,26 @@ public class OpenFocusTest {
         assertFalse(OpenFocus.tabOrder(1,21,0,0,1,1,true,false));
     }
 
+    @Test public void restoreKeepsRadiusAndMatrixTogetherAcrossFocusFinish() {
+        OpenFocus.Front f=new OpenFocus.Front(5,1,1878,244,112f/718,112f/888,223.31f);
+        assertTrue(f.accept(a,false,20,1));
+        f.submit(1410,169,.4f,.4f,0,80);
+        assertEquals(32,f.radius*f.sx,.001f);
+        f.submit(1159,156,1,1,0,32);
+        assertTrue(f.accept(a,true,80,1));
+        assertEquals(32,f.radius,0);
+        for (float invalid:new float[]{-1,Float.NaN,Float.POSITIVE_INFINITY})
+            assertFalse(new OpenFocus.Front(5,1,0,0,1,1,invalid).accept(a,false,30,1));
+    }
+
     @Test public void frontTapPreservesBothAxesUntilItsOwnFinish() {
-        OpenFocus.Front f=new OpenFocus.Front(5,1,1878,220,112f/633,112f/1057);
+        OpenFocus.Front f=new OpenFocus.Front(5,1,1878,220,112f/633,112f/1057,223);
         assertFalse(f.accept(a,true,6,1));
         assertTrue(f.accept(a,false,7,1));
         assertNotEquals(f.sx,f.sy,0);
         assertFalse(f.accept(a,false,8,1));
         assertFalse(f.accept(b,true,9,1));
-        f.submit(1732,200,148f/633,223f/1057);
+        f.submit(1732,200,148f/633,223f/1057,0,130);
         assertTrue(f.accept(a,true,10,1));
         assertEquals(1732,f.x,0);
         assertEquals(200,f.y,0);
@@ -33,28 +45,28 @@ public class OpenFocusTest {
     }
 
     @Test public void focusChangeUsesOnlyTheLastSubmittedUniformTabClip() {
-        OpenFocus.Front f=new OpenFocus.Front(5,1,1878,220,112f/718,112f/888);
+        OpenFocus.Front f=new OpenFocus.Front(5,1,1878,220,112f/718,112f/888,223);
         assertFalse(f.matchesReveal(740,888));
-        f.submit(1874,215,.159f,.159f,740);
+        f.submit(1874,215,.159f,.159f,740,200);
         assertTrue(f.matchesReveal(740,888));
         assertFalse(f.matchesReveal(739,888));
         assertFalse(f.matchesReveal(740,740));
         assertTrue(f.accept(a,false,35,1));
-        f.submit(1863,203,.167f,.167f,790);
+        f.submit(1863,203,.167f,.167f,790,187);
         assertFalse(f.matchesReveal(740,888));
         assertTrue(f.matchesReveal(790,888));
         assertTrue(f.accept(a,true,48,1));
-        f.submit(1863,203,.167f,.15f,790);
+        f.submit(1863,203,.167f,.15f,790,186);
         assertFalse(f.matchesReveal(790,888));
-        f.submit(1833,174,.19f,.19f);
+        f.submit(1833,174,.19f,.19f,0,165);
         assertFalse(f.matchesReveal(790,888));
         assertFalse(f.matchesReveal(0,888));
     }
 
     @Test public void onlyTheAcceptedChangeCanReplayTheSubmittedRevealHeight() {
-        OpenFocus.Front f=new OpenFocus.Front(5,0,-70,429,112f/718,112f/888);
+        OpenFocus.Front f=new OpenFocus.Front(5,0,-70,429,112f/718,112f/888,223);
         float sx=114f/718;
-        f.submit(-68,426,sx,sx,741);
+        f.submit(-68,426,sx,sx,741,198);
         assertEquals(888,f.changeHeight(a,741,888));
         assertTrue(f.accept(a,false,35,0));
         assertEquals(888,f.changeHeight(b,741,888));
@@ -64,25 +76,25 @@ public class OpenFocusTest {
         assertEquals(741,f.changeHeight(a,741,888));
         assertEquals(118,Math.round(sx*f.changeHeight(a,741,888)));
         assertEquals(141,Math.round(sx*888));
-        f.submit(-55,408,.18f,.18f,856);
+        f.submit(-55,408,.18f,.18f,856,177);
         assertEquals(888,f.changeHeight(a,741,888));
         assertEquals(856,f.changeHeight(a,856,888));
-        f.submit(21,347,.312f,.312f);
+        f.submit(21,347,.312f,.312f,0,103);
         assertEquals(888,f.changeHeight(a,856,888));
         assertTrue(f.accept(a,true,55,0));
     }
 
     @Test public void frontRejectsStaleOrRotatedPressAndBadTransform() {
-        OpenFocus.Front f=new OpenFocus.Front(20,1,645,49,.88f,.88f);
+        OpenFocus.Front f=new OpenFocus.Front(20,1,645,49,.88f,.88f,36);
         assertFalse(f.accept(null,false,21,1));
         assertFalse(f.accept(a,false,19,1));
         assertFalse(f.accept(a,false,21,0));
         assertFalse(f.accept(a,false,560,1));
-        f.submit(0,0,0,1);
+        f.submit(0,0,0,1,0,32);
         assertFalse(f.accept(a,false,22,1));
-        f.submit(0,Float.NaN,1,1);
+        f.submit(0,Float.NaN,1,1,0,32);
         assertFalse(f.accept(a,false,23,1));
-        f.submit(645,49,.88f,.88f);
+        f.submit(645,49,.88f,.88f,0,36);
         assertTrue(f.accept(a,false,24,1));
         assertFalse(f.accept(a,true,25,2));
         assertFalse(f.accept(a,true,560,1));

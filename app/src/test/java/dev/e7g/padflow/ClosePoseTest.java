@@ -14,6 +14,16 @@ public class ClosePoseTest {
         return new ClosePose(8,0,token,100,250,270,m);
     }
 
+    @Test public void onlyParkedSiblingChangeBelongsToThisClose() {
+        ClosePose a=release(pad());
+        assertTrue(a.peer(12,0,6,true,false));
+        assertFalse(a.peer(8,0,6,true,false));
+        assertFalse(a.peer(12,10,6,true,false));
+        assertFalse(a.peer(12,0,2,true,false));
+        assertFalse(a.peer(12,0,6,false,false));
+        assertFalse(a.peer(12,0,6,true,true));
+    }
+
     @Test public void startsAtReleaseNotOriginalBounds() {
         Motion m=pad();
         ClosePose a=release(m);

@@ -447,6 +447,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             localCrop.set(0,0,bounds.width(),bounds.height());
             frame.setCrop(task,localCrop);
         }
+        // A layout acknowledgement can replace the task's corner even
+        // when its size is unchanged. The cache belongs to the previous
+        // layout. Reassert once in the existing frame, not on every MOVE.
+        lastRadius=-1;
         // Don't overwrite Shell's launch transition. Only reset a transform that we own.
         paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active(),null,false,mounting);
         if (firstVisible && arrivingSide>=0) ShellEntry.liftPhase(14);
@@ -1425,7 +1429,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (headerDown && idle() && frontReady() && (hasTab() ||
                 (drawn==Motion.Mode.NORMAL && m.atHome() &&
                         (m.x!=bounds.left || m.y!=bounds.top || m.scaleX()!=1 || m.scale!=1))))
-            pressFront=new OpenFocus.Front(SystemClock.elapsedRealtime(),rotation,m.x,m.y,m.scaleX(),m.scale);
+            pressFront=new OpenFocus.Front(SystemClock.elapsedRealtime(),rotation,m.x,m.y,m.scaleX(),m.scale,lastRadius);
         boolean traceOrder=headerDown && hasTab() && android.os.Trace.isEnabled();
         if (traceOrder) android.os.Trace.setCounter("PadFlow.tabOrder",1);
         callMethod(getObjectField(decor,"mDesktopTasksController"),"moveTaskToFront",
@@ -2439,7 +2443,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 !placementCandidate() || locked() || !liveBounds(false) ||
                 displayRotation!=rotation) return;
         slideSent=-1;
-        if (tx!=null) tx.setPosition(task,bounds.left,bounds.top);
+        if (tx!=null) {
+            tx.setPosition(task,bounds.left,bounds.top);
+            TaskCurve.apply(tx,task,m.bufferRadius(false));
+        }
         else request();
     }
 
@@ -2883,7 +2890,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // the animation; neither the next spring sample nor the DOWN pose.
     private void submittedFront(float x,float y,float sx,float sy) {
         if (pressFront.fresh(SystemClock.elapsedRealtime()))
-            pressFront.submit(x,y,sx,sy,tabClipped ? imeCrop : 0);
+            pressFront.submit(x,y,sx,sy,tabClipped ? imeCrop : 0,lastRadius);
         else pressFront=null;
     }
 
@@ -2922,7 +2929,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 tx.setCrop(task,localCrop);
                 if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.frontClip",imeCrop);
             }
-            TaskCurve.apply(tx,task,clipped ? lastRadius : m.bufferRadius(false)/m.lift.factor);
+            TaskCurve.apply(tx,task,front.radius);
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.frontCurve",Math.round(front.radius*front.sx));
             if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.frontPose",end ? 2 : 1);
             if (!end) return new Point(Math.round(front.x),Math.round(front.y));
             pressFront=null;
@@ -3015,7 +3024,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
         // Serialize the last submitted position with Shell's finish write.
         if (driver!=null) { stopDriver(); request(); }
-        if (displayRotation==rotation) finish.setPosition(task,m.x,m.y);
+        if (displayRotation==rotation) {
+            finish.setPosition(task,m.x,m.y);
+            // The paired slide can still be in flight, so idle() in
+            // transitionFinished cannot repair this root's OPEN finish.
+            if (m.mode==Motion.Mode.NORMAL && m.scale==1 && m.scaleX()==1 && m.lift.factor==1)
+                TaskCurve.apply(finish,task,m.bufferRadius(false));
+        }
     }
 
     private void cancelPreview() {

@@ -125,24 +125,24 @@ final class OpenFocus {
         private final long down;
         private final int turn;
         private java.lang.ref.WeakReference<Object> owner;
-        float x,y,sx,sy;
+        float x,y,sx,sy,radius;
         private int reveal;
 
-        Front(long now,int rotation,float x,float y,float sx,float sy) {
+        Front(long now,int rotation,float x,float y,float sx,float sy,float radius) {
             down=now;
             turn=rotation;
-            submit(x,y,sx,sy);
+            submit(x,y,sx,sy,0,radius);
         }
 
         boolean fresh(long now) { return now>=down && now-down<540; }
 
-        void submit(float left,float top,float width,float height) {
-            submit(left,top,width,height,0);
-        }
-
-        void submit(float left,float top,float width,float height,int clip) {
+        // Buffer-space curvature belongs to this exact submitted matrix.
+        // Sampling the next spring position here can replay a badge radius
+        // on an already expanded window (or the inverse).
+        void submit(float left,float top,float width,float height,int clip,float curve) {
             x=left; y=top; sx=width; sy=height;
             reveal=clip;
+            radius=curve;
         }
 
         // Never substitute a keyboard crop, or replay an older reveal.
@@ -160,7 +160,8 @@ final class OpenFocus {
         boolean accept(Object change,boolean end,long now,int rotation) {
             if (change==null || turn!=rotation || turn<0 || turn>3 || !fresh(now) ||
                     !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(sx) ||
-                    !Float.isFinite(sy) || sx<=0 || sy<=0) return false;
+                    !Float.isFinite(sy) || sx<=0 || sy<=0 ||
+                    !Float.isFinite(radius) || radius<0) return false;
             if (end) return owner!=null && owner.get()==change;
             if (owner!=null) return false;
             owner=new java.lang.ref.WeakReference<>(change);

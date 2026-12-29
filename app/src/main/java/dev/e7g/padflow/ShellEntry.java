@@ -150,7 +150,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                 }
             });
             exitAnimation.install(p.classLoader);
-            closeAnimation.install(p.classLoader);
+            closeAnimation.install(p.classLoader,handoff);
             handoff.install(p.classLoader);
         } catch (Throwable missing) { report(missing); }
     }

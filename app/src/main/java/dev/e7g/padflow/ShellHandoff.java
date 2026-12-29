@@ -143,6 +143,28 @@ final class ShellHandoff {
         return false;
     }
 
+    // processReadyQueue reset every root to its native origin. Desktop
+    // close animates only CLOSE but submits the whole start transaction.
+    // Keep the stationary sibling in that transaction, not a later pulse.
+    void parkedClose(Object info,SurfaceControl.Transaction start,ClosePose closing) {
+        if (!onShellThread() || !hasParkedTab() || (int)callMethod(info,"getFlags")!=0 ||
+                (int)callMethod(info,"getRootCount")!=1) return;
+        Point offset=(Point)callMethod(callMethod(info,"getRoot",0),"getOffset");
+        if (offset.x!=0 || offset.y!=0) return;
+        for (Object c:(List<?>)callMethod(info,"getChanges")) {
+            if (!(callMethod(c,"getTaskInfo") instanceof RunningTaskInfo task)) continue;
+            TaskWindow w=windows.get(task.taskId);
+            if (w==null || !closing.peer(task.taskId,getIntField(task,"userId"),
+                    (int)callMethod(c,"getMode"),w.hasTab(),w.inLauncher()) ||
+                    (boolean)callMethod(task,"hasParentTask") || callMethod(c,"getSnapshot")!=null ||
+                    callMethod(c,"getTopCompatActivityLeash")!=null) continue;
+            Point pose=w.launcherPose(task,c,false);
+            if (pose==null) continue;
+            w.placeSidebar(start,pose);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.closePeer",1);
+        }
+    }
+
     Object launcherChange(Object info) {
         return sidebarChange(info,null,null,observesFinish);
     }
