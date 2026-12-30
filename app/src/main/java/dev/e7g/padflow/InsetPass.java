@@ -7,11 +7,14 @@ final class InsetPass {
     private Object scope,pending;
     private Object deferred;
 
-    boolean defer(Object owner,boolean portrait,boolean confirmed,long age) {
+    // The original 24 ms admission + 24 ms timeout can put the fallback
+    // at UP+48. A cold handoff with its first draw still pending may use
+    // up to 8 ms of that timeout for admission, never both budgets in full.
+    int defer(Object owner,boolean portrait,boolean confirmed,long age,boolean coldPending) {
         if (owner==null || active() || deferred!=null || !portrait || !confirmed ||
-                age<0 || age>24) return false;
+                age<0 || age>(coldPending ? 32 : 24)) return 0;
         deferred=owner;
-        return true;
+        return Math.min(24,48-(int)age);
     }
 
     boolean waiting() { return deferred!=null; }

@@ -1410,14 +1410,23 @@ final class SwipeEntry {
     // Only move the merged, no-argument recomputation, never the task
     // transaction, pager or gesture. COMMIT follows traversal on clover.
     private boolean queueInsets(Object owner) {
-        if (postCommit==null || root==null || !root.isAttachedToWindow() ||
-                !insets.defer(owner,rotation==0,lift.deferReleaseInsets(task,rotation,greenReach),
-                        lift.releaseAge(SystemClock.uptimeMillis()))) return false;
+        if (postCommit==null || root==null || !root.isAttachedToWindow()) return false;
+        boolean confirmed=lift.deferReleaseInsets(task,rotation,greenReach);
+        boolean pending=confirmed && startup.serial(QUICK_GUIDE) && hint.awaitingLandingDraw(root);
+        long now=SystemClock.uptimeMillis();
+        long age=lift.releaseAge(now);
+        int delay=insets.defer(owner,rotation==0,confirmed,age,pending);
+        if (android.os.Trace.isEnabled()) {
+            android.os.Trace.setCounter("PadFlow.insetAge",age);
+            android.os.Trace.setCounter("PadFlow.insetBudget",delay);
+        }
+        if (delay==0) return false;
         try {
             insetClock=android.view.Choreographer.getInstance();
             android.os.Message deadline=android.os.Message.obtain(main,expireInsets);
             deadline.setAsynchronous(true);
-            if (main.sendMessageDelayed(deadline,24)) {
+            // Base this on the admission sample, not time spent queuing.
+            if (main.sendMessageAtTime(deadline,now+delay)) {
                 postCommit.invoke(insetClock,4,commitInsets,insets);
                 if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.insetQueue",1);
                 return true;

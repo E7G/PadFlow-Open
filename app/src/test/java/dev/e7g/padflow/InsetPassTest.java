@@ -11,26 +11,58 @@ public class InsetPassTest {
     @Test public void onlyACompletedPairCanMoveItsRebuild() {
         pass.begin(call);
         assertEquals(HOLD,pass.offer(owner,true));
-        assertFalse(pass.defer(owner,true,true,10));
+        assertEquals(0,pass.defer(owner,true,true,10,false));
         assertEquals(MERGE,pass.offer(owner,true));
-        assertTrue(pass.defer(owner,true,true,10));
+        assertEquals(24,pass.defer(owner,true,true,10,false));
         assertTrue(pass.waitingFor(owner));
         assertFalse(pass.waitingFor(new Object()));
-        assertFalse(pass.defer(new Object(),true,true,11));
+        assertEquals(0,pass.defer(new Object(),true,true,11,false));
         assertSame(owner,pass.drain());
         assertFalse(pass.waiting());
         assertNull(pass.drain());
     }
 
     @Test public void staleUnconfirmedAndLandscapeStaySynchronous() {
-        assertFalse(pass.defer(owner,false,true,9));
-        assertFalse(pass.defer(owner,true,false,9));
-        assertFalse(pass.defer(owner,true,true,-1));
-        assertFalse(pass.defer(owner,true,true,25));
-        assertFalse(pass.defer(null,true,true,12));
+        assertEquals(0,pass.defer(owner,false,true,9,false));
+        assertEquals(0,pass.defer(owner,true,false,9,false));
+        assertEquals(0,pass.defer(owner,true,true,-1,false));
+        assertEquals(0,pass.defer(owner,true,true,25,false));
+        assertEquals(0,pass.defer(null,true,true,12,false));
         assertFalse(pass.waiting());
-        assertTrue(pass.defer(owner,true,true,24));
+        assertEquals(24,pass.defer(owner,true,true,24,false));
         assertSame(owner,pass.drain());
+    }
+
+    @Test public void onlyColdPendingDrawCanSpendPartOfTheTimeoutOnAdmission() {
+        for (int age=0;age<=40;age++) for (boolean pending:new boolean[]{true,false}) {
+            pass.begin(call);
+            assertEquals(HOLD,pass.offer(owner,true));
+            assertEquals(MERGE,pass.offer(owner,true));
+            int delay=pass.defer(owner,true,true,age,pending);
+            if (age>24 && (!pending || age>32)) {
+                assertEquals(0,delay);
+                assertFalse(pass.waiting());
+            } else {
+                assertTrue(delay>=16 && delay<=24);
+                assertEquals(Math.min(age+24,48),age+delay);
+                assertEquals(0,pass.defer(new Object(),true,true,age,true));
+                assertSame(owner,pass.drain());
+                assertNull(pass.drain());
+            }
+        }
+    }
+
+    @Test public void coldBudgetDoesNotRelaxControllerOrGestureChecks() {
+        assertEquals(0,pass.defer(null,true,true,28,true));
+        assertEquals(0,pass.defer(owner,false,true,28,true));
+        assertEquals(0,pass.defer(owner,true,false,28,true));
+        assertEquals(0,pass.defer(owner,true,true,-1,true));
+        assertEquals(0,pass.defer(owner,true,true,Long.MAX_VALUE,true));
+        pass.begin(call);
+        assertEquals(HOLD,pass.offer(owner,true));
+        assertEquals(0,pass.defer(owner,true,true,28,true));
+        assertSame(owner,pass.finish());
+        assertFalse(pass.waiting());
     }
 
     @Test public void onlySecondRebuildForSameControllerReplacesFirst() {
