@@ -964,7 +964,10 @@ final class SwipeEntry {
                     } else if (QUICK_GUIDE && p.thisObject==simulator) writtenSide=lift.corner;
                     if (QUICK_GUIDE && !finishing && p.thisObject==simulator) {
                         if (p.hasThrowable()) endStack();
-                        else stackFrame(p);
+                        else {
+                            stackFrame(p);
+                            joinProjectedGrid();
+                        }
                     }
                     if (QUICK_GUIDE && finishing && !overlapQueued && !attempted &&
                             !startup.serial(true) && !p.hasThrowable()) {
@@ -2300,6 +2303,34 @@ final class SwipeEntry {
     private int writtenSide=-1,hiddenSide=-1;
     private boolean cardRevealed,gridLost,cutObserved;
 
+    // The MOVE attaching the simulator may be the last MOVE. Before the first
+    // real crop, peerAlpha is still 1, so no pre-draw observer may exist yet.
+    // Hide only the launcher grid, not the live surface or the gesture owner.
+    private void joinProjectedGrid() {
+        if (cutGrid!=null || gridLost || cardRevealed || signalled || !shown ||
+                consumer==null || handler==null || !lift.joinProjection(task,rotation,writtenSide))
+            return;
+        try {
+            if (!valid() || card.getParent()!=overview ||
+                    getObjectField(consumer,"mInteractionHandler")!=handler ||
+                    endTarget(gesture)!=null || topId(gesture)!=task ||
+                    splitSelection(overview) || OverviewEntry.isModal(overview) ||
+                    overview.getAnimation()!=null || overview.getTransitionAlpha()!=1) return;
+            boolean first=peerOwner==null;
+            if (first) shadePeers(gridAlpha(false),false);
+            if (peerOwner==null || !peerOwner.isAlive() ||
+                    peerOwner!=root.getViewTreeObserver()) return;
+            quietChrome(true);
+            if (!quiet) return;
+            cutGrid(overview,true,false);
+            if (cutGrid==overview && android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.projectionJoin",first ? 1 : 2);
+        } catch (RuntimeException | LinkageError failure) {
+            restorePeers();
+            ShellEntry.report(failure);
+        }
+    }
+
     private void revealCard() {
         if (!finishing || chip==null || chip.snapshot!=snapshot) return;
         if (quiet && !gridLost && (cutGrid==overview || cardRevealed) &&
@@ -2325,7 +2356,7 @@ final class SwipeEntry {
                     serialController,getObjectField(overview,"mRecentsAnimationController"),
                     task,topId(gesture))) return;
         cardRevealed=false;
-        cutGrid(overview,true);
+        cutGrid(overview,true,true);
     }
 
     private void releaseGrid(int reason) {
@@ -2340,7 +2371,7 @@ final class SwipeEntry {
             android.os.Trace.setCounter("PadFlow.overviewRestore",gridLost ? -1 : reason);
     }
 
-    private void cutGrid(View grid,boolean hide) {
+    private void cutGrid(View grid,boolean hide,boolean preDraw) {
         if (cutGrid!=null && (cutGrid!=grid || grid.getTransitionAlpha()!=0 ||
                 grid.getAnimation()!=null)) gridLost=true;
         if (!hide || gridLost) { releaseGrid(1); return; }
@@ -2353,7 +2384,7 @@ final class SwipeEntry {
                 android.os.Trace.setCounter("PadFlow.overviewCut",cardRevealed ? 3 : finishing ? 2 : 1);
         }
         hiddenSide=lift.corner;
-        if (!cutObserved && android.os.Trace.isEnabled() && grid.isShown() &&
+        if (preDraw && !cutObserved && android.os.Trace.isEnabled() && grid.isShown() &&
                 grid.getAlpha()>0 && grid.getTransitionAlpha()==0) {
             cutObserved=true;
             android.os.Trace.setCounter("PadFlow.overviewDraw",cardRevealed ? 3 : finishing ? 2 : 1);
@@ -2384,7 +2415,7 @@ final class SwipeEntry {
                 boolean cut=(!cardRevealed || snapshot.inOverlay()) &&
                         lift.cutOverview(task,rotation,writtenSide,hiddenSide);
                 quietChrome(cut || preview || lift.quietChrome(signalled));
-                cutGrid(grid,quiet && cut);
+                cutGrid(grid,quiet && cut,true);
                 preview&=quiet;
                 traceChrome();
             }

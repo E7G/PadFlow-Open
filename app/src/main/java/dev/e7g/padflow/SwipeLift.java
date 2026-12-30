@@ -1192,6 +1192,11 @@ final class SwipeLift {
 
     boolean fadePeers() { return reachable && corner>=0 && following; }
 
+    // A newly acquired grid cannot borrow a previous side or a release.
+    boolean joinProjection(int task,int rotation,int writtenSide) {
+        return !released && cutOverview(task,rotation,writtenSide,-1);
+    }
+
     // A compact live surface is independent of the launcher view tree.
     // A slow diagonal can reach exactly the same pose as a fast one.
     // This is presentation only, never a pause or a destination receipt.

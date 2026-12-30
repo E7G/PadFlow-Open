@@ -1053,6 +1053,44 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void lastMoveCanAttachBeforeTheFirstRealCrop() {
+        for (int sign:new int[]{-1,1}) for (int delay:new int[]{0,5,32,48}) {
+            int x=960+sign*288,side=sign>0 ? 1 : 0;
+            SwipeLift.Approach a=new SwipeLift.Approach();
+            a.start(960,1195);
+            assertTrue(a.sample(x,748,1920,1200,1.75f,175));
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1920,1200,1.75f,a.x,a.y));
+            s.reachable(960,0);
+            assertTrue(s.move(x,748,175));
+            assertEquals(1,s.peerAlpha(false),0);
+            assertFalse(s.joinProjection(23,1,side));
+            assertTrue(s.project(23,0,0,1920,1200,175+delay));
+            assertTrue(s.joinProjection(23,1,side));
+            assertTrue(s.peerAlpha(false)<1);
+            assertFalse(s.ready(300));
+            assertFalse(s.joinProjection(23,0,side));
+            assertFalse(s.joinProjection(24,1,side));
+            assertFalse(s.joinProjection(23,1,1-side));
+            assertFalse(s.joinProjection(23,1,-1));
+        }
+    }
+
+    @Test public void projectionJoinRequiresCurrentLiveWrite() {
+        for (int step=0;step<4;step++) {
+            SwipeLift s=tick(1,175);
+            assertTrue(s.project(23,0,0,1920,1200,180));
+            assertTrue(s.joinProjection(23,1,1));
+            switch (step) {
+                case 0 -> s.rejectWrite();
+                case 1 -> { s.pause(true); s.pause(false); }
+                case 2 -> s.move(960,1060,200);
+                case 3 -> { s.pause(true); s.releaseAt(1248,748,275,false,false); }
+            }
+            assertFalse(s.joinProjection(23,1,1));
+        }
+    }
+
     @Test public void landscapeContainerCutNeverGrantsAPauseOrSurvivesAVeto() {
         for (int sign:new int[]{-1,1}) {
             SwipeLift s=tick(sign,181);

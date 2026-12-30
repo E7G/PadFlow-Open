@@ -8,8 +8,8 @@ android {
         applicationId 'dev.e7g.padflow'
         minSdk 36
         targetSdk 36
-        versionCode 749
-        versionName '0.419.0'
+        versionCode 750
+        versionName '0.420.0'
     }
     buildTypes {
         release {
