@@ -460,8 +460,8 @@ final class OverviewEntry {
                     swipe.interrupt((View)p.thisObject);
                 if (p.thisObject.getClass()!=task) return;
                 FrameLayout card=(FrameLayout)p.thisObject;
-                View child=card.findViewById(ID);
-                if (!(child instanceof Chip chip)) return;
+                Chip chip=attachment(card);
+                if (chip==null) return;
                 try {
                     if (chip.drag.intercept((MotionEvent)p.args[0])) p.setResult(true);
                 } catch (Throwable failure) {
@@ -484,8 +484,8 @@ final class OverviewEntry {
         findAndHookMethod(task,"onSettledProgressUpdated",float.class,new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (p.thisObject.getClass()!=task || p.hasThrowable()) return;
-                View child=((View)p.thisObject).findViewById(ID);
-                if (child instanceof Chip chip) chip.progress((float)p.args[0]);
+                Chip chip=attachment((FrameLayout)p.thisObject);
+                if (chip!=null) chip.progress((float)p.args[0]);
             }
         });
         findAndHookMethod(task,"onBind",QUICK+"util.RecentsOrientedState",QUICK+"TaskOverlayFactory",
@@ -538,19 +538,34 @@ final class OverviewEntry {
                 (tool==MotionEvent.TOOL_TYPE_UNKNOWN && e.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN));
     }
 
+    // onBind appends our attachment. Do not recursively walk the thumbnail
+    // and icon trees on every progress tick, MOVE and live-tile draw. Read
+    // the current children each time: neither an index nor a chip survives
+    // recycling. The launcher can append or reorder its own children.
+    private static Chip attachment(FrameLayout card) {
+        for (int i=card.getChildCount()-1;i>=0;i--) {
+            View child=card.getChildAt(i);
+            if (child instanceof Chip chip && chip.card==card &&
+                    chip.getId()==ID && chip.getParent()==card) return chip;
+        }
+        return null;
+    }
+
     static LiftSnapshot cover(FrameLayout card) {
-        View v=card.findViewById(ID);
-        return v instanceof Chip chip && chip.card==card ? chip.snapshot : null;
+        Chip chip=attachment(card);
+        return chip==null ? null : chip.snapshot;
     }
 
     static Chip swipeChip(FrameLayout card,int id) {
         if (card==null || !card.isAttachedToWindow() || !sameTask(card,id)) return null;
-        View v=card.findViewById(ID);
-        if (!(v instanceof Chip chip) || chip.card!=card || !chip.resolveFor(id,Chip.SWIPE)) return null;
-        if (android.os.Trace.isEnabled())
+        Chip chip=attachment(card);
+        if (chip==null || !chip.resolveFor(id,Chip.SWIPE)) return null;
+        if (android.os.Trace.isEnabled()) {
+            android.os.Trace.setCounter("PadFlow.cardDepth",card.getChildCount()-card.indexOfChild(chip));
             android.os.Trace.setCounter("PadFlow.cardPath",
                     (cardId!=null && cardId.owns(card) ? 1 : 0) |
                     (chip.getVisibility()==View.GONE && !chip.isClickable() ? 2 : 0));
+        }
         chip.display();
         return chip;
     }
