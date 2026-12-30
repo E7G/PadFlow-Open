@@ -917,6 +917,65 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void predrawBetweenMoveAndProjectionKeepsOnlyTheExistingCut() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=near(sign,264,781,159);
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            assertEquals(207,s.nearGridUntil(1,163));
+            assertTrue(s.move(960+sign*288,748,181));
+            assertFalse(s.previewGrid(1));
+            assertEquals(0,s.nearGridUntil(1,182));
+            assertEquals(207,s.carryGridUntil(1,182));
+            assertFalse(s.ready(182));
+            assertTrue(s.project(23,0,0,1650,1031,190));
+            assertEquals(0,s.carryGridUntil(1,190));
+            assertTrue(s.previewGrid(1));
+            assertEquals(tick(sign,181).promptDue(1),s.promptDue(1));
+        }
+    }
+
+    @Test public void intermediateMovesCannotBuyMoreTimeOrOpenAWindow() {
+        SwipeLift s=near(1,264,781,159);
+        assertTrue(s.project(23,0,0,1650,1031,162));
+        assertEquals(207,s.nearGridUntil(1,163));
+        s.move(1231,770,170);
+        assertEquals(207,s.carryGridUntil(1,171));
+        s.move(1248,748,181);
+        s.move(1250,744,189);
+        assertEquals(0,s.carryGridUntil(1,188));
+        assertEquals(0,s.carryGridUntil(3,190));
+        assertEquals(207,s.carryGridUntil(1,206));
+        assertEquals(0,s.carryGridUntil(1,207));
+        assertFalse(s.ready(207));
+    }
+
+    @Test public void interruptedOrUnpaintedApproachCannotCarry() {
+        for (int mode=0;mode<10;mode++) {
+            SwipeLift s=near(-1,250,795,159);
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            if (mode!=0) assertEquals(207,s.nearGridUntil(1,163));
+            s.move(705,790,170);
+            assertEquals(mode==0 ? 0 : 207,s.carryGridUntil(1,171));
+            switch (mode) {
+                case 1 -> s.pause(true);
+                case 2 -> s.move(709,786,174);
+                case 3 -> s.move(1248,748,174);
+                case 4 -> s.rejectWrite();
+                case 5 -> s.project(24,0,0,1650,1031,174);
+                case 6 -> s.clear();
+                case 7 -> s.releaseAt(705,790,174,false,false);
+                case 8 -> s.move(700,795,174);
+                case 9 -> {
+                    assertTrue(s.project(23,0,0,6000,3750,174));
+                    assertTrue("expected oversized crop, got "+s.crop.width,s.crop.width>448);
+                }
+            }
+            assertEquals("after interruption "+mode,0,s.carryGridUntil(1,175));
+            s.move(672,748,181);
+            assertEquals("after next move "+mode,0,s.carryGridUntil(1,182));
+        }
+    }
+
     @Test public void moreSamplesCannotRenewAProvisionalCut() {
         SwipeLift s=near(1,264,781,159);
         assertTrue(s.project(23,0,0,1650,1031,162));

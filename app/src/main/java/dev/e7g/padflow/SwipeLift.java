@@ -338,7 +338,7 @@ final class SwipeLift {
     // A live tile may already be nearly mini-sized one traversal before
     // the corner exists. Borrow only a reversible visual cut. Never let
     // the provisional side qualify a corner, a prompt or a dwell.
-    private long nearEnd=-1;
+    private long nearEnd=-1, pendingCut;
     private boolean nearStroke,nearPose;
 
     long nearGridUntil(int rotation,long now) {
@@ -348,8 +348,16 @@ final class SwipeLift {
         return now<nearEnd ? nearEnd : 0;
     }
 
+    // Only for a host already hiding the grid. MOVE can run before the
+    // next projection: the last compact tile is still on screen. Do not
+    // renew the deadline, borrow a pose for drop or wait past a write.
+    long carryGridUntil(int rotation,long now) {
+        return pendingCut>now && now>=lastPosition && rotation==1 && live() &&
+                !released && !paused && !previewVeto ? pendingCut : 0;
+    }
+
     private void retireNear() {
-        nearEnd=0;
+        pendingCut=nearEnd=0;
         nearStroke=nearPose=false;
     }
 
@@ -1243,6 +1251,7 @@ final class SwipeLift {
         edgeSide=-1;
         lastPosition=stillSince=guideAt=promptedAt=-1;
         nearEnd=-1;
+        pendingCut=0;
         nearStroke=nearPose=false;
         compactHold=false;
         quietStep=renewed=previewVeto=wideStop=false;
@@ -1275,6 +1284,10 @@ final class SwipeLift {
                 time-lastPosition>=STILL_MS && closeStep(px,py);
         original=columnSample=thumbSample=false;
         float lane=trackReach(px,py,time,greenLeft);
+        long cut=nearPose ? nearEnd : pendingCut;
+        boolean advancing=cut>time && time>=lastPosition && !rolling && !paused && !previewVeto &&
+                py>height*.5f && py<y && (px-origin)*(px-x)>0 && (px-origin)*(x-origin)>0 &&
+                (px-width*.5f)*(x-width*.5f)>0;
         nearPose=false;
         nearStroke=nearEnd!=0 && lane>=.70f && lane<.999f && corner<0 &&
                 time-begun>=140 && time-begun<=220 && py>height*.5f && py<y &&
@@ -1317,6 +1330,7 @@ final class SwipeLift {
         if (old!=corner) projectedReach=false;
         if (corner>=0 && nearEnd!=0) retireNear();
         if (old!=corner) quick=reachable && corner>=0 && time>=begun && time-begun<=QUICK_LIMIT;
+        pendingCut=advancing && (nearStroke || (diagonal && corner>=0 && quick)) ? cut : 0;
         trackGuide(time,lastMove);
         if (old!=corner) { entered=time; recoiling=quietStep=renewed=previewVeto=false; }
         if (corner<0) { stillSince=promptedAt=-1; compactHold=false; }
@@ -1520,6 +1534,7 @@ final class SwipeLift {
     // Reproject it on each system animation frame, even if the pager also scrolls.
     boolean project(int task,float left,float top,float w,float h,long now) {
         dockPose=-1;
+        pendingCut=0;
         nearPose=false;
         boolean hadGrip=projectedReach;
         if (!released) {
