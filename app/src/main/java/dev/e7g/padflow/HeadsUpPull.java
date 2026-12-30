@@ -303,6 +303,8 @@ final class HeadsUpPull {
         final ShellHandoff.PullHint hint;
         TextView badge;
         float promptOffset,promptAlpha;
+        float caughtPrompt=-1;
+        int promptFrom=-1,promptTo=-1,promptBase=-1;
         PullCover cover;
         float shift,progress,peakY,catchShift,catchAlpha;
         Matrix stretch;
@@ -390,7 +392,7 @@ final class HeadsUpPull {
                     // its own DOWN, velocity, launch checks and destination hint.
                     cover=old.cover;
                     old.cover=null;
-                    cover.resumeDrag();
+                    caughtPrompt=cover.resumeDrag();
                     stretch=old.stretch;
                     displaced=true;
                     old.displaced=false;
@@ -501,7 +503,18 @@ final class HeadsUpPull {
             }
             offset=blocked ? EntryPolicy.pullOffset(travel,limit) :
                     (renderedScale-1)*height+EntryPolicy.bannerBottom(shift);
-            prompt(offset,EntryPolicy.promptAlpha(travel,limit));
+            float ordinary=EntryPolicy.promptAlpha(travel,limit);
+            float alpha=ordinary;
+            if (cover!=null && caughtPrompt>=0) {
+                alpha=EntryPolicy.Rebound.prompt(caughtPrompt,travel,limit,slop);
+                if (promptFrom<0) {
+                    promptFrom=Math.round(1000*caughtPrompt);
+                    promptTo=Math.round(1000*alpha);
+                    promptBase=Math.round(1000*ordinary);
+                }
+                if (travel<=-slop) caughtPrompt=0;
+            }
+            prompt(offset,alpha);
         }
 
         void prompt(float offset,float alpha) {
@@ -775,7 +788,8 @@ final class HeadsUpPull {
                 streams++;
                 android.util.Log.d("PadFlowPull","stream readyMs="+readyMs+" firstMoveMs="+firstMoveMs+
                         " caught="+(catchShift>0)+" releaseMs="+releaseMs+" owned="+owned+" firstQueue="+(hint!=null && hint.first)+
-                        " geometry="+(hint==null ? -1 : hint.stage)+" accelerated="+accelerated);
+                        " geometry="+(hint==null ? -1 : hint.stage)+" accelerated="+accelerated+
+                        (promptFrom<0 ? "" : " prompt="+promptFrom+"/"+promptTo+"/"+promptBase));
             }
         }
     }

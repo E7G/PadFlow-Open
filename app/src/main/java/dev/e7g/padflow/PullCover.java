@@ -49,7 +49,7 @@ final class PullCover extends View {
     private int prompts;
     private float position,shown,peak;
     private int limited;
-    private float promptTop,promptAlpha;
+    private float promptTop,promptAlpha,drawnPrompt;
     private final Paint label=new Paint(Paint.ANTI_ALIAS_FLAG);
     private long last,gap,firstFlightGap,flightGap;
 
@@ -82,6 +82,7 @@ final class PullCover extends View {
     // No separate TextView layout or detach on the launch frame. For
     // release-only flings this method never even resolves the font.
     private void drawPrompt(Canvas c) {
+        drawnPrompt=0;
         if (promptAlpha<=0 || flight!=null || releaseOnly) return;
         if (prompts++==0) {
             float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
@@ -97,6 +98,7 @@ final class PullCover extends View {
         label.setColor(Color.WHITE);
         label.setAlpha(Math.round(255*promptAlpha));
         c.drawText(PROMPT,cx,cy-(label.ascent()+label.descent())*.5f,label);
+        drawnPrompt=promptAlpha;
     }
 
     void show(String creator) {
@@ -142,9 +144,10 @@ final class PullCover extends View {
                 origin.left==left && origin.top==top && origin.width()==width && origin.height()==height;
     }
 
-    void resumeDrag() {
+    float resumeDrag() {
         returning=false;
         if (deferred!=null) { bindIcon(deferred); deferred=null; }
+        return drawnPrompt;
     }
 
     void track(float shift,float alpha) {

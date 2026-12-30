@@ -350,6 +350,19 @@ final class EntryPolicy {
         static final int DURATION=282; // first zero, no upward excursion
         static final int FADE=150;
 
+        // The prompt has a 65% floor on a fresh drag, but no floor during
+        // rebound. Carry its last draw independently of the plate opacity.
+        // Rejoin by distance, with no new animator or admission delay.
+        static float prompt(float drawn,float travel,float limit,int slop) {
+            if (!(drawn>=0 && drawn<=1 && limit>0 && slop>0 && Float.isFinite(travel+limit)))
+                return promptAlpha(travel,limit);
+            if (travel<=0) return drawn*Math.max(0,1+travel/slop);
+            float floor=promptAlpha(0,limit);
+            float blend=smooth(travel/Math.min(limit*.5f,3f*slop));
+            float start=drawn+Math.max(0,floor-drawn)*blend;
+            return start+(1-start)*bannerProgress(travel,limit);
+        }
+
         // Only the drawing inherits a return in progress. Spend the residual
         // over the remaining range; reversing to DOWN must erase all of it.
         static float caught(float ordinary,float residual,float cap,float travel,int slop) {

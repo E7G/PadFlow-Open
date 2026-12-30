@@ -83,6 +83,38 @@ public class EntryPolicyTest {
         assertTrue(first.take(1600));
     }
 
+    @Test public void caughtPromptContinuesEvenAfterThePlateHasFaded() {
+        float limit=EntryPolicy.pullLimit(true,1.75f);
+        for (int ms=0;ms<EntryPolicy.Rebound.DURATION;ms++) {
+            float last=EntryPolicy.promptAlpha(68,limit)*EntryPolicy.Rebound.opacity(ms);
+            assertEquals(last,EntryPolicy.Rebound.prompt(last,0,limit,14),0);
+            assertEquals(0,EntryPolicy.Rebound.prompt(last,-14,limit,14),0);
+            assertEquals(last*.5f,EntryPolicy.Rebound.prompt(last,-7,limit,14),.00001f);
+        }
+        assertEquals(.65f,EntryPolicy.promptAlpha(0,limit),0);
+        assertTrue(EntryPolicy.Rebound.prompt(0,1,limit,14)<.02f);
+        assertEquals(EntryPolicy.promptAlpha(42,limit),EntryPolicy.Rebound.prompt(0,42,limit,14),.00001f);
+    }
+
+    @Test public void resumedPromptIsBoundedAndDoesNotDimAsTravelIncreases() {
+        for (float limit:new float[]{30,50,87.5f,105,180})
+            for (float start:new float[]{0,.02f,.64f,.65f,.9f,1}) {
+                float previous=0;
+                for (int i=-56;i<=4*limit+1;i++) {
+                    float next=EntryPolicy.Rebound.prompt(start,i*.25f,limit,14);
+                    assertTrue(next>=previous && next<=1);
+                    previous=next;
+                }
+                assertEquals(1,previous,0);
+            }
+    }
+
+    @Test public void missingPromptHistoryUsesTheUsualTreatment() {
+        for (float last:new float[]{-1,1.01f,Float.NaN,Float.POSITIVE_INFINITY})
+            assertEquals(EntryPolicy.promptAlpha(7,105),EntryPolicy.Rebound.prompt(last,7,105,14),0);
+        assertEquals(EntryPolicy.promptAlpha(7,105),EntryPolicy.Rebound.prompt(0,7,105,0),0);
+    }
+
     @Test public void catchingAReboundStartsAtTheCurrentDrawing() {
         for (int ms:new int[]{0,16,48,100,159,250,282}) {
             float shift=30*EntryPolicy.Rebound.position(ms);
