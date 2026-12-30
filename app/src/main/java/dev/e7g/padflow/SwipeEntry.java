@@ -1693,8 +1693,7 @@ final class SwipeEntry {
             releaseGeneration=RemoteDock.generation();
             finishing=true;
             consumer=null;
-            hint.point(lastX,lastY,lift,lift.corner>=0);
-            hint.end(lift.corner>=0,lift.landingMs());
+            hint.release(lastX,lastY,lift);
             stopTracking();
             main.removeCallbacks(idle);
             main.postDelayed(idle,1550);

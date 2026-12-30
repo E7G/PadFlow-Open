@@ -7,6 +7,28 @@ import static org.junit.Assert.*;
 public class LiftCueTest {
     private final LiftCue cue=new LiftCue();
 
+    @Test public void finalSampleAndEndNeedNoIntermediatePaintOrNewReadyReceipt() {
+        for (int side:new int[]{0,1}) {
+            cue.begin(0,1);
+            cue.frame(200);
+            float x=side==0 ? 331 : 869;
+            cue.update(x,1280,1200,189,1,side,false);
+            cue.painted();
+            assertTrue(cue.heldFor(side));
+            assertTrue(cue.update(x,1280,1200,189,1,side,true));
+            assertFalse(cue.readyFor(side));
+            cue.end(220,true,118);
+            assertTrue(cue.frame(220));
+            assertEquals(118,cue.delay(220));
+            assertTrue(cue.landing());
+            assertEquals(side,cue.side);
+            assertFalse(cue.readyFor(side));
+            cue.end(226,false,118);
+            assertFalse(cue.landing());
+            assertEquals(0,cue.delay(226));
+        }
+    }
+
     @Test public void onlyTheFirstOpaqueRightLandingDrawNeedsTheClock() {
         for (int side=0;side<=1;side++) for (float speed:new float[]{0,1,2}) {
             int[] reads={0};

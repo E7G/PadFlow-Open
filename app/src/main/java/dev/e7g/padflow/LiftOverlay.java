@@ -59,7 +59,21 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     }
 
     void point(float x,float y,SwipeLift lift,boolean ready) {
+        if (root!=null && sample(x,y,lift,ready)) invalidateSelf();
+    }
+
+    // UP never draws the intermediate "release" cue. end() immediately
+    // requests the landing/fade draw or removes this same overlay.
+    void release(float x,float y,SwipeLift lift) {
         if (root==null) return;
+        boolean landed=lift.corner>=0;
+        boolean changed=sample(x,y,lift,landed);
+        end(landed,lift.landingMs());
+        if (changed && android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.cueJoin",landingPending ? 1 : 2);
+    }
+
+    private boolean sample(float x,float y,SwipeLift lift,boolean ready) {
         boolean changed=cue.update(x,y,width,radius,lift.mix,lift.corner,ready);
         changed|=cue.guide(lift.paintedGuide());
         if (travelFade) changed|=cue.follow(y,lift.height,lift.mix);
@@ -68,7 +82,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
             changed|=room!=space;
             room=space;
         }
-        if (changed) invalidateSelf();
+        return changed;
     }
 
     int guideRotation() { return travelFade && compactLane && cue.standard() ? rotation : -1; }
