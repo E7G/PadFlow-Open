@@ -1310,6 +1310,19 @@ final class Motion {
 
     boolean restoringTab() { return tabPrimed && animating(); }
 
+    // A committed prime can be followed by a second composition of the
+    // same pose before the first timed transaction. Split only the unused
+    // part of that interval, never add a beat or shift the spring clock.
+    boolean bridgeTab(long launch,long now) {
+        if (!restoringTab() || mode!=Mode.NORMAL || launch!=startNs ||
+                tabPulse!=Long.MIN_VALUE || tabSample!=tabHead() ||
+                now<launch || now-launch>=2*FRAME_60/3 || !bubble.retireGlyph()) return false;
+        tabSample=2*FRAME_60/3;
+        // Keep the first timed step's cap anchored at the original prime.
+        place(spring(tabSample,durationNs));
+        return true;
+    }
+
     // Keep the hit/drag trajectory untouched. Only the rendered task uses
     // a uniform matrix; the bottom clip follows the original lower edge.
     boolean revealMini() {
@@ -1371,7 +1384,7 @@ final class Motion {
             landAnimation();
             return;
         }
-        long elapsed=Math.max(frame && tabPrimed ? tabHead() : 0,now-startNs);
+        long elapsed=Math.max(frame && tabPrimed ? tabSample : 0,now-startNs);
         float f;
         if (returning!=null) {
             double seconds=elapsed*1e-9;

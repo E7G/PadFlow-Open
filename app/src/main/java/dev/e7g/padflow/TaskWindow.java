@@ -3348,7 +3348,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (m.mode==Motion.Mode.MINI) footer.ensureHost();
             if (traceTap) android.os.Trace.setCounter("PadFlow.tapHost",2);
             m.begin();
-            commit=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,System.nanoTime())==Motion.Action.COMMIT;
+            long launch=System.nanoTime();
+            commit=m.end(Motion.Grip.MOVE,0,0,0,0,0,0,true,launch)==Motion.Action.COMMIT;
             if (!ValueAnimator.areAnimatorsEnabled()) m.step(Long.MAX_VALUE);
             else if (drawn==Motion.Mode.TAB && frontReady() && arrivingSide<0 &&
                     barPose==null && !landing.pending() && !viewport.resizing() &&
@@ -3359,6 +3360,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 boolean trace=android.os.Trace.isEnabled();
                 if (trace) android.os.Trace.setCounter("PadFlow.tabStart",
                         m.mode==Motion.Mode.MINI ? 4 : m.fit.active() ? 3 : 1);
+                if (m.mode==Motion.Mode.NORMAL && launchFrame==null && group.size()==1 &&
+                        lastFocused && pressFront==null) {
+                    try {
+                        frame.addTransactionCommittedListener(handler::post,()->tabCommitted(launch));
+                    } catch (RuntimeException | LinkageError unavailable) {
+                        // Optional. The normal vsync path is always armed below.
+                    }
+                }
                 paint(true,null);
                 if (trace) android.os.Trace.setCounter("PadFlow.tabStart",2);
             } else if (m.startingTap() && drawn==Motion.Mode.MINI && arrivingSide<0 &&
@@ -3376,6 +3385,21 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             request();
             return true;
         } catch (Throwable failure) { fail(failure); return false; }
+    }
+
+    private void tabCommitted(long launch) {
+        if (android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.tabCommitUs",(System.nanoTime()-launch)/1000);
+        if (!scheduled || closed || !m.restoringTab() || drawn!=Motion.Mode.TAB ||
+                source!=null || !lastFocused || launchFrame!=null || pressFront!=null ||
+                slide!=null || menu!=null || group.size()!=1 || barPose!=null ||
+                landing.pending() || viewport.resizing() || !frontReady()) return;
+        try {
+            if (!m.bridgeTab(launch,System.nanoTime())) return;
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.tabBridge",Math.round(m.x));
+            paint(true,null);
+        } catch (Throwable failure) { fail(failure); }
     }
 
     private void clearLayoutPress() {

@@ -215,6 +215,50 @@ public class PinBubbleTest {
         return m;
     }
 
+    @Test public void earlyCommitSharesTheFirstBeatWithoutChangingAnyTimedPose() {
+        for (boolean right:new boolean[]{false,true})
+            for (long first:new long[]{-11_000_000L,1_000_000L,16_000_000L,31_000_000L}) {
+                Motion m=launchTab(right),control=launchTab(right);
+                float head=m.x,dir=right ? -1 : 1;
+                assertTrue(m.bridgeTab(0,8_000_000L));
+                float between=m.x;
+                assertTrue((between-head)*dir>0);
+                assertFalse(m.bridgeTab(0,9_000_000L));
+                assertTrue(m.bubble.retireGlyph());
+                assertEquals(1,m.tabOpacity(),0);
+                m.stepFrame(9_000_000L);
+                assertEquals(between,m.x,.001f);
+                for (long t=first;t<200_000_000L;t+=16_666_667L) {
+                    for (Motion a:new Motion[]{m,control})
+                        a.stepTabFrame(t,Math.max(10_000_000L,t+1_000_000L));
+                    assertTrue((m.x-between)*dir>0);
+                    at(m,control.x,control.y,control.scale);
+                    assertEquals(control.scaleX(),m.scaleX(),.001f);
+                }
+                m.stepTabFrame(200_000_000L,200_000_000L);
+                assertFalse(m.restoringTab());
+                at(m,250,270,1);
+            }
+    }
+
+    @Test public void staleCommitNeverOwnsARegrabAnotherTapOrAMini() {
+        Motion m=launchTab(false);
+        assertFalse(m.bridgeTab(0,-1));
+        assertFalse(m.bridgeTab(0,11_111_112L));
+        m.begin();
+        assertFalse(m.bridgeTab(0,4_000_000L));
+        m.cancel();
+        m.begin();
+        m.end(MOVE,0,0,0,0,0,0,true,5_000_000L);
+        assertTrue(m.primeTab(60));
+        assertFalse(m.bridgeTab(0,7_000_000L));
+        m.stepTabFrame(6_000_000L,8_000_000L);
+        assertFalse(m.bridgeTab(5_000_000L,9_000_000L));
+        Motion mini=restoringMini(true,633,1057);
+        assertTrue(mini.primeTab(60));
+        assertFalse(mini.bridgeTab(0,7_000_000L));
+    }
+
     @Test public void queuedPulseThenRealBeatDoesNotHoldTheFirstPoseTwice() {
         for (boolean right:new boolean[]{false,true}) {
             Motion m=launchTab(right);
