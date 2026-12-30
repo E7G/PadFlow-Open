@@ -9,16 +9,60 @@ public class SwipeLiftTest {
     // Match the real band crossing. Starting at the middle of the band
     // would hide the horizontal displacement already spent before attach.
     private SwipeLift portraitStroke(int start,int x,int y,boolean early) {
+        return portraitStroke(start,x,y,early,180);
+    }
+
+    private SwipeLift portraitStroke(int start,int x,int y,boolean early,int arrival) {
         SwipeLift.Approach a=new SwipeLift.Approach();
         a.start(start,1915);
         if (early) a.sample(start+(x-start)*240f/(1915-y),1675,1200,1920,1.75f,74);
-        assertTrue(a.sample(x,y,1200,1920,1.75f,176));
+        assertTrue(a.sample(x,y,1200,1920,1.75f,arrival-4));
         SwipeLift s=new SwipeLift();
         assertTrue(s.begin(42,1200,1920,1.75f,a.x,a.y));
         s.reachable(start,0);
-        s.project(42,0,0,1200,1920,176);
-        s.move(x,y,180);
+        s.project(42,0,0,1200,1920,arrival-4);
+        s.move(x,y,arrival);
         return s;
+    }
+
+    @Test public void earlyUprightTileCanQuietPeersAtDrawWithoutAnotherMove() {
+        for (int x:new int[]{331,869}) for (int arrival:new int[]{100,121,125,139}) {
+            SwipeLift s=portraitStroke(600,x,1280,true,arrival);
+            long due=s.pauseDue();
+            assertFalse(s.previewGrid(0,-1,150));
+            assertTrue(s.project(42,0,0,1200,1920,arrival));
+            assertFalse(s.previewGrid(0,-1,139));
+            assertTrue(s.previewGrid(0,-1,140));
+            assertFalse(s.previewGrid(1,-1,150));
+            assertFalse(s.previewGrid(0,-1,321));
+            assertTrue(s.previewGrid(0,s.corner,321));
+            assertEquals(due,s.pauseDue());
+            assertFalse(s.ready(220));
+            s.releaseAt(x,1280,260,false,false);
+            assertEquals(-1,s.corner);
+            assertFalse(s.previewGrid(0,-1,261));
+        }
+    }
+
+    @Test public void earlyUprightPreviewStillNeedsALiveCompactGrip() {
+        for (int x:new int[]{331,869}) {
+            SwipeLift fast=portraitStroke(600,x,1280,true,99);
+            assertTrue(fast.project(42,0,0,1200,1920,141));
+            assertFalse(fast.previewGrid(0,-1,150));
+            for (int i=0;i<4;i++) {
+                SwipeLift s=portraitStroke(600,x,1280,true,121);
+                int side=s.corner;
+                assertTrue(s.project(42,0,0,1200,1920,132));
+                assertTrue(s.previewGrid(0,-1,145));
+                switch (i) {
+                    case 0 -> s.move(600,1280,148);
+                    case 1 -> s.rejectWrite();
+                    case 2 -> { s.pause(true); s.pause(false); }
+                    case 3 -> s.clear();
+                }
+                assertFalse(s.previewGrid(0,side,153));
+            }
+        }
     }
 
     @Test public void leftHostCreditNeedsTheRealSettleAndDoesNotEnableProjection() {

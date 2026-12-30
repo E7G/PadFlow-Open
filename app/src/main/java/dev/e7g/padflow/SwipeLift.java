@@ -365,17 +365,27 @@ final class SwipeLift {
     }
 
     boolean previewGrid(int rotation,int previousCorner) {
+        return previewGrid(rotation,previousCorner,lastPosition);
+    }
+
+    boolean previewGrid(int rotation,int previousCorner,long now) {
         if (!live() || released || previewVeto || !compactHold || !anchored || !fadePeers())
             return false;
         boolean continuing=previousCorner==corner;
         // Upright has a separate projection receipt. Do not borrow the
         // landscape near-corner prediction or its early pause check. Hide
         // peers only once the live tile was actually fitted to this column.
-        if (LiftCue.portraitLane(width,height,radius,rotation))
-            return quick && !renewed && !rolling && mix==1 && columnGrip==corner &&
-                    density==1.75f && Math.abs(origin-width*.5f)<=56*density &&
-                    entered-begun>=140 && currentReach()==1 &&
+        if (LiftCue.portraitLane(width,height,radius,rotation)) {
+            // A fast diagonal may already be stationary at 140 ms. Recheck
+            // its age on a real traversal, not just on the last MOVE. No
+            // timeout, synthetic motion or credit toward confirmation.
+            long entry=entered-begun;
+            boolean inTime=entry>=140 || (entry>=100 && now>=lastPosition &&
+                    now-begun>=140 && (continuing || now-begun<=QUICK_LIMIT));
+            return inTime && quick && !renewed && !rolling && mix==1 && columnGrip==corner &&
+                    density==1.75f && Math.abs(origin-width*.5f)<=56*density && currentReach()==1 &&
                     (continuing || (stillSince-begun<=QUICK_LIMIT && y>height*.5f));
+        }
         // The quick lane lasts through 320 ms. The 280 ms limit belongs
         // to the early pause check, not to a tile already drawn at full
         // contraction. Only start late in the lower half; a tile already

@@ -2214,9 +2214,9 @@ final class SwipeEntry {
             // Do not turn a reversible preview into a receipt for UP.
             // Keep peerAlpha owned by the normal gesture/settle path.
             boolean eligible=QUICK_GUIDE && !finishing && !signalled && shown && consumer!=null;
-            long now=eligible && lift.corner<0 ? SystemClock.uptimeMillis() : 0;
-            long near=now!=0 ? lift.nearGridUntil(rotation,now) : 0;
-            boolean preview=near>0 || (eligible && lift.previewGrid(rotation,previewCorner));
+            long now=eligible && (lift.corner<0 || rotation==0) ? SystemClock.uptimeMillis() : 0;
+            long near=now!=0 && lift.corner<0 ? lift.nearGridUntil(rotation,now) : 0;
+            boolean preview=near>0 || (eligible && lift.previewGrid(rotation,previewCorner,now));
             if (QUICK_GUIDE) {
                 quietChrome(preview || lift.quietChrome(signalled));
                 preview&=quiet;
