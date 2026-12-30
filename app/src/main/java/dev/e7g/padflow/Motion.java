@@ -1292,7 +1292,7 @@ final class Motion {
             // Compare centers: a wider mini moves its left edge less when
             // restoring from the left side, even for a symmetric pair.
             float travel=targetX-startX+(w*targetScale-h*startScale)*.5f;
-            if (!tabFromMini || durationNs!=265_000_000L || !growingMiniTap() ||
+            if (!tabFromMini || durationNs!=265_000_000L || !growingTabTap() ||
                     (edgeRight ? -travel : travel)<bubble.size ||
                     targetScale!=projectedScale || targetX!=projectedX || targetY!=projectedY)
                 return false;
@@ -1313,7 +1313,7 @@ final class Motion {
     // Keep the hit/drag trajectory untouched. Only the rendered task uses
     // a uniform matrix; the bottom clip follows the original lower edge.
     boolean revealMini() {
-        return restoringTab() && bubble.retireGlyph() && growingMiniTap() &&
+        return mode==Mode.MINI && restoringTab() && bubble.retireGlyph() && growingTabTap() &&
                 scale>0 && scaleX()>=scale;
     }
 
@@ -1419,8 +1419,8 @@ final class Motion {
         place(f);
     }
 
-    private boolean growingMiniTap() {
-        return mode==Mode.MINI && bubble.fromSquareTap() && h>w &&
+    private boolean growingTabTap() {
+        return (mode==Mode.MINI || mode==Mode.NORMAL) && bubble.fromSquareTap() && h>w &&
                 startExtra==0 && targetExtra==0 && targetScale>startScale &&
                 w*targetScale>=h*startScale;
     }
@@ -1430,15 +1430,15 @@ final class Motion {
         y=startY+(targetY-startY)*f;
         scale=startScale+(targetScale-startScale)*f;
         extraX=startExtra+(targetExtra-startExtra)*f;
-        // When restoring a tall mini, easing height and then removing
-        // the square aspect squeezes the width below the parked badge.
-        // Interpolate screen width directly. Resolve height through the
-        // current masked aspect and use its own progress for both Y edges.
-        // After the mask releases both scales are identical as usual.
-        if (growingMiniTap() && f>0) {
-            bubble.stepMiniTap(f);
+        // Releasing a square mask on a tall task can narrow it mid-spring
+        // even when the task is growing. Resolve width in screen pixels;
+        // both vertical edges follow the resulting height together.
+        if (f>0 && growingTabTap()) {
+            boolean mini=mode==Mode.MINI;
+            bubble.stepTallTap(f,mini);
             float side=h*startScale;
-            float width=side+(w*targetScale-side)*f;
+            float width=mini ? side+(w*targetScale-side)*f :
+                    PinBubble.normalTapWidth(f,side,w*startScale,w*targetScale);
             scale=clamp(width/(w*bubble.scaleX(w,h,1)),startScale,targetScale);
             float vertical=(scale-startScale)/(targetScale-startScale);
             y=startY+(targetY-startY)*vertical;

@@ -138,6 +138,75 @@ public class PinBubbleTest {
         at(m,644,49,1053f/1057);
     }
 
+    private static Motion parkedNormal(boolean right,int width) {
+        Motion m=new Motion(1.75f);
+        if (width==396) m.sync(0,49,1920,1102,396,1053,762,49,1920,1200);
+        else m.sync(0,49,1920,1102,width,1057,644,96,1920,1200);
+        m.begin(); m.end(MOVE,right?1918:2,220,0,0,0,0,false,0); settle(m);
+        checkBadge(m,right);
+        m.begin(); assertEquals(NONE,m.end(MOVE,0,0,0,0,0,0,true,0));
+        assertEquals(NORMAL,m.mode);
+        return m;
+    }
+
+    @Test public void tallNormalTabNeverPinchesWhileTheSquareMaskReleases() {
+        for (int width:new int[]{396,633,446,320,718}) for (boolean right:new boolean[]{false,true}) {
+            Motion m=parkedNormal(right,width);
+            float lastWidth=112,lastHeight=112;
+            for (int ms=0;ms<=200;ms++) {
+                m.step(ms*1_000_000L);
+                float w=m.scaleX()*m.w,h=m.scale*m.h;
+                assertTrue(width+" at "+ms+"ms: "+lastWidth+" -> "+w,w>=lastWidth-.002f);
+                assertTrue(h>=lastHeight-.002f);
+                if (m.bubble.opacity()<1) assertEquals(m.scale,m.scaleX(),.00001);
+                lastWidth=w; lastHeight=h;
+            }
+            assertFalse(m.animating());
+            if (width==396) at(m,762,49,1);
+            else at(m,644,49,1053f/1057);
+        }
+    }
+
+    @Test public void aTallNormalRestoreKeepsItsFadeClockAndDoesNotBorrowMiniCropping() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion m=parkedNormal(right,446);
+            float start=m.x;
+            assertTrue(m.primeTab(60));
+            PinBubble control=new PinBubble(1.75f);
+            control.snap(true);
+            control.begin(true);
+            float prior=112;
+            for (long t=9_000_000L;t<200_000_000L;t+=16_666_667L) {
+                m.stepTabFrame(t,t+800_000L);
+                float f=(m.x-start)/(644-start);
+                control.step(false,f);
+                assertEquals(control.opacity(),m.bubble.opacity(),.00001);
+                assertEquals(control.showing() ? TAB : NORMAL,m.visualMode());
+                assertFalse(m.revealMini());
+                float width=m.w*m.scaleX();
+                assertTrue(width>=prior-.002f);
+                prior=width;
+            }
+            m.stepTabFrame(200_000_000L,201_000_000L);
+            at(m,644,49,1053f/1057);
+        }
+    }
+
+    @Test public void aSecondPressKeepsTheDisplayedTallPoseAndCanCancel() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion m=parkedNormal(right,633);
+            assertTrue(m.primeTab(60));
+            m.stepTabFrame(10_000_000L,11_000_000L);
+            float x=m.x,y=m.y,sx=m.scaleX(),sy=m.scale;
+            m.begin();
+            assertFalse(m.restoringTab());
+            at(m,x,y,sy);
+            assertEquals(sx,m.scaleX(),.00001);
+            m.cancel();
+            checkBadge(m,right);
+        }
+    }
+
     private static Motion launchTab(boolean right) {
         Motion m=pin(right);
         m.begin();

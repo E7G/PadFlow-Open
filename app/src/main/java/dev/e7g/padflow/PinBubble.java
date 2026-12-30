@@ -83,12 +83,20 @@ final class PinBubble {
 
     // A spring already has a slow (quadratic) head. Feeding that straight
     // into square() adds a second slow head and releases nearly the whole
-    // height in one pulse. Spread the masked part across twice the progress
-    // and undo the quadratic onset, without extending the landing clock.
-    void stepMiniTap(float f) {
-        final float span=2*(1-OPAQUE);
-        amount=f<span ? 1-(1-OPAQUE)*(float)Math.sqrt(f/span) :
-                OPAQUE*((1-f)/(1-span));
+    // height in one pulse. Undo the quadratic onset. Only minis use the
+    // extended mask; keep the normal window's original fade and handoff.
+    void stepTallTap(float f,boolean mini) {
+        float span=mini ? 2*(1-OPAQUE) : 1-OPAQUE;
+        if (f<span) amount=1-(1-OPAQUE)*(float)Math.sqrt(f/span);
+        else amount=mini ? OPAQUE*((1-f)/(1-span)) : 1-f;
+    }
+
+    // Retire only the square's initial padding, not a fraction of the
+    // growing task. On narrow tasks the native width at fade start can
+    // still be below the badge. Keep a rising floor until it catches up.
+    static float normalTapWidth(float f,float side,float from,float to) {
+        float padding=(side-from)*Math.max(0,1-f/(1-OPAQUE));
+        return Math.max(side+(to-side)*f*f,from+(to-from)*f+padding);
     }
 
     float opacity() {
