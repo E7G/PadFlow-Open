@@ -637,6 +637,8 @@ final class SwipeLift {
     private boolean projectedReach,quietReach,guardHeld;
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
     void rejectWrite() {
+        previousThumb=-1;
+        paintedStart=adjacentStart=gripHold=false;
         retireNear();
         columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false;
         columnRetreat=columnSeam=seamFrames=false;
@@ -1275,6 +1277,8 @@ final class SwipeLift {
     void clear() {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
+        previousThumb=-1;
+        paintedStart=adjacentStart=gripHold=false;
         columnTurn=false;
         columnGrip=-1;
         quietLeft=-1;
@@ -1329,6 +1333,17 @@ final class SwipeLift {
         }
         quietStep=paused && corner>=0 && !renewed && lastPosition>=0 &&
                 time-lastPosition>=STILL_MS && closeStep(px,py);
+        // Only the immediately preceding projected batch can be a reference.
+        // A held pose cannot renew its own allowance on the next MOVE.
+        previousThumb=-1;
+        adjacentStart=paintedStart && compactHold && projectedReach && corner==1 &&
+                time>lastPosition && time-lastPosition<=24;
+        if (adjacentStart && thumbSample && x>originalX && y<originalY) {
+            previousThumb=thumbTime;
+            previousX=originalX;
+            previousY=originalY;
+        }
+        paintedStart=gripHold=false;
         original=columnSample=thumbSample=false;
         float lane=trackReach(px,py,time,greenLeft);
         long cut=nearPose ? nearEnd : pendingCut;
@@ -1651,11 +1666,14 @@ final class SwipeLift {
                         centralStroke(origin,width,height,density)) {
                     float dx=leftGrip-reachLeft,dy=topGrip-reachTop;
                     float limit=4*density;
-                    if (dx>=-limit && dy<=limit && closeProjection(dx,dy,false)) {
+                    boolean tiny=dx>=-limit && dy<=limit && closeProjection(dx,dy,false);
+                    gripHold=!tiny && predictionRetreat(dx,dy);
+                    if (tiny || gripHold) {
                         leftGrip=Math.max(leftGrip,reachLeft);
                         topGrip=Math.min(topGrip,reachTop);
                     }
                 }
+                paintedStart=stillSince==lastPosition && !gripHold;
                 projectedReach=true;
                 reachLeft=leftGrip;
                 reachTop=topGrip;
@@ -1881,6 +1899,29 @@ final class SwipeLift {
                 py>=y && closeStep(px,py) && reach(px,py,origin,width,height,density)==1) {
             originalX=px; originalY=py; thumbTime=sample; thumbSample=true;
         }
+    }
+
+    private long previousThumb=-1;
+    private float previousX,previousY;
+    private boolean paintedStart,adjacentStart,gripHold;
+
+    boolean heldPrediction() { return gripHold && !released && projectedReach; }
+    int holdKind() { return stillSince==lastPosition ? 1 : 2; }
+
+    // A short extrapolation can shrink between batches even while both real
+    // axes advance. Bound the visual correction by the per-axis still slop;
+    // leave the actual still timer, pose selection and release evidence alone.
+    private boolean predictionRetreat(float dx,float dy) {
+        if (!adjacentStart || rolling || renewed || previewVeto || dx>=0 || dy<=0) return false;
+        float limit=6*density;
+        // Inside the same quiet circle, original() deliberately does not
+        // grant fresh timing evidence. Hold only its first diagonal recoil.
+        if (lastPosition>stillSince && stillSince>=0 && LiftCue.compactLane(width,height,radius))
+            return dx*dx+dy*dy<=limit*limit && x<stillX && y>stillY;
+        // Outside that circle require two independent physical samples.
+        return previousThumb>=0 && thumbSample && thumbTime>previousThumb &&
+                thumbTime-previousThumb<=24 && originalX>=previousX && originalY<=previousY &&
+                dx>=-limit && dy<=limit;
     }
 
     private boolean sameThumbStop(float px,float py,long time) {

@@ -2061,6 +2061,124 @@ public class SwipeLiftTest {
         assertEquals(x+5,s.tx+s.crop.pad,.01);
     }
 
+    private SwipeLift firstPrediction(boolean sample) {
+        SwipeLift s=new SwipeLift();
+        s.begin(23,1920,1200,1.75f,960,960);
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(1259.6f,730.5f,173);
+        if (sample) s.original(1245,753,166,173);
+        assertTrue(s.project(23,0,0,1920,1200,175));
+        return s;
+    }
+
+    @Test public void shorterPredictionDoesNotReverseAnAdvancingThumb() {
+        SwipeLift s=firstPrediction(true);
+        float x=s.tx+s.crop.pad,y=s.ty;
+        s.move(1253.6f,739.5f,190);
+        s.original(1248,748,185,190);
+        for (int inset:new int[]{0,40}) {
+            assertTrue(s.project(23,inset,inset,1920,1200,194));
+            assertTrue(s.heldPrediction());
+            assertEquals(x,inset+s.tx+s.crop.pad,.01);
+            assertEquals(y,inset+s.ty,.01);
+        }
+        assertEquals(219,s.stillCheck(1));
+        assertTrue(s.canLead(1,219,true,60));
+        s.promptRequested(219);
+        s.pause(true);
+        s.releaseAt(1248,748,235,false,false);
+        s.paceReach(1,60,1);
+        s.tuneReach(238,true);
+        s.destination(true);
+        assertEquals(7,s.releaseProof());
+        assertEquals(109,s.landingMs());
+        assertTrue(s.project(23,0,0,1920,1200,235));
+        assertFalse(s.heldPrediction());
+        assertEquals(x,s.tx+s.crop.pad,.01);
+        assertEquals(y,s.ty,.01);
+    }
+
+    @Test public void predictionRequiresTwoFreshPhysicalSamplesAndASubmittedGrip() {
+        for (int v=0;v<8;v++) {
+            SwipeLift s=firstPrediction(v!=0);
+            float y=s.ty;
+            if (v==1) s.rejectWrite();
+            if (v==2) s.move(1258,731,180);
+            int time=v==3 ? 202 : v==7 ? 196 : 190;
+            s.move(1253.6f,739.5f,time);
+            if (v!=4) s.original(v==5 ? 1244 : 1248,v==6 ? 754 : 748,time-5,time);
+            assertTrue(s.project(23,0,0,1920,1200,time+4));
+            assertFalse(s.heldPrediction());
+            assertEquals(y+9,s.ty,.01);
+        }
+    }
+
+    @Test public void predictionCannotRenewOrHideALargerRetreat() {
+        for (int step:new int[]{9,11}) {
+            SwipeLift s=firstPrediction(true);
+            float y=s.ty;
+            s.move(1253.6f,730.5f+step,190);
+            s.original(1248,748,185,190);
+            assertTrue(s.project(23,0,0,1920,1200,194));
+            assertEquals(step==9,s.heldPrediction());
+            if (step==11) assertEquals(y+step,s.ty,.01);
+            s.move(1249,742,207);
+            s.original(1249,746,202,207);
+            assertTrue(s.project(23,0,0,1920,1200,210));
+            assertFalse(s.heldPrediction());
+            assertTrue(s.ty>y+10);
+            s.move(960,600,240);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void firstQuietDiagonalCorrectionOnlyHoldsTheImage() {
+        SwipeLift s=new SwipeLift();
+        s.begin(23,1920,1200,1.75f,960,960);
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(1260,729,185);
+        assertTrue(s.project(23,0,0,1920,1200,187));
+        float x=s.tx+s.crop.pad,y=s.ty;
+        s.move(1255,737,201);
+        assertTrue(s.project(23,0,0,1920,1200,205));
+        assertTrue(s.heldPrediction());
+        assertEquals(2,s.holdKind());
+        assertEquals(x,s.tx+s.crop.pad,.01);
+        assertEquals(y,s.ty,.01);
+        assertEquals(225,s.stillCheck(1));
+        s.promptRequested(225);
+        s.pause(true);
+        s.releaseAt(1248,748,239,false,false);
+        s.paceReach(1,60,1);
+        s.tuneReach(242,false);
+        s.destination(true);
+        assertEquals(14,s.releaseProof());
+        assertEquals(118,s.landingMs());
+        assertTrue(s.project(23,0,0,1920,1200,239));
+        assertEquals(x,s.tx+s.crop.pad,.01);
+        assertEquals(y,s.ty,.01);
+    }
+
+    @Test public void quietCorrectionDoesNotHideAnAxisOrASecondStep() {
+        for (int v=0;v<4;v++) {
+            SwipeLift s=firstPrediction(false);
+            float y=s.ty;
+            int tick=v==1 ? 203 : 190;
+            s.move(v==0 ? 1259.6f : 1254.6f,738.5f,tick);
+            if (v==2) s.rejectWrite();
+            assertTrue(s.project(23,0,0,1920,1200,tick+2));
+            assertEquals(v==3,s.heldPrediction());
+            if (v==3) {
+                s.move(1254.6f,739.5f,206);
+                assertTrue(s.project(23,0,0,1920,1200,208));
+                assertFalse(s.heldPrediction());
+            }
+            assertEquals(y+(v==3 ? 9 : 8),s.ty,.01);
+        }
+    }
+
     @Test public void smallCorrectionCannotWalkOrLockTheGesture() {
         SwipeLift s=projectedReach();
         float y=50+s.ty;

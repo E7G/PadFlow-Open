@@ -864,6 +864,8 @@ final class SwipeEntry {
                             android.os.Trace.setCounter("PadFlow.landStep",step);
                     }
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock+credit)) return;
+                    if (lift.heldPrediction() && android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter("PadFlow.gripHold",lift.holdKind());
                     if (credit>0 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.secondStep",credit);
                     if (lift.turning() && lift.releaseAge(clock)<=72 && android.os.Trace.isEnabled())
