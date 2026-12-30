@@ -182,7 +182,7 @@ public class PinBubbleTest {
                 control.step(false,f);
                 assertEquals(control.opacity(),m.bubble.opacity(),.00001);
                 assertEquals(control.showing() ? TAB : NORMAL,m.visualMode());
-                assertFalse(m.revealMini());
+                assertFalse(m.revealTab(false));
                 float width=m.w*m.scaleX();
                 assertTrue(width>=prior-.002f);
                 prior=width;
@@ -451,16 +451,61 @@ public class PinBubbleTest {
         return m;
     }
 
+    @Test public void singleTallTabExposesContentWithoutChangingTheOuterSpring() {
+        for (boolean right:new boolean[]{false,true}) for (int width:new int[]{396,633,718}) {
+            Motion m=parkedNormal(right,width);
+            assertFalse(m.revealTab(true));
+            assertTrue(m.primeTab(60));
+            float opacity=1,height=112;
+            for (long t:new long[]{0,8,16,33,50,67}) {
+                if (t==8) assertTrue(m.bridgeTab(0,8_000_000L));
+                if (t>=16) m.stepTabFrame(t*1_000_000L,(t+2)*1_000_000L);
+                assertFalse(m.revealTab(false));
+                if (m.visualMode()!=TAB) break;
+                assertTrue(m.revealTab(true));
+                float sx=m.scaleX(),drawn=m.revealHeight(sx)*sx;
+                assertEquals(m.h*m.scale,drawn,.501f*sx);
+                assertTrue(drawn>=height && m.bubble.revealOpacity()<opacity);
+                assertTrue(m.bufferRadius(false,sx)*sx<=32.01f);
+                height=drawn;
+                opacity=m.bubble.revealOpacity();
+                if (t==0) assertTrue(opacity>0 && opacity<.85f && m.tabOpacity()==1);
+            }
+            assertEquals(NORMAL,m.visualMode());
+            assertFalse(m.revealTab(true));
+            assertEquals(m.h,m.revealHeight(m.scaleX()),0);
+        }
+    }
+
+    @Test public void normalRevealStopsOnRegrabAndNeverCropsLandscapeContent() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion m=portraitTap(right);
+            assertTrue(m.revealTab(true));
+            assertTrue(m.revealHeight(m.scaleX())<m.h);
+            m.begin();
+            assertFalse(m.revealTab(true));
+            m.cancel();
+            checkBadge(m,right);
+            Motion wide=new Motion(1.75f);
+            wide.sync(0,0,1920,1200,1320,385,250,270);
+            wide.begin(); wide.end(MOVE,right?1910:10,600,0,0,0,0,false,0);
+            settle(wide); checkBadge(wide,right);
+            wide.begin(); wide.end(MOVE,0,0,0,0,0,0,true,0);
+            assertTrue(wide.primeTab(60));
+            assertFalse(wide.revealTab(true));
+        }
+    }
+
     @Test public void clippedRevealRetiresTheBlankPlateFromTheFirstMovingFrame() {
         for (boolean right:new boolean[]{false,true}) for (int[] task:new int[][]{
                 {718,888},{633,1057},{600,900}}) {
             Motion m=restoringMini(right,task[0],task[1]);
-            assertFalse(m.revealMini());
+            assertFalse(m.revealTab(false));
             assertTrue(m.primeTab(60));
             float opacity=1,bottom=112;
             int frames=0;
             for (long t=16_666_667L;m.visualMode()==TAB;t+=16_666_667L) {
-                assertTrue(t<265_000_000L && m.revealMini());
+                assertTrue(t<265_000_000L && m.revealTab(false));
                 float sx=m.scaleX();
                 int clip=m.revealHeight(sx);
                 assertTrue(clip>0 && clip<=m.h);
@@ -475,7 +520,7 @@ public class PinBubbleTest {
                 m.stepTabFrame(t,t+2_000_000L);
             }
             assertTrue(frames>=3);
-            assertFalse(m.revealMini());
+            assertFalse(m.revealTab(false));
             assertEquals(m.scale,m.scaleX(),0);
             assertEquals(m.h,m.revealHeight(m.scaleX()),0);
         }
@@ -483,18 +528,18 @@ public class PinBubbleTest {
 
     @Test public void revealIsNotUsedForOtherTapsOrRegrabs() {
         for (boolean right:new boolean[]{false,true}) {
-            assertFalse(launchTab(right).revealMini());
+            assertFalse(launchTab(right).revealTab(false));
             Motion m=restoringMini(right,718,888);
             assertFalse(m.primeTab(90));
-            assertFalse(m.revealMini());
+            assertFalse(m.revealTab(false));
             assertTrue(m.primeTab(60));
-            assertTrue(m.revealMini());
+            assertTrue(m.revealTab(false));
             assertTrue(m.revealHeight(m.scaleX())<m.h);
             m.begin();
-            assertFalse(m.revealMini());
+            assertFalse(m.revealTab(false));
             m.cancel();
             checkBadge(m,right);
-            assertFalse(m.revealMini());
+            assertFalse(m.revealTab(false));
         }
     }
 

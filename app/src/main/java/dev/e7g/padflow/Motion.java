@@ -1325,8 +1325,9 @@ final class Motion {
 
     // Keep the hit/drag trajectory untouched. Only the rendered task uses
     // a uniform matrix; the bottom clip follows the original lower edge.
-    boolean revealMini() {
-        return mode==Mode.MINI && restoringTab() && bubble.retireGlyph() && growingTabTap() &&
+    boolean revealTab(boolean singleNormal) {
+        return (mode==Mode.MINI || (singleNormal && mode==Mode.NORMAL)) &&
+                restoringTab() && bubble.retireGlyph() && growingTabTap() &&
                 scale>0 && scaleX()>=scale;
     }
 

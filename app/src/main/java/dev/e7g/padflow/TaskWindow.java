@@ -39,7 +39,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private final PullTarget pullTarget=new PullTarget();
     private final TitleDrop titleDrop=new TitleDrop();
     private int imeCrop;
-    private boolean tabClipped;
+    private boolean tabClipped,normalTabReveal;
     private final ShellBubbleEdge bubbleEdge;
     private final FullCaption caption;
     private final BubbleHit bubbleHit=new BubbleHit();
@@ -888,7 +888,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (layout && viewport.height<bounds.height()) imeCrop=-1;
         if (m.lift.rising()) m.lift.step(System.nanoTime());
         float sx=m.scaleX()*m.lift.factor,sy=viewport.sy*m.lift.factor;
-        boolean reveal=retired && m.revealMini() && !hideBars && source==null &&
+        boolean reveal=retired && m.revealTab(normalTabReveal) && !hideBars && source==null &&
                 m.lift.factor==1 && !viewport.adjusted && offsetX==0 && offsetY==0 &&
                 m.w==bounds.width() && m.h==bounds.height() && pending.isEmpty() &&
                 !entry.active() && !cover.active() && barTransition==null;
@@ -2928,7 +2928,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     int heldHeight(Object change,int full) {
-        return pressFront!=null && tabClipped && m.revealMini() && launchFrame==null &&
+        return pressFront!=null && tabClipped && m.revealTab(normalTabReveal) && launchFrame==null &&
                 bounds.height()==full ? pressFront.changeHeight(change,imeCrop,full) : full;
     }
 
@@ -2949,7 +2949,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         OpenFocus.Front front=pressFront;
         // A same-bounds focus CHANGE can land between UP and the next
         // pulse. Its start state writes the native matrix and position.
-        boolean clipped=front!=null && tabClipped && m.revealMini() && launchFrame==null &&
+        boolean clipped=front!=null && tabClipped && m.revealTab(normalTabReveal) && launchFrame==null &&
                 front.matchesReveal(imeCrop,bounds.height()) && lastRadius>=0;
         if (front!=null && !mini && bounds.equals(original) && frontReady(clipped) &&
                 getIntField(info,"userId")==m.slotUser && callMethod(change,"getSnapshot")==null &&
@@ -3360,8 +3360,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 boolean trace=android.os.Trace.isEnabled();
                 if (trace) android.os.Trace.setCounter("PadFlow.tabStart",
                         m.mode==Motion.Mode.MINI ? 4 : m.fit.active() ? 3 : 1);
-                if (m.mode==Motion.Mode.NORMAL && launchFrame==null && group.size()==1 &&
-                        lastFocused && pressFront==null) {
+                // Decide once: a later focus change must not start a new
+                // crossfade halfway through an existing restore.
+                normalTabReveal=m.mode==Motion.Mode.NORMAL && launchFrame==null &&
+                        group.size()==1 && lastFocused && pressFront==null;
+                if (normalTabReveal) {
                     try {
                         frame.addTransactionCommittedListener(handler::post,()->tabCommitted(launch));
                     } catch (RuntimeException | LinkageError unavailable) {
@@ -3393,7 +3396,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (!scheduled || closed || !m.restoringTab() || drawn!=Motion.Mode.TAB ||
                 source!=null || !lastFocused || launchFrame!=null || pressFront!=null ||
                 slide!=null || menu!=null || group.size()!=1 || barPose!=null ||
-                landing.pending() || viewport.resizing() || !frontReady()) return;
+                landing.pending() || viewport.resizing() || !frontReady(tabClipped &&
+                        normalTabReveal && m.revealTab(true) && imeCrop==m.revealHeight(m.scaleX()))) return;
         try {
             if (!m.bridgeTab(launch,System.nanoTime())) return;
             if (android.os.Trace.isEnabled())
