@@ -866,6 +866,11 @@ final class SwipeEntry {
                         int direct=lift.directAge();
                         if (direct>=0) android.os.Trace.setCounter("PadFlow.directAge",direct);
                     }
+                    if (greenReach && rotation==0 && lift.releaseAge(clock)>=97 &&
+                            lift.releaseAge(clock)<=118 && android.os.Trace.isEnabled()) {
+                        int direct=lift.directAge();
+                        if (direct>=97) android.os.Trace.setCounter("PadFlow.brakeMs",direct);
+                    }
                     if (lift.reachCorrection()>0 && (lift.reachClock() || lift.leftClock() || lift.columnSeam()) &&
                             android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());
@@ -2139,7 +2144,7 @@ final class SwipeEntry {
     }
 
     // One receipt per transition, not a list of cards or applications.
-    private boolean gridQuiet;
+    private boolean gridQuiet,traceSharedGrid;
     private void noteGrid(boolean hidden) {
         if (gridQuiet==hidden) return;
         gridQuiet=hidden;
@@ -2159,8 +2164,18 @@ final class SwipeEntry {
             tree.addOnPreDrawListener(peerDraw);
             collectPeers=true;
         }
+        // The accepted target still gets a complete scan. Do not dirty
+        // the entire RecentsView solely to schedule a second traversal.
+        boolean join=refresh && QUICK_GUIDE && endScope!=null && greenReach &&
+                !collectPeers && peerOwner.isAlive() && peerOwner==root.getViewTreeObserver() &&
+                lift.shareGridDraw(task,rotation,peerAlpha,alpha,gridQuiet,hint.awaitingLandingDraw(root));
         collectPeers|=refresh;
-        if (alpha!=peerAlpha || refresh) overview.invalidate();
+        if (join) {
+            if (android.os.Trace.isEnabled()) {
+                traceSharedGrid=true;
+                android.os.Trace.setCounter("PadFlow.gridJoin",1);
+            }
+        } else if (alpha!=peerAlpha || refresh) overview.invalidate();
         peerAlpha=alpha;
     }
 
@@ -2298,6 +2313,10 @@ final class SwipeEntry {
                 }
                 if (preview && android.os.Trace.isEnabled())
                     android.os.Trace.setCounter("PadFlow.gridScan",scan);
+                if (traceSharedGrid) {
+                    traceSharedGrid=false;
+                    android.os.Trace.setCounter("PadFlow.gridJoin",drawAlpha==0 ? 2 : -1);
+                }
             }
             if (drawAlpha!=0 || peers.isEmpty()) noteGrid(false);
             else if (!gridQuiet && peers.get(0).view.getTransitionAlpha()==0) noteGrid(true);
@@ -2309,6 +2328,7 @@ final class SwipeEntry {
     }
 
     private void restorePeers() {
+        traceSharedGrid=false;
         previewCorner=-1;
         quietChrome(false);
         if (peerOwner==null) return;

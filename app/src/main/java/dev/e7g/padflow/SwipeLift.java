@@ -1426,17 +1426,19 @@ final class SwipeLift {
         if (!directOpening) return ramped(elapsed,landingMs,ramp,rollIn);
         // Two simulator writes can share the first displayed frame. Keep
         // the initial response, then ease into cruise instead of reaching
-        // full speed at 10 ms. Integrals in cruise-ms: 1.8 + 19.2 + 66 + 9.
-        if (elapsed>=SHORT_MS) return 1;
+        // full speed at 10 ms. Integrals in cruise-ms: 1.8 + 19.2 + 67 + 8.
+        if (elapsed>=113) return 1;
         if (elapsed<=6) return elapsed*elapsed/(20f*96);
         if (elapsed<30) {
             float t=elapsed-6;
             return (1.8f+t*(.6f+t/120))/96;
         }
-        if (elapsed<=96) return (elapsed-9)/96f;
-        // Match position and slope at both ends, including a zero-speed dock.
-        float u=(SHORT_MS-elapsed)/22f;
-        return 1-u*u*(5+4*u)/96;
+        if (elapsed<=97) return (elapsed-9)/96f;
+        // Integrate smoothstep velocity over 16 ms. Speed stays within
+        // cruise, with zero acceleration at both joins. The last 5 ms
+        // keep the final pixels still without advancing the host clock.
+        float u=(113-elapsed)/16f;
+        return 1-u*u*u*(2-u)/12;
     }
 
     // Trace the pose actually used by the monotonic simulator clock, not
@@ -1627,7 +1629,9 @@ final class SwipeLift {
                 }
             }
         }
-        if (landing==1) dockPose=leftMotion() ? reachFrame : now;
+        // A visually complete direct brake is not a settle receipt.
+        if (landing==1 && (!directOpening || reachFrame>=upAt+landingMs))
+            dockPose=leftMotion() ? reachFrame : now;
         return true;
     }
 
@@ -2155,6 +2159,15 @@ final class SwipeLift {
     }
 
     boolean handingOff() { return taken; }
+    // Only share an existing traversal for a fully hidden, unchanged
+    // portrait grid. The pre-draw listener must still rescan its children.
+    boolean shareGridDraw(int task,int rotation,float previous,float next,
+                          boolean hidden,boolean pending) {
+        return hidden && pending && previous==0 && next==0 && canBridge(task) &&
+                quick && !columnTurn && !settled && !taken && landingMs==SHORT_MS &&
+                LiftCue.portraitLane(width,height,radius,rotation);
+    }
+
     boolean canBridge(int task) {
         return live() && task==id && released && recents && corner>=0;
     }

@@ -2610,6 +2610,72 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void redrawCanJoinOnlyTheSameHiddenPortraitLanding() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            assertTrue(s.shareGridDraw(42,0,0,0,true,true));
+            assertFalse(s.shareGridDraw(41,0,0,0,true,true));
+            assertFalse(s.shareGridDraw(42,0,.015f,0,true,true));
+            assertFalse(s.shareGridDraw(42,0,0,.015f,true,true));
+            assertFalse(s.shareGridDraw(42,0,0,0,true,false));
+            assertFalse(s.shareGridDraw(42,0,0,0,false,true));
+            for (int rotation:new int[]{1,2,3})
+                assertFalse(s.shareGridDraw(42,rotation,0,0,true,true));
+            s.destination(false);
+            assertFalse(s.shareGridDraw(42,0,0,0,true,true));
+        }
+    }
+
+    @Test public void previewAndReturnNeverBorrowLandingInvalidation() {
+        SwipeLift s=portraitStroke(600,331,1280,true);
+        s.pause(true);
+        assertTrue(s.project(42,0,0,1200,1920,244));
+        assertFalse(s.shareGridDraw(42,0,0,0,true,true));
+        s.move(600,1280,280);
+        s.releaseAt(600,1280,290,false,false);
+        s.destination(true);
+        assertFalse(s.shareGridDraw(42,0,0,0,true,true));
+    }
+
+    @Test public void directPortraitFinishesTheTinyTailWithoutEarlyHandoff() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            float start=s.ty;
+            assertEquals(118,s.alignPage(42,330,294,1,false));
+            assertEquals(118,s.alignSettle(42,330,296,1));
+            for (int elapsed:new int[]{16,30,47,64,80,97,113}) {
+                assertTrue(s.project(42,0,0,1200,1920,290+elapsed));
+                if (elapsed==97) assertEquals(88f/96,(start-s.ty)/(start-70),.00001f);
+            }
+            assertEquals(70,s.ty,.001f);
+            assertEquals(side==0?21:987,Math.round(s.tx+s.crop.pad));
+            assertEquals(113,s.directAge());
+            assertTrue(s.settle(42,true,404));
+            // Even after the deadline a fresh host write is required.
+            assertFalse(s.canStageReach(42,410));
+            assertFalse(s.canStageLeft(42,410,0,true));
+            assertTrue(s.project(42,0,0,1200,1920,410));
+            assertEquals(70,s.ty,.001f);
+            if (side==0) assertTrue(s.canStageLeft(42,410,0,true));
+            else assertTrue(s.canStageReach(42,410));
+        }
+    }
+
+    @Test public void lateFirstPortraitProjectionStillUsesTheOriginalBrake() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=uprightColumn(side);
+            s.alignPage(42,330,294,1,false);
+            s.alignSettle(42,330,296,1);
+            for (int ms:new int[]{26,42,58,75,92,109,113}) {
+                assertTrue(s.project(42,0,0,1200,1920,290+ms));
+                assertEquals(-1,s.directAge());
+                assertTrue(s.ty>70);
+            }
+            assertTrue(s.project(42,0,0,1200,1920,408));
+            assertEquals(70,s.ty,.001f);
+        }
+    }
+
     @Test public void directPortraitUsesTheFirstFrameAndBrakesWithoutIncreasingCruise() {
         for (int side:new int[]{0,1}) {
             SwipeLift s=uprightColumn(side);
@@ -2792,8 +2858,13 @@ public class SwipeLiftTest {
                 float x=96*(start-s.ty)/(start-70);
                 float speed=x-prev;
                 if (i<=30) assertTrue(speed>=velocity-.0001f);
-                else if (i<=96) assertEquals(1,speed,.0001);
-                else assertTrue(speed<=velocity+.0001f && speed>0);
+                else if (i<=97) assertEquals(1,speed,.0001);
+                else if (i<=113) assertTrue(speed<=velocity+.0001f && speed>0);
+                else {
+                    assertEquals(96,x,.0001);
+                    assertEquals(0,speed,0);
+                    assertEquals(118,s.pageDuration());
+                }
                 assertTrue(Math.abs(speed-velocity)<=.1001f);
                 if (i==21) assertEquals(12.675f,x,.0001);
                 if (i==30) assertEquals(21,x,.0001);

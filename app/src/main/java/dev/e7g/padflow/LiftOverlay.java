@@ -14,6 +14,13 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private View root;
     private int width,radius,rotation;
     private boolean queued,drawn,compactLane,travelFade,upright;
+    private boolean landingPending;
+
+    // The landing caption invalidated this same root on UP. Once drawn,
+    // its delayed fade callback is not evidence of a pending traversal.
+    boolean awaitingLandingDraw(View host) {
+        return landingPending && root==host && getCallback()!=null;
+    }
     private float room;
     private final RectF tile=new RectF();
     boolean drewTargets() { return drawn; }
@@ -90,6 +97,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         if (queued) root.removeCallbacks(this);
         cue.end(SystemClock.uptimeMillis(),landed,landingMs);
         run();
+        landingPending=landed && queued && root!=null && cue.landing();
     }
 
     @Override public void run() {
@@ -107,6 +115,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     }
 
     void remove() {
+        landingPending=false;
         View host=root;
         if (host==null) return;
         root=null;
@@ -124,6 +133,7 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     }
 
     @Override public void draw(Canvas c) {
+        landingPending=false;
         if (root==null || cue.alpha<=0) return;
         drawn=true;
         float r=radius;
