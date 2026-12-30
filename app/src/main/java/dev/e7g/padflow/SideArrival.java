@@ -397,6 +397,16 @@ final class SideArrival {
     private volatile long confirmed=-1;
     void confirm(long stamp) { confirmed=stamp; }
 
+    // The Shell frame ending is not itself proof that the OPEN landed.
+    // Only borrow the listener's timestamp for the same advised new root.
+    static final int AFTER_TRAVERSAL=6;
+    long afterTraversal(int mode,Object advisedRoot,Object incoming,int orientation,long now) {
+        if (!matched || now<matchedAt || !live(orientation,now) || mode!=1 ||
+                !newOpen || !paired() || pull || !advised || advisedRoot==null ||
+                !advisedRoot.equals(incoming)) return -1;
+        return confirmed;
+    }
+
     // An exact paired OPEN can commit before the old task loses focus.
     // READY, an unrelated root or merely bringing a task forward cannot
     // authorize moving the focused window. Only the commit winner asks.

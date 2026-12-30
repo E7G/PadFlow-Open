@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Rect;
 import android.os.*;
 import android.util.SparseArray;
+import android.view.Choreographer;
 import android.view.Display;
 import android.view.SurfaceControl;
 import java.util.List;
@@ -523,6 +524,24 @@ final class SideBridge {
                 if (Trace.isEnabled()) Trace.setCounter("PadFlow.pairWatch",3);
                 shell.post(()->committed(stamp,SideArrival.QUEUE));
             });
+            // The new grips may already be mounted when Shell learns the
+            // OPEN token. Check once after traversal, never inside draw.
+            if (reply==null || plan==null || pairedMode!=1 || !gate.paired() ||
+                    incoming==null || !incoming.equals(pairedToken) ||
+                    Build.VERSION.SDK_INT!=37 || !"clover".equals(Build.DEVICE) ||
+                    Looper.myLooper()!=shell.getLooper()) return;
+            try {
+                if (getStaticIntField(Choreographer.class,"CALLBACK_COMMIT")==4)
+                    callMethod(Choreographer.getInstance(),"postCallback",4,(Runnable)this::afterTraversal,this);
+            } catch (RuntimeException | LinkageError unavailable) { /* original queue */ }
+        }
+
+        private void afterTraversal() {
+            if (pending!=this || reply==null || Looper.myLooper()!=shell.getLooper()) return;
+            long now=SystemClock.elapsedRealtime();
+            int rotation=display.getRotation();
+            long stamp=gate.afterTraversal(pairedMode,pairedToken,incoming,rotation,now);
+            if (stamp>=0 && plan.valid(rotation,now)) committed(stamp,SideArrival.AFTER_TRAVERSAL);
         }
 
         private static void release(Messenger picker) {

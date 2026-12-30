@@ -293,6 +293,57 @@ public class SideArrivalTest {
         assertNull(EntryPolicy.Reveal.admitted(Float.NaN));
     }
 
+    private static SideArrival opening(boolean paired,int mode) {
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        assertTrue(gate.arm(42,1,1100));
+        if (paired) gate.pair(1090);
+        assertTrue(gate.advise(mode,0,1,true,1110));
+        assertTrue(gate.match(mode,0,1,true,1120));
+        return gate;
+    }
+
+    @Test public void traversalMayOnlyUseTheRealOpenReceiptOnce() {
+        Object root=new Object();
+        SideArrival gate=opening(true,1);
+        assertEquals(-1,gate.afterTraversal(1,root,root,1,1122));
+        gate.confirm(12345);
+        assertEquals(12345,gate.afterTraversal(1,root,root,1,1123));
+        assertTrue(gate.commit(1,1123));
+        assertTrue(gate.focusInTransit(1,root,root,12345));
+        assertEquals(-1,gate.afterTraversal(1,root,root,1,1124));
+        assertFalse(gate.commit(1,1125));
+    }
+
+    @Test public void traversalCannotChangeRootRotationOrDeadline() {
+        Object root=new Object();
+        SideArrival gate=opening(true,1);
+        gate.confirm(12345);
+        assertEquals(-1,gate.afterTraversal(1,root,new Object(),1,1121));
+        assertEquals(-1,gate.afterTraversal(1,null,null,1,1121));
+        assertEquals(-1,gate.afterTraversal(3,root,root,1,1121));
+        assertEquals(-1,gate.afterTraversal(1,root,root,3,1121));
+        assertEquals(-1,gate.afterTraversal(1,root,root,1,1119));
+        assertEquals(-1,gate.afterTraversal(1,root,root,1,1091+SideArrival.PAIR_MS));
+        assertFalse(gate.commit(1,1091+SideArrival.PAIR_MS));
+    }
+
+    @Test public void traversalLeavesUnpairedAndReturningTasksOnQueue() {
+        Object root=new Object();
+        for (SideArrival gate:new SideArrival[]{opening(false,1),opening(true,3)}) {
+            gate.confirm(12345);
+            assertEquals(-1,gate.afterTraversal(1,root,root,1,1121));
+            assertTrue(gate.commit(1,1122));
+        }
+    }
+
+    @Test public void queueOrMountWinningMakesFrameHarmless() {
+        Object root=new Object();
+        SideArrival gate=opening(true,1);
+        gate.confirm(12345);
+        assertTrue(gate.commit(1,1121));
+        assertEquals(-1,gate.afterTraversal(1,root,root,1,1122));
+    }
+
     @Test public void confirmedAtAnyHostBoundaryCommitsOnlyOnce() {
         for (int stage=SideArrival.BEGIN;stage<=SideArrival.BOTH_LAYOUTS;stage++) {
             SideArrival gate=new SideArrival(42,1,0,1000);
