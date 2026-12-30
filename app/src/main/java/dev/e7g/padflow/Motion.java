@@ -1364,6 +1364,15 @@ final class Motion {
         // Same critical spring and peak-step bound as a late room pulse.
         tabProgress=roomStep(tabSample,durationNs,tabProgress,RoomCurve.SPRING);
         place(tabProgress);
+        // The next clover pulse would fall past the deadline. Finish in
+        // this transaction only if *both* far edges are also within one
+        // raster pixel. Use the actual pose, not a delayed receipt time.
+        if (remaining<=FRAME_60/2 && mode==Mode.NORMAL && !bubble.showing() &&
+                Math.abs(Math.round(x)-Math.round(targetX))<=1 &&
+                Math.abs(Math.round(y)-Math.round(targetY))<=1 &&
+                Math.abs(Math.round(x+w*scaleX())-Math.round(targetX+w*targetScale))<=1 &&
+                Math.abs(Math.round(y+h*scale)-Math.round(targetY+h*targetScale))<=1)
+            landAnimation();
     }
 
     boolean startingTap() { return tapFraction==0 && animating(); }

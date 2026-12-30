@@ -215,6 +215,45 @@ public class PinBubbleTest {
         return m;
     }
 
+    private static Motion portraitTap(boolean right) {
+        Motion m=new Motion(1.75f);
+        m.sync(0,49,1200,1822,633,1057,567,96,1200,1920);
+        m.begin(); m.end(MOVE,right ? 1173 : 27,357,0,0,0,0,false,0);
+        settle(m); checkBadge(m,right);
+        m.begin(); m.end(MOVE,0,0,0,0,0,0,true,0);
+        assertTrue(m.primeTab(60));
+        return m;
+    }
+
+    @Test public void portraitTapDoesNotQueueAnotherPulseForOnePixel() {
+        for (boolean right:new boolean[]{true,false}) {
+            Motion m=portraitTap(right);
+            for (long t=13_000_000L;t<190_000_000L;t+=16_666_667L) {
+                m.stepTabFrame(t,t+2_000_000L);
+                assertTrue(m.animating());
+            }
+            m.stepTabFrame(196_000_000L,198_000_000L);
+            assertFalse(m.animating());
+            at(m,567,96,1);
+            assertEquals(1,m.scaleX(),0);
+            assertEquals(NORMAL,m.visualMode());
+        }
+    }
+
+    @Test public void onePixelOnTheLeadingEdgeIsNotEnoughToEndATabRestore() {
+        Motion left=portraitTap(false);
+        left.stepTabFrame(193_000_000L,201_000_000L);
+        assertTrue(Math.abs(Math.round(left.x)-567)<=1);
+        assertTrue(1200-Math.round(left.x+left.w*left.scaleX())>1);
+        assertTrue(left.animating());
+        left.stepTabFrame(200_000_000L,202_000_000L);
+        at(left,567,96,1);
+        Motion mini=restoringMini(true,633,1057);
+        assertTrue(mini.primeTab(60));
+        mini.stepTabFrame(264_000_000L,266_000_000L);
+        assertTrue(mini.animating());
+    }
+
     @Test public void earlyCommitSharesTheFirstBeatWithoutChangingAnyTimedPose() {
         for (boolean right:new boolean[]{false,true})
             for (long first:new long[]{-11_000_000L,1_000_000L,16_000_000L,31_000_000L}) {
