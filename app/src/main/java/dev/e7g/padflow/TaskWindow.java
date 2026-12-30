@@ -2746,7 +2746,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Start only the old task's visual motion when the exact new OPEN has
     // committed its first transaction. No bounds change until afterOpen.
     static boolean previewSlide(SparseArray<TaskWindow> all,SideLanding.Plan plan,Object incoming,
-                                Handler animator,long stamp,boolean returningPull,Runnable release) {
+                                Handler animator,long stamp,boolean returningPull,boolean transfer,Runnable release) {
+        boolean debug=android.os.Trace.isEnabled();
+        if (debug) android.os.Trace.setCounter("PadFlow.peerBegin",all.size());
         if (!ValueAnimator.areAnimatorsEnabled()) return false;
         boolean pull=release==null;
         TaskWindow peer=null;
@@ -2756,15 +2758,22 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (peer!=null) return false;
             peer=w;
         }
-        // Opening the sidebar already took focus. A heads-up row does not:
-        // Shell may still report the old focus until the OPEN finishes.
-        // Only preview a consistent live pose; confirmPreview still requires
-        // the actual focus transfer before any WM bounds write.
-        if (peer==null || (peer.lastFocused && !pull) || !peer.placementCandidate() || peer.locked() ||
-                peer.m.fit.active() || peer.m.displayWidth!=plan.sw() || peer.m.displayHeight!=plan.sh() ||
+        // Picker can close before the new root takes focus. Just as for a
+        // heads-up launch, only preview a consistent live pose. Neither
+        // reorder nor write WM bounds here; afterOpen still owns placement.
+        if (debug && peer!=null) android.os.Trace.setCounter("PadFlow.peerCheck",peer.lastFocused ? -1 : 1);
+        if (peer==null || (peer.lastFocused && !pull && !transfer) ||
+                !peer.placementCandidate() || peer.locked()) return false;
+        if (debug) android.os.Trace.setCounter("PadFlow.peerCheck",2);
+        if (peer.m.fit.active() || peer.m.displayWidth!=plan.sw() || peer.m.displayHeight!=plan.sh() ||
                 peer.barTransition!=null || peer.slots.keyboardTop()!=Integer.MAX_VALUE ||
-                peer.releasePicker!=null || !peer.matchesPreview(plan) || !peer.liveBounds(peer.lastFocused)) return false;
+                peer.releasePicker!=null) return false;
+        if (debug) android.os.Trace.setCounter("PadFlow.peerCheck",3);
+        if (!peer.matchesPreview(plan)) return false;
+        if (debug) android.os.Trace.setCounter("PadFlow.peerCheck",4);
+        if (!peer.liveBounds(peer.lastFocused)) return false;
         int x=plan.destination(Math.round(peer.m.left),Math.round(peer.m.right),(int)(20*peer.m.density));
+        if (debug) android.os.Trace.setCounter("PadFlow.peerCheck",5);
         if (x==plan.px() || !peer.handler.postDelayed(peer.previewTimeout,540)) return false;
         peer.clearFirstStep();
         peer.linkedDraws=peer.linkedMoves=0;
@@ -4259,6 +4268,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (old==null) return;
         driver=null;
         m.reclaim(old.track);
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.peerEnd",old.count);
         handler.removeCallbacks(old.returnToShell);
         old.transaction.close();
         if (linkedSamples<12) {
@@ -4346,6 +4356,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (track.vertical) transaction.setPosition(task,fixed,x).apply();
             else transaction.setPosition(task,x,fixed).apply();
             long now=System.nanoTime();
+            if (!track.vertical && android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.peerX",Math.round(x));
             if (watch) receipt.sent(now);
             record(now);
         }
@@ -4416,6 +4428,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void appliedLinked(boolean moved) {
         long now=System.nanoTime();
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.peerX",Math.round(m.x));
         SideLanding.Beat b=firstStep==null ? null : firstStep.beat;
         if (b!=null) b.applied(now);
         if (linkedSamples<12 && linkedDraws>=0) {

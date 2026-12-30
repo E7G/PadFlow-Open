@@ -236,7 +236,7 @@ final class SideArrival {
     private final int uid,rotation,user;
     private final long opened;
     private long selected=-1;
-    private boolean matched,done,returningPull;
+    private boolean matched,done,returningPull,newOpen;
     private boolean pull;
     private Object placedTransition,placedRoot;
 
@@ -375,6 +375,7 @@ final class SideArrival {
                 (mode!=1 && (mode!=3 || (pull && !placed)))) return false;
         if (late(now) && !advised) return false;
         matched=true;
+        newOpen=mode==1;
         returningPull=placed && mode==3;
         matchedAt=now;
         return true;
@@ -395,6 +396,14 @@ final class SideArrival {
     // committed listener publishes the timestamp, never the READY path.
     private volatile long confirmed=-1;
     void confirm(long stamp) { confirmed=stamp; }
+
+    // An exact paired OPEN can commit before the old task loses focus.
+    // READY, an unrelated root or merely bringing a task forward cannot
+    // authorize moving the focused window. Only the commit winner asks.
+    boolean focusInTransit(int mode,Object advisedRoot,Object incoming,long stamp) {
+        return done && newOpen && !pull && paired() && advised && mode==1 &&
+                advisedRoot!=null && advisedRoot.equals(incoming) && stamp>=0 && stamp==confirmed;
+    }
 
     // A confirmed launch can become visible between two slow host calls.
     // Only the stack installing the first two grips may make these checks.

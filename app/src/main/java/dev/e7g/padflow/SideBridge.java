@@ -319,6 +319,8 @@ final class SideBridge {
     // not wait for the callback, force a focus change or dequeue work.
     void mounting(RunningTaskInfo info,Object token,int rotation,Rect bounds,int stage) {
         Pending w=pending;
+        if (w!=null && w.reply!=null && w.plan!=null && Trace.isEnabled())
+            Trace.setCounter("PadFlow.pairHost",w.incoming==null ? -stage : stage);
         if (w==null || (w.reply==null && !w.returningPull) || w.plan==null || w.incoming==null ||
                 Looper.myLooper()!=w.shell.getLooper() ||
                 !w.plan.target(bounds.left,bounds.top,bounds.width(),bounds.height())) return;
@@ -413,6 +415,7 @@ final class SideBridge {
                 if (plan.valid(rotation,now) && gate.advise(mode,getIntField(task,"userId"),rotation,true,now)) {
                     pairedToken=token;
                     pairedMode=mode;
+                    if (Trace.isEnabled()) Trace.setCounter("PadFlow.pairWatch",1);
                     earlyReady=SystemClock.elapsedRealtimeNanos();
                     ready(earlyReady);
                 }
@@ -513,9 +516,11 @@ final class SideBridge {
         // Timestamp the actual confirmation, not READY. Keep all
         // validation and task access on the original Shell queue.
         private void listen(SurfaceControl.Transaction start) {
+            if (Trace.isEnabled()) Trace.setCounter("PadFlow.pairWatch",incoming!=null ? 2 : -2);
             start.addTransactionCommittedListener(Runnable::run,()->{
                 long stamp=System.nanoTime();
                 gate.confirm(stamp);
+                if (Trace.isEnabled()) Trace.setCounter("PadFlow.pairWatch",3);
                 shell.post(()->committed(stamp,SideArrival.QUEUE));
             });
         }
@@ -526,6 +531,7 @@ final class SideBridge {
         }
 
         void committed(long stamp,int stage) {
+            if (Trace.isEnabled()) Trace.setCounter("PadFlow.pairDispatch",pending==this ? stage : -1);
             if (pending!=this) return;
             long wait=System.nanoTime()-stamp;
             try {
@@ -533,11 +539,14 @@ final class SideBridge {
                 Messenger picker=reply;
                 boolean linked=false;
                 if (incoming!=null) {
+                    if (Trace.isEnabled()) Trace.setCounter("PadFlow.pairAge",SystemClock.elapsedRealtime()-plan.time());
                     try {
-                        linked=TaskWindow.previewSlide(windows,plan,incoming,animator,stamp,returningPull,
+                        boolean transfer=picker!=null && gate.focusInTransit(pairedMode,pairedToken,incoming,stamp);
+                        linked=TaskWindow.previewSlide(windows,plan,incoming,animator,stamp,returningPull,transfer,
                                 picker==null ? null : ()->release(picker));
                     }
                     catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                    if (Trace.isEnabled()) Trace.setCounter("PadFlow.pairWatch",linked ? 4 : -4);
                 }
                 if (linked && (picker!=null || returningPull) && leadSamples++<12)
                     android.util.Log.d("PadFlowPlace","gripStage="+stage+" dispatchUs="+wait/1000);

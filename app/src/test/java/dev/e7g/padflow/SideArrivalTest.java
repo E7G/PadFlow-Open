@@ -386,6 +386,39 @@ public class SideArrivalTest {
         assertFalse(pull.needsReady());
     }
 
+    @Test public void focusedPeerRequiresTheActualPairedOpenCommit() {
+        Object front=new Object();
+        SideArrival gate=new SideArrival(42,1,0,1000);
+        assertTrue(gate.arm(42,1,1100));
+        gate.pair(1090);
+        assertTrue(gate.advise(1,0,1,true,1110));
+        assertTrue(gate.match(1,0,1,true,1120));
+        assertFalse(gate.focusInTransit(1,front,front,-1));
+        gate.confirm(450000);
+        assertFalse(gate.focusInTransit(1,front,front,450000));
+        assertTrue(gate.commit(1,1122));
+        assertTrue(gate.focusInTransit(1,front,front,450000));
+        assertFalse(gate.focusInTransit(1,front,front,450001));
+        assertFalse(gate.focusInTransit(1,front,new Object(),450000));
+        assertFalse(gate.focusInTransit(1,null,null,450000));
+        assertFalse(gate.focusInTransit(3,front,front,450000));
+        assertFalse(gate.commit(1,1123));
+    }
+
+    @Test public void staleUnpairedAndReturningLaunchesCannotBorrowFocus() {
+        Object front=new Object();
+        for (int variant=0;variant<4;variant++) {
+            SideArrival gate=new SideArrival(42,1,0,1000);
+            assertTrue(gate.arm(42,1,1100));
+            if (variant!=0) gate.pair(1090);
+            if (variant!=1) assertTrue(gate.advise(1,0,1,true,1110));
+            assertTrue(gate.match(variant==2 ? 3 : 1,0,1,true,1120));
+            gate.confirm(450000);
+            assertEquals(variant!=3,gate.commit(1,variant==3 ? 1511 : 1122));
+            assertFalse(gate.focusInTransit(1,front,front,450000));
+        }
+    }
+
     @Test public void onlyTheConfirmedIncomingRootCanStartDuringRegistration() {
         Object front=new Object();
         SideArrival watcher=new SideArrival(42,1,0,1000);
