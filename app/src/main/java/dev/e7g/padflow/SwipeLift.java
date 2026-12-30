@@ -720,6 +720,27 @@ final class SwipeLift {
     long releaseAge(long frame) { return frame-upAt; }
     int carryPermille() { return Math.round(1000*rollIn); }
 
+    // A synchronous first pose uses uptime; the next traversal can use
+    // a vsync only a few ms newer, despite arriving a full beat later.
+    // Split that short interval's deficit with the next ordinary pulse.
+    // Never advance past receipt, move UP or start another animation.
+    private long firstWrite=-1;
+    int secondStep(int task,long frame,long received) {
+        if (!timed || !paged || settled || taken || !canBridge(task) || columnTurn ||
+                (!leftMotion() && !reachClock()) || frame<=reachFrame) return 0;
+        if (reachFrame==upAt) {
+            firstWrite=frame-upAt>=9 && frame-upAt<=20 &&
+                    received>=frame && received-frame<=2 ? received : -1;
+            return 0;
+        }
+        long first=firstWrite;
+        firstWrite=-1;
+        long gap=frame-reachFrame,lag=received-frame;
+        if (!directOpening || first<0 || gap>10 || lag<6 || lag>20 ||
+                received-first<13 || received-first>24) return 0;
+        return (int)Math.min(6,Math.min((16-gap)/2,lag/2));
+    }
+
     // A single next-frame opportunity. A real projection (from either
     // simulator) wins. Never move a paused, canceled or superseded task.
     boolean watchOpening() {
@@ -1180,6 +1201,7 @@ final class SwipeLift {
         leftPaced=leftReleaseGrip=physicalHold=reachPaced=portraitHold=wideLeft=directOpening=false;
         columnRetreat=columnSeam=seamFrames=false;
         openingFloor=-1;
+        firstWrite=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
         pageCredit=0;

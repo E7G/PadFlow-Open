@@ -2543,6 +2543,84 @@ public class SwipeLiftTest {
         }
     }
 
+    private SwipeLift timedColumn(int side) {
+        SwipeLift s=uprightColumn(side);
+        s.alignPage(42,330,294,1,false);
+        s.alignSettle(42,330,296,1);
+        return s;
+    }
+
+    @Test public void shortSecondClockTickDoesNotBrakeThenJumpOnTheNextDisplay() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=timedColumn(side),plain=timedColumn(side);
+            float start=s.ty,prior=start;
+            float[] travel=new float[3];
+            int[] frames={15,21,38},received={15,35,51};
+            for (int i=0;i<3;i++) {
+                long t=290+frames[i];
+                int credit=s.secondStep(42,t,290+received[i]);
+                assertTrue(s.project(42,0,0,1200,1920,t+credit));
+                assertTrue(plain.project(42,0,0,1200,1920,t));
+                if (i!=1) assertEquals(plain.ty,s.ty,.001f);
+                travel[i]=(prior-s.ty)/(start-70);
+                prior=s.ty;
+                // A duplicate simulator and an older pager write share the pose.
+                for (long repeat:new long[]{t,t-1}) {
+                    assertEquals(0,s.secondStep(42,repeat,290+received[i]+4));
+                    assertTrue(s.project(42,0,0,1200,1920,repeat));
+                    assertEquals(prior,s.ty,.001f);
+                }
+            }
+            assertTrue(travel[1]>=travel[0]);
+            assertTrue(travel[2]>travel[1] && travel[2]-travel[1]<.04f);
+            assertEquals(118,s.pageDuration());
+            for (int age:new int[]{55,72,89,106,118}) {
+                assertTrue(s.project(42,0,0,1200,1920,290+age));
+                assertTrue(s.ty<prior);
+                prior=s.ty;
+            }
+            assertEquals(70,s.ty,.01f);
+        }
+    }
+
+    @Test public void openingCorrectionRequiresDistinctSubmissionsAndAnUnchangedOwner() {
+        for (int side:new int[]{0,1}) for (int i=0;i<=7;i++) {
+            SwipeLift s=timedColumn(side);
+            assertEquals(0,s.secondStep(42,302,i==1 ? 310 : 302));
+            assertTrue(s.project(42,0,0,1200,1920,302));
+            if (i==2) s.destination(false);
+            if (i==3) s.clear();
+            int task=i==4 ? 43 : 42;
+            long frame=i==5 ? 319 : 311;
+            long now=i==6 ? 313 : i==7 ? 340 : 320;
+            int amount=s.secondStep(task,frame,now);
+            assertEquals(i==0 ? 3 : 0,amount);
+            if (i==0) {
+                assertTrue(s.project(42,0,0,1200,1920,frame+amount));
+                assertEquals(0,s.secondStep(42,315,335));
+            }
+        }
+    }
+
+    @Test public void secondStepOnlyBorrowsTimeThatHasAlreadyElapsed() {
+        for (int side:new int[]{0,1}) for (int age=8;age<=21;age++)
+            for (int gap=1;gap<=11;gap++) {
+                SwipeLift s=timedColumn(side);
+                long a=290+age,b=a+gap,now=a+17;
+                assertEquals(0,s.secondStep(42,a,a));
+                assertTrue(s.project(42,0,0,1200,1920,a));
+                int delta=s.secondStep(42,b,now);
+                if (age<9 || age>20 || gap>10) assertEquals(0,delta);
+                else assertTrue(delta>0 && delta<=6 && b+delta<now);
+                assertTrue(s.project(42,0,0,1200,1920,b+delta));
+                float y=s.ty;
+                assertTrue(s.project(42,0,0,1200,1920,b));
+                assertEquals(y,s.ty,0);
+                assertTrue(s.project(42,0,0,1200,1920,b+16));
+                assertTrue(s.ty<y);
+            }
+    }
+
     @Test public void lateStraightPortraitSampleSharesTheJumpWithoutDelayingTheDock() {
         for (int side:new int[]{0,1}) {
             SwipeLift s=uprightColumn(side);

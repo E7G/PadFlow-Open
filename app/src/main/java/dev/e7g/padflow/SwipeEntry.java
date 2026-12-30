@@ -850,7 +850,12 @@ final class SwipeEntry {
                     long clock=lift.paced() || lift.reachClock() || lift.leftMotion() || lift.turning()
                             ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                             : SystemClock.uptimeMillis();
-                    if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock)) return;
+                    int credit=QUICK_GUIDE && finishing && greenReach && rotation==0 &&
+                            lift.releaseAge(clock)<=30 ?
+                            lift.secondStep(task,clock,SystemClock.uptimeMillis()) : 0;
+                    if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock+credit)) return;
+                    if (credit>0 && android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter("PadFlow.secondStep",credit);
                     if (lift.turning() && lift.releaseAge(clock)<=72 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.columnStep",lift.releaseAge(clock));
                     if ((lift.leftMotion() || ((greenReach || lift.heldUpright()) && lift.reachClock())) &&
