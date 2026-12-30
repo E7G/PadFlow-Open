@@ -261,7 +261,7 @@ final class NotificationWindow {
                     return;
                 }
                 if (!tap.take(SystemClock.uptimeMillis())) return;
-                prepare(this,getHeight(),null).send(getContext(),checked);
+                prepare(this,getHeight(),null).sendFromPanel(getContext(),checked);
             } catch (Throwable unavailable) {
                 Toast.makeText(getContext(),"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
             }
@@ -338,7 +338,7 @@ final class NotificationWindow {
 
     record Launch(Rect destination,Bundle options,SideBridge.Pull pull) {
         @android.annotation.SuppressLint("WrongConstant") // SystemUI's hidden statusbar service
-        void send(Context ctx,PendingIntent action) throws PendingIntent.CanceledException {
+        private void sendFromPanel(Context ctx,PendingIntent action) throws PendingIntent.CanceledException {
             try { action.send(ctx,0,null,null,null,null,options); }
             catch (PendingIntent.CanceledException | RuntimeException failure) {
                 if (pull!=null) pull.cancel();

@@ -723,6 +723,39 @@ public class EntryPolicyTest {
         assertEquals(0,EntryPolicy.sideReveal(Float.POSITIVE_INFINITY,2),0);
     }
 
+    @Test public void newBannerTouchCancelsOnlyTheUnsentFallback() {
+        var owner=new EntryPolicy.BannerSend();
+        var superseded=owner.begin(10);
+        var second=owner.begin(12);
+        assertFalse(superseded.take(13));
+        assertFalse(owner.finish(superseded,true,14));
+        assertTrue(second.take(18));
+        owner.cancel();
+        assertFalse(owner.finish(second,true,19));
+        var third=owner.begin(20);
+        owner.cancel();
+        assertFalse(third.take(21));
+    }
+
+    @Test public void bareBannerExitNeedsCurrentTimelyDeliveryAndRunsOnce() {
+        var owner=new EntryPolicy.BannerSend();
+        assertFalse(owner.finish(null,true,10));
+        var first=owner.begin(40);
+        assertTrue(first.take(45));
+        var second=owner.begin(50);
+        assertFalse(owner.finish(first,true,51));
+        assertTrue(second.take(52));
+        assertTrue(owner.finish(second,true,53));
+        assertFalse(owner.finish(second,true,54));
+        var failed=owner.begin(60);
+        assertTrue(failed.take(65));
+        assertFalse(owner.finish(failed,false,66));
+        assertFalse(owner.finish(failed,true,67));
+        var overdue=owner.begin(80);
+        assertTrue(overdue.take(87));
+        assertFalse(owner.finish(overdue,true,81+EntryPolicy.Reveal.DEADLINE));
+    }
+
     @Test public void handoffCannotReplayOrOutliveConfirmation() {
         EntryPolicy.Dispatch approved=new EntryPolicy.Dispatch(5);
         assertTrue(approved.take(85));

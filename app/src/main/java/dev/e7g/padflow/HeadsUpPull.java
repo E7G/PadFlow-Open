@@ -27,6 +27,7 @@ final class HeadsUpPull {
     private Pull active,settling;
     private Pull ending;
     private PullCover flying;
+    private final EntryPolicy.BannerSend bare=new EntryPolicy.BannerSend();
     private int samples,streams,exits;
 
     private final ShellHandoff handoff;
@@ -68,6 +69,7 @@ final class HeadsUpPull {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 MotionEvent e=(MotionEvent)p.args[0];
                 if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                    bare.cancel();
                     if (flying!=null) flying.close();
                     // Let the original dispatcher hit-test the unmodified row.
                     // No drawing occurs between the two hooks on the UI thread.
@@ -457,13 +459,22 @@ final class HeadsUpPull {
                                 catch (RuntimeException unavailable) { next.close(); }
                             }
                         } else {
-                            launch.send(row.getContext(),action);
-                            sent=true;
-                            endBanner(null);
+                            // A disabled animation or an occupied row matrix
+                            // does not make a pinned pull a shade button tap.
+                            // Never perform the send IPC or collapse a panel
+                            // on this dispatch, even when no cover was built.
+                            EntryPolicy.Dispatch ticket=bare.begin(SystemClock.elapsedRealtime());
+                            sent=launch.submit(row.getContext(),action,ticket,delivered->{
+                                if (!bare.finish(ticket,delivered,SystemClock.elapsedRealtime())) return;
+                                try {
+                                    if (eligible(row) && row.getDisplay().getRotation()==rotation)
+                                        endBanner(null); // rechecks original entry and post time
+                                } catch (Throwable unavailable) { /* let the host retire its row */ }
+                            });
+                            if (!sent) bare.cancel();
                         }
                     }
-                } catch (PendingIntent.CanceledException ignored) { /* withdrawn */ }
-                finally {
+                } finally {
                     if (!sent && displaced && ValueAnimator.areAnimatorsEnabled()) startReturn();
                     else removeBadge();
                     if (up) run();

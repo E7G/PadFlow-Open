@@ -159,6 +159,28 @@ final class EntryPolicy {
             return issued>=0 && now>=issued && now-issued<=80;
         }
     }
+    // Without a travelling cover there is no animation callback to own
+    // cancellation. This UI-thread slot retains no row or PendingIntent.
+    static final class BannerSend {
+        private Dispatch pending;
+
+        Dispatch begin(long now) {
+            cancel();
+            return pending=new Dispatch(now);
+        }
+
+        void cancel() {
+            if (pending!=null) pending.cancel();
+            pending=null;
+        }
+
+        boolean finish(Dispatch ticket,boolean delivered,long now) {
+            if (ticket==null || pending!=ticket) return false;
+            cancel();
+            return delivered && now>=ticket.issued && now-ticket.issued<=Reveal.DEADLINE;
+        }
+    }
+
     // Distances are physical pixels after slop. Keep the short fling threshold
     // separate from the slow pull, and never promote a reversal to a fling.
     static int pullDirection(float dx,float dy,int slop) {
