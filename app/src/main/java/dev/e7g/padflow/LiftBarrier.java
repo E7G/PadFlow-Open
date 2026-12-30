@@ -88,6 +88,14 @@ final class LiftBarrier implements Runnable {
         return 550-(now-start);
     }
 
+    // A cold rebind can retire the aligned thumbnail before open().
+    // Never borrow a new gesture's root, controller or timeout.
+    static boolean serialGap(long start,long now,long generation,long current,
+                             Object controller,Object owner,int expected,int task) {
+        return controller!=null && Startup.current(generation,current,controller,owner) &&
+                remaining(expected,task,start,now,false)>0;
+    }
+
     enum State { WAIT, WATCH_ALIGNMENT, ACCEPT, DROP }
     private final int task,side;
     private final long generation,started;

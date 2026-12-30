@@ -329,6 +329,7 @@ final class RecentFreeform implements View.OnClickListener {
                 Handler main=new Handler(Looper.getMainLooper());
                 Context context=card.getContext();
                 if (side>=0 && source==null) ShellEntry.liftPhase(6);
+                LiftSnapshot recovered=null;
                 // clover TaskView.launchWithoutAnimation also suppresses
                 // the WM starting window when Quickstep supplies the cover.
                 // Only change this request, never global splash policy.
@@ -344,6 +345,7 @@ final class RecentFreeform implements View.OnClickListener {
                                 !(boolean)callMethod(overview,"isGestureActive") &&
                                 serialTile.recoverStatic(serialChip,task,side,start,launch)) {
                             tile=serialTile;
+                            recovered=tile;
                             if (coverReports++<4)
                                 android.util.Log.d("PadFlowLift","serial cover realigned");
                         }
@@ -358,6 +360,15 @@ final class RecentFreeform implements View.OnClickListener {
                 worker.execute(()->submit(launch,manager,options,main,context));
                 if (DockLaunch.isCorner(side) && source==null) OverviewEntry.openingCorner(selection);
                 RemoteDock.preview(launch,originChip,source,early);
+                // A recovered serial tile missed prepareInput in finish().
+                // Submit the real task first. Prepare only a detached child;
+                // listen() still requires a successful launch, pin and HOME.
+                if (recovered!=null && serialChip.snapshot==recovered && RemoteDock.current(launch)) {
+                    try {
+                        if (launch.fresh(SystemClock.elapsedRealtime()) && recovered.readyToCover(launch))
+                            recovered.prepareInput(this,task);
+                    } catch (RuntimeException | LinkageError unavailable) { /* prepare after HOME */ }
+                }
                 return;
             }
             if (side>=0) CornerRelay.send(card.getContext(),task,side,true);

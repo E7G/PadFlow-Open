@@ -73,6 +73,18 @@ public class LiftBarrierTest {
         assertFalse(next.credit(frame,1,129));
     }
 
+    @Test public void serialGapRequiresOriginalControllerTaskAndUnexpiredAttempt() {
+        Object owner=new Object();
+        assertTrue(LiftBarrier.serialGap(120,360,3,3,owner,owner,8,8));
+        assertFalse(LiftBarrier.serialGap(120,361,3,3,owner,owner,8,8));
+        assertFalse(LiftBarrier.serialGap(120,119,3,3,owner,owner,8,8));
+        assertFalse(LiftBarrier.serialGap(-1,100,3,3,owner,owner,8,8));
+        assertFalse(LiftBarrier.serialGap(120,230,3,4,owner,owner,8,8));
+        assertFalse(LiftBarrier.serialGap(120,230,3,3,owner,new Object(),8,8));
+        assertFalse(LiftBarrier.serialGap(120,230,3,3,null,null,8,8));
+        assertFalse(LiftBarrier.serialGap(120,230,3,3,owner,owner,8,9));
+    }
+
     @Test public void serialRecheckCannotRefreshTheLeaseOrReplaceAnOwner() {
         assertEquals(550,LiftBarrier.remaining(72,72,100,100,false));
         assertEquals(469,LiftBarrier.remaining(72,72,100,181,false));

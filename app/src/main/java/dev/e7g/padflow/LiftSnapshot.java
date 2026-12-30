@@ -52,12 +52,13 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     void releaseGrid() { aperture.reset(); }
 
-    private final Runnable revealCard;
+    private final Runnable revealCard,retireCard;
     boolean inOverlay() { return pinned!=null; }
 
-    LiftSnapshot(CaptureOwner captureOwner,Runnable revealCard) {
+    LiftSnapshot(CaptureOwner captureOwner,Runnable revealCard,Runnable retireCard) {
         this.captureOwner=captureOwner;
         this.revealCard=revealCard;
+        this.retireCard=retireCard;
     }
 
     private Object selected(Object overview,Object controller,boolean start) {
@@ -843,6 +844,13 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             root.removeCallbacks(releasePress);
         }
         screenshotMode=null; checkedMode=false;
+        // releaseAlignment also runs inside a synchronous rebase. Only
+        // a true loss of an owned aperture can expose the full pager.
+        if (owns && pinned==null && chip.snapshot==this &&
+                card.getParent() instanceof View grid && aperture.owns(grid)) {
+            try { retireCard.run(); }
+            catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
+        }
         removeGhost(faded);
         serialStart=0;
         releaseAlignment();

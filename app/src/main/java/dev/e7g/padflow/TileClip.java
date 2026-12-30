@@ -10,6 +10,8 @@ final class TileClip {
     private final Rect out=new Rect(),check=new Rect();
     private View owner;
 
+    boolean owns(View tile) { return owner!=null && owner==tile && intact(); }
+
     boolean intact() {
         return owner==null || (owner.getClipBounds(check) && out.equals(check));
     }

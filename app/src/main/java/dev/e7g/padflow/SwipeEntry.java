@@ -31,7 +31,7 @@ final class SwipeEntry {
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
     private boolean captureSettled;
-    private final LiftSnapshot snapshot=new LiftSnapshot(this::captureOwner,this::revealCard);
+    private final LiftSnapshot snapshot=new LiftSnapshot(this::captureOwner,this::revealCard,this::retireCard);
     private int captureRequested,captureCompleted;
 
     private boolean captureOwner(Object controller,boolean start) {
@@ -2311,6 +2311,21 @@ final class SwipeEntry {
         }
         cardRevealed=true;
         releaseGrid(2);
+    }
+
+    // A pre-draw listener later in the same traversal can relinquish
+    // the static card. Cut the parent BEFORE its aperture is removed.
+    private void retireCard() {
+        if (!QUICK_GUIDE || !finishing || !cardRevealed || !quiet || gridLost ||
+                cutGrid!=null || chip==null || chip.snapshot!=snapshot ||
+                !lift.handingOff() || !lift.canBridge(task) || !sameRelease() ||
+                card.getParent()!=overview || overview.getTransitionAlpha()!=1 ||
+                overview.getAnimation()!=null || !LiftBarrier.serialGap(submittedAt,
+                    SystemClock.uptimeMillis(),releaseGeneration,RemoteDock.generation(),
+                    serialController,getObjectField(overview,"mRecentsAnimationController"),
+                    task,topId(gesture))) return;
+        cardRevealed=false;
+        cutGrid(overview,true);
     }
 
     private void releaseGrid(int reason) {
