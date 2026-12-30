@@ -2725,6 +2725,94 @@ public class SwipeLiftTest {
         assertFalse(s.canCommitReach(23,417));
     }
 
+    private static SwipeLift lateWideStop() {
+        SwipeLift s=tick(-1,181);
+        assertTrue(s.project(23,0,0,1920,1200,190));
+        assertTrue(s.canLead(1,215,true,60));
+        s.promptRequested(215);
+        s.pause(true);
+        s.releaseAt(672,748,226,false,false,false);
+        assertEquals(6,s.releaseProof());
+        assertEquals(0,s.releaseBlocks());
+        s.paceLeft(1,60,1,false);
+        s.destination(true);
+        return s;
+    }
+
+    @Test public void lateLeftStopSpreadsALongOpeningStepWithoutChangingTheDeadline() {
+        SwipeLift s=lateWideStop();
+        s.alignPage(23,330,230,1,false);
+        s.alignSettle(23,330,234,1);
+        float start=s.ty;
+        assertTrue(s.project(23,0,0,1920,1200,235));
+        float first=s.ty;
+        assertTrue(s.project(23,0,0,1920,1200,282));
+        float next=s.ty;
+        assertEquals(140,s.reachCorrection());
+        assertTrue((first-next)/(start-70)<.38f && next<first);
+        for (int age:new int[]{56,55,56}) {
+            assertTrue(s.project(23,0,0,1920,1200,226+age));
+            assertEquals(next,s.ty,0);
+        }
+        for (int age=57;age<=118;age++) {
+            assertTrue(s.project(23,0,0,1920,1200,226+age));
+            assertTrue(s.ty<=next && (next-s.ty)/(start-70)<.015f);
+            next=s.ty;
+        }
+        assertEquals(70,s.ty,.001f);
+        assertFalse(s.leftClock());
+        assertFalse(s.watchOpening());
+        s.clear();
+        assertEquals(0,s.reachCorrection());
+    }
+
+    @Test public void lateLeftStopKeepsSmoothstepForRegularFramesAndMissingReceipts() {
+        for (int skip=0;skip<3;skip++) {
+            SwipeLift s=lateWideStop();
+            if (skip!=1) s.alignPage(23,330,230,1,false);
+            if (skip!=2) s.alignSettle(23,330,234,1);
+            float start=s.ty;
+            for (int age:skip==0 ? new int[]{3,20,37,55,72,89,106,118} : new int[]{9,56,73,118}) {
+                assertTrue(s.project(23,0,0,1920,1200,226+age));
+                float x=age/118f;
+                assertEquals(x*x*(3-2*x),(start-s.ty)/(start-70),.0001f);
+                assertEquals(0,s.reachCorrection());
+            }
+        }
+    }
+
+    @Test public void lateLeftPauseCanMergeInsetsButCannotAdvanceTheClock() {
+        SwipeLift s=lateWideStop();
+        assertEquals(118,s.alignPage(23,330,229,1,false));
+        assertFalse(s.mergeReleaseInsets(23,1));
+        assertEquals(118,s.alignSettle(23,330,231,1));
+        assertTrue(s.mergeReleaseInsets(23,1));
+        assertFalse(s.leftClock());
+        assertFalse(s.watchOpening());
+        assertFalse(s.deferReleaseInsets(23,1,false));
+        assertFalse(s.deferReleaseInsets(23,1,true));
+        assertEquals(118,s.pageDuration());
+        assertTrue(s.settle(23,true,350));
+        assertFalse(s.mergeReleaseInsets(23,1));
+    }
+
+    @Test public void lateLeftInsetsRequireBothReceiptsAndTheOriginalLiveProjection() {
+        for (int i=0;i<5;i++) {
+            SwipeLift s=lateWideStop();
+            if (i!=0) s.alignPage(23,330,229,1,false);
+            if (i!=1) s.alignSettle(23,330,231,1);
+            if (i==2) s.rejectWrite();
+            if (i==3) s.destination(false);
+            if (i==4) s.clear();
+            assertFalse(s.mergeReleaseInsets(23,1));
+        }
+        SwipeLift s=lateWideStop();
+        s.alignPage(23,330,229,1,false);
+        s.alignSettle(23,330,231,1);
+        assertFalse(s.mergeReleaseInsets(24,1));
+        for (int rotation:new int[]{0,2,3}) assertFalse(s.mergeReleaseInsets(23,rotation));
+    }
+
     @Test public void landscapeInsetsNeedTheSameShortGreenTripAndBothHostClocks() {
         for (boolean left:new boolean[]{false,true}) {
             SwipeLift s=left ? leftRelease() : pocket(true);

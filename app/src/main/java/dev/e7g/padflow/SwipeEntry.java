@@ -885,8 +885,7 @@ final class SwipeEntry {
                         long tail=lift.heldRemaining();
                         if (tail>=0 && tail<=32) android.os.Trace.setCounter("PadFlow.heldTail",tail);
                     }
-                    if (lift.reachCorrection()>0 && (lift.reachClock() || lift.leftClock() || lift.columnSeam()) &&
-                            android.os.Trace.isEnabled())
+                    if (lift.reachCorrection()>0 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());
                     // The host copies this matrix into its own SurfaceTransaction.
                     // Restore it immediately after that call, even on exceptions.

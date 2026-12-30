@@ -727,11 +727,15 @@ final class SwipeLift {
     // the remaining curve. Bound the additional slope; a major stall must
     // still land on time, not turn into a second animation or a final snap.
     private float reachStep(float target) {
+        return reachStep(target,false);
+    }
+
+    private float reachStep(float target,boolean lateWide) {
         float remaining=1-target;
         // Keep the original per-step pixel budget on longer turns.
         float limit=columnTurn ? turnLimit : .20f;
         if (remaining>=.5f && target-reachProgress>limit && timed && paged &&
-                (columnTurn || directOpening || projectedReach || portraitHold || wideLeft ||
+                (lateWide || columnTurn || directOpening || projectedReach || portraitHold || wideLeft ||
                         fastLeft() || columnSeam()) && !settled && !taken) {
             float extra=(target-reachProgress-limit)/remaining;
             catchUp=Math.min(.14f,Math.max(catchUp,extra));
@@ -1145,7 +1149,17 @@ final class SwipeLift {
         // Both host receipts and the same full layout rebuild still apply.
         // This must not grant early capture, frame credit or a faster curve.
         if (confirmedLeft && paged && rotation==0 && leftTarget() && !turning()) return true;
+        // Quickstep can confirm the requested pause immediately before UP,
+        // too late for a green draw. A live compact left projection and
+        // both host receipts suffice to combine the two synchronous calls.
+        // No left clock means no COMMIT deferral or early capture.
+        if (rotation==1 && paged && promptedLeft()) return true;
         return reachClock() && rightReach() && (rotation==1 || paged);
+    }
+
+    private boolean promptedLeft() {
+        return leftTarget() && !turning() && landingMs==SHORT_MS && compactHold && !rolling &&
+                promptedAt>=0 && promptedAt<=upAt && ready(upAt);
     }
 
     // A stationary portrait release can have the same verified pager
@@ -1268,6 +1282,7 @@ final class SwipeLift {
         columnRetreat=columnSeam=seamFrames=false;
         openingFloor=-1;
         firstWrite=-1;
+        reachFrame=-1;
         reachProgress=catchUp=0;
         releaseSpeed=rollIn=0;
         pageCredit=0;
@@ -1453,12 +1468,17 @@ final class SwipeLift {
             int hold=!recents && waitForLanding() ? 32 : 0;
             float t=Math.min(1,Math.max(0,(now-upAt-hold)/(float)(landingMs-hold)));
             float target=t*t*(3-2*t);
-            if (!recents || !columnSeam()) return target;
+            if (!recents) return target;
+            boolean wide=LiftCue.compactLane(width,height,radius) && promptedLeft();
+            if (!wide && !columnSeam()) return target;
             // Late host: stay on uptime and the original smoothstep. Count
             // each pose once and spread only excess early displacement.
             if (now<=reachFrame) return reachProgress;
+            // A regular 60 Hz smoothstep can travel over 20% per frame.
+            // Only borrow the existing recovery budget after a real gap.
+            boolean late=wide && now-Math.max(upAt,reachFrame)>21;
             reachFrame=now;
-            reachProgress=reachStep(target);
+            reachProgress=reachStep(target,late);
             return reachProgress;
         }
         edgeFrame=Math.max(edgeFrame,now);
