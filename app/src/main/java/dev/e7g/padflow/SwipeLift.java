@@ -1116,8 +1116,12 @@ final class SwipeLift {
         if (rotation!=0 || turning() || !paged || !timed || settled || taken ||
                 !canBridge(task)) return false;
         if (greenShort) return true;
-        return portraitHold && (leftClock() || (reachClock() && rightReach())) &&
+        return heldPortraitClock() &&
                 LiftCue.portraitLane(width,height,radius,rotation);
+    }
+
+    private boolean heldPortraitClock() {
+        return portraitHold && (leftClock() || (reachClock() && rightReach()));
     }
 
     boolean fadePeers() { return reachable && corner>=0 && following; }
@@ -2164,7 +2168,8 @@ final class SwipeLift {
     boolean shareGridDraw(int task,int rotation,float previous,float next,
                           boolean hidden,boolean pending) {
         return hidden && pending && previous==0 && next==0 && canBridge(task) &&
-                quick && !columnTurn && !settled && !taken && landingMs==SHORT_MS &&
+                quick && !columnTurn && !settled && !taken &&
+                (landingMs==SHORT_MS || heldPortraitClock()) &&
                 LiftCue.portraitLane(width,height,radius,rotation);
     }
 

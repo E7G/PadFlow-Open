@@ -2626,6 +2626,39 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void confirmedHoldsShareTheLandingDrawButNotEarlyHandoff() {
+        for (boolean left:new boolean[]{true,false}) for (int up:new int[]{445,580}) {
+            SwipeLift s=pacedHold(left,up);
+            int duration=s.landingMs();
+            assertTrue(duration>SwipeLift.SHORT_MS);
+            assertTrue(s.shareGridDraw(42,0,0,0,true,true));
+            assertFalse(s.shareGridDraw(42,1,0,0,true,true));
+            assertFalse(s.shareGridDraw(41,0,0,0,true,true));
+            assertFalse(s.shareGridDraw(42,0,0,0,true,false));
+            assertFalse(s.shareGridDraw(42,0,0,0,false,true));
+            assertFalse(s.shareGridDraw(42,0,.015f,0,true,true));
+            assertFalse(s.shareGridDraw(42,0,0,.015f,true,true));
+            assertFalse(s.canCommitReach(42,up+12));
+            assertEquals(duration,s.landingMs());
+            assertTrue(s.settle(42,true,up+duration));
+            assertFalse(s.shareGridDraw(42,0,0,0,true,true));
+        }
+    }
+
+    @Test public void aLongReleaseAloneCannotBorrowTheLandingDraw() {
+        for (boolean left:new boolean[]{true,false}) {
+            int x=left ? 331 : 869;
+            SwipeLift s=uprightHold(x,1280);
+            s.releaseAt(x,1280,445,false,false,left);
+            s.destination(true);
+            assertTrue(s.canBridge(42));
+            assertFalse(s.shareGridDraw(42,0,0,0,true,true));
+            s=pacedHold(left,445);
+            s.destination(false);
+            assertFalse(s.shareGridDraw(42,0,0,0,true,true));
+        }
+    }
+
     @Test public void previewAndReturnNeverBorrowLandingInvalidation() {
         SwipeLift s=portraitStroke(600,331,1280,true);
         s.pause(true);

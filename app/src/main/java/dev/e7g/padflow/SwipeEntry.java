@@ -2165,7 +2165,10 @@ final class SwipeEntry {
         }
         // The accepted target still gets a complete scan. Do not dirty
         // the entire RecentsView solely to schedule a second traversal.
-        boolean join=refresh && QUICK_GUIDE && endScope!=null && greenReach &&
+        // A confirmed hold has the same pending landing draw. Do not
+        // promote it to greenReach: that also controls early handoff.
+        boolean join=refresh && QUICK_GUIDE && endScope!=null &&
+                (greenReach || (lift.heldUpright() && (confirmedLeft || confirmedHeldRight))) &&
                 !collectPeers && peerOwner.isAlive() && peerOwner==root.getViewTreeObserver() &&
                 lift.shareGridDraw(task,rotation,peerAlpha,alpha,gridQuiet,hint.awaitingLandingDraw(root));
         collectPeers|=refresh;
@@ -2288,6 +2291,11 @@ final class SwipeEntry {
                     View v=grid.getChildAt(i);
                     if (v==card || !SwipeLift.peerType(card.getClass(),v.getClass(),groupedPeer,desktopPeer))
                         continue;
+                    // On acceptance the preview's hidden peers are usually
+                    // still here. Reject them before walking their ancestors.
+                    // During preview retain the complete visibility census.
+                    boolean available=v.getTransitionAlpha()==1;
+                    if (!preview && !available) continue;
                     boolean visible=v.isShown();
                     scan|=visible ? 1 : 2;
                     // isShown includes all ancestors. A laid-out card can
@@ -2297,7 +2305,7 @@ final class SwipeEntry {
                     if (!visible && !(preview && v.isAttachedToWindow() && v.isLaidOut() &&
                             v.getVisibility()!=View.GONE && v.getWidth()>0 && v.getHeight()>0))
                         continue;
-                    if (v.getTransitionAlpha()!=1 || v.getAnimation()!=null ||
+                    if (!available || v.getAnimation()!=null ||
                             relinquished.contains(v)) continue;
                     // RenderNode allocates even when returning null. Peer.apply
                     // checks ownership after listener registration, before any write.
