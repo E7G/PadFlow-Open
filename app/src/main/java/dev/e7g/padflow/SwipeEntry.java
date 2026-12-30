@@ -412,6 +412,10 @@ final class SwipeEntry {
                             (long)callMethod(alarm,"getLastSetTimeout"),(boolean)callMethod(alarm,"alarmPending"))) {
                 callMethod(alarm,"setAlarm",0L);
                 if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.stillGate",5);
+                if (lead && android.os.Trace.isEnabled()) {
+                    long saved=lift.stillCheck(rotation)+lift.sampleLead(rotation)-now;
+                    if (saved>0) android.os.Trace.setCounter("PadFlow.sampleLead",saved);
+                }
                 checkedDue=ordinary;
                 if (prompt) lift.promptRequested(now);
             }
@@ -853,6 +857,12 @@ final class SwipeEntry {
                     int credit=QUICK_GUIDE && finishing && greenReach && rotation==0 &&
                             lift.releaseAge(clock)<=30 ?
                             lift.secondStep(task,clock,SystemClock.uptimeMillis()) : 0;
+                    if (QUICK_GUIDE && finishing && greenReach && rotation==1 &&
+                            lift.releaseAge(clock)<=18) {
+                        int step=lift.landStep(task,clock,SystemClock.uptimeMillis());
+                        if (step>0 && android.os.Trace.isEnabled())
+                            android.os.Trace.setCounter("PadFlow.landStep",step);
+                    }
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock+credit)) return;
                     if (credit>0 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.secondStep",credit);
@@ -1535,18 +1545,14 @@ final class SwipeEntry {
             }
             if (tryNow || gap || recent) {
                 if (tryNow) nextTry=time+SwipeLift.Preview.INTERVAL;
-                if (current!=null && connect(current,time)) {
-                    noteBatch(e,time);
-                    return;
-                }
+                if (current!=null && connect(current,time,e)) return;
             }
             if (!paused && !preview.pending() && approach.upward(lastX,lastY))
                 armPreview(current,time);
             return;
         }
         if (getObjectField(owner,"mInteractionHandler")!=handler || !valid()) { clear(); return; }
-        update(time,a==MotionEvent.ACTION_UP);
-        if (a==MotionEvent.ACTION_MOVE) noteBatch(e,time);
+        update(time,a==MotionEvent.ACTION_UP,e);
     }
 
     // Observation only. Never feed history to the host or replay a MOVE.
@@ -1630,6 +1636,10 @@ final class SwipeEntry {
     }
 
     private boolean connect(Object current,long time) {
+        return connect(current,time,null);
+    }
+
+    private boolean connect(Object current,long time,MotionEvent batch) {
         View grid=(View)getObjectField(current,"mRecentsView");
         if (grid==null || !grid.isAttachedToWindow()) return false;
         View host=grid.getRootView();
@@ -1640,12 +1650,12 @@ final class SwipeEntry {
                 ? preview.fadeWait(time) : 0;
         if (!attach(current,wait)) return false;
         main.removeCallbacks(retry);
-        update(time,false);
+        update(time,false,batch);
         stopPreview();
         return true;
     }
 
-    private void update(long time,boolean up) {
+    private void update(long time,boolean up,MotionEvent batch) {
         boolean greenLeft=QUICK_GUIDE && signalled && lift.leftTarget() && hint.readyFor(0);
         if (up) {
             lift.pause(getBooleanField(handler,"mIsMotionPaused"));
@@ -1720,6 +1730,9 @@ final class SwipeEntry {
             main.removeCallbacks(dwell);
             if (lift.corner>=0) main.postAtTime(dwell,time+lift.dwellMs());
         }
+        // Read this MOVE's physical sample before scheduling its one
+        // quiet check. Host-only attachment has no batch to borrow.
+        if (batch!=null) noteBatch(batch,time);
         trackStill();
         trackGuide();
         shadePeers(gridAlpha(signalled),false);

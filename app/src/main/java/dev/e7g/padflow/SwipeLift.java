@@ -429,13 +429,21 @@ final class SwipeLift {
     }
 
     // A genuinely stationary short stroke leaves little time for the
-    // detector's own callback AND a green draw. Check up to 6 ms earlier
-    // (at least two 60 Hz periods of silence). Even a tiny subsequent
+    // detector's own callback AND a green draw. Keep at least 34 ms
+    // of silence from the actual sample. Even a tiny subsequent
     // MOVE takes this opportunity away. Keep the regular prompt as backup.
     long stillCheck(int rotation) {
         long due=promptDue(rotation);
         if (due<0 || due>=pauseDue() || lastPosition!=stillSince) return due;
-        return due-Math.round((64-(due-stillSince))*.25f);
+        return due-Math.round((64-(due-stillSince))*.25f)-sampleLead(rotation);
+    }
+
+    // The predicted end of a batch is not another physical movement.
+    // Only adjust the early check, not the dwell or ordinary alarm.
+    int sampleLead(int rotation) {
+        return rotation==1 && thumbSample && !renewed && !previewVeto &&
+                lastPosition==stillSince && stillSince-begun<=200 && thumbTime-begun>=140
+                ? (int)Math.min(6,lastPosition-thumbTime) : 0;
     }
 
     boolean canLead(int rotation,long now,boolean held,float hz) {
@@ -770,6 +778,24 @@ final class SwipeLift {
         return (int)Math.min(6,Math.min((16-gap)/2,lag/2));
     }
 
+    // In landscape the next vsync may be slightly NEWER than the
+    // synchronous first write. It is not a stale callback, but the gap
+    // can be much shorter than the interval between actual receipts.
+    int landStep(int task,long frame,long received) {
+        if (openingFloor>=0 || frame<=reachFrame || !timed || !paged || !extendedReach ||
+                rollIn!=0 || !LiftCue.compactLane(width,height,radius) || !rapidReach(task)) return 0;
+        long lag=received-frame;
+        if (reachFrame==upAt) {
+            firstWrite=frame-upAt>=6 && frame-upAt<=12 && lag>=0 && lag<=2 ? received : -1;
+            return 0;
+        }
+        long first=firstWrite;
+        firstWrite=-1;
+        if (first<0 || frame-reachFrame>6 || lag<3 || lag>10 ||
+                received-first<7 || received-first>16) return 0;
+        return reserveOpening(frame,frame,(int)Math.min(4,lag/2));
+    }
+
     // A single next-frame opportunity. A real projection (from either
     // simulator) wins. Never move a paused, canceled or superseded task.
     boolean watchOpening() {
@@ -800,14 +826,18 @@ final class SwipeLift {
     int openingCredit(int task,long frame,long now) {
         if (!staleOpening(task,frame,now)) return 0;
         int ms=(int)Math.min(8-(reachFrame-frame)/2,(now-reachFrame+1)/2);
+        return reserveOpening(frame,reachFrame,ms);
+    }
+
+    private int reserveOpening(long frame,long base,int ms) {
         // A late first pose can otherwise take nearly all of the next
         // interval's distance. Use the earliest regular 60 Hz sample as
         // a ceiling only: credit must leave at least half for step two.
         int ramp=landingMs-cruiseMs();
         float limit=.5f*ramped(frame+16-upAt,landingMs,ramp,0);
-        while (ms>0 && ramped(reachFrame+ms-upAt,landingMs,ramp,0)>limit) ms--;
+        while (ms>0 && ramped(base+ms-upAt,landingMs,ramp,0)>limit) ms--;
         if (ms==0) return 0;
-        openingFloor=reachFrame+ms;
+        openingFloor=base+ms;
         return ms;
     }
 
@@ -1799,6 +1829,7 @@ final class SwipeLift {
     // compare its immediate physical predecessor to UP, never to the pause
     // detector. The next MOVE invalidates this one-sample observation.
     private boolean original,columnSample,thumbSample;
+    private long thumbTime;
     private int releaseProof;
     int releaseProof() { return releaseProof; }
     private float originalX,originalY;
@@ -1826,7 +1857,7 @@ final class SwipeLift {
                 LiftCue.compactLane(width,height,radius) && lastPosition==stillSince &&
                 (corner==0 ? px>=x && px<width*.5f : px<=x && px>width*.5f) &&
                 py>=y && closeStep(px,py) && reach(px,py,origin,width,height,density)==1) {
-            originalX=px; originalY=py; thumbSample=true;
+            originalX=px; originalY=py; thumbTime=sample; thumbSample=true;
         }
     }
 

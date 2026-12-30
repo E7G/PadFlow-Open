@@ -1297,6 +1297,55 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void measuredThumbStopStartsAtTheLastRealSampleNotThePrediction() {
+        for (int sign:new int[]{-1,1}) for (int lag=1;lag<=12;lag++) {
+            SwipeLift s=tick(sign,190);
+            s.original(960+sign*288,748,190-lag,190);
+            long due=224-Math.min(6,lag);
+            assertEquals(due,s.stillCheck(1));
+            assertTrue(due-(190-lag)>=34);
+            assertEquals(230,s.promptDue(1));
+            assertEquals(254,s.pauseDue());
+            assertFalse(s.canLead(1,due,true,60));
+            assertTrue(s.project(23,0,0,1920,1200,201));
+            assertFalse(s.canLead(1,due-1,true,60));
+            assertFalse(s.canLead(1,due,false,60));
+            assertFalse(s.canLead(1,due,true,90));
+            assertTrue(s.canLead(1,due,true,60));
+            s.promptRequested(due);
+            assertFalse(s.ready(235));
+            s.pause(true);
+            s.releaseAt(960+sign*288,748,due-1,false,false);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void physicalClockCreditCannotOutliveItsBatchOrCrossLanes() {
+        for (int i=0;i<9;i++) {
+            SwipeLift s=tick(1,190);
+            s.original(1248,748,185,190);
+            assertEquals(219,s.stillCheck(1));
+            assertEquals(0,s.sampleLead(3));
+            switch (i) {
+                case 0 -> s.original(1248,748,177,190);
+                case 1 -> s.original(1248,748,191,190);
+                case 2 -> s.original(1248,748,185,191);
+                case 3 -> s.original(672,748,185,190);
+                case 4 -> s.original(1249,748,185,190);
+                case 5 -> s.original(1248,747,185,190);
+                case 6 -> s.move(1248,748,191);
+                case 7 -> s.clear();
+                case 8 -> { s.pause(true); s.pause(false); }
+            }
+            assertEquals(0,s.sampleLead(1));
+        }
+        for (int at:new int[]{142,201,252}) {
+            SwipeLift s=tick(1,at);
+            s.original(1248,748,at-5,at);
+            assertEquals(tick(1,at).stillCheck(1),s.stillCheck(1));
+        }
+    }
+
     private SwipeLift predictedThumb(int sign,int variant) {
         SwipeLift s=tick(sign,181);
         s.move(960+sign*296,735,190);
@@ -1800,6 +1849,77 @@ public class SwipeLiftTest {
         s.alignSettle(23,350,295,1);
         assertTrue(s.project(23,0,0,1920,1200,290+age));
         return s;
+    }
+
+    private static SwipeLift firstLandStep(int age,int delay) {
+        SwipeLift s=pocket(true);
+        s.alignPage(23,350,294,1,false);
+        s.alignSettle(23,350,295,1);
+        assertEquals(0,s.landStep(23,290+age,290+age+delay));
+        assertTrue(s.project(23,0,0,1920,1200,290+age));
+        return s;
+    }
+
+    @Test public void landscapeFirstAdvancingTickCanUseElapsedTimeButNotStealTheNextStep() {
+        for (int[] pulse:new int[][]{{9,11,18},{10,15,19},{7,12,15}}) {
+            int frame=290+pulse[1],receipt=290+pulse[2];
+            SwipeLift s=firstLandStep(pulse[0],0);
+            float origin=pocket(true).ty;
+            SwipeLift old=openingPocket(pulse[0]);
+            assertTrue(old.project(23,0,0,1920,1200,frame));
+            int ms=s.landStep(23,frame,receipt);
+            assertTrue(ms>0 && ms<=4 && frame+ms<=receipt);
+            assertTrue(s.project(23,0,0,1920,1200,frame));
+            float first=s.ty;
+            assertTrue(first<old.ty);
+            assertEquals(0,s.landStep(23,frame,receipt+1));
+            assertEquals(0,s.openingCredit(23,frame,receipt+2));
+            assertTrue(s.project(23,0,0,1920,1200,frame));
+            assertEquals(first,s.ty,0);
+            assertTrue(s.project(23,0,0,1920,1200,frame+16));
+            assertTrue((origin-first)*2<=origin-s.ty+.01f);
+            assertTrue(old.project(23,0,0,1920,1200,frame+16));
+            assertEquals(old.ty,s.ty,.001f);
+        }
+    }
+
+    @Test public void landscapeStepRejectsRevokedUnpairedAndStaleWrites() {
+        for (int i=0;i<11;i++) {
+            SwipeLift s=firstLandStep(9,i==0 ? 3 : 0);
+            switch (i) {
+                case 1 -> s.rejectWrite();
+                case 2 -> s.destination(false);
+                case 3 -> s.settle(23,true,300);
+                case 4 -> s.clear();
+                case 5 -> assertTrue(s.openingCredit(23,299,308)>0);
+            }
+            int frame=i==6 ? 299 : i==7 ? 306 : 301;
+            int now=i==8 ? 303 : i==9 ? 312 : 308;
+            assertEquals("case "+i,0,s.landStep(i==10 ? 24 : 23,frame,now));
+        }
+        assertEquals(0,openingPocket(9).landStep(23,301,308));
+    }
+
+    @Test public void landscapeStepPreservesTheReleaseDeadlineAcrossShortPulses() {
+        int hits=0;
+        for (int age=6;age<=12;age++) for (int gap=1;gap<=6;gap++) for (int lag=3;lag<=10;lag++) {
+            SwipeLift s=firstLandStep(age,0);
+            int t=290+age+gap;
+            int ms=s.landStep(23,t,t+lag);
+            assertTrue(ms<=lag/2 && ms<=4);
+            assertTrue(s.project(23,0,0,1920,1200,t));
+            if (ms>0) hits++;
+            assertEquals(0,s.landStep(23,t+2,t+lag+3));
+            float before=s.ty;
+            for (int next=t+1;next<=290+s.landingMs();next++) {
+                assertTrue(s.project(23,0,0,1920,1200,next));
+                assertTrue(s.ty<=before);
+                before=s.ty;
+                assertEquals(next==290+s.landingMs(),s.canCommitReach(23,next));
+            }
+            assertEquals(70,s.ty,.01f);
+        }
+        assertTrue(hits>100);
     }
 
     @Test public void firstVsyncMaySpendAlreadyElapsedTimeOnce() {
