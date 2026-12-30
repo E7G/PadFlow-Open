@@ -1364,7 +1364,7 @@ final class SwipeEntry {
 
     // Clover's stash and state changes both request a complete rebuild.
     // The second reads the latest state for all rotations, including touch
-    // regions. Confirmed portrait drops can move this one rebuild to
+    // regions. Confirmed drops with both clocks can move this rebuild to
     // COMMIT; other releases still rebuild before animateGestureEnd returns.
     private void observeInsets(ClassLoader loader) {
         Class<?> controller=findClass("com.android.launcher3.taskbar.TaskbarInsetsController",loader);
@@ -1422,10 +1422,10 @@ final class SwipeEntry {
     private boolean queueInsets(Object owner) {
         if (postCommit==null || root==null || !root.isAttachedToWindow()) return false;
         boolean confirmed=lift.deferReleaseInsets(task,rotation,greenReach);
-        boolean pending=confirmed && startup.serial(QUICK_GUIDE) && hint.awaitingLandingDraw(root);
+        boolean pending=confirmed && rotation==0 && startup.serial(QUICK_GUIDE) && hint.awaitingLandingDraw(root);
         long now=SystemClock.uptimeMillis();
         long age=lift.releaseAge(now);
-        int delay=insets.defer(owner,rotation==0,confirmed,age,pending);
+        int delay=insets.defer(owner,rotation,confirmed,age,pending);
         if (android.os.Trace.isEnabled()) {
             android.os.Trace.setCounter("PadFlow.insetAge",age);
             android.os.Trace.setCounter("PadFlow.insetBudget",delay);

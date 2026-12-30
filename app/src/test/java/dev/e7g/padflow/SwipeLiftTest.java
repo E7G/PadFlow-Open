@@ -2725,6 +2725,41 @@ public class SwipeLiftTest {
         assertFalse(s.canCommitReach(23,417));
     }
 
+    @Test public void landscapeInsetsNeedTheSameShortGreenTripAndBothHostClocks() {
+        for (boolean left:new boolean[]{false,true}) {
+            SwipeLift s=left ? leftRelease() : pocket(true);
+            if (left) {
+                s.paceLeft(1,60,1,true);
+                s.destination(true);
+            }
+            assertFalse(s.deferReleaseInsets(23,1,true));
+            s.alignPage(23,330,296,1,false);
+            assertFalse(s.deferReleaseInsets(23,1,true));
+            s.alignSettle(23,330,300,1);
+            assertTrue(s.mergeReleaseInsets(23,1));
+            assertTrue(s.deferReleaseInsets(23,1,true));
+            assertFalse(s.deferReleaseInsets(23,1,false));
+            assertFalse(s.deferReleaseInsets(24,1,true));
+            for (int rotation:new int[]{0,2,3})
+                assertFalse(s.deferReleaseInsets(23,rotation,true));
+            assertTrue(s.settle(23,true,420));
+            assertFalse(s.deferReleaseInsets(23,1,true));
+        }
+    }
+
+    @Test public void landscapeInsetsDoNotBorrowMissingPagerOrMotionReceipts() {
+        SwipeLift right=pocket(true);
+        right.alignSettle(23,330,300,1);
+        assertTrue(right.mergeReleaseInsets(23,1));
+        assertFalse(right.deferReleaseInsets(23,1,true));
+        SwipeLift left=leftRelease();
+        left.paceLeft(1,90,1,true);
+        left.destination(true);
+        left.alignPage(23,330,296,1,false);
+        left.alignSettle(23,330,300,1);
+        assertFalse(left.deferReleaseInsets(23,1,true));
+    }
+
     @Test public void pacedLeftKeepsOneClockAndTheOriginalLandingDeadline() {
         SwipeLift s=leftRelease();
         s.paceLeft(1,60,1,true);

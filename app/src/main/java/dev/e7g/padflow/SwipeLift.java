@@ -1152,11 +1152,13 @@ final class SwipeLift {
     // and settle pair as a short swipe. Move only the merged inset pass;
     // never promote this gesture to a short trip or allow early capture.
     boolean deferReleaseInsets(int task,int rotation,boolean greenShort) {
-        if (rotation!=0 || turning() || !paged || !timed || settled || taken ||
+        if (!reachLane(rotation) || turning() || !paged || !timed || settled || taken ||
                 !canBridge(task)) return false;
-        if (greenShort) return true;
-        return heldPortraitClock() &&
-                LiftCue.portraitLane(width,height,radius,rotation);
+        // A wide right drop can merge even without the pager receipt.
+        // Never move that case, a long hold or a generic overview off UP.
+        if (rotation==1) return greenShort && density==1.75f && landingMs<=SHORT_MS &&
+                (leftClock() || (reachClock() && rightReach()));
+        return greenShort || heldPortraitClock();
     }
 
     private boolean heldPortraitClock() {

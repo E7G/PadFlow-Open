@@ -11,26 +11,42 @@ public class InsetPassTest {
     @Test public void onlyACompletedPairCanMoveItsRebuild() {
         pass.begin(call);
         assertEquals(HOLD,pass.offer(owner,true));
-        assertEquals(0,pass.defer(owner,true,true,10,false));
+        assertEquals(0,pass.defer(owner,0,true,10,false));
         assertEquals(MERGE,pass.offer(owner,true));
-        assertEquals(24,pass.defer(owner,true,true,10,false));
+        assertEquals(24,pass.defer(owner,0,true,10,false));
         assertTrue(pass.waitingFor(owner));
         assertFalse(pass.waitingFor(new Object()));
-        assertEquals(0,pass.defer(new Object(),true,true,11,false));
+        assertEquals(0,pass.defer(new Object(),0,true,11,false));
         assertSame(owner,pass.drain());
         assertFalse(pass.waiting());
         assertNull(pass.drain());
     }
 
-    @Test public void staleUnconfirmedAndLandscapeStaySynchronous() {
-        assertEquals(0,pass.defer(owner,false,true,9,false));
-        assertEquals(0,pass.defer(owner,true,false,9,false));
-        assertEquals(0,pass.defer(owner,true,true,-1,false));
-        assertEquals(0,pass.defer(owner,true,true,25,false));
-        assertEquals(0,pass.defer(null,true,true,12,false));
+    @Test public void staleUnconfirmedAndReverseRotationsStaySynchronous() {
+        assertEquals(0,pass.defer(owner,2,true,9,false));
+        assertEquals(0,pass.defer(owner,0,false,9,false));
+        assertEquals(0,pass.defer(owner,0,true,-1,false));
+        assertEquals(0,pass.defer(owner,0,true,25,false));
+        assertEquals(0,pass.defer(null,0,true,12,false));
         assertFalse(pass.waiting());
-        assertEquals(24,pass.defer(owner,true,true,24,false));
+        assertEquals(24,pass.defer(owner,0,true,24,false));
         assertSame(owner,pass.drain());
+    }
+
+    @Test public void landscapeUsesOnlyTheRegularCommitWindowEvenOnColdStart() {
+        for (boolean cold:new boolean[]{false,true}) {
+            assertEquals(0,pass.defer(owner,1,false,8,cold));
+            assertEquals(0,pass.defer(owner,3,true,8,cold));
+            assertEquals(0,pass.defer(owner,1,true,25,cold));
+            pass.begin(call);
+            assertEquals(HOLD,pass.offer(owner,true));
+            assertEquals(0,pass.defer(owner,1,true,8,cold));
+            assertEquals(MERGE,pass.offer(owner,true));
+            assertEquals(24,pass.defer(owner,1,true,24,cold));
+            assertEquals(0,pass.defer(new Object(),1,true,24,cold));
+            assertSame(owner,pass.drain());
+            assertNull(pass.drain());
+        }
     }
 
     @Test public void onlyColdPendingDrawCanSpendPartOfTheTimeoutOnAdmission() {
@@ -38,14 +54,14 @@ public class InsetPassTest {
             pass.begin(call);
             assertEquals(HOLD,pass.offer(owner,true));
             assertEquals(MERGE,pass.offer(owner,true));
-            int delay=pass.defer(owner,true,true,age,pending);
+            int delay=pass.defer(owner,0,true,age,pending);
             if (age>24 && (!pending || age>32)) {
                 assertEquals(0,delay);
                 assertFalse(pass.waiting());
             } else {
                 assertTrue(delay>=16 && delay<=24);
                 assertEquals(Math.min(age+24,48),age+delay);
-                assertEquals(0,pass.defer(new Object(),true,true,age,true));
+                assertEquals(0,pass.defer(new Object(),0,true,age,true));
                 assertSame(owner,pass.drain());
                 assertNull(pass.drain());
             }
@@ -53,14 +69,14 @@ public class InsetPassTest {
     }
 
     @Test public void coldBudgetDoesNotRelaxControllerOrGestureChecks() {
-        assertEquals(0,pass.defer(null,true,true,28,true));
-        assertEquals(0,pass.defer(owner,false,true,28,true));
-        assertEquals(0,pass.defer(owner,true,false,28,true));
-        assertEquals(0,pass.defer(owner,true,true,-1,true));
-        assertEquals(0,pass.defer(owner,true,true,Long.MAX_VALUE,true));
+        assertEquals(0,pass.defer(null,0,true,28,true));
+        assertEquals(0,pass.defer(owner,2,true,28,true));
+        assertEquals(0,pass.defer(owner,0,false,28,true));
+        assertEquals(0,pass.defer(owner,0,true,-1,true));
+        assertEquals(0,pass.defer(owner,0,true,Long.MAX_VALUE,true));
         pass.begin(call);
         assertEquals(HOLD,pass.offer(owner,true));
-        assertEquals(0,pass.defer(owner,true,true,28,true));
+        assertEquals(0,pass.defer(owner,0,true,28,true));
         assertSame(owner,pass.finish());
         assertFalse(pass.waiting());
     }
