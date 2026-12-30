@@ -507,7 +507,11 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             ClassLoader loader=ShellEntry.class.getClassLoader();
             String own=ShellEntry.class.getName();
             String prefix=own.substring(0,own.lastIndexOf('.')+1);
+            // The first TaskWindow constructs a ResizeVeil, and staging a
+            // hidden header loads GripLayer. Resolve both ahead of the
+            // optional tail; their constructors still run only on Shell.
             String[] names={"TaskWindow","Motion","Motion$Mode","Motion$Grip","RecentLanding",
+                    "ResizeVeil","GripLayer",
                     "GripProjection","ImeViewport","MiniTap","MiniTap$Arrival","LiveRotation",
                     "EnterPose","ResizeGrid","BottomPull","MoveLift","BarCatch","RotationFit",
                     "FlingPath","PinBubble","OpenFocus$Start","ReleaseVelocity","TitleDrop",
