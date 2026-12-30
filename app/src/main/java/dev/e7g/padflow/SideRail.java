@@ -50,6 +50,24 @@ final class SideRail {
             return down && left<right && top<bottom && Float.isFinite(x+y) &&
                     (x<left || x>=right || y<top || y>=bottom);
         }
+
+        enum Press { DELIVER, SETTLE, DISMISS }
+
+        // The page is laid out at its destination before the background
+        // catches up. Its retreating part is not a list or a transparent
+        // margin: a new DOWN there completes the fold and nothing else.
+        static Press press(boolean outsidePage,boolean pending,boolean moving,float x,float y,
+                           int l,int t,int r,int b,int radius,int safe) {
+            if (!outsidePage) {
+                return pending || moving && outside(true,x,y,l+safe,t+safe,r-safe,b-safe)
+                        ? Press.SETTLE : Press.DELIVER;
+            }
+            if (!moving || l>=r || t>=b || outside(true,x,y,l,t,r,b)) return Press.DISMISS;
+            float corner=Math.max(0,Math.min(radius,Math.min(r-l,b-t)*.5f));
+            float dx=Math.max(0,Math.max(l+corner-x,x-(r-corner)));
+            float dy=Math.max(0,Math.max(t+corner-y,y-(b-corner)));
+            return dx*dx+dy*dy<=corner*corner ? Press.SETTLE : Press.DISMISS;
+        }
     }
 
     // The inner edge moves; the physical screen edge stays put even in RTL.

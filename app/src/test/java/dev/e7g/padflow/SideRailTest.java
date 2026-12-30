@@ -260,6 +260,41 @@ public class SideRailTest {
         assertFalse(SideRail.Host.outside(true,100,500,0,0,0,0));
     }
 
+    @Test public void tapOnRetreatingTitleDoesNotDismissOrHitAnApp() {
+        // Landscape clover: host starts at (1341,111), tap at (1740,241).
+        for (boolean left:new boolean[]{false,true}) {
+            int x=left ? 180 : 399;
+            int page=SideRail.Reveal.left(left,579,18,126);
+            boolean outside=SideRail.Host.outside(true,x,130,page,18,page+126,911);
+            assertTrue(outside);
+            for (int w:new int[]{543,497,338,233,172,139,128,126}) {
+                int at=SideRail.Reveal.left(left,579,18,w);
+                assertEquals(w>=172 ? SideRail.Host.Press.SETTLE : SideRail.Host.Press.DISMISS,
+                        SideRail.Host.press(outside,false,w>126,x,130,at,18,at+w,911,42,13));
+            }
+        }
+    }
+
+    @Test public void transparentCornersAndRealMarginsStillDismiss() {
+        for (int x:new int[]{223,560}) for (int y:new int[]{18,910}) {
+            assertEquals(SideRail.Host.Press.DISMISS,
+                    SideRail.Host.press(true,false,true,x,y,223,18,561,911,42,13));
+            assertEquals(SideRail.Host.Press.SETTLE,
+                    SideRail.Host.press(true,false,true,x,200,223,18,561,911,42,13));
+        }
+        assertEquals(SideRail.Host.Press.DISMISS,
+                SideRail.Host.press(true,false,false,399,130,223,18,561,911,42,13));
+    }
+
+    @Test public void onlyRevealedAndLaidOutRowsCanReceiveANewPress() {
+        for (boolean pending:new boolean[]{false,true}) for (boolean moving:new boolean[]{false,true}) {
+            assertEquals(pending ? SideRail.Host.Press.SETTLE : SideRail.Host.Press.DELIVER,
+                    SideRail.Host.press(false,pending,moving,300,200,223,18,561,911,42,13));
+            assertEquals(pending || moving ? SideRail.Host.Press.SETTLE : SideRail.Host.Press.DELIVER,
+                    SideRail.Host.press(false,pending,moving,175,200,223,18,561,911,42,13));
+        }
+    }
+
     @Test public void restoreOnlyTheOriginalStableRowAndCrop() {
         var anchor=new SideRail.Anchor(3,17,-61);
         assertTrue(anchor.matches(12,17));

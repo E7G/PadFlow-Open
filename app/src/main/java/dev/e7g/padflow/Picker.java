@@ -255,6 +255,7 @@ public class Picker extends Activity {
         private final Runnable frame=this::nextFrame;
         private long last=-1;
         private int duration;
+        private boolean awaitingLayout;
 
         RailPanel(View content,android.graphics.drawable.GradientDrawable background) {
             super(Picker.this);
@@ -333,6 +334,7 @@ public class Picker extends Activity {
             stopPreparing();
             // Reversal is not a lifecycle interruption. Keep the visible box.
             stopClock();
+            awaitingLayout=true;
             long now=android.os.SystemClock.uptimeMillis();
             duration=SideRail.Reveal.duration(compact,last<0 ? Long.MAX_VALUE : now-last,
                     isShown() && isHardwareAccelerated() && hasWindowFocus() &&
@@ -370,6 +372,7 @@ public class Picker extends Activity {
 
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
             super.onLayout(changed,l,t,r,b);
+            awaitingLayout=false;
             int ms=duration;
             duration=0;
             int w=page.getWidth(),h=page.getHeight();
@@ -424,15 +427,17 @@ public class Picker extends Activity {
             if (event.getActionMasked()==MotionEvent.ACTION_DOWN) {
                 stopPreparing();
                 float x=event.getX(),y=event.getY();
-                boolean hidden=reveal.running() && SideRail.Host.outside(true,x,y,
-                        box.left+safe,box.top+safe,box.right-safe,box.bottom-safe);
-                if (SideRail.Host.outside(true,x,y,page.getLeft(),page.getTop(),
-                        page.getRight(),page.getBottom())) {
+                boolean outside=SideRail.Host.outside(true,x,y,page.getLeft(),page.getTop(),
+                        page.getRight(),page.getBottom());
+                SideRail.Host.Press hit=SideRail.Host.press(outside,awaitingLayout,reveal.running(),
+                        x,y,box.left,box.top,box.right,box.bottom,radius,safe);
+                if (android.os.Trace.isEnabled())
+                    android.os.Trace.setCounter("PadFlow.panelHit",hit.ordinal());
+                if (hit==SideRail.Host.Press.DISMISS) {
                     if (hasWindowFocus() && !isFinishing() && !launchPending) finish();
                     return true;
                 }
-                // A press on a not-yet-revealed row only ends the animation.
-                if (hidden) { settle(); return true; }
+                if (hit==SideRail.Host.Press.SETTLE) { settle(); return true; }
             }
             return super.dispatchTouchEvent(event);
         }
@@ -774,10 +779,12 @@ public class Picker extends Activity {
                             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,foldBack);
                 } else {
                     forgetBack();
-                    search.clearFocus();
+                    // SearchView.clearFocus asks the IME to hide even if the
+                    // user never entered search. Don't reset an empty editor.
+                    if (search.hasFocus()) search.clearFocus();
                     page.requestFocus();
                     page.getWindowInsetsController().hide(WindowInsets.Type.ime());
-                    search.setQuery("",false);
+                    if (!android.text.TextUtils.isEmpty(search.getQuery())) search.setQuery("",false);
                 }
                 SideList rail=(SideList)list;
                 rail.stopReturn(false);
