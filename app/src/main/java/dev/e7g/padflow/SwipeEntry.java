@@ -31,11 +31,12 @@ final class SwipeEntry {
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
     private boolean captureSettled;
-    private final LiftSnapshot snapshot=new LiftSnapshot(this::captureOwner,this::revealCard,this::retireCard);
+    private final LiftSnapshot snapshot=new LiftSnapshot((owner,start)->captureSettled && captureOwner(owner,start),
+            this::revealCard,this::retireCard);
     private int captureRequested,captureCompleted;
 
     private boolean captureOwner(Object controller,boolean start) {
-        if (!captureSettled || captureRequested==0 || captureCompleted==0 || controller==null ||
+        if (captureRequested==0 || captureCompleted==0 || controller==null ||
                 controller!=serialController || releaseGeneration!=RemoteDock.generation() ||
                 !finishing || handler==null || !sameRelease() ||
                 topId(gesture)!=task ||
@@ -50,6 +51,53 @@ final class SwipeEntry {
                 (boolean)callMethod(state,"hasStates",captureCompleted),split);
     }
 
+    private static final String DISPATCH="dev.e7g.padflow.serialDispatch";
+
+    private boolean coldOwner() {
+        return QUICK_GUIDE && rotation==1 && startup.serial(true) && drawHook &&
+                greenReach && lift.reachClock() && lift.rightReach() && lift.waitForLanding() &&
+                !lift.handingOff() && !attempted && !awaitingSettle && preparation==null &&
+                handler!=null && chip!=null && chip.snapshot==null && cutGrid==overview &&
+                !gridLost && captureOwner(serialController,false) &&
+                getObjectField(overview,"mRecentsAnimationController")==serialController;
+    }
+
+    // Only the original single-task capture. Do not change launcher state,
+    // prepare the card or invoke a shortcut until the host has returned.
+    private void rememberDispatch(XC_MethodHook.MethodHookParam p) {
+        if (!waitingForEnd || endWake) return;
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.serialJoin",1);
+        if (!coldOwner() || !captureOwner(serialController,true)) return;
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.serialJoin",2);
+        if (!(getObjectField(handler,"mTaskSnapshotCache") instanceof java.util.HashMap<?,?> cache)
+                || cache.size()!=1) return;
+        Object entry=cache.get(task);
+        if (entry==null || callMethod(entry,"getThumbnail")==null) return;
+        p.setObjectExtra(DISPATCH,new LiftBarrier.Dispatch(task,releaseGeneration,
+                SystemClock.uptimeMillis(),serialController,card,entry));
+        ShellEntry.liftPhase(81);
+    }
+
+    private void returnedDispatch(XC_MethodHook.MethodHookParam p) {
+        if (!(p.getObjectExtra(DISPATCH) instanceof LiftBarrier.Dispatch ticket)) return;
+        p.setObjectExtra(DISPATCH,null);
+        if (p.hasThrowable() || handler==null || getObjectField(p.thisObject,"f$0")!=handler) return;
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.serialJoin",3);
+        if (!coldOwner()) return;
+        Object state=getObjectField(handler,"mStateCallback");
+        Object entry=ticket.take(task,releaseGeneration,SystemClock.uptimeMillis(),
+                serialController,card,endWake && !waitingForEnd,
+                (boolean)callMethod(state,"hasStates",captureCompleted));
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.serialJoin",
+                (entry!=null ? 8 : 4) + (endWake ? 1 : 0) + (waitingForEnd ? 2 : 0));
+        if (entry==null || !chip.swipeReady(task) || !main.hasCallbacks(check)) return;
+        // onGestureAnimationEnd has completed inside this exact Runnable.
+        // Keep the queued check as fallback. A taken lift rejects a second
+        // submission. Never attach the entry to the message or a View.
+        ShellEntry.liftPhase(82);
+        snapshot.onReturn(entry,task,chip,serialController,check);
+    }
+
     // The host posts this on main after its own UI_HELPER_EXECUTOR job
     // and may clear the cache in the original method. Do not suppress it.
     private void observeCapture(Class<?> swipe) {
@@ -60,12 +108,19 @@ final class SwipeEntry {
         if (findField(dispatch,"f$0").getType()!=swipe) return;
         findAndHookMethod(dispatch,"run",new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (!captureSettled || handler==null || Looper.myLooper()!=main.getLooper()) return;
+                if (Looper.myLooper()!=main.getLooper() || handler==null ||
+                        (!captureSettled && !waitingForEnd)) return;
                 try {
                     if (getObjectField(p.thisObject,"f$0")!=handler) return;
+                    if (!captureSettled) { rememberDispatch(p); return; }
                     ShellEntry.liftPhase(46);
                     snapshot.captured(getObjectField(handler,"mTaskSnapshotCache"));
                 } catch (Throwable unsupported) { /* keep the host path */ }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (Looper.myLooper()!=main.getLooper() || !startup.serial(QUICK_GUIDE)) return;
+                try { returnedDispatch(p); }
+                catch (RuntimeException | LinkageError unsupported) { /* keep the queued check */ }
             }
         });
         captureRequested=request;

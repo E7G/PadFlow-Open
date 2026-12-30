@@ -7,6 +7,21 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class LiftBarrierTest {
+    @Test public void coldReturnRequiresBothReceiptsAndTheSameOwner() {
+        Object owner=new Object(),card=new Object(),entry=new Object();
+        for (int age:new int[]{-1,0,19,40,41}) for (int i=0;i<10;i++) {
+            LiftBarrier.Dispatch receipt=new LiftBarrier.Dispatch(i==1?-1:45,7,100,
+                    i==2?null:owner,i==3?null:card,i==4?null:entry);
+            Object accepted=receipt.take(i==5?46:45,i==6?8:7,100+age,
+                    i==7?card:owner,i==8?owner:card,i!=9,true);
+            assertTrue((i==0 && age>=0 && age<=40) ? accepted==entry : accepted==null);
+            assertTrue(receipt.take(45,7,102,owner,card,true,true)==null);
+        }
+        LiftBarrier.Dispatch missing=new LiftBarrier.Dispatch(45,7,100,owner,card,entry);
+        assertTrue(missing.take(45,7,101,owner,card,true,false)==null);
+        assertTrue(missing.take(45,7,102,owner,card,true,true)==null);
+    }
+
     @Test public void hostReceiptOrFallbackNeverBoth() {
         for (int age:new int[]{0,20,LiftBarrier.Transfer.WAIT,150}) {
             LiftBarrier.Transfer job=new LiftBarrier.Transfer(45,7,100);

@@ -70,10 +70,41 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         return tasks.size()==1 && RecentFreeform.eligible(tasks.get(0))==id ? tasks.get(0) : null;
     }
 
+    // Stack-scoped only, after the original main-thread dispatch. The
+    // normal launch path revalidates settlement, chip and controller.
+    private record Returned(Object entry,int task,OverviewEntry.Chip chip,Object controller) {}
+    private Returned returned;
+    void onReturn(Object entry,int task,OverviewEntry.Chip item,Object owner,Runnable check) {
+        if (returned!=null) return;
+        returned=new Returned(entry,task,item,owner);
+        try { check.run(); }
+        finally { returned=null; }
+    }
+
     // Wait only for a switch the same gesture already requested. If it
     // never produces a usable entry, keep Quickstep's original overload.
     boolean queueSwitch(Object overview,Runnable callback) {
         if (!DockLaunch.isCorner(side) || draw==null || finish!=callback || transfer!=null) return false;
+        if (returned!=null) {
+            Returned result=returned;
+            returned=null;
+            if (result.task()!=id || result.chip()!=chip || result.controller()==null) return false;
+            Object entry=result.entry();
+            try {
+                if (getObjectField(overview,"mRecentsAnimationController")!=result.controller() ||
+                        staleCard() || callMethod(overview,"getRunningTaskView")!=card ||
+                        callMethod(entry,"getThumbnail")==null) return false;
+                findMethodExact(findClass("com.android.quickstep.views.RecentsView",card.getClass().getClassLoader()),
+                        "switchToScreenshot",java.util.HashMap.class,Runnable.class);
+            } catch (RuntimeException | LinkageError unavailable) { return false; }
+            java.util.HashMap<Integer,Object> map=new java.util.HashMap<>(1);
+            map.put(id,entry);
+            ShellEntry.liftPhase(83);
+            // Never replay the switch if the host throws inside its overload.
+            callMethod(overview,"switchToScreenshot",map,callback);
+            ShellEntry.liftPhase(84);
+            return true;
+        }
         try {
             Object controller=getObjectField(overview,"mRecentsAnimationController");
             Object container=selected(overview,controller,true);

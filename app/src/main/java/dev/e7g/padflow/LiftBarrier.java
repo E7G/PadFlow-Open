@@ -57,6 +57,30 @@ final class LiftBarrier implements Runnable {
         }
     }
 
+    // Valid only across one host dispatch. Neither this receipt nor a
+    // queued check keeps the launcher's thumbnail alive.
+    static final class Dispatch {
+        private final int task;
+        private final long generation,at;
+        private final Object controller,card;
+        private final java.lang.ref.WeakReference<Object> entry;
+
+        Dispatch(int id,long generation,long now,Object controller,Object card,Object value) {
+            task=id; this.generation=generation; at=now;
+            this.controller=controller; this.card=card;
+            entry=new java.lang.ref.WeakReference<>(value);
+        }
+
+        Object take(int id,long current,long now,Object owner,Object bound,
+                    boolean ended,boolean captured) {
+            Object value=entry.get();
+            entry.clear();
+            return task>=0 && task==id && generation==current && now>=at &&
+                    now-at<=Transfer.WAIT && controller!=null && controller==owner &&
+                    card!=null && card==bound && ended && captured ? value : null;
+        }
+    }
+
     // Per static switch. A frame commit alone cannot end the wait:
     // require the same host handler to have observed its first draw.
     static final class Draw implements Runnable {
