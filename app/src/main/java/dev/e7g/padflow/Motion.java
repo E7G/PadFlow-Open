@@ -1310,6 +1310,11 @@ final class Motion {
 
     boolean restoringTab() { return tabPrimed && animating(); }
 
+    void trackNormalTab(boolean single) {
+        if (single && mode==Mode.NORMAL && tapLaunch==null &&
+                tabPulse==Long.MIN_VALUE && revealTab(true)) tapLaunch=new MiniTap.Launch();
+    }
+
     // A committed prime can be followed by a second composition of the
     // same pose before the first timed transaction. Split only the unused
     // part of that interval, never add a beat or shift the spring clock.
@@ -1380,7 +1385,7 @@ final class Motion {
     boolean restoringTap() { return tapFraction>=0 && animating(); }
     boolean watchTap() {
         return tapLaunch!=null && animating() && (tapFraction>.004f ||
-                (tabPrimed && mode==Mode.MINI && tabPulse!=Long.MIN_VALUE));
+                (tabPrimed && tabPulse!=Long.MIN_VALUE));
     }
 
     // Only real display callbacks consume a step. Absolute seeks (including

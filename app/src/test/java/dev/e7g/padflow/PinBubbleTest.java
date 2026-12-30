@@ -149,6 +149,75 @@ public class PinBubbleTest {
         return m;
     }
 
+    @Test public void threeNormalTabWritesSharingOneDisplayTakeASmallerStep() {
+        // Fitted clover task: the last three of these four pulses were
+        // grouped on one display. Model pending receipts, not display time.
+        for (boolean right:new boolean[]{true,false}) {
+            Motion m=parkedNormal(right,633),plain=parkedNormal(right,633);
+            assertTrue(m.primeTab(60));
+            assertTrue(plain.primeTab(60));
+            m.trackNormalTab(true);
+            assertFalse(m.watchTap());
+            float first=0,previous=m.x;
+            for (int i=0;i<12;i++) {
+                long stamp=2_500_000L+i*16_666_667L,now=stamp+2_000_000L;
+                m.stepTabFrame(stamp,now);
+                plain.stepTabFrame(stamp,now);
+                if (i==0) first=m.x;
+                if (i<3) at(m,plain.x,plain.y,plain.scale);
+                if (i==3) {
+                    assertTrue(Math.abs(plain.x-first)>(right ? 630 : 360));
+                    assertTrue(Math.abs(m.x-first)<(right ? 560 : 325));
+                }
+                assertTrue((right ? previous-m.x : m.x-previous)>0);
+                assertTrue(Math.abs(m.x-previous)<(right ? 280 : 165));
+                previous=m.x;
+                if (m.watchTap()) {
+                    MiniTap.Launch.Receipt r=m.tapLaunch.sent(now);
+                    if (r==null) m.tapLaunch=null;
+                    else if (i==0) r.commit();
+                }
+            }
+            assertNull(m.tapLaunch);
+            m.stepTabFrame(200_000_000L,201_000_000L);
+            at(m,644,49,1053f/1057);
+            assertFalse(m.restoringTab());
+        }
+    }
+
+    @Test public void normalTabPromptReceiptsPreserveThePathAndRegrabDropsTheWatcher() {
+        Motion m=portraitTap(false),plain=portraitTap(false);
+        m.trackNormalTab(true);
+        plain.trackNormalTab(false);
+        MiniTap.Launch.Receipt last=null;
+        for (long t=12_000_000L;t<50_000_000L;t+=16_666_667L) {
+            m.stepTabFrame(t,t+1_000_000L);
+            plain.stepTabFrame(t,t+1_000_000L);
+            at(m,plain.x,plain.y,plain.scale);
+            assertFalse(plain.watchTap());
+            assertTrue(m.watchTap());
+            last=m.tapLaunch.sent(t+1_000_000L);
+            if (t<40_000_000L) last.commit();
+        }
+        m.begin();
+        last.commit();
+        assertNull(m.tapLaunch);
+        assertFalse(m.watchTap());
+        assertFalse(m.restoringTab());
+    }
+
+    @Test public void watcherCannotStartLateOrReplaceAMiniLaunch() {
+        Motion m=portraitTap(true);
+        m.stepTabFrame(11_000_000L,12_000_000L);
+        m.trackNormalTab(true);
+        assertNull(m.tapLaunch);
+        Motion mini=restoringMini(true,633,1057);
+        assertTrue(mini.primeTab(60));
+        MiniTap.Launch original=mini.tapLaunch;
+        mini.trackNormalTab(true);
+        assertSame(original,mini.tapLaunch);
+    }
+
     @Test public void tallNormalTabNeverPinchesWhileTheSquareMaskReleases() {
         for (int width:new int[]{396,633,446,320,718}) for (boolean right:new boolean[]{false,true}) {
             Motion m=parkedNormal(right,width);

@@ -3373,6 +3373,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // Decide once: a later focus change must not start a new
                 // crossfade halfway through an existing restore.
                 normalTabReveal=singleTabReveal();
+                // Like a mini, a single tall window can have three timed
+                // poses land on one display. Monitor only timed writes:
+                // the untimed prime has its own optional bridge below.
+                m.trackNormalTab(normalTabReveal);
                 if (trace && normalTabReveal && !lastFocused)
                     android.os.Trace.setCounter("PadFlow.tabHomeReveal",1);
                 if (normalTabReveal && lastFocused) {
