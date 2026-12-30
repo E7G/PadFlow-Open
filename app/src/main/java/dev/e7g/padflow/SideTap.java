@@ -4,6 +4,7 @@ package dev.e7g.padflow;
  * No application identity, views or callbacks travel with the geometry. */
 final class SideTap {
     static final int MS=280, FRAME_LIMIT=72;
+    private static final int PAIR_TRAVEL_MS=136;
     // One generic background per panel. Never store the icon, a View or
     // a Surface. Rendering and disposal happen outside the lock.
     static final class Plate<T> {
@@ -460,7 +461,7 @@ final class SideTap {
         // Leave eight display intervals for the paired host, even when
         // the popup clock is already braking. Do not stretch the fade.
         long boundsDuration(long now) {
-            return source.clearance ? Math.max(136,end-now) : end-now;
+            return source.clearance ? Math.max(PAIR_TRAVEL_MS,end-now) : end-now;
         }
 
         float progress(long tick) {
@@ -578,6 +579,16 @@ final class SideTap {
         // This cubic must decelerate monotonically all the way to rest.
         if (!(slope>=1.5*gap && slope<=3*gap)) return null;
         return new Landing(this,at,end,gap,slope);
+    }
+
+    // After the braking fit expires, keep its travel budget, not its
+    // interpolator. A late host still has most of the pane left to open.
+    long lateBoundsDuration(long now,float hz,long duration,long fade) {
+        if (!clearance || !canStart(hz) || fade!=100 || now<start ||
+                now-start<MS-116 || now-start>SideArrival.WAIT_MS ||
+                duration<100 || duration>=PAIR_TRAVEL_MS ||
+                Math.abs(duration-remaining(now))>8) return duration;
+        return PAIR_TRAVEL_MS;
     }
 
     // Keep the original parallel opacity animator running to its own end.

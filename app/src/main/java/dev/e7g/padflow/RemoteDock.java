@@ -274,7 +274,15 @@ final class RemoteDock {
                 alpha.getStartDelay()!=0 || alpha.getRepeatCount()!=0) return;
         long now=SystemClock.uptimeMillis();
         SideTap.Landing tail=pose.tap.landing(now,hz,bounds.getDuration(),alpha.getDuration());
-        if (tail==null) return;
+        if (tail==null) {
+            long duration=pose.tap.lateBoundsDuration(now,hz,bounds.getDuration(),alpha.getDuration());
+            if (duration!=bounds.getDuration()) {
+                bounds.setDuration(duration);
+                if (android.os.Trace.isEnabled())
+                    android.os.Trace.setCounter("PadFlow.latePairMs",now-pose.tap.start);
+            }
+            return;
+        }
         SideTap.Transfer transfer=new SideTap.Transfer(tail);
         link.batch=OpacityBatch.install(alpha,moving,change,transaction);
         bounds.setInterpolator(u->{

@@ -83,6 +83,45 @@ public class SideTapTest {
         }
     }
 
+    @Test public void slowPairKeepsTheSameTravelBudgetAcrossTheBrakeCutoff() {
+        var source=SideTap.from(1437,590,60,718,888,1920,1200,50,50,1);
+        var tap=source.forPair(1159,718,1920);
+        int[] edges={1319,1319,1319,1275,1249,1224,1180,1147,1133};
+        for (int age=163;age<=SideArrival.WAIT_MS;age++) {
+            long now=50+age;
+            long raw=tap.remaining(now);
+            var tail=tap.landing(now,60,raw,100);
+            assertEquals(age==163,tail!=null);
+            long duration=tail!=null ? tail.boundsDuration(now) : tap.lateBoundsDuration(now,60,raw,100);
+            assertEquals(136,duration);
+            assertEquals(raw,source.lateBoundsDuration(now,60,raw,100));
+            float previous=tap.x;
+            for (int i=0;i<edges.length;i++) {
+                int ms=i*17;
+                float p=tail==null ? tap.progress(now+ms) : tail.progress(now+ms);
+                float x=tap.x+(1159-tap.x)*tap.launch(p,ms/(float)duration);
+                assertTrue(x>=edges[i] && x<=previous);
+                if (i>0) assertTrue(previous-x<35);
+                previous=x;
+            }
+            assertEquals(1159,previous,.001f);
+        }
+    }
+
+    @Test public void lateFallbackDoesNotOverrideMismatchedOrExpiredClocks() {
+        var tap=SideTap.from(1437,590,60,718,888,1920,1200,0,0,1).forPair(1159,718,1920);
+        for (float hz:new float[]{0,58,62,90,Float.NaN})
+            assertEquals(116,tap.lateBoundsDuration(164,hz,116,100));
+        for (long duration:new long[]{-1,99,107,125,136,240,Long.MAX_VALUE})
+            assertEquals(duration,tap.lateBoundsDuration(164,60,duration,100));
+        assertEquals(136,tap.lateBoundsDuration(164,59,124,100));
+        assertEquals(136,tap.lateBoundsDuration(164,61,116,100));
+        assertEquals(117,tap.lateBoundsDuration(163,60,117,100));
+        assertEquals(116,tap.lateBoundsDuration(164,60,116,101));
+        assertEquals(100,tap.lateBoundsDuration(241,60,100,100));
+        assertEquals(100,tap.lateBoundsDuration(-1,60,100,100));
+    }
+
     @Test public void bothPreviewEdgesStayInsideTheOriginalHostWhileMakingRoom() {
         for (int dest:new int[]{43,1159}) {
             var source=SideTap.from(dest==43?483:1437,590,60,718,888,1920,1200,0,0,1);
