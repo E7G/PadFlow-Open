@@ -4,6 +4,108 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SideTapTest {
+    @Test public void clearanceOnlyForIntersectingPanesAndContainedIcons() {
+        for (int dest:new int[]{43,1159}) {
+            for (int x:new int[]{43,601,1159}) {
+                var plan=new SideLanding.Plan(0,1,1920,1200,718,888,dest,new Object(),0,x,156,718,888);
+                assertEquals(x==dest || x==601,plan.needsClearance());
+                assertEquals(7,plan.hint().length);
+            }
+            var above=new SideLanding.Plan(0,1,1920,1200,718,888,dest,new Object(),0,601,0,718,156);
+            assertFalse(above.needsClearance());
+            int cx=dest==43 ? 483 : 1437;
+            SideTap tap=SideTap.from(cx,590,60,718,888,1920,1200,0,0,1);
+            assertTrue(tap.forPair(dest,718,1920).clearance);
+            assertSame(tap,tap.forPair(601,718,1920));
+            assertSame(tap,tap.forPair(1202-dest,718,1920));
+            assertFalse(tap.clearance);
+            for (float speed:new float[]{.5f,2})
+                assertFalse(SideTap.from(cx,590,60,718,888,1920,1200,0,0,speed)
+                        .forPair(dest,718,1920).clearance);
+        }
+    }
+
+    @Test public void pairedPreviewAndLauncherShareOneContinuousScaleThroughLanding() {
+        var plain=SideTap.from(1437,590,60,718,888,1920,1200,0,0,1);
+        var tap=plain.forPair(1159,718,1920);
+        for (int join=0;join<=163;join++) {
+            var a=plain.landing(join,60,280-join,100);
+            var b=tap.landing(join,60,280-join,100);
+            assertEquals(a==null,b==null);
+            if (a==null) continue;
+            assertEquals(a.end(),b.end());
+            assertEquals(a.end()-join,a.boundsDuration(join));
+            long duration=b.boundsDuration(join);
+            assertTrue(duration>=136 && duration<=a.boundsDuration(join)+20);
+            float previous=0;
+            for (int tick=0;tick<=join+duration;tick++) {
+                float p=a.progress(tick),u=Math.max(0,tick-join)/(float)duration;
+                assertEquals(p,b.progress(tick),0);
+                assertEquals(p,plain.preview(p),0);
+                assertEquals(p,plain.launch(p,u),0);
+                float q=tap.launch(p,u);
+                if (tick<=join) assertEquals(tap.preview(tap.progress(tick)),q,0);
+                assertTrue(q>=previous && q<=1 && q-previous<.009f);
+                previous=q;
+            }
+            assertEquals(1,previous,0);
+        }
+    }
+
+    @Test public void lateHostDoesNotSpendTheReservedTravelBeforeItStarts() {
+        var tap=SideTap.from(1437,590,60,718,888,1920,1200,0,0,1).forPair(1159,718,1920);
+        var tail=tap.landing(157,60,123,100);
+        assertEquals(273,tail.end());
+        var handoff=new SideTap.Transfer(tail);
+        assertEquals(tap.preview(tap.progress(147)),handoff.progress(0,157,157),0);
+        int[] edges={1319,1319,1275,1227,1182};
+        for (int i=0;i<edges.length;i++) {
+            int ms=i*17;
+            float p=handoff.progress(ms/(float)tail.boundsDuration(157),157+ms,157+ms);
+            assertTrue(tap.x+(1159-tap.x)*p>=edges[i]);
+        }
+        assertEquals(1,handoff.progress(1,293,293),0);
+        assertEquals(.20f,tap.preview(tap.progress(400)),0);
+        assertEquals(.20f,tap.launch(1,0),0);
+        assertEquals(1,tap.launch(1,1),0);
+    }
+
+    @Test public void delayedShellDispatchStillHasRoomForThreeStationaryFrames() {
+        var tap=SideTap.from(1437,590,60,718,888,1920,1200,0,0,1).forPair(1159,718,1920);
+        var tail=tap.landing(150,60,130,100);
+        assertEquals(136,tail.boundsDuration(150));
+        var handoff=new SideTap.Transfer(tail);
+        int[] edges={1319,1319,1319,1275,1249,1224,1180,1147,1133};
+        for (int i=0;i<edges.length;i++) {
+            int ms=i*17;
+            float p=handoff.progress(ms/136f,150+ms,150+ms);
+            assertTrue(tap.x+(1159-tap.x)*p>=edges[i]);
+        }
+    }
+
+    @Test public void bothPreviewEdgesStayInsideTheOriginalHostWhileMakingRoom() {
+        for (int dest:new int[]{43,1159}) {
+            var source=SideTap.from(dest==43?483:1437,590,60,718,888,1920,1200,0,0,1);
+            var tap=source.forPair(dest,718,1920);
+            var box=tap.path(dest,156,718,888,1920,1200,91);
+            assertEquals(source.path(dest,156,718,888,1920,1200,91),box);
+            var paint=new SideTap.Paint();
+            paint.init(718,888,91,box.left(),box.top());
+            float l=tap.x,r=l+718*tap.scale;
+            for (int i=0;i<=280;i++) {
+                float p=tap.progress(i);
+                paint.place(tap,dest,156,tap.launch(p,Math.max(0,i-180)/100f),0,0);
+                float left=box.left()+paint.x,right=left+718*paint.scale;
+                assertTrue(left<=l+.001f && right>=r-.001f);
+                assertTrue(left>=dest-.001f && right<=dest+718+.001f);
+                if (i<=180) assertTrue(dest==43 ? right<601 : left>1319);
+                l=left; r=right;
+            }
+            assertEquals(dest,l,.001f);
+            assertEquals(dest+718,r,.001f);
+        }
+    }
+
     @Test public void onlyIndependentLiveAnimationLoopCanCarryTheOffer() {
         Object animation=new Object(),shell=new Object(),main=new Object();
         assertTrue(SideArrival.offloadOffer(true,true,animation,shell,main,true));

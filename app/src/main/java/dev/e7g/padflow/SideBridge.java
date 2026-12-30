@@ -227,6 +227,7 @@ final class SideBridge {
             previous=TaskWindow.railOrigin(windows,user,ctx.getDisplay().getRotation());
         } catch (RuntimeException | LinkageError unavailable) { /* ordinary launch */ }
         if (previous!=null) picker.putExtra(SideArrival.RETURNABLE,true);
+        if (plan!=null && plan.needsClearance()) picker.putExtra(SideLanding.CLEARANCE,true);
         picker.putExtra(SideArrival.BRIDGE,channel(opening,shell,ctx,uid,user,plan,pickerAbove,previous));
         if (plan==null && previous==null)
             picker.putExtra(SideArrival.SOLO,SystemClock.elapsedRealtime());
@@ -280,6 +281,7 @@ final class SideBridge {
                     if (SideLanding.samePeer(plan,live,orientation,SystemClock.elapsedRealtime())) {
                         current[0]=live;
                         response.getData().putLongArray(SideLanding.HINT,live.hint());
+                        response.getData().putBoolean(SideLanding.CLEARANCE,live.needsClearance());
                         if (replace) {
                             next=new Object();
                             response.replyTo=channel(next,shell,ctx,uid,user,live,pickerAbove,null);
@@ -304,6 +306,7 @@ final class SideBridge {
                     long wait=w.plan!=null && latest.valid(display.getRotation(),SystemClock.elapsedRealtime())
                             && m.getData().containsKey(SideSurface.RETIRE_TO) ? gate.pair(sent) : SideArrival.WAIT_MS;
                     if (!gate.paired()) m.getData().remove(SideArrival.LANDING_SENT);
+                    if (w.plan==null || !w.plan.needsClearance()) m.getData().remove(SideLanding.CLEARANCE);
                     if (!shell.postDelayed(w,wait)) w.clear();
                     else SideRelay.send(ctx,cookie,rect,display.getRotation(),
                             m.getData().getParcelable(SideTap.ICON,Rect.class),

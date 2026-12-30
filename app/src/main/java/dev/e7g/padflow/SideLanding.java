@@ -3,6 +3,7 @@ package dev.e7g.padflow;
 /** One anonymous launch hint, never a request to move a running task. */
 final class SideLanding {
     static final String HINT="dev.e7g.padflow.side.landing";
+    static final String CLEARANCE="dev.e7g.padflow.side.clearance";
     private static final long MAX_AGE=8000;
 
     // A single window might be the target itself. Never infer a new task
@@ -186,10 +187,18 @@ final class SideLanding {
     }
 
     // Shell only. Retain an opaque lifetime key, never an Activity, task
-    // reference or leash. Only hint() is safe to pass to the picker.
+    // reference or leash. Share only the hint and a clearance flag.
     record Plan(long time,int rotation,int sw,int sh,int w,int h,int x,
                 Object key,int user,int px,int py,int pw,int ph) {
         long[] hint() { return new long[]{time,rotation,sw,sh,w,h,x}; }
+
+        boolean needsClearance() {
+            return sw>sh && sh>0 && w>0 && w<=sw/2 && h>0 && h<=sh &&
+                    x>=0 && x<=sw-w && (x+w<=sw/2 || x>=sw-sw/2) &&
+                    pw>0 && pw<=sw && px>=0 && px<=sw-pw && x<px+pw && px<x+w &&
+                    ph>0 && ph<=sh && py>=0 && py<=sh-ph &&
+                    py<sh/2-h/2+h && sh/2-h/2<py+ph;
+        }
 
         boolean target(int left,int top,int width,int height) {
             return x==left && sh/2-h/2==top && w==width && h==height;

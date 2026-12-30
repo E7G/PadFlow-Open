@@ -126,8 +126,8 @@ final class RemoteDock {
                     if (a.tap!=null) {
                         SideTap tap=a.tap;
                         animator.setDuration(tap.remaining(SystemClock.uptimeMillis()));
-                        animator.setInterpolator(u->u>=1 ? 1 : tap.progress(
-                                android.view.animation.AnimationUtils.currentAnimationTimeMillis()));
+                        animator.setInterpolator(u->u>=1 ? 1 : tap.launch(tap.progress(
+                                android.view.animation.AnimationUtils.currentAnimationTimeMillis()),u));
                     } else if (a.fromCard) {
                         if (animator.getDuration()==300) {
                             float phase=scope.phase;
@@ -286,9 +286,9 @@ final class RemoteDock {
                 android.os.Trace.setCounter("PadFlow.transferMs",tick-tail.source().start-transfer.reservedMs());
             return value;
         });
-        bounds.setDuration(tail.end()-now);
+        bounds.setDuration(tail.boundsDuration(now));
         if (android.os.Trace.isEnabled())
-            android.os.Trace.setCounter("PadFlow.landingMs",tail.end()-pose.tap.start);
+            android.os.Trace.setCounter("PadFlow.landingMs",now-pose.tap.start+bounds.getDuration());
     }
 
     // Only the exact, unstarted launcher pair sharing one leash and one

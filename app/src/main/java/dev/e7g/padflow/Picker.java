@@ -542,6 +542,7 @@ public class Picker extends Activity {
 
     private Messenger arrivals;
     private long[] landingHint;
+    private boolean needsClearance;
     private static int measured,returns,refreshes;
     private Object refreshing;
     private long checkedAt=-1,soloSince=-1;
@@ -595,6 +596,7 @@ public class Picker extends Activity {
             long[] fresh=reply.getData().getLongArray(SideLanding.HINT);
             landingHint=fresh!=null && fresh.length==7 && fresh[0]>=now &&
                     fresh[1]==getDisplay().getRotation() ? fresh : null;
+            needsClearance=landingHint!=null && reply.getData().getBoolean(SideLanding.CLEARANCE);
             if (landingHint!=null && reply.replyTo!=null) arrivals=reply.replyTo;
             if (landingHint!=null && down>=0 && touched instanceof IconRow icon &&
                     icon.isClickable() && list.row==icon) {
@@ -640,6 +642,7 @@ public class Picker extends Activity {
                 arrivals=getIntent().getParcelableExtra(SideArrival.BRIDGE,Messenger.class);
                 soloSince=getIntent().getLongExtra(SideArrival.SOLO,-1);
                 landingHint=getIntent().getLongArrayExtra(SideLanding.HINT);
+                needsClearance=getIntent().getBooleanExtra(SideLanding.CLEARANCE,false);
                 sender=getLaunchedFromUid();
                 returnable=getIntent().getBooleanExtra(SideArrival.RETURNABLE,false);
                 fromLeft=getIntent().getBooleanExtra(SideRail.LEFT,false);
@@ -1558,6 +1561,14 @@ public class Picker extends Activity {
                 flight=pose(android.os.SystemClock.uptimeMillis());
                 if (flight==null || !popup.isShowing()) { close(); submit(app,row,null); return; }
                 if (surface!=null) {
+                    if (needsClearance && android.os.Build.VERSION.SDK_INT==37 &&
+                            "clover".equals(android.os.Build.DEVICE) && flight.canStart(getDisplay().getRefreshRate())) {
+                        WindowInsets insets=row.getRootWindowInsets();
+                        if (SideLanding.finishWithLaunch(landingHint,android.os.SystemClock.elapsedRealtime(),
+                                rotation,area.width(),area.height(),target.width(),target.height(),target.left,
+                                insets==null || insets.isVisible(WindowInsets.Type.ime())))
+                            flight=flight.forPair(target.left,target.width(),area.width());
+                    }
                     if (surface.attach(popup.getContentView(),flight,target.left,target.top,
                             previewLeft,previewTop)) {
                         submit(app,row,this);
@@ -1621,6 +1632,7 @@ public class Picker extends Activity {
         }
 
         private void place(SideTap tap,float p) {
+            p=tap.preview(p);
             float s=tap.scale+(1-tap.scale)*p;
             float l=tap.x+(target.left-tap.x)*p-previewLeft;
             float t=tap.y+(target.top-tap.y)*p-previewTop;
@@ -1689,6 +1701,7 @@ public class Picker extends Activity {
                 if (flight!=null) {
                     request.getData().putParcelable(SideTap.ICON,iconRect);
                     request.getData().putLong(SideTap.START,flight.start);
+                    if (flight.clearance) request.getData().putBoolean(SideLanding.CLEARANCE,true);
                     if (surface!=null) surface.offer(request.getData(),sender);
                 }
                 // Keep the reply stream FIFO on the UI thread. The exact

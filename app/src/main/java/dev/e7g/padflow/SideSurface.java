@@ -263,7 +263,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             // Publish exactly once. A late worker update must never undo a
             // visibility switch made by the host in its bounds transaction.
             published=tap.progress(SystemClock.uptimeMillis());
-            pose.place(tap,x,y,published,0,0);
+            pose.place(tap,x,y,tap.preview(published),0,0);
             draw(parent,card,icon,pose);
             parent.setVisibility(card,true).apply();
             attached=true;
@@ -361,7 +361,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         float p=tap.progress(now);
         if (p<=published) return;
         try {
-            pose.place(tap,left,top,p,0,0);
+            pose.place(tap,left,top,tap.preview(p),0,0);
             draw(tx,card,icon,pose);
             tx.apply();
             published=p;
@@ -396,7 +396,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
         if (p<=published) return false;
         try {
             // No borrowed timeline ID, no prediction or replay on a late pulse.
-            pose.place(tap,left,top,p,0,0);
+            pose.place(tap,left,top,tap.preview(p),0,0);
             draw(tx,card,icon,pose);
             tx.apply();
             published=p;
@@ -421,7 +421,7 @@ final class SideSurface extends HandlerThread implements Choreographer.VsyncCall
             }
             p=Math.max(published,p);
             advanced=true;
-            pose.place(tap,left,top,p,fade<0 ? 0 : now-fade,duration);
+            pose.place(tap,left,top,tap.preview(p),fade<0 ? 0 : now-fade,duration);
             if (pose.alpha<=0) { dispose(); return; }
             draw(tx,card,icon,pose);
             long id=pulse.getPreferredFrameTimeline().getVsyncId();

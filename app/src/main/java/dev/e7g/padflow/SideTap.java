@@ -240,6 +240,7 @@ final class SideTap {
     }
     static final String ICON="dev.e7g.padflow.side.icon", START="dev.e7g.padflow.side.start";
     final float x,y,scale;
+    final boolean clearance;
     final long start;
     private final float speed;
 
@@ -288,11 +289,38 @@ final class SideTap {
         float scale=(float)size/Math.min(width,height);
         float x=cx-width*scale*.5f,y=cy-height*scale*.5f;
         if (x<0 || y<0 || x+width*scale>sw || y+height*scale>sh) return null;
-        return new SideTap(x,y,scale,start,speed);
+        return new SideTap(x,y,scale,start,speed,false);
     }
 
-    private SideTap(float x,float y,float scale,long start,float speed) {
+    private SideTap(float x,float y,float scale,long start,float speed,boolean clearance) {
         this.x=x; this.y=y; this.scale=scale; this.start=start; this.speed=speed;
+        this.clearance=clearance;
+    }
+
+    // Only a same-side icon inside the destination pane can make room
+    // by expanding a little less before the old task starts moving.
+    SideTap forPair(int left,int width,int screen) {
+        if (speed!=1 || clearance || width<=0 || width>screen/2 || left<0 || left>screen-width ||
+                (left+width>screen/2 && left<screen-screen/2) ||
+                x<left || x+width*scale>left+width) return this;
+        return new SideTap(x,y,scale,start,speed,true);
+    }
+
+    // Keep the raw clock for scheduling. A slow launch must not let
+    // the popup alone sweep all the way across the neighbouring task.
+    float preview(float p) {
+        return clearance ? .20f*p*(2-p) : p;
+    }
+
+    // Release the remaining travel on the host's actual bounds clock.
+    // The first sample matches the popup; both ramps have zero end speed.
+    float launch(float p,float u) {
+        if (!clearance) return p;
+        if (u<=0) return preview(p);
+        if (u>=1) return 1;
+        float base=preview(p);
+        float blend=u<.25f ? (8f/3)*u*u : u>.75f ? 1-(8f/3)*(1-u)*(1-u) : (u-.125f)/.75f;
+        return base+(1-base)*blend;
     }
 
     // Each edge, including the centred icon's, is affine in progress.
@@ -429,6 +457,12 @@ final class SideTap {
     // next drag. Fit the braking segment to the host's remaining crossfade
     // instead of scaling the whole spring, restarting it or clipping its end.
     record Landing(SideTap source,long at,long end,double gap,double slope) {
+        // Leave eight display intervals for the paired host, even when
+        // the popup clock is already braking. Do not stretch the fade.
+        long boundsDuration(long now) {
+            return source.clearance ? Math.max(136,end-now) : end-now;
+        }
+
         float progress(long tick) {
             if (tick<=at) return source.progress(tick);
             if (tick>=end) return 1;
@@ -525,7 +559,7 @@ final class SideTap {
                     reserve=Math.min(half,Math.min(reserve,10-(int)(uptime-tick)));
                 }
             }
-            return path.progress(tick-reserve);
+            return path.source.launch(path.progress(tick-reserve),fraction);
         }
     }
 

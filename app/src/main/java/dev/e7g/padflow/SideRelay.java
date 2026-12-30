@@ -17,7 +17,7 @@ final class SideRelay extends BroadcastReceiver {
     private static final String OFFER="tap.offer";
     private static final String SHELL="com.android.systemui";
     private boolean installed;
-    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull,boolean guarded,long sent) {}
+    private record Hint(IBinder cookie,Rect rect,int rotation,long time,Rect icon,long start,boolean pairedPull,boolean guarded,long sent,boolean clearance) {}
     private Hint hint;
     private SideSurface.Linked linked;
 
@@ -36,6 +36,8 @@ final class SideRelay extends BroadcastReceiver {
         if (icon!=null) {
             extras.putParcelable(SideTap.ICON,icon);
             extras.putLong(SideTap.START,start);
+            if (decorations!=null && decorations.getBoolean(SideLanding.CLEARANCE))
+                extras.putBoolean(SideLanding.CLEARANCE,true);
         }
         SideSurface.Linked art=SideSurface.Linked.read(decorations);
         if (art!=null) {
@@ -171,7 +173,7 @@ final class SideRelay extends BroadcastReceiver {
             Hint next=new Hint(cookie,target,intent.getIntExtra("rotation",-1),time,
                     intent.getParcelableExtra(SideTap.ICON,Rect.class),intent.getLongExtra(SideTap.START,-1),
                     intent.getBooleanExtra("pairedPull",false),intent.getBooleanExtra("guardedPull",false),
-                    intent.getLongExtra(SideArrival.LANDING_SENT,-1));
+                    intent.getLongExtra(SideArrival.LANDING_SENT,-1),intent.getBooleanExtra(SideLanding.CLEARANCE,false));
             discard();
             hint=next;
             new Handler(Looper.getMainLooper()).postDelayed(()->{
@@ -225,6 +227,7 @@ final class SideRelay extends BroadcastReceiver {
             tap=SideTap.from(icon.centerX(),icon.centerY(),icon.width(),end.width(),end.height(),
                     display.width(),display.height(),h.start,SystemClock.uptimeMillis(),
                     android.animation.ValueAnimator.getDurationScale());
+            if (tap!=null && h.clearance) tap=tap.forPair(end.left,end.width(),display.width());
             if (tap!=null && linked!=null && SideTap.Paint.supported(end.width(),end.height(),
                     linked.size,android.animation.ValueAnimator.getDurationScale())) {
                 SideTap.Path path=tap.path(end.left,end.top,end.width(),end.height(),display.width(),
