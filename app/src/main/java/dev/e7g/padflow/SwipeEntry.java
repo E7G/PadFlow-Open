@@ -871,6 +871,10 @@ final class SwipeEntry {
                         int direct=lift.directAge();
                         if (direct>=97) android.os.Trace.setCounter("PadFlow.brakeMs",direct);
                     }
+                    if (lift.heldUpright() && android.os.Trace.isEnabled()) {
+                        long tail=lift.heldRemaining();
+                        if (tail>=0 && tail<=32) android.os.Trace.setCounter("PadFlow.heldTail",tail);
+                    }
                     if (lift.reachCorrection()>0 && (lift.reachClock() || lift.leftClock() || lift.columnSeam()) &&
                             android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.reachEase",lift.reachCorrection());

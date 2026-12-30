@@ -3197,6 +3197,33 @@ public class SwipeLiftTest {
         assertFalse(s.deferReleaseInsets(42,0,true));
     }
 
+    @Test public void heldBrakeKeepsCruiseAndLeavesLessMotionForTheLastFrame() {
+        for (boolean left:new boolean[]{true,false}) for (int up=366;up<=580;up++) {
+            SwipeLift s=pacedHold(left,up);
+            int duration=s.landingMs(),ramp=Math.min(32,duration-96),span=duration-ramp;
+            float start=s.ty,previous=0;
+            for (int dt=1;dt<=duration;dt++) {
+                assertTrue(s.project(42,0,0,1200,1920,up+dt));
+                float fraction=(start-s.ty)/(start-70);
+                int tail=duration-dt;
+                assertEquals(tail,s.heldRemaining());
+                float old=dt<ramp ? dt*dt/(2f*ramp*span) :
+                        tail<ramp ? 1-tail*tail/(2f*ramp*span) : (dt-ramp*.5f)/span;
+                assertTrue(fraction>=previous-.000001f);
+                assertTrue(fraction-previous<=1f/span+.000001f);
+                if (tail>=ramp || tail==0) assertEquals(old,fraction,.000001f);
+                else {
+                    assertTrue(fraction>=old-.000001f);
+                    assertTrue(fraction<1);
+                    if (tail==ramp/4) assertTrue(1-fraction<.46f*(1-old));
+                }
+                previous=fraction;
+            }
+            assertEquals(duration,s.landingMs());
+            assertEquals(70,s.ty,.001);
+        }
+    }
+
     @Test public void deliberatePortraitHoldsShareTheCurveAndOneClock() {
         for (int up=366;up<=580;up++) {
             SwipeLift left=pacedHold(true,up),right=pacedHold(false,up);

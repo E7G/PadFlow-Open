@@ -1086,6 +1086,7 @@ final class SwipeLift {
 
     boolean reachClock() { return reachPaced && recents; }
     boolean heldUpright() { return portraitHold; }
+    long heldRemaining() { return landingMs-(reachFrame-upAt); }
 
     // Diagnostic only: displacement of the successful simulator pose
     // from the last compact MOVE. Not a latch or display receipt.
@@ -1427,6 +1428,17 @@ final class SwipeLift {
                     landingMs==SHORT_MS && !portraitHold && quick && !rolling &&
                     rollIn==0 && density==1.75f && LiftCue.portraitLane(width,height,radius,0);
         reachFrame=now;
+        // A held portrait drop may have a long interval before the last
+        // visible step. Keep the same cruise, braking distance and end
+        // time. Integrate smoothstep velocity instead of a linear fall:
+        // u^3 (1 - u/2) joins cruise at 1/2 with unit slope, and lands
+        // with both velocity and acceleration zero. Never borrow time
+        // from the host or change the first step, turns or rolling drops.
+        long remaining=landingMs-elapsed;
+        if (portraitHold && rollIn==0 && remaining>0 && remaining<ramp) {
+            float u=remaining/(float)ramp;
+            return 1-(ramp/(float)(landingMs-ramp))*u*u*u*(1-.5f*u);
+        }
         if (!directOpening) return ramped(elapsed,landingMs,ramp,rollIn);
         // Two simulator writes can share the first displayed frame. Keep
         // the initial response, then ease into cruise instead of reaching
