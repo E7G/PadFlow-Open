@@ -191,6 +191,36 @@ public class OpenFocusTest {
         assertFalse(OpenFocus.confirmedRoot(plan(),a,7,a,7,0,0,true,true,false,1159,156,718,888));
     }
 
+    @Test public void coldOrderWriterNeverQueuesAHomeTapForLater() {
+        var idle=new java.util.concurrent.SynchronousQueue<Runnable>();
+        var calls=new java.util.ArrayList<Boolean>();
+        OpenFocus.Dispatch job=new OpenFocus.Dispatch(calls::add);
+        assertSame(job,job.offer(idle));
+        assertEquals(java.util.List.of(false),calls);
+        assertNull(idle.poll());
+        job.run();
+        job.finish();
+        assertEquals(1,calls.size());
+    }
+
+    @Test public void acceptedHandoffStillBelongsToDownUntilClaimed() {
+        var calls=new java.util.ArrayList<Boolean>();
+        var receiver=new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        var idle=new java.util.concurrent.SynchronousQueue<Runnable>() {
+            @Override public boolean offer(Runnable job) { return receiver.compareAndSet(null,job); }
+        };
+        var job=new OpenFocus.Dispatch(calls::add).offer(idle);
+        assertTrue(calls.isEmpty());
+        job.finish();
+        receiver.get().run();
+        assertEquals(java.util.List.of(false),calls);
+        receiver.set(null);
+        job=new OpenFocus.Dispatch(calls::add).offer(idle);
+        receiver.get().run();
+        job.finish();
+        assertEquals(java.util.List.of(false,true),calls);
+    }
+
     @Test public void shellRetakesOrderBeforeReturningDown() {
         var calls=new java.util.ArrayList<Boolean>();
         OpenFocus.Dispatch job=new OpenFocus.Dispatch(calls::add);

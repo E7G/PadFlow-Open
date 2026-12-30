@@ -289,6 +289,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
+            // A parked single window just lost focus. Warm only the idle
+            // receiver here, never resolve a target or submit an order.
+            if (hasTab() && idle() && group.size()==1 && getBooleanField(info,"isVisible") &&
+                    OrderWriter.supported(organizer)) OrderWriter.warm();
             if (header!=null) header.releaseMiniPress();
             if (arrivalQueued) cancelTap();
             discardArrival();
@@ -1312,6 +1316,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         idle,r->new Thread(r,"PadFlow-focus"));
         static { pool.allowCoreThreadTimeOut(true); }
 
+        static void warm() {
+            try { pool.prestartCoreThread(); }
+            catch (RuntimeException unavailable) { /* synchronous fallback on DOWN */ }
+        }
+
         static boolean supported(Object owner) {
             return android.os.Build.VERSION.SDK_INT==37 && "clover".equals(android.os.Build.DEVICE) &&
                     "com.android.wm.shell.ShellTaskOrganizer".equals(owner.getClass().getName());
@@ -1335,8 +1344,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         (System.nanoTime()-then)/1000+" worker="+worker+" claimUs="+(then-start)/1000);
             });
             // No queue: an idle worker must already be waiting.
-            if (!idle.offer(job)) job.finish();
-            return job;
+            return job.offer(idle);
         }
     }
 
@@ -1440,16 +1448,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",home ? 5 : 3);
             Object txn=tabOrder();
             if (txn!=null) {
-                if (home) {
-                    // Keep the order synchronous here. There is no competing
-                    // launch and no reason to spin up or wait on a worker.
-                    if (trace) android.os.Trace.setCounter("PadFlow.tabIpc",5);
-                    callMethod(organizer,"applyTransaction",txn);
-                    if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",6);
-                    return null;
-                }
+                // Same validated reorder, same one-shot handoff. The return
+                // from offer isn't a focus acknowledgement.
                 OpenFocus.Dispatch sent=OrderWriter.offer(organizer,txn,"tab",false);
-                if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",4);
+                if (trace) android.os.Trace.setCounter("PadFlow.tabOrder",home ? 7 : 4);
                 return sent;
             }
         }
@@ -2325,10 +2327,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // its first focus repaint adds the full side offset a second time
         // and the input region disappears with the task.
         launchFrame=new SideArrival.LaunchFrame(binder,rotation,dst.left,dst.top,m.scaleX(),m.scale);
-        if (drawn==Motion.Mode.TAB && group.size()==1 && OrderWriter.supported(organizer)) {
-            try { OrderWriter.pool.prestartCoreThread(); }
-            catch (RuntimeException unavailable) { /* no backlog; synchronous fallback */ }
-        }
+        if (drawn==Motion.Mode.TAB && group.size()==1 && OrderWriter.supported(organizer))
+            OrderWriter.warm();
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.launchParent",
                 drawn==Motion.Mode.TAB ? 3 : drawn==Motion.Mode.MINI ? 1 : 2);
     }
@@ -3324,6 +3324,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private boolean toggleCompact() { return toggleCompact(-1); }
 
+    private boolean singleTabReveal() {
+        if (m.mode!=Motion.Mode.NORMAL || launchFrame!=null || pressFront!=null ||
+                group.size()!=1 || group.get(currentInfo.taskId)!=this) return false;
+        if (lastFocused) return true;
+        // UP can now precede the organizer callback. A fresh, local
+        // Home-only proof may fade the cover, never confer input focus.
+        try { return OrderWriter.supported(organizer) && idleHomeTab(); }
+        catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
+
     private boolean toggleCompact(long deadline) {
         if (closed || entry.active() || header==null || source!=null || !pending.isEmpty()) return false;
         try {
@@ -3362,9 +3372,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         m.mode==Motion.Mode.MINI ? 4 : m.fit.active() ? 3 : 1);
                 // Decide once: a later focus change must not start a new
                 // crossfade halfway through an existing restore.
-                normalTabReveal=m.mode==Motion.Mode.NORMAL && launchFrame==null &&
-                        group.size()==1 && lastFocused && pressFront==null;
-                if (normalTabReveal) {
+                normalTabReveal=singleTabReveal();
+                if (trace && normalTabReveal && !lastFocused)
+                    android.os.Trace.setCounter("PadFlow.tabHomeReveal",1);
+                if (normalTabReveal && lastFocused) {
                     try {
                         frame.addTransactionCommittedListener(handler::post,()->tabCommitted(launch));
                     } catch (RuntimeException | LinkageError unavailable) {
@@ -4230,10 +4241,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 }
                 if (animator.post(next)) {
                     transformed=true;
-                    if (releasePicker!=null && OrderWriter.supported(organizer)) {
-                        try { OrderWriter.pool.prestartCoreThread(); }
-                        catch (RuntimeException unavailable) { /* synchronous fallback on DOWN */ }
-                    }
+                    if (releasePicker!=null && OrderWriter.supported(organizer)) OrderWriter.warm();
                     return true;
                 }
             }

@@ -12,7 +12,8 @@ final class OpenFocus {
                 turn>=0 && turn<=3 && parentTurn==turn && !managed && !activeDesk;
     }
 
-    // Visible roots from ShellTaskOrganizer, scoped to one real finger DOWN.
+    // Visible roots from ShellTaskOrganizer, scoped to one check on DOWN
+    // or a fresh, visual-only check on the confirmed tap.
     // The Home container and its launcher child can both be listed. Never
     // infer focus just because a Home record is visible behind another app.
     static final class HomeTab {
@@ -114,6 +115,11 @@ final class OpenFocus {
         private final java.util.function.Consumer<Boolean> write;
 
         Dispatch(java.util.function.Consumer<Boolean> write) { this.write=write; }
+
+        Dispatch offer(java.util.concurrent.SynchronousQueue<Runnable> idle) {
+            if (!idle.offer(this)) finish();
+            return this;
+        }
 
         @Override public void run() {
             if (open.compareAndSet(true,false)) write.accept(true);
