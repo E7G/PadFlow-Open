@@ -36,8 +36,28 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private final CaptureOwner captureOwner;
     private Switch transfer;
 
-    LiftSnapshot(CaptureOwner captureOwner) {
+    private final TileClip aperture=new TileClip();
+
+    // The aligned card still belongs to the pager until pin(). Map its
+    // actual clipped face into the pager, including the current scroll.
+    // The card and its aperture must be rebased or released together.
+    boolean restrictGrid(View grid) {
+        if (!owns || pinned!=null || card.getParent()!=grid ||
+                grid.getRootView()!=root || !frame.intact()) return false;
+        global.reset();
+        card.transformMatrixToGlobal(global);
+        grid.transformMatrixToLocal(global);
+        return aperture.enclose(grid,card,global,bounds);
+    }
+
+    void releaseGrid() { aperture.reset(); }
+
+    private final Runnable revealCard;
+    boolean inOverlay() { return pinned!=null; }
+
+    LiftSnapshot(CaptureOwner captureOwner,Runnable revealCard) {
         this.captureOwner=captureOwner;
+        this.revealCard=revealCard;
     }
 
     private Object selected(Object overview,Object controller,boolean start) {
@@ -784,6 +804,9 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         owns=true;
         card.setScaleX(outSx); card.setScaleY(outSy);
         card.setTranslationX(outTx); card.setTranslationY(outTy);
+        // The grid's pre-draw can precede this one. Reveal the clipped
+        // card in this traversal, not a frame later at render commit.
+        revealCard.run();
         if (draw!=null && observer.isAlive()) {
             try { observer.registerFrameCommitCallback(draw); traceDraw(7); }
             catch (RuntimeException unsupported) { draw=null; finish=null; }
@@ -828,6 +851,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     }
 
     private void releaseAlignment() {
+        releaseGrid();
         frame.reset(); clip.reset();
         if (owns) {
             owns=false;

@@ -11,6 +11,9 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     private static final java.util.function.LongSupplier CLOCK=SystemClock::uptimeMillis;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final LiftCue cue=new LiftCue();
+    private final Runnable heldDraw;
+
+    LiftOverlay(Runnable heldDraw) { this.heldDraw=heldDraw; }
     private View root;
     private int width,radius,rotation;
     private boolean queued,drawn,compactLane,travelFade,upright;
@@ -150,6 +153,12 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
         landingPending=false;
         if (root==null || cue.alpha<=0) return;
         drawn=true;
+        paintTargets(c);
+        if (compactLane && rotation==1 && cue.heldFor(cue.side) && c.isHardwareAccelerated())
+            heldDraw.run();
+    }
+
+    private void paintTargets(Canvas c) {
         float r=radius;
         p.setTextAlign(Paint.Align.CENTER);
         p.setStrokeCap(Paint.Cap.ROUND);

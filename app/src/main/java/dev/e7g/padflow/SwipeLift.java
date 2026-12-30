@@ -446,6 +446,14 @@ final class SwipeLift {
                 ? (int)Math.min(6,lastPosition-thumbTime) : 0;
     }
 
+    // Only the first, physically backed check, never its fallback. A redraw
+    // must neither bring a deadline forward nor borrow another MOVE's time.
+    boolean dueOnPaint(int rotation,long queued,long now) {
+        return queued>=0 && now>=queued && sampleLead(rotation)>0 &&
+                compactHold && anchored && LiftCue.compactLane(width,height,radius) &&
+                queued==stillCheck(rotation) && now<promptDue(rotation);
+    }
+
     boolean canLead(int rotation,long now,boolean held,float hz) {
         long due=stillCheck(rotation);
         return due>=0 && now>=due && now<promptDue(rotation) &&
@@ -638,7 +646,8 @@ final class SwipeLift {
     boolean heldProjection() { return guardHeld && projectedReach && corner==1; }
     void rejectWrite() {
         previousThumb=-1;
-        paintedStart=adjacentStart=gripHold=false;
+        gripResult=0;
+        paintedStart=adjacentStart=false;
         retireNear();
         columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false;
         columnRetreat=columnSeam=seamFrames=false;
@@ -1183,6 +1192,19 @@ final class SwipeLift {
 
     boolean fadePeers() { return reachable && corner>=0 && following; }
 
+    // A compact live surface is independent of the launcher view tree.
+    // A slow diagonal can reach exactly the same pose as a fast one.
+    // This is presentation only, never a pause or a destination receipt.
+    boolean cutOverview(int task,int rotation,int writtenSide,int hiddenSide) {
+        if (!live() || task!=id || !anchored || !fadePeers() || writtenSide!=corner ||
+                !(LiftCue.portraitLane(width,height,radius,rotation) ||
+                  ((rotation==1 || rotation==3) && LiftCue.compactLane(width,height,radius))))
+            return false;
+        if (released) return recents || hiddenSide==corner;
+        return !previewVeto && mix==1 && currentReach()==1 &&
+                (compactHold || hiddenSide==corner);
+    }
+
     // Never suppress chrome for an ordinary pause, an unconfirmed UP or a
     // vetoed destination. Keep the same gate through the screenshot switch.
     boolean quietChrome(boolean ready) {
@@ -1278,7 +1300,8 @@ final class SwipeLift {
         dockPose=-1;
         projectedReach=quietReach=guardHeld=false;
         previousThumb=-1;
-        paintedStart=adjacentStart=gripHold=false;
+        gripResult=0;
+        paintedStart=adjacentStart=false;
         columnTurn=false;
         columnGrip=-1;
         quietLeft=-1;
@@ -1343,7 +1366,8 @@ final class SwipeLift {
             previousX=originalX;
             previousY=originalY;
         }
-        paintedStart=gripHold=false;
+        paintedStart=false;
+        gripResult=0;
         original=columnSample=thumbSample=false;
         float lane=trackReach(px,py,time,greenLeft);
         long cut=nearPose ? nearEnd : pendingCut;
@@ -1667,13 +1691,13 @@ final class SwipeLift {
                     float dx=leftGrip-reachLeft,dy=topGrip-reachTop;
                     float limit=4*density;
                     boolean tiny=dx>=-limit && dy<=limit && closeProjection(dx,dy,false);
-                    gripHold=!tiny && predictionRetreat(dx,dy);
-                    if (tiny || gripHold) {
+                    gripResult=tiny ? 0 : predictionRetreat(dx,dy);
+                    if (tiny || gripResult>0) {
                         leftGrip=Math.max(leftGrip,reachLeft);
                         topGrip=Math.min(topGrip,reachTop);
                     }
                 }
-                paintedStart=stillSince==lastPosition && !gripHold;
+                paintedStart=stillSince==lastPosition && gripResult<=0;
                 projectedReach=true;
                 reachLeft=leftGrip;
                 reachTop=topGrip;
@@ -1903,25 +1927,41 @@ final class SwipeLift {
 
     private long previousThumb=-1;
     private float previousX,previousY;
-    private boolean paintedStart,adjacentStart,gripHold;
+    private boolean paintedStart,adjacentStart;
+    private int gripResult;
 
-    boolean heldPrediction() { return gripHold && !released && projectedReach; }
-    int holdKind() { return stillSince==lastPosition ? 1 : 2; }
+    boolean heldPrediction() { return holdKind()>0; }
+    int holdKind() { return !released && projectedReach ? gripResult : 0; }
 
-    // A short extrapolation can shrink between batches even while both real
-    // axes advance. Bound the visual correction by the per-axis still slop;
-    // leave the actual still timer, pose selection and release evidence alone.
-    private boolean predictionRetreat(float dx,float dy) {
-        if (!adjacentStart || rolling || renewed || previewVeto || dx>=0 || dy<=0) return false;
+    // Positive: hold the projection for one batch. Negative: keep tracking
+    // and report only the failed check, never the pointer or task.
+    private int predictionRetreat(float dx,float dy) {
+        if (dx>=0 || dy<=0) return 0;
+        if (!adjacentStart) return -1;
+        if (rolling || renewed || previewVeto) return -2;
         float limit=6*density;
         // Inside the same quiet circle, original() deliberately does not
         // grant fresh timing evidence. Hold only its first diagonal recoil.
         if (lastPosition>stillSince && stillSince>=0 && LiftCue.compactLane(width,height,radius))
-            return dx*dx+dy*dy<=limit*limit && x<stillX && y>stillY;
-        // Outside that circle require two independent physical samples.
-        return previousThumb>=0 && thumbSample && thumbTime>previousThumb &&
-                thumbTime-previousThumb<=24 && originalX>=previousX && originalY<=previousY &&
-                dx>=-limit && dy<=limit;
+            return dx*dx+dy*dy<=limit*limit && x<stillX && y>stillY ? 2 : -3;
+        if (previousThumb<0) return -4;
+        if (!thumbSample) return -5;
+        if (thumbTime<=previousThumb || thumbTime-previousThumb>24) return -6;
+        float ax=originalX-previousX,ay=previousY-originalY;
+        if (ax<0 || ay<0) return -7;
+        if (dx>=-limit && dy<=limit) return 1;
+
+        // A larger apparent reversal needs two almost stationary real
+        // points and a new prediction already inside the jitter circle.
+        // Keep the previous grip only if an UP at the real point could
+        // still use that same grip under the ordinary release tolerance.
+        if (previousThumb-begun<140 || lastPosition-begun>200 ||
+                ax*ax+ay*ay>limit*limit) return -8;
+        float rx=x-originalX,ry=originalY-y,jitter=4*density;
+        if (rx*rx+ry*ry>jitter*jitter) return -9;
+        float u=LiftDock.grip(originalX,anchorX,crop.width,width)-reachLeft;
+        float v=LiftDock.grip(originalY,anchorY,crop.height,height)-reachTop;
+        return u<=dx && v>=dy && closeProjection(u,v,false) ? 3 : -10;
     }
 
     private boolean sameThumbStop(float px,float py,long time) {

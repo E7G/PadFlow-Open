@@ -31,7 +31,7 @@ final class SwipeEntry {
     private final Runnable retry=this::retryAttach;
     final LiveCard heldCard=new LiveCard();
     private boolean captureSettled;
-    private final LiftSnapshot snapshot=new LiftSnapshot(this::captureOwner);
+    private final LiftSnapshot snapshot=new LiftSnapshot(this::captureOwner,this::revealCard);
     private int captureRequested,captureCompleted;
 
     private boolean captureOwner(Object controller,boolean start) {
@@ -106,7 +106,7 @@ final class SwipeEntry {
     private final RectF mapped=new RectF();
     private final Matrix save=new Matrix();
     private final LiveClip mask=new LiveClip();
-    private final LiftOverlay hint=new LiftOverlay();
+    private final LiftOverlay hint=new LiftOverlay(this::onHeldDraw);
     private final Runnable idle=this::clear, check=this::check, redraw=this::redraw;
     private Object consumer,handler,gesture,simulator,recentsTarget;
     private Object tile,writing;
@@ -292,7 +292,7 @@ final class SwipeEntry {
     private float lastX,lastY;
     private final MotionEvent.PointerCoords point=new MotionEvent.PointerCoords();
     private boolean signalled;
-    private boolean waitingForStill;
+    private long queuedStill=-1;
     private long checkedDue=-1;
     private final Runnable checkStill=this::checkStill;
 
@@ -333,16 +333,15 @@ final class SwipeEntry {
 
     private void trackStill(long due) {
         if (due<0) {
-            if (waitingForStill) main.removeCallbacks(checkStill);
-            waitingForStill=false;
-        } else if (!waitingForStill && checkedDue!=lift.pauseDue()) {
+            cancelStill();
+        } else if (queuedStill<0 && checkedDue!=lift.pauseDue()) {
             // The gesture deadline may fall behind a traversal barrier.
             // Use the same Looper, order and cancellation token. Only the
             // check is asynchronous; Quickstep still owns the actual alarm.
             android.os.Message next=android.os.Message.obtain(main,checkStill);
             if (QUICK_GUIDE && lift.quickReach())
                 next.setAsynchronous(true);
-            waitingForStill=main.sendMessageAtTime(next,due);
+            if (main.sendMessageAtTime(next,due)) queuedStill=due;
             if (android.os.Trace.isEnabled())
                 android.os.Trace.setCounter("PadFlow.stillWait",due-SystemClock.uptimeMillis());
         }
@@ -353,8 +352,39 @@ final class SwipeEntry {
     // Ask the existing detector to evaluate its own idle alarm.
     // Never write the paused flags, call a listener or set an end target.
     private void checkStill() {
-        waitingForStill=false;
+        queuedStill=-1;
+        checkStill(SystemClock.uptimeMillis());
+    }
+
+    private void cancelStill() {
+        if (queuedStill>=0) main.removeCallbacks(checkStill);
+        queuedStill=-1;
+    }
+
+    // A cold traversal may already own the main thread when the earliest
+    // check expires. Only take over that exact check after painting HOLD.
+    // Alarm.setAlarm queues its own callback; never run it from draw.
+    private void onHeldDraw() {
+        if (!QUICK_GUIDE || queuedStill<0 || finishing || !shown ||
+                Looper.myLooper()!=main.getLooper() || !hint.heldFor(lift.corner)) return;
         long now=SystemClock.uptimeMillis();
+        if (!lift.dueOnPaint(rotation,queuedStill,now)) return;
+        long ordinary=lift.pauseDue();
+        if (checkedDue==ordinary) return;
+        try {
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.stillPaint",now-queuedStill);
+            checkStill(now);
+            // On a failed detector/owner check the original message stays
+            // queued. Its normal fallback must not be suppressed by a draw.
+            boolean accepted=checkedDue==ordinary;
+            if (accepted) cancelStill();
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.stillPaintEnd",accepted ? 1 : 0);
+        } catch (Throwable unsupported) { /* retain the queued check */ }
+    }
+
+    private void checkStill(long now) {
         if (handler==null || consumer==null || finishing || !shown) return;
         long ordinary=lift.pauseDue();
         if (android.os.Trace.isEnabled())
@@ -864,8 +894,9 @@ final class SwipeEntry {
                             android.os.Trace.setCounter("PadFlow.landStep",step);
                     }
                     if (!lift.project(task,mapped.left,mapped.top,mapped.width(),mapped.height(),clock+credit)) return;
-                    if (lift.heldPrediction() && android.os.Trace.isEnabled())
-                        android.os.Trace.setCounter("PadFlow.gripHold",lift.holdKind());
+                    int grip=lift.holdKind();
+                    if (grip!=0 && android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter(grip>0 ? "PadFlow.gripHold" : "PadFlow.gripTrace",Math.abs(grip));
                     if (credit>0 && android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.secondStep",credit);
                     if (lift.turning() && lift.releaseAge(clock)<=72 && android.os.Trace.isEnabled())
@@ -927,7 +958,10 @@ final class SwipeEntry {
                         }
                     }
                     restore();
-                    if (p.hasThrowable()) lift.rejectWrite();
+                    if (p.hasThrowable()) {
+                        writtenSide=-1;
+                        lift.rejectWrite();
+                    } else if (QUICK_GUIDE && p.thisObject==simulator) writtenSide=lift.corner;
                     if (QUICK_GUIDE && !finishing && p.thisObject==simulator) {
                         if (p.hasThrowable()) endStack();
                         else stackFrame(p);
@@ -2091,8 +2125,7 @@ final class SwipeEntry {
     private void stopTracking() {
         if (guidePosted>=0) main.removeCallbacks(showGuide);
         guidePosted=-1;
-        if (waitingForStill) main.removeCallbacks(checkStill);
-        waitingForStill=false;
+        cancelStill();
         main.removeCallbacks(dwell);
         shown=false;
         if (posted) { posted=false; root.removeCallbacks(redraw); }
@@ -2260,6 +2293,58 @@ final class SwipeEntry {
         if (bits!=observedChrome) android.os.Trace.setCounter("PadFlow.chromeMask",observedChrome=bits);
     }
 
+    // The live leash and the pinned thumbnail are outside RecentsView.
+    // Suppress the complete container, including its own drawing and children
+    // attached after the peer scan. Do not stop the pager or live-tile callbacks.
+    private View cutGrid;
+    private int writtenSide=-1,hiddenSide=-1;
+    private boolean cardRevealed,gridLost,cutObserved;
+
+    private void revealCard() {
+        if (!finishing || chip==null || chip.snapshot!=snapshot) return;
+        if (quiet && !gridLost && (cutGrid==overview || cardRevealed) &&
+                overview.getTransitionAlpha()==(cutGrid==null ? 1 : 0) &&
+                overview.getAnimation()==null) {
+            boolean clipped=snapshot.restrictGrid(overview);
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.overviewClip",clipped ? 1 : 0);
+        }
+        cardRevealed=true;
+        releaseGrid(2);
+    }
+
+    private void releaseGrid(int reason) {
+        View v=cutGrid;
+        if (v==null) return;
+        cutGrid=null;
+        hiddenSide=-1;
+        cutObserved=false;
+        if (v.getTransitionAlpha()==0) v.setTransitionAlpha(1);
+        else gridLost=true;
+        if (android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.overviewRestore",gridLost ? -1 : reason);
+    }
+
+    private void cutGrid(View grid,boolean hide) {
+        if (cutGrid!=null && (cutGrid!=grid || grid.getTransitionAlpha()!=0 ||
+                grid.getAnimation()!=null)) gridLost=true;
+        if (!hide || gridLost) { releaseGrid(1); return; }
+        if (cutGrid==null) {
+            if (grid.getAnimation()!=null || grid.getTransitionAlpha()!=1 ||
+                    !grid.isAttachedToWindow() || grid.getRootView()!=root) return;
+            cutGrid=grid;
+            grid.setTransitionAlpha(0);
+            if (android.os.Trace.isEnabled())
+                android.os.Trace.setCounter("PadFlow.overviewCut",cardRevealed ? 3 : finishing ? 2 : 1);
+        }
+        hiddenSide=lift.corner;
+        if (!cutObserved && android.os.Trace.isEnabled() && grid.isShown() &&
+                grid.getAlpha()>0 && grid.getTransitionAlpha()==0) {
+            cutObserved=true;
+            android.os.Trace.setCounter("PadFlow.overviewDraw",cardRevealed ? 3 : finishing ? 2 : 1);
+        }
+    }
+
     private boolean drawPeers() {
         if (peerOwner==null) return true;
         try {
@@ -2281,7 +2366,10 @@ final class SwipeEntry {
             }
             boolean preview=near>0 || (eligible && lift.previewGrid(rotation,previewCorner,now));
             if (QUICK_GUIDE) {
-                quietChrome(preview || lift.quietChrome(signalled));
+                boolean cut=(!cardRevealed || snapshot.inOverlay()) &&
+                        lift.cutOverview(task,rotation,writtenSide,hiddenSide);
+                quietChrome(cut || preview || lift.quietChrome(signalled));
+                cutGrid(grid,quiet && cut);
                 preview&=quiet;
                 traceChrome();
             }
@@ -2307,7 +2395,7 @@ final class SwipeEntry {
             // this traversal. Never schedule an extra traversal for it.
             if (!finishing && signalled && QUICK_GUIDE)
                 peerAlpha=gridAlpha(true);
-            float drawAlpha=preview ? 0 : peerAlpha;
+            float drawAlpha=preview || cutGrid!=null ? 0 : peerAlpha;
             for (int i=peers.size()-1;i>=0;i--) {
                 Peer peer=peers.get(i);
                 if (!peer.apply(drawAlpha)) {
@@ -2370,6 +2458,8 @@ final class SwipeEntry {
     private void restorePeers() {
         traceSharedGrid=false;
         previewCorner=-1;
+        snapshot.releaseGrid();
+        releaseGrid(1);
         quietChrome(false);
         if (peerOwner==null) return;
         if (peerOwner.isAlive()) peerOwner.removeOnPreDrawListener(peerDraw);
@@ -2386,6 +2476,8 @@ final class SwipeEntry {
         if (insets.waiting()) drainInsets(4);
         if (insets.active()) flushInsets();
         restorePeers();
+        writtenSide=-1;
+        cardRevealed=gridLost=false;
         submittedAt=-1;
         waitingForEnd=endWake=false;
         cancelFrame();

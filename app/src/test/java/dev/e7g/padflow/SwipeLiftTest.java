@@ -25,6 +25,39 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void directCutRequiresTheSameProjectedDiagonalEvenOnSlowEntry() {
+        for (int x:new int[]{331,869}) for (int at:new int[]{180,390}) {
+            SwipeLift s=portraitStroke(600,x,1280,true,at);
+            int side=s.corner;
+            assertFalse(s.cutOverview(42,0,side,-1));
+            assertTrue(s.project(42,0,0,1200,1920,at+10));
+            if (at>320) assertFalse(s.previewGrid(0));
+            assertTrue(s.cutOverview(42,0,side,-1));
+            assertFalse(s.cutOverview(42,0,1-side,-1));
+            assertFalse(s.cutOverview(43,0,side,-1));
+            assertFalse(s.cutOverview(42,1,side,-1));
+            assertFalse(s.ready(at+90));
+            s.move(600,1280,at+110);
+            assertFalse(s.cutOverview(42,0,side,side));
+        }
+    }
+
+    @Test public void directCutDoesNotExposeTheGridBetweenReleaseAndDestination() {
+        for (boolean accepted:new boolean[]{false,true}) {
+            SwipeLift s=portraitStroke(600,869,1280,false);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,201));
+            assertTrue(s.cutOverview(42,0,1,-1));
+            s.releaseAt(869,1280,300,false,false);
+            assertFalse(s.cutOverview(42,0,1,-1));
+            assertTrue(s.cutOverview(42,0,1,1));
+            s.destination(accepted);
+            assertEquals(accepted,s.cutOverview(42,0,1,1));
+            s.clear();
+            assertFalse(s.cutOverview(42,0,1,1));
+        }
+    }
+
     @Test public void earlyUprightTileCanQuietPeersAtDrawWithoutAnotherMove() {
         for (int x:new int[]{331,869}) for (int arrival:new int[]{100,121,125,139}) {
             SwipeLift s=portraitStroke(600,x,1280,true,arrival);
@@ -1020,6 +1053,22 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void landscapeContainerCutNeverGrantsAPauseOrSurvivesAVeto() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=tick(sign,181);
+            int side=sign>0 ? 1 : 0;
+            assertFalse(s.cutOverview(23,1,side,-1));
+            assertTrue(s.project(23,0,0,1920,1200,190));
+            assertFalse(s.cutOverview(23,1,-1,-1));
+            assertTrue(s.cutOverview(23,1,side,-1));
+            assertFalse(s.cutOverview(23,0,side,-1));
+            assertFalse(s.ready(280));
+            s.pause(true);
+            s.pause(false);
+            assertFalse(s.cutOverview(23,1,side,side));
+        }
+    }
+
     @Test public void previewOnlyHidesAfterARealCompactProjectionAndCannotGrantDrop() {
         for (int sign:new int[]{-1,1}) {
             SwipeLift s=tick(sign,181);
@@ -1317,6 +1366,52 @@ public class SwipeLiftTest {
             s.pause(true);
             s.releaseAt(960+sign*288,748,due-1,false,false);
             assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void latePaintOnlyOpensTheAlreadyDueCheckNotTheDrop() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=tick(sign,190);
+            s.original(960+sign*288,748,185,190);
+            long due=s.stillCheck(1);
+            assertEquals(219,due);
+            assertFalse(s.dueOnPaint(1,due,220));
+            assertTrue(s.project(23,0,0,1920,1200,214));
+            assertFalse(s.dueOnPaint(1,due,due-1));
+            assertTrue(s.dueOnPaint(1,due,due));
+            assertTrue(s.dueOnPaint(1,due,220));
+            assertTrue(s.dueOnPaint(1,due,229));
+            assertFalse(s.dueOnPaint(1,due,230));
+            assertFalse(s.dueOnPaint(1,230,230));
+            assertFalse(s.dueOnPaint(1,due-1,220));
+            assertFalse(s.dueOnPaint(1,-1,220));
+            assertFalse(s.dueOnPaint(3,due,220));
+            assertFalse(s.canLead(1,220,false,60));
+            assertFalse(s.canLead(1,220,true,90));
+            assertEquals(254,s.pauseDue());
+            s.promptRequested(220);
+            assertFalse(s.ready(235));
+            s.releaseAt(960+sign*288,748,235,false,false);
+            assertEquals(-1,s.corner);
+            assertFalse(s.dueOnPaint(1,due,236));
+        }
+    }
+
+    @Test public void delayedDrawCannotRescueAnInvalidOrReplacedSample() {
+        for (int v=0;v<7;v++) {
+            SwipeLift s=tick(1,190);
+            if (v!=0) s.original(1248,748,185,190);
+            assertTrue(s.project(23,0,0,1920,1200,196));
+            long due=s.stillCheck(1);
+            switch (v) {
+                case 1 -> s.rejectWrite();
+                case 2 -> s.pause(true);
+                case 3 -> { s.pause(true); s.pause(false); }
+                case 4 -> s.move(1248,748,203);
+                case 5 -> s.move(960,800,207);
+                case 6 -> s.clear();
+            }
+            assertFalse(s.dueOnPaint(1,due,225));
         }
     }
 
@@ -2131,6 +2226,76 @@ public class SwipeLiftTest {
             s.move(960,600,240);
             assertEquals(-1,s.corner);
         }
+    }
+
+    private SwipeLift widePrediction(int variant) {
+        SwipeLift s=new SwipeLift();
+        s.begin(23,1920,1200,1.75f,960,960);
+        s.reachable(960,0);
+        s.project(23,0,0,1920,1200,0);
+        s.move(1260,729,176);
+        if (variant!=1) s.original(variant==6 ? 1240 : 1246,751,169,176);
+        s.project(23,0,0,1920,1200,177);
+        return s;
+    }
+
+    @Test public void aCollapsingPredictionCanExceedStillSlopButNotChangeRelease() {
+        SwipeLift s=widePrediction(0);
+        float x=s.tx+s.crop.pad,y=s.ty;
+        s.move(1250,744,193);
+        s.original(1248,748,188,193);
+        for (int inset:new int[]{0,40}) {
+            assertTrue(s.project(23,inset,inset,1920,1200,194));
+            assertEquals(3,s.holdKind());
+            assertEquals(x,inset+s.tx+s.crop.pad,.01);
+            assertEquals(y,inset+s.ty,.01);
+        }
+        assertEquals(222,s.stillCheck(1));
+        assertTrue(s.canLead(1,222,true,60));
+        s.promptRequested(222);
+        s.pause(true);
+        s.releaseAt(1248,748,242,false,false);
+        s.paceReach(1,60,1);
+        s.tuneReach(244,false);
+        s.destination(true);
+        assertEquals(7,s.releaseProof());
+        assertEquals(118,s.landingMs());
+        assertTrue(s.project(23,0,0,1920,1200,242));
+        assertEquals(0,s.holdKind());
+        assertEquals(x,s.tx+s.crop.pad,.01);
+        assertEquals(y,s.ty,.01);
+    }
+
+    @Test public void realRetreatMissingProofAndExcessMotionStayVisible() {
+        int[] reason={0,-4,-5,-7,-7,-9,-8};
+        for (int v=1;v<=6;v++) {
+            SwipeLift s=widePrediction(v);
+            float x=s.tx+s.crop.pad,y=s.ty;
+            s.move(1250,744,193);
+            if (v==6) s.original(1250,744,188,193);
+            else if (v!=2) s.original(v==3 ? 1245 : 1248,v==4 ? 752 : v==5 ? 751 : 748,188,193);
+            assertTrue(s.project(23,0,0,1920,1200,194));
+            assertEquals(reason[v],s.holdKind());
+            assertEquals(x-10,s.tx+s.crop.pad,.01);
+            assertEquals(y+15,s.ty,.01);
+        }
+    }
+
+    @Test public void largerCorrectionCannotRenewOrGrantAPause() {
+        SwipeLift s=widePrediction(0);
+        s.move(1250,744,193);
+        s.original(1248,748,188,193);
+        s.project(23,0,0,1920,1200,194);
+        assertEquals(3,s.holdKind());
+        float y=s.ty;
+        s.move(1249,746,199);
+        assertTrue(s.project(23,0,0,1920,1200,201));
+        assertEquals(-1,s.holdKind());
+        assertEquals(y+17,s.ty,.01);
+        s.move(960,800,222);
+        s.releaseAt(960,800,242,false,false);
+        assertEquals(-1,s.corner);
+        assertFalse(s.canBridge(23));
     }
 
     @Test public void firstQuietDiagonalCorrectionOnlyHoldsTheImage() {
