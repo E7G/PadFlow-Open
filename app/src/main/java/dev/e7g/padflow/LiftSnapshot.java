@@ -310,6 +310,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private final Runnable releasePress=()->release(true);
 
     private RecentFreeform preparedFor;
+    private boolean fixedInput;
     private View inputFace;
     private boolean listening;
 
@@ -408,6 +409,11 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         }
     }
 
+    private boolean fixedCover(int w,int h) {
+        return android.os.Build.VERSION.SDK_INT==37 && "clover".equals(android.os.Build.DEVICE) &&
+                DockLaunch.fixedCover(rotation,width,height,root.getResources().getDisplayMetrics().densityDpi,w,h);
+    }
+
     private void createInput(boolean detached) {
         int w=DockLaunch.coverWidth(rotation,width,height),h=DockLaunch.COVER_HEIGHT;
         if (w==0) return;
@@ -461,7 +467,11 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                     root.post(releasePress);
                 return true;
             });
-            callMethod(input,"setView",face,params(w,h,detached));
+            // The hidden, parentless container cannot receive input. Give
+            // the fixed child its final bounds now: a separate region IPC
+            // after NORMAL can arrive one frame later than the reparent.
+            fixedInput=detached && fixedCover(w,h);
+            callMethod(input,"setView",face,params(w,h,detached && !fixedInput));
             inputFace=face;
             press=contact;
         } catch (RuntimeException | LinkageError unavailable) { stopListening(); }
@@ -480,7 +490,14 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 root.removeCallbacks(retire);
                 preparedFor=null;
                 int w=DockLaunch.coverWidth(rotation,width,height),h=DockLaunch.COVER_HEIGHT;
-                callMethod(input,"relayout",params(w,h,false));
+                if (fixedInput) {
+                    fixedInput=false;
+                    if (inputFace==null || !inputFace.isLaidOut() || inputFace.isLayoutRequested() ||
+                            !fixedCover(inputFace.getWidth(),inputFace.getHeight())) {
+                        stopListening();
+                        createInput(false);
+                    } else if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.coverFixed",1);
+                } else callMethod(input,"relayout",params(w,h,false));
                 CornerRelay.tile(8);
             }
             if (inputFace==null || input==null || staleCard() || staleTile()) {
@@ -502,6 +519,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (press!=null) press.cancel();
         press=null;
         preparedFor=null;
+        fixedInput=false;
         inputFace=null;
         if (input==null && surface==null) return;
         if (root!=null) root.removeCallbacks(retire);

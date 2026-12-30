@@ -6,6 +6,16 @@ import static org.junit.Assert.*;
 public class DockLaunchTest {
     private final DockLaunch right=new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,1,1000);
 
+    @Test public void fixedCoverRequiresTheExactLandscapeChild() {
+        assertTrue(DockLaunch.fixedCover(1,1920,1200,280,224,277));
+        assertFalse(DockLaunch.fixedCover(1,1920,1200,280,223,277));
+        assertFalse(DockLaunch.fixedCover(1,1920,1200,280,224,278));
+        assertFalse(DockLaunch.fixedCover(1,1920,1200,300,224,277));
+        assertFalse(DockLaunch.fixedCover(1,1920,1199,280,0,277));
+        assertFalse(DockLaunch.fixedCover(3,1920,1200,280,224,277));
+        assertFalse(DockLaunch.fixedCover(0,1200,1920,280,192,277));
+    }
+
     @Test public void onlyFreshMatchedLandingsReplaceTheStartingWindow() {
         DockLaunch portrait=new DockLaunch(73,1,1200,1920,1.75f,241,443,718,1033,0,1000);
         assertTrue(portrait.replaceSplash(73,0,1200,1920,1,1080,true));

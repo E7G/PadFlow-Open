@@ -110,6 +110,12 @@ final class DockLaunch {
 
     static boolean isCorner(int side) { return side==0 || side==1; }
 
+    // Only the fixed landscape child can switch its input region without
+    // renegotiating window dimensions. The parent still owns placement.
+    static boolean fixedCover(int turn,int sw,int sh,int densityDpi,int w,int h) {
+        return turn==1 && densityDpi==280 && w>0 && w==coverWidth(turn,sw,sh) && h==COVER_HEIGHT;
+    }
+
     static boolean coverBounds(int side,int turn,float sw,float sh,float x,float y,float w,float h) {
         int expected=coverWidth(turn,sw,sh);
         return expected!=0 && isCorner(side) && Math.round(x)==(side==0 ? 21 : sw-21-expected) &&
