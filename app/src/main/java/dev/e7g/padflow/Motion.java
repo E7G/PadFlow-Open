@@ -1025,6 +1025,31 @@ final class Motion {
             boolean pending(int positions,long now) {
                 return positions==2 && sent>0 && now-sent>=28_000_000L && !committed;
             }
+
+            // A 60 Hz sidebar lead can fall just before the animator's
+            // clock tick. Keep the normal 8 ms guard. Only a receipt for
+            // that first write can unlock one later sample in this frame.
+            private long token=-1,tick,midpoint;
+
+            long schedule(long id,long lead,long frame,long now,long deadline,long present) {
+                if (token>=0 || id<0 || lead<=0 || sent<lead || now<sent ||
+                        frame<lead || frame-lead>=8_000_000L || now<frame ||
+                        now-frame>=12_000_000L || deadline-frame<16_000_000L ||
+                        present<=deadline || present-frame<28_000_000L ||
+                        present-frame>60_000_000L) return -1;
+                token=id;
+                tick=frame;
+                midpoint=lead+(FRAME_60+(frame-lead))/2;
+                return Math.max(0,9_500_000L-(now-frame)+999_999L)/1_000_000L;
+            }
+
+            long take(long id,int count,long now) {
+                long expected=token;
+                token=-1;
+                if (expected<0 || expected!=id || count!=1 || !committed ||
+                        now<midpoint || now-sent<8_000_000L || now-tick>=12_000_000L) return -1;
+                return midpoint;
+            }
         }
 
         // Built from fresh vertical leases on Shell, then owned by exactly

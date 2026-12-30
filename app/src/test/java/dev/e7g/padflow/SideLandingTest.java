@@ -450,6 +450,69 @@ public class SideLandingTest {
         }
     }
 
+    @Test public void earlySidebarPulseSharesItsGapWithTheNextTick() {
+        for (long gap:new long[]{0,5_025_000,6_784_000,7_999_999}) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            Motion.Linked.Receipt r=new Motion.Linked.Receipt();
+            float[] x={601};
+            long lead=12_000_000,t=lead+gap;
+            assertTrue(track.primeSidebar(lead,1,v->x[0]=v));
+            float first=x[0];
+            r.sent(lead+500_000);
+            assertTrue(track.submit(t,v->fail("bunched")));
+            assertEquals(9,r.schedule(37,lead,t,t+1_000_000,t+20_000_000,t+47_600_000));
+            r.confirm();
+            long middle=r.take(37,1,t+10_000_000);
+            assertEquals(lead+(16_666_667+gap)/2,middle);
+            assertEquals(-1,r.take(37,1,t+11_000_000));
+            assertTrue(track.submit(middle,v->x[0]=v));
+            float second=x[0];
+            assertTrue(track.submit(t+16_666_667,v->x[0]=v));
+            assertTrue(first>second && second>x[0]);
+            assertEquals(first-second,second-x[0],2f);
+            a.reclaim(track);
+            assertEquals(x[0],a.x,0);
+        }
+    }
+
+    @Test public void bridgeNeverWritesAfterTakeoverOrWithoutFirstReceipt() {
+        for (int test=0;test<6;test++) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            Motion.Linked.Receipt r=new Motion.Linked.Receipt();
+            float[] x={601};
+            assertTrue(track.primeSidebar(10_000_000,1,v->x[0]=v));
+            r.sent(11_000_000);
+            assertTrue(track.submit(15_000_000,v->fail("early")));
+            assertEquals(0,r.schedule(4,10_000_000,15_000_000,25_000_000,35_000_000,62_000_000));
+            if (test!=0) r.confirm();
+            long mid=r.take(test==1 ? 5 : 4,test==2 ? 2 : 1,
+                    test==3 ? 27_000_000 : test==4 ? 19_000_000 : 25_000_000);
+            if (test<5) assertEquals(-1,mid);
+            else {
+                assertTrue(mid>0);
+                a.reclaim(track);
+                assertFalse(track.submit(mid,v->fail("revoked")));
+                assertEquals(x[0],a.x,0);
+            }
+            r.confirm();
+            assertEquals(-1,r.take(4,1,25_000_000));
+        }
+    }
+
+    @Test public void bridgeRejectsStaleOrRegularTimelines() {
+        Motion.Linked.Receipt r=new Motion.Linked.Receipt();
+        assertEquals(-1,r.schedule(4,1,6,10,20_000_006,47_000_006));
+        r.sent(2);
+        assertEquals(-1,r.schedule(4,1,8_000_001,9_000_000,28_000_001,55_000_001));
+        assertEquals(-1,r.schedule(4,1,6,10,12_000_000,47_000_006));
+        assertEquals(-1,r.schedule(4,1,6,10,20_000_006,25_000_006));
+        assertEquals(-1,r.schedule(4,1,6,12_000_006,20_000_006,47_000_006));
+        assertEquals(-1,r.schedule(4,2,1,10,20_000_006,47_000_006));
+        assertEquals(-1,r.schedule(-1,1,6,10,20_000_006,47_000_006));
+    }
+
     @Test public void onlyAnOutstandingFirstCommitCanSoftenTheThirdWrite() {
         Motion.Linked.Receipt receipt=new Motion.Linked.Receipt();
         assertFalse(receipt.pending(2,50_000_000));
