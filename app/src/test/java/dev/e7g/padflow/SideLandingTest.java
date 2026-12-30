@@ -476,6 +476,112 @@ public class SideLandingTest {
         }
     }
 
+    @Test public void leadCheckCanFillTheGapBeforeTheFirstPulse() {
+        for (long offset:new long[]{17_707_000,19_891_000}) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            Motion.Linked.Receipt r=new Motion.Linked.Receipt();
+            long lead=10_000_000,sent=lead+3_520_000;
+            float[] x={601};
+            Motion.Linked.Writer write=v->x[0]=v;
+            assertTrue(track.primeSidebar(lead,1,write));
+            r.sent(sent);
+            assertEquals(9,r.leadDelay(sent+215_000));
+            r.confirm();
+            long mid=r.early(lead,true,-1,1,sent+9_200_000);
+            assertEquals(lead+8_333_333,mid);
+            assertEquals(-1,r.early(lead,true,-1,1,sent+9_500_000));
+            float first=x[0];
+            assertTrue(track.beforeFirstPulse(lead,mid,write));
+            assertFalse(track.beforeFirstPulse(lead,mid,v->fail("duplicate")));
+            assertTrue(track.submit(lead+5_000_000,v->fail("stale")));
+            assertTrue(track.submit(mid+7_999_999,v->fail("bunched")));
+            float second=x[0];
+            assertTrue(track.submit(lead+offset,write));
+            assertTrue(first>second && second>x[0]);
+            assertTrue(first-second<30 && second-x[0]<35);
+            a.reclaim(track);
+            assertEquals(x[0],a.x,0);
+        }
+    }
+
+    @Test public void bunchedFirstFrameAfterHalfStepNeedsItsOwnReceipt() {
+        for (int k=0;k<5;k++) {
+            Motion a=slide(60);
+            Motion.Linked track=a.horizontal();
+            Motion.Linked.Receipt first=new Motion.Linked.Receipt();
+            long lead=10_000_000,tick=lead+14_725_000;
+            float[] x={601};
+            assertTrue(track.primeSidebar(lead,1,v->x[0]=v));
+            first.sent(lead+890_000);
+            first.confirm();
+            long half=first.early(lead,true,-1,1,lead+11_740_000);
+            var second=first.follow();
+            assertEquals(half,second.origin(lead));
+            assertTrue(track.beforeFirstPulse(lead,half,v->x[0]=v));
+            second.sent(lead+12_218_000);
+            assertTrue(track.submit(tick,v->fail("too close")));
+            assertEquals(9,second.schedule(11,half,tick,tick+800_000,tick+20_000_000,tick+47_600_000));
+            first.confirm();
+            if (k!=0) second.confirm();
+            long mid=second.take(11,k==1 ? 1 : k==2 ? 3 : 2,tick+10_000_000);
+            if (k<3) assertEquals(-1,mid);
+            else {
+                assertEquals(half+(16_666_667+tick-half)/2,mid);
+                float prev=x[0];
+                if (k==3) {
+                    a.reclaim(track);
+                    assertFalse(track.submit(mid,v->fail("withdrawn")));
+                } else {
+                    assertTrue(track.submit(mid,v->x[0]=v));
+                    float third=x[0];
+                    assertTrue(track.submit(tick+16_666_667,v->x[0]=v));
+                    assertTrue(prev>third && third>x[0]);
+                    assertEquals(prev-third,third-x[0],2f);
+                }
+            }
+            assertEquals(-1,second.take(11,2,tick+11_000_000));
+        }
+    }
+
+    @Test public void earlierCheckCannotTakeAwayTheRegularFrameOpportunity() {
+        long lead=10_000_000,sent=lead+496_000;
+        for (long gap:new long[]{0,2_696_000,5_025_000,7_999_999}) {
+            for (boolean ready:new boolean[]{false,true}) {
+                long tick=lead+gap;
+                Motion.Linked.Receipt r=new Motion.Linked.Receipt();
+                r.sent(sent);
+                assertEquals(9,r.schedule(7,lead,tick,tick+900_000,tick+20_000_000,tick+47_600_000));
+                if (ready) r.confirm();
+                long mid=lead+(16_666_667+gap)/2;
+                long now=sent+9_500_000;
+                long sample=r.early(lead,false,7,1,now);
+                assertEquals(ready && mid<=now ? mid : -1,sample);
+                r.confirm();
+                assertEquals(sample<0 ? mid : -1,r.take(7,1,tick+10_000_000));
+                assertEquals(-1,r.take(7,1,tick+11_000_000));
+            }
+        }
+    }
+
+    @Test public void noLeadWithoutReceiptSpacingAndOwnership() {
+        long lead=10_000_000,sent=lead+500_000;
+        for (int k=0;k<8;k++) {
+            Motion.Linked.Receipt r=new Motion.Linked.Receipt();
+            assertEquals(-1,r.leadDelay(lead));
+            if (k!=0) r.sent(sent);
+            if (k!=1) r.confirm();
+            long now=sent+(k==2 ? 7_999_999 : k==3 ? 12_000_000 : 9_000_000);
+            assertEquals(-1,r.early(k==4 ? 1 : lead,k!=5,k==6 ? 7 : -1,k==7 ? 2 : 1,now));
+            assertEquals(-1,r.leadDelay(sent+12_000_000));
+        }
+        Motion a=slide(60);
+        Motion.Linked track=a.horizontal();
+        assertTrue(track.primeSidebar(lead,1,v->{}));
+        a.reclaim(track);
+        assertFalse(track.beforeFirstPulse(lead,lead+8_333_333,v->fail("withdrawn")));
+    }
+
     @Test public void bridgeNeverWritesAfterTakeoverOrWithoutFirstReceipt() {
         for (int test=0;test<6;test++) {
             Motion a=slide(60);

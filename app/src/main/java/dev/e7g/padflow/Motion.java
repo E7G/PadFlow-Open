@@ -1015,21 +1015,51 @@ final class Motion {
     // Publish the phase only after the transaction was accepted. Revocation
     // serializes with that write; it does not wait for a callback or a frame.
     static final class Linked {
-        // A single commit callback, not a presentation fence. The callback
+        // One callback per watched write, not a presentation fence. The callback
         // must not own the task, lease or animation thread.
         static final class Receipt {
+            final int position;
+            Receipt() { this(1); }
+            private Receipt(int position) { this.position=position; }
+            Receipt follow() {
+                if (position!=1 || !checked || !committed || token>=0) throw new IllegalStateException();
+                return new Receipt(2);
+            }
+            long origin(long lead) { return position==1 ? lead : lead+FRAME_60/2; }
             private volatile boolean committed;
             private long sent;
             void confirm() { committed=true; }
             void sent(long now) { sent=now; }
             boolean pending(int positions,long now) {
-                return positions==2 && sent>0 && now-sent>=28_000_000L && !committed;
+                return position==1 && positions==2 && sent>0 && now-sent>=28_000_000L && !committed;
             }
 
             // A 60 Hz sidebar lead can fall just before the animator's
             // clock tick. Keep the normal 8 ms guard. Only a receipt for
             // that first write can unlock one later sample in this frame.
             private long token=-1,tick,midpoint;
+            private boolean checked;
+
+            // The first animator pulse can arrive more than a display
+            // interval after Shell's write. Check once on that same queue.
+            long leadDelay(long now) {
+                if (sent<=0 || now<sent || now-sent>=12_000_000L) return -1;
+                return Math.max(0,9_000_000L-(now-sent)+999_999L)/1_000_000L;
+            }
+
+            long early(long lead,boolean waiting,long id,int count,long now) {
+                if (position!=1 || checked) return -1;
+                checked=true;
+                if (count!=1 || lead<=0 || sent<lead || !committed || now-sent<8_000_000L ||
+                        now-sent>=12_000_000L || now-lead>=FRAME_60) return -1;
+                if (waiting) {
+                    long half=lead+FRAME_60/2;
+                    return id<0 && token<0 && now>=half ? half : -1;
+                }
+                // Never consume the scheduled frame's opportunity early
+                // if its own midpoint or transaction is not ready yet.
+                return token>=0 && token==id && now>=midpoint ? take(id,count,now) : -1;
+            }
 
             long schedule(long id,long lead,long frame,long now,long deadline,long present) {
                 if (token>=0 || id<0 || lead<=0 || sent<lead || now<sent ||
@@ -1046,7 +1076,7 @@ final class Motion {
             long take(long id,int count,long now) {
                 long expected=token;
                 token=-1;
-                if (expected<0 || expected!=id || count!=1 || !committed ||
+                if (expected<0 || expected!=id || count!=position || !committed ||
                         now<midpoint || now-sent<8_000_000L || now-tick>=12_000_000L) return -1;
                 return midpoint;
             }
@@ -1146,6 +1176,15 @@ final class Motion {
         }
 
         synchronized boolean spaced() { return spaced; }
+
+        // No vsync has been observed yet. Stay primed so even a queued
+        // older tick cannot bunch another write or run the lease backwards.
+        synchronized boolean beforeFirstPulse(long lead,long sample,Writer writer) {
+            if (retired || !primed || !sidebar || linkedPulse!=lead ||
+                    sample!=lead+FRAME_60/2) return false;
+            advance(sample,writer,false,0);
+            return true;
+        }
 
         private synchronized boolean prime(long now,Writer writer,boolean side,long delay) {
             if (retired || vertical || !linked60 || linkedPulse!=Long.MIN_VALUE || now<startNs ||

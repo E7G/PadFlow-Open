@@ -4310,7 +4310,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         final Handler shell;
         final Runnable returnToShell;
         private Choreographer clock;
-        private final Motion.Linked.Receipt receipt=new Motion.Linked.Receipt();
+        private Motion.Linked.Receipt receipt=new Motion.Linked.Receipt();
         private boolean pending;
         private boolean primed;
         private long id=-1,last,longest,primeCost,confirmDelay=-1000;
@@ -4333,10 +4333,38 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (primed) queueDelay=System.nanoTime()-last;
                 else primed=track.prime(System.nanoTime(),this);
                 clock.postVsyncCallback(this);
+                if (sidebarQueue!=null) {
+                    long delay=receipt.leadDelay(System.nanoTime());
+                    if (delay==0) checkLead();
+                    else if (delay>0) sidebarQueue.postDelayed(this::checkLead,delay);
+                }
             } catch (RuntimeException | LinkageError unavailable) { shell.post(returnToShell); }
         }
 
+        private void checkLead() {
+            if (count!=1) return;
+            boolean waiting=sidebarQueue!=null;
+            long now=System.nanoTime();
+            long sample=receipt.early(firstTick,waiting,id,count,now);
+            if (android.os.Trace.isEnabled()) {
+                android.os.Trace.setCounter("PadFlow.peerLeadUs",(now-last)/1000);
+                android.os.Trace.setCounter("PadFlow.peerEarly",sample<0 ? 0 : waiting ? 1 : 2);
+            }
+            if (sample<0) return;
+            try {
+                if (waiting) {
+                    // A close first vsync may need a bridge after this
+                    // half-step. It must not use the first write's receipt.
+                    receipt=receipt.follow();
+                    track.beforeFirstPulse(firstTick,sample,this);
+                }
+                else track.submit(sample,this);
+            } catch (RuntimeException | LinkageError unavailable) { /* keep the scheduled pulse */ }
+        }
+
         @Override public void onVsync(Choreographer.FrameData pulse) {
+            Handler queue=sidebarQueue;
+            sidebarQueue=null;
             try {
                 id=pulse.getPreferredFrameTimeline().getVsyncId();
                 if (firstTick!=0 && count<=2 && android.os.Trace.isEnabled()) {
@@ -4351,16 +4379,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (count==2) pending=receipt.pending(count,System.nanoTime());
                 if (id>=0 && track.submit(pulse.getFrameTimeNanos(),this,count==2 && pending)) {
                     clock.postVsyncCallback(this);
-                    if (sidebarQueue!=null) {
-                        Handler queue=sidebarQueue;
-                        sidebarQueue=null;
-                        if (count==1) {
-                            var timeline=pulse.getPreferredFrameTimeline();
-                            long delay=receipt.schedule(id,firstTick,pulse.getFrameTimeNanos(),System.nanoTime(),
-                                    timeline.getDeadlineNanos(),timeline.getExpectedPresentationTimeNanos());
-                            if (delay==0) bridgeLead();
-                            else if (delay>0) queue.postDelayed(this::bridgeLead,delay);
-                        }
+                    if (queue!=null && count==receipt.position) {
+                        var timeline=pulse.getPreferredFrameTimeline();
+                        long tick=pulse.getFrameTimeNanos();
+                        long delay=receipt.schedule(id,receipt.origin(firstTick),tick,System.nanoTime(),
+                                timeline.getDeadlineNanos(),timeline.getExpectedPresentationTimeNanos());
+                        if (delay==0) bridgeLead(tick);
+                        else if (delay>0) queue.postDelayed(()->bridgeLead(tick),delay);
                     }
                     return;
                 }
@@ -4370,9 +4395,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
         // Same queue as onVsync. The next pulse is already booked. A
         // takeover revokes the track under the lock used by submit().
-        private void bridgeLead() {
-            long sample=receipt.take(id,count,System.nanoTime());
-            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.peerBridge",sample<0 ? 0 : 1);
+        private void bridgeLead(long tick) {
+            if (count!=receipt.position) return;
+            long now=System.nanoTime();
+            long sample=receipt.take(id,count,now);
+            if (android.os.Trace.isEnabled()) {
+                android.os.Trace.setCounter("PadFlow.peerCheckUs",(now-tick)/1000);
+                android.os.Trace.setCounter("PadFlow.peerBridge",sample<0 ? 0 : 1);
+            }
             if (sample<0) return;
             try { track.submit(sample,this); }
             catch (RuntimeException | LinkageError unavailable) { /* keep the normal pulse */ }
@@ -4382,12 +4412,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // A callback already in the queue after revoke cannot touch either surface.
         @Override public void position(float x) {
             if (!task.isValid()) throw new IllegalStateException("task gone");
-            boolean watch=count==0;
+            boolean watch=count+1==receipt.position;
             if (watch) try {
                 Motion.Linked.Receipt first=receipt;
                 transaction.addTransactionCommittedListener(Runnable::run,()->{
                     first.confirm();
-                    if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.peerAck",1);
+                    if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.peerAck",first.position);
                 });
             } catch (RuntimeException | LinkageError unavailable) { watch=false; }
             if (id>=0) transaction.setFrameTimeline(id);
