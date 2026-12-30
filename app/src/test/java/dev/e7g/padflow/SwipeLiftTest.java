@@ -387,6 +387,79 @@ public class SwipeLiftTest {
         assertEquals(1f,s.peerAlpha(true),0);
     }
 
+    @Test public void portraitRemoteReadyUsesTheHostTimeOnlyAfterRealTravel() {
+        for (int x:new int[]{331,869}) for (int lag:new int[]{24,43,65,96}) {
+            SwipeLift.Approach a=new SwipeLift.Approach();
+            a.start(600,1915);
+            assertTrue(a.sample(x,1280,1200,1920,1.75f,141));
+            assertTrue(a.remoteLane(x,1280,1200,1920,1.75f,0));
+            Object state=new Object(),host=new Object();
+            SwipeLift.Preview p=new SwipeLift.Preview();
+            assertTrue(p.arm(state,23,host,1141));
+            assertEquals(Step.ATTACH,p.attempt(1165,state,23,host,true));
+            long now=1141+lag;
+            assertFalse(p.wake(1000,now,state,23,host,true,1280,1920));
+            long due=p.due(now);
+            assertTrue(p.wakeDiagonal(1000,now,state,23,host,true));
+            assertFalse(p.wakeDiagonal(1000,now,state,23,host,true));
+            assertEquals(due,p.due(now));
+            assertEquals(1141,p.lastMove());
+            SwipeLift s=new SwipeLift();
+            assertTrue(s.begin(23,1200,1920,1.75f,a.x,a.y));
+            s.reachable(600,1000);
+            assertTrue(s.move(x,1280,now,p.lastMove()));
+            assertEquals(x==331?0:1,s.corner);
+            assertTrue(s.project(23,0,0,1200,1920,now));
+            assertTrue(s.previewGrid(0,-1,now));
+            assertEquals(now+52,s.pauseDue());
+            assertFalse(s.canAskPause(now+51));
+            assertFalse(s.ready(now+70));
+            s.pause(true);
+            assertTrue(s.ready(now+70));
+            s.move(600,1280,now+80);
+            s.releaseAt(600,1280,now+90,false,false);
+            assertEquals(-1,s.corner);
+        }
+    }
+
+    @Test public void portraitRemoteReadyExcludesPagingRetreatAndWrongDisplay() {
+        SwipeLift.Approach a=new SwipeLift.Approach();
+        a.start(600,1915);
+        for (int x:new int[]{331,869}) {
+            for (int y:new int[]{960,1310,1370,1440,1900})
+                assertFalse(a.remoteLane(x,y,1200,1920,1.75f,0));
+            for (int r:new int[]{-1,1,2,3})
+                assertFalse(a.remoteLane(x,1280,1200,1920,1.75f,r));
+            assertFalse(a.remoteLane(x,1280,1200,1920,2,0));
+            assertFalse(a.remoteLane(x,1280,1200,1900,1.75f,0));
+        }
+        for (float x:new float[]{-1,0,410,600,790,1200,Float.NaN})
+            assertFalse(a.remoteLane(x,1280,1200,1920,1.75f,0));
+        a.start(480,1915);
+        assertFalse(a.remoteLane(869,1280,1200,1920,1.75f,0));
+        a.start(600,1180);
+        assertTrue(a.sample(960,600,1920,1200,1.75f,160));
+        assertFalse(a.remoteLane(869,1280,1200,1920,1.75f,0));
+        a.start(960,1195);
+        assertTrue(a.remoteLane(1330,600,1920,1200,1.75f,1));
+    }
+
+    @Test public void portraitRemoteReadyMissDoesNotPostponeTheOriginalPoll() {
+        Object state=new Object(),host=new Object();
+        SwipeLift.Preview p=new SwipeLift.Preview();
+        assertTrue(p.arm(state,23,host,1141));
+        assertEquals(Step.ATTACH,p.attempt(1165,state,23,host,true));
+        assertTrue(p.wakeDiagonal(1000,1176,state,23,host,true));
+        // If no running card was available in the callback, polling is
+        // still bounded by the same gesture, deadline and attempt count.
+        assertEquals(1189,p.due(1176));
+        assertEquals(Step.ATTACH,p.attempt(1189,state,23,host,true));
+        assertEquals(Step.ATTACH,p.attempt(1213,state,23,host,true));
+        assertEquals(Step.ATTACH,p.attempt(1237,state,23,host,true));
+        assertEquals(-1,p.due(1238));
+        assertFalse(p.wakeDiagonal(1000,1238,state,23,host,true));
+    }
+
     @Test public void remoteReadyCanBindQuietDiagonalBeforeNextPoll() {
         for (int sign:new int[]{-1,1}) {
             SwipeLift.Approach a=new SwipeLift.Approach();

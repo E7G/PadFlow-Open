@@ -44,6 +44,17 @@ final class SwipeLift {
                     reach(px,py,downX,w,h,d)>=.999f;
         }
 
+        boolean remoteLane(float px,float py,int w,int h,float d,int rotation) {
+            if (w>=h) return shortLane(px,py,w,h,d);
+            // Upright: only a complete central diagonal in the lower half.
+            // Reuse the actual reach curve, not its near-corner preview.
+            int radius=cornerRadius(w,h,d);
+            return d==1.75f && LiftCue.portraitLane(w,h,radius,rotation) &&
+                    Math.abs(downX-w*.5f)<=56*d && downY>=h*.85f && downY<=h &&
+                    px>=radius && px<=w-radius && py>h*.5f && fastRise(px,py) &&
+                    (!crossed || (width==w && height==h)) && reach(px,py,downX,w,h,d)==1;
+        }
+
         // An idle host callback may supply the clock, never new travel.
         // Keep the working band clear of both the edge and corner pickup.
         boolean quietLane(float px,float py,int w,int h,float d) {

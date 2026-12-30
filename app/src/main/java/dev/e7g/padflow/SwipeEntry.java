@@ -959,6 +959,7 @@ final class SwipeEntry {
                         consumer==null || handler!=null || finishing || paused) return;
                 Object current=p.thisObject;
                 long sample;
+                boolean uprightWake=false;
                 try {
                     if (getObjectField(consumer,"mInteractionHandler")!=current) return;
                     long now=SystemClock.uptimeMillis();
@@ -976,21 +977,33 @@ final class SwipeEntry {
                     View host=grid.getRootView();
                     int id=topId(state);
                     boolean started=getBooleanField(current,"mGestureStarted");
-                    if (approach.quietLane(lastX,lastY,host.getWidth(),host.getHeight(),
-                            host.getResources().getDisplayMetrics().density) &&
+                    int w=host.getWidth(),h=host.getHeight();
+                    float density=host.getResources().getDisplayMetrics().density;
+                    android.view.Display display=h>w ? host.getDisplay() : null;
+                    if (h>w && android.os.Trace.isEnabled()) {
+                        android.os.Trace.setCounter("PadFlow.portraitIdle",now-preview.lastMove());
+                        android.os.Trace.setCounter("PadFlow.portraitHost",1);
+                    }
+                    if (approach.quietLane(lastX,lastY,w,h,density) &&
                             preview.wakeQuiet(down,now,state,id,current,started)) {
                         sample=now;
-                    } else if (approach.shortLane(lastX,lastY,host.getWidth(),host.getHeight(),
-                            host.getResources().getDisplayMetrics().density) &&
+                    } else if (approach.remoteLane(lastX,lastY,w,h,density,
+                            display!=null ? display.getRotation() : -1) &&
                             preview.wakeDiagonal(down,now,state,id,current,started)) {
+                        uprightWake=h>w;
+                        if (uprightWake && android.os.Trace.isEnabled())
+                            android.os.Trace.setCounter("PadFlow.portraitHost",2);
                         sample=now;
                     } else {
-                        if (!preview.wake(down,now,state,id,current,started,lastY,host.getHeight())) return;
+                        if (!preview.wake(down,now,state,id,current,started,lastY,h)) return;
                         sample=preview.lastMove();
                     }
                 } catch (RuntimeException | LinkageError unsupported) { return; }
-                try { connect(current,sample); }
-                catch (Throwable failure) { fail(failure); }
+                try {
+                    boolean connected=connect(current,sample);
+                    if (uprightWake && android.os.Trace.isEnabled())
+                        android.os.Trace.setCounter("PadFlow.portraitHost",connected ? 3 : 4);
+                } catch (Throwable failure) { fail(failure); }
             }
         });
     }
