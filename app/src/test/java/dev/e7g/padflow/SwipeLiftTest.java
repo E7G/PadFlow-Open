@@ -3567,6 +3567,89 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void compactReleaseStaysContinuousAcrossTheRetreatRadius() {
+        for (int sign:new int[]{-1,1}) for (int gap:new int[]{55,56,57,80,132,146,165,190,271}) {
+            int end=600+269*sign;
+            int dx=Math.round(.4f*gap),dy=Math.round(.9165f*gap);
+            SwipeLift s=portraitStroke(600,end+sign*dx,1280-dy,true,116);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,250));
+            float x=s.tx+s.crop.pad,y=s.ty;
+            s.releaseAt(end,1280,289,false,false,sign<0);
+            if (sign<0) s.paceLeft(0,60,1,true);
+            else { s.paceReach(0,60,1); s.tuneReach(291,true); }
+            s.destination(true);
+            assertEquals(sign<0?0:1,s.corner);
+            assertFalse(s.leftClock());
+            assertEquals(SwipeLift.SHORT_MS,s.landingMs());
+            for (int i=0;i<=SwipeLift.SHORT_MS;i++) {
+                assertTrue(s.project(42,30,20,1000,1440,289+i));
+                float u=30+s.tx+s.crop.pad,v=20+s.ty;
+                if (i==0) {
+                    assertEquals("side "+sign+" gap "+gap,x,u,.001f);
+                    assertEquals(y,v,.001f);
+                }
+                assertTrue(sign*(u-x)>=-.001f && v<=y+.001f);
+                x=u; y=v;
+            }
+            assertEquals(sign<0?21:987,Math.round(x));
+            assertEquals(70,y,.01f);
+        }
+    }
+
+    @Test public void diagonalToleranceUsesDistanceToTheStrokeNotToItsEnd() {
+        for (int sign:new int[]{-1,1}) for (int endY:new int[]{1299,1305}) {
+            int end=600+sign*269;
+            SwipeLift s=portraitStroke(600,end+sign*52,1158,true,116);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,250));
+            s.releaseAt(end,endY,289,false,false,sign<0);
+            if (sign<0) s.paceLeft(0,60,1,true);
+            else { s.paceReach(0,60,1); s.tuneReach(291,true); }
+            s.destination(true);
+            assertEquals(sign<0?0:1,s.corner);
+            // Both releases are in the full lane. Only the second
+            // misses the 10.5 px perpendicular tolerance.
+            assertEquals(endY==1299,s.columnSeam() || s.rightSeam());
+        }
+    }
+
+    @Test public void alignedCorrectionDoesNotReachIntoTheSideOrUpperBands() {
+        for (int sign:new int[]{-1,1}) for (boolean side:new boolean[]{true,false}) {
+            int end=600+sign*(side ? 370 : 269);
+            int gap=side ? 90 : 150;
+            SwipeLift s=portraitStroke(600,end+sign*gap,side ? 1124 : 924,true,116);
+            s.pause(true);
+            assertTrue(s.project(42,0,0,1200,1920,250));
+            s.releaseAt(end,1280,289,false,false,sign<0);
+            if (sign<0) s.paceLeft(0,60,1,true);
+            else { s.paceReach(0,60,1); s.tuneReach(291,true); }
+            s.destination(true);
+            assertFalse(s.columnSeam() || s.rightSeam());
+        }
+    }
+
+    @Test public void longReleaseCorrectionNeedsOneQuietProjectedDiagonal() {
+        for (int sign:new int[]{-1,1}) for (int n=0;n<13;n++) {
+            int end=600+269*sign;
+            SwipeLift s=portraitStroke(600,end+sign*52,1158,true,116);
+            s.pause(true);
+            if (n!=0) assertTrue(s.project(42,0,0,1200,1920,213));
+            if (n==1) s.rejectWrite();
+            if (n==2) s.move(end+sign*44,1182,241);
+            int x=n==3 ? 600 : n==4 ? end+sign*40 : end;
+            s.releaseAt(x,n==5 ? 1130 : n==6 ? 1305 : 1280,n==7 ? 218 : 289,
+                    false,false,sign<0 && n!=8);
+            int rotation=n==9 ? 2 : 0;
+            if (sign<0) s.paceLeft(rotation,60,1,n!=10);
+            else { s.paceReach(rotation,60,1); s.tuneReach(291,n!=8 && n!=10); }
+            if (n==11) s.rejectWrite();
+            s.destination(n!=12);
+            assertFalse("side "+sign+" case "+n,s.columnSeam() || s.rightSeam());
+            if (n==3 || n==12) assertFalse(s.canBridge(42));
+        }
+    }
+
     @Test public void uprightSeamCannotReplaceADropVoteOrReviveAnOldPose() {
         for (int n=0;n<12;n++) {
             SwipeLift s=portraitStroke(600,323,1262,true);

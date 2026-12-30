@@ -1577,7 +1577,7 @@ final class SwipeLift {
             } else if (projectedReach && (landingMs==SHORT_MS || reachPaced || guardHeld)) {
                 float dx=leftGrip-reachLeft,dy=topGrip-reachTop;
                 if (closeProjection(dx,dy,guardHeld) ||
-                        (recents && rightSeam() && smallRetreat(-dx,dy))) {
+                        (recents && rightSeam() && dx<=0 && dy>=0)) {
                     // A continued thumb stroke has no frame at its UP-only
                     // offset. Start the landing at the submitted MOVE instead.
                     leftGrip=rolling || portraitHold ? reachLeft : Math.max(leftGrip,reachLeft);
@@ -1637,6 +1637,19 @@ final class SwipeLift {
                 factor<=.001f || !Float.isFinite(original)) return original;
         float radius=Math.min(cropWidth*.25f,Math.round(12*density)/factor);
         return original+(radius-original)*coverage;
+    }
+
+    // A stationary compact tile may have been submitted beyond the UP.
+    // Beyond the normal radius, accept only a correction along the same
+    // bottom-to-finger diagonal inside the central portrait lane. This
+    // selects a visual origin only; move() still consumes the actual UP.
+    private boolean alignedRetreat(float px,float py,float inward,float down,long elapsed) {
+        if (elapsed<STILL_MS || inward<=0 || down<=0 || x<radius || x>width-radius ||
+                y<=height*.5f || py>=height || (x<width*.5f)!=(px<width*.5f) ||
+                reach(px,py,origin,width,height,density)!=1) return false;
+        float run=Math.abs(px-origin),rise=height-py;
+        float cross=inward*rise-down*run,slop=6*density;
+        return cross*cross<=slop*slop*(run*run+rise*rise);
     }
 
     private boolean smallRetreat(float inward,float down) {
@@ -1929,12 +1942,13 @@ final class SwipeLift {
         boolean upright=greenLeft && side==0 && uprightColumn;
         boolean physical=upright && closeColumnSample(px,py);
         // A quiet UP can retreat farther than the 18 dp pacing tolerance.
-        // Keep the projected origin only within 32 dp on two retreating
-        // axes. A real MOVE invalidates compactHold until projected again.
+        // A larger correction also needs a full quiet interval and a
+        // matching diagonal. An intervening drag invalidates compactHold.
+        float inward=side==1 ? fromX-px : px-fromX,down=py-fromY;
         columnRetreat=(upright || (uprightColumn && side==1 && projectedReach)) &&
                 !held && !rolling && !close && !covered && compactHold &&
                 ready(time) && currentReach()==1 && mix==1 &&
-                smallRetreat(side==1 ? fromX-px : px-fromX,py-fromY);
+                (smallRetreat(inward,down) || alignedRetreat(px,py,inward,down,elapsed));
         boolean leftMove=greenLeft && side==0 && !held && !rolling && quick && compactHold &&
                 ready(time) && (physical || (!columnSample && closeStep(px,py) &&
                         (upright || LiftCue.compactLane(width,height,radius))));
