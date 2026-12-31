@@ -13,7 +13,18 @@ public class DockLaunchTest {
         assertFalse(DockLaunch.fixedCover(1,1920,1200,300,224,277));
         assertFalse(DockLaunch.fixedCover(1,1920,1199,280,0,277));
         assertFalse(DockLaunch.fixedCover(3,1920,1200,280,224,277));
-        assertFalse(DockLaunch.fixedCover(0,1200,1920,280,192,277));
+        assertFalse(DockLaunch.fixedCover(0,1200,1920,280,224,277));
+    }
+
+    @Test public void fixedCoverRequiresTheMeasuredUprightChild() {
+        assertTrue(DockLaunch.fixedCover(0,1200,1920,280,192,277));
+        assertFalse(DockLaunch.fixedCover(2,1200,1920,280,192,277));
+        assertFalse(DockLaunch.fixedCover(0,1200,1920,279,192,277));
+        assertFalse(DockLaunch.fixedCover(0,1200,1920,280,191,277));
+        assertFalse(DockLaunch.fixedCover(0,1200,1920,280,192,278));
+        assertFalse(DockLaunch.fixedCover(0,1201,1920,280,192,277));
+        assertFalse(DockLaunch.fixedCover(0,1200,1919,280,192,277));
+        assertFalse(DockLaunch.fixedCover(0,1920,1200,280,192,277));
     }
 
     @Test public void onlyFreshMatchedLandingsReplaceTheStartingWindow() {
