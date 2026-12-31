@@ -50,7 +50,10 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         return aperture.enclose(grid,card,global,bounds);
     }
 
-    void releaseGrid() { aperture.reset(); }
+    void releaseGrid() {
+        discardStage();
+        aperture.reset();
+    }
 
     private final Runnable revealCard,retireCard;
     boolean inOverlay() { return pinned!=null; }
@@ -293,6 +296,73 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         return image;
     }
 
+    // Until pin(), the thumbnail may still be changing its own mask.
+    // Draw that view as a whole, never the image underneath the mask.
+    // This child lives only in the same launcher root during the switch.
+    private final class StageFace extends View {
+        private final Matrix placement=new Matrix(global);
+        private final Rect cropBox=new Rect(tile);
+        private final android.graphics.Path mask=new android.graphics.Path();
+        private boolean drawn;
+
+        StageFace() {
+            super(thumb.getContext());
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            int x=Math.round(bounds.left), y=Math.round(bounds.top);
+            int w=Math.round(bounds.width()), h=Math.round(bounds.height());
+            layout(x,y,x+w,y+h);
+            float radius=12*getResources().getDisplayMetrics().density;
+            mask.addRoundRect(0,0,w,h,radius,radius,android.graphics.Path.Direction.CW);
+        }
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            if (staged!=this || pinned!=null || !canvas.isHardwareAccelerated() ||
+                    !thumb.isShown() || thumb.getRootView()!=root || chip.snapshot!=LiftSnapshot.this) return;
+            int save=canvas.save();
+            try {
+                canvas.clipPath(mask);
+                canvas.translate(-getLeft(),-getTop());
+                canvas.concat(placement);
+                canvas.clipRect(cropBox);
+                thumb.draw(canvas);
+                if (!drawn && android.os.Trace.isEnabled())
+                    android.os.Trace.setCounter("PadFlow.overviewFace",2);
+                drawn=true;
+            } finally { canvas.restoreToCount(save); }
+        }
+    }
+    private StageFace staged;
+    void discardStage() {
+        StageFace old=staged;
+        staged=null;
+        if (old!=null) ((ViewGroup)root).getOverlay().remove(old);
+    }
+    private static boolean skipFace(int reason) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.overviewFace",-reason);
+        return false;
+    }
+    boolean stageFace() {
+        if (staged!=null || pinned!=null || !aligned()) return skipFace(1);
+        if (!inputSlot() || !(root instanceof ViewGroup host) || !host.isHardwareAccelerated() ||
+                ValueAnimator.getDurationScale()!=1) return skipFace(2);
+        if (card.getTransitionAlpha()!=1 || thumb.getAlpha()!=1 ||
+                thumb.getTransitionAlpha()!=1) return skipFace(3);
+        if (!thumb.isShown() || thumb.getRootView()!=root || staleCard()) return skipFace(4);
+        try {
+            if (!mapFace()) return skipFace(6);
+            if (!DockLaunch.stageBounds(side,rotation,width,height,
+                            root.getResources().getDisplayMetrics().densityDpi,
+                            bounds.left,bounds.top,bounds.right,bounds.bottom)) return skipFace(7);
+            staged=new StageFace();
+            host.getOverlay().add(staged);
+            if (staged.isAttachedToWindow()) return true;
+        } catch (RuntimeException | LinkageError unavailable) {
+            discardStage();
+            return skipFace(8);
+        }
+        discardStage();
+        return skipFace(9);
+    }
+
     private View ghost;
     private DockLaunch pinned;
     private final Rect tile=new Rect();
@@ -311,15 +381,17 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 root.getDisplay().getRotation()!=rotation || !OverviewEntry.sameTask(card,id) ||
                 ValueAnimator.getDurationScale()!=1 || card.getTransitionAlpha()!=1 ||
                 thumb.getAlpha()!=1 || thumb.getTransitionAlpha()!=1) return false;
+        return mapFace() && launch.covers(id,rotation,SystemClock.elapsedRealtime(),
+                        bounds.left,bounds.top,bounds.right,bounds.bottom);
+    }
+
+    private boolean mapFace() {
         global.reset();
         thumb.transformMatrixToGlobal(global);
         root.transformMatrixToLocal(global);
         if (!thumb.getClipBounds(tile)) tile.set(0,0,thumb.getWidth(),thumb.getHeight());
         bounds.set(tile);
-        if (!global.isAffine() || !global.mapRect(bounds) ||
-                !launch.covers(id,rotation,SystemClock.elapsedRealtime(),
-                        bounds.left,bounds.top,bounds.right,bounds.bottom)) return false;
-        return true;
+        return global.isAffine() && global.mapRect(bounds);
     }
 
     // Keep only the existing thumbnail at the corner, not its TaskView.
@@ -346,6 +418,10 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             if (ghost==null) return false;
         }
         pinned=launch;
+        if (staged!=null) {
+            discardStage();
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.overviewFace",3);
+        }
         since=SystemClock.elapsedRealtimeNanos();
         draws=0;
         card.setTransitionAlpha(0);
@@ -755,7 +831,13 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
                 return true;
             }
             if (owns) {
-                if (!aligned() && !rebaseSerial()) reset();
+                if (!aligned()) {
+                    if (!rebaseSerial()) reset();
+                } else if (staged!=null) {
+                    if (!thumb.isShown() || thumb.getRootView()!=root || thumb.getAlpha()!=1 ||
+                            thumb.getTransitionAlpha()!=1 || card.getTransitionAlpha()!=1) reset();
+                    else if (thumb.isDirty()) staged.invalidate();
+                }
             } else if ((boolean)callMethod(callMethod(card,"getRecentsView"),"isGestureActive")) {
                 // Quickstep still owns the grid transforms. The actual live
                 // task is already projected at the corner in a separate layer.

@@ -2393,6 +2393,14 @@ final class SwipeEntry {
         if (quiet && !gridLost && (cutGrid==overview || cardRevealed) &&
                 overview.getTransitionAlpha()==(cutGrid==null ? 1 : 0) &&
                 overview.getAnimation()==null) {
+            if (cutGrid==overview && QUICK_GUIDE && snapshot.stageFace()) {
+                // Only the tile was exposed. Keep the pager cut if a
+                // serial rebase drops this tile before its replacement.
+                cardRevealed=false;
+                if (android.os.Trace.isEnabled())
+                    android.os.Trace.setCounter("PadFlow.overviewFace",1);
+                return;
+            }
             boolean clipped=snapshot.restrictGrid(overview);
             if (android.os.Trace.isEnabled())
                 android.os.Trace.setCounter("PadFlow.overviewClip",clipped ? 1 : 0);
@@ -2419,6 +2427,7 @@ final class SwipeEntry {
     private void releaseGrid(int reason) {
         View v=cutGrid;
         if (v==null) return;
+        snapshot.discardStage();
         cutGrid=null;
         hiddenSide=-1;
         cutObserved=false;

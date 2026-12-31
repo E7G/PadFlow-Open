@@ -123,6 +123,17 @@ final class DockLaunch {
                 Math.round(w)==expected && Math.round(h)==COVER_HEIGHT;
     }
 
+    // Before a launch receipt exists, accept only the measured corner
+    // footprint, with the same edge rounding tolerance as covers().
+    static boolean stageBounds(int side,int turn,int sw,int sh,int densityDpi,
+                               float l,float t,float r,float b) {
+        int w=coverWidth(turn,sw,sh);
+        if (w==0 || !isCorner(side) || densityDpi!=280) return false;
+        int x=side==0 ? 21 : sw-21-w;
+        return Math.abs(l-x)<=2 && Math.abs(t-70)<=2 &&
+                Math.abs(r-x-w)<=2 && Math.abs(b-70-COVER_HEIGHT)<=2;
+    }
+
     boolean coverSlot(int id,int turn,int sw,int sh,int side,long now) {
         return id==task && task>=0 && rotation==turn && freshForCover(now) &&
                 coverBounds(side,turn,sw,sh,toX,toY,width*toScale,height*toScale);

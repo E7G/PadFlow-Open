@@ -6,6 +6,21 @@ import static org.junit.Assert.*;
 public class DockLaunchTest {
     private final DockLaunch right=new DockLaunch(73,1,1920,1200,1.75f,601,156,718,888,1,1000);
 
+    @Test public void stagedFaceRequiresEveryEdgeOfTheMeasuredCorner() {
+        for (int turn=0;turn<=1;turn++) for (int side=0;side<=1;side++) {
+            int sw=turn==0 ? 1200 : 1920, sh=3120-sw, w=turn==0 ? 192 : 224;
+            int l=side==0 ? 21 : sw-21-w;
+            assertTrue(DockLaunch.stageBounds(side,turn,sw,sh,280,l-2,72,l+w+2,345));
+            assertFalse(DockLaunch.stageBounds(1-side,turn,sw,sh,280,l,70,l+w,347));
+            assertFalse(DockLaunch.stageBounds(side,turn,sw,sh,280,l,70,l+w+3,347));
+            assertFalse(DockLaunch.stageBounds(side,turn,sw,sh,280,l,70,l+w,350));
+            assertFalse(DockLaunch.stageBounds(side,turn,sw,sh,280,Float.NaN,70,l+w,347));
+            assertFalse(DockLaunch.stageBounds(side,turn,sw,sh,300,l,70,l+w,347));
+            assertFalse(DockLaunch.stageBounds(side,turn+2,sw,sh,280,l,70,l+w,347));
+            assertFalse(DockLaunch.stageBounds(-1,turn,sw,sh,280,l,70,l+w,347));
+        }
+    }
+
     @Test public void fixedCoverRequiresTheExactLandscapeChild() {
         assertTrue(DockLaunch.fixedCover(1,1920,1200,280,224,277));
         assertFalse(DockLaunch.fixedCover(1,1920,1200,280,223,277));

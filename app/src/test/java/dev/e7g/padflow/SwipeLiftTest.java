@@ -41,6 +41,31 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void uprightPreviewPromotesWithoutAOneFrameGridAtTheFractionalLatch() {
+        for (int direction:new int[]{-1,1}) {
+            int side=direction<0 ? 0 : 1;
+            SwipeLift s=portraitStroke(600,600+direction*245,1337,true,159);
+            assertTrue(s.project(42,0,0,1200,1920,160));
+            assertEquals(207,s.nearGridUntil(0,161));
+            s.move(600+direction*257,1308,168);
+            assertEquals(-1,s.corner); // no earlier pickup or pause
+            assertEquals(207,s.carryGridUntil(0,169));
+            assertTrue(s.project(42,0,0,1200,1920,170));
+            assertEquals(0,s.carryGridUntil(0,171));
+            assertEquals(207,s.nearGridUntil(0,171));
+            assertFalse(s.cutOverview(42,0,side,-1));
+            assertFalse(s.ready(171));
+            s.move(600+direction*269,1280,176);
+            assertEquals(side,s.corner);
+            assertTrue(s.project(42,0,0,1200,1920,177));
+            assertTrue(s.cutOverview(42,0,side,-1));
+            s.move(600+direction*240,1345,180);
+            assertEquals(-1,s.corner);
+            assertFalse(s.cutOverview(42,0,side,side));
+            assertEquals(0,s.carryGridUntil(0,181));
+        }
+    }
+
     @Test public void uprightPreviewRelinquishesOnRetreatOrLostWrite() {
         for (int n=0;n<5;n++) {
             SwipeLift s=portraitStroke(600,845,1337,true,159);
