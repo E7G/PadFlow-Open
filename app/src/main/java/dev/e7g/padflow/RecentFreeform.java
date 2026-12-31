@@ -283,8 +283,8 @@ final class RecentFreeform implements View.OnClickListener {
                 Object stable=callMethod(manager,"getCurrentStableState");
                 Object config=getObjectField(manager,"mConfig");
                 Object animation=getObjectField(config,"currentAnimation");
-                if (state==normal && stable==normal &&
-                        !(animation instanceof AnimatorSet set && set.isStarted())) {
+                if (OverviewGate.tailGuard(state==normal,stable==normal,
+                        animation instanceof AnimatorSet set && set.isStarted())) {
                     android.util.Log.d("PadFlowLift","overview tail guard");
                     hideFinishedOverview(manager,recents);
                 }

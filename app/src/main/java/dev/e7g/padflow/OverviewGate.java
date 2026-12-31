@@ -8,6 +8,10 @@ import android.os.SystemClock;
 
 /** A card is pooled by Quickstep. Never send a click to a task from a previous binding. */
 final class OverviewGate {
+    static boolean tailGuard(boolean currentNormal,boolean stableNormal,boolean animationRunning) {
+        return currentNormal && stableNormal && !animationRunning;
+    }
+
     // Bind each zero-argument query independently. A pooled card, the
     // split controller and the gesture's target can all change between reads.
     static final class Query {

@@ -4,6 +4,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void tailGuardOnlyRunsAfterStableNormalWithoutAnimation() {
+        assertTrue(OverviewGate.tailGuard(true,true,false));
+        assertFalse(OverviewGate.tailGuard(false,true,false));
+        assertFalse(OverviewGate.tailGuard(true,false,false));
+        assertFalse(OverviewGate.tailGuard(true,true,true));
+    }
+
     @Test public void gestureSeesThroughFreeformsToOneOpaqueFullscreenRoot() {
         assertEquals(0,OverviewGate.gestureLayer(0,0,0,5,1,true,false,false));
         assertEquals(1,OverviewGate.gestureLayer(0,0,0,1,1,true,false,false));
