@@ -60,10 +60,10 @@ final class HeadsUpPull {
         Class<?> helper=findClass("com.android.systemui.statusbar.notification.headsup.HeadsUpTouchHelper",loader);
         findField(helper,"mPickedChild");
         findField(helper,"mTouchingHeadsUpView");
-        prepareMembers(helper,loader);
-        try { installShadeTail(loader); }
+        if (!HostProfile.phone()) prepareMembers(helper,loader);
+        if (!HostProfile.phone()) try { installShadeTail(loader); }
         catch (Throwable unavailable) { /* no layout coalescing */ }
-        try { installExit(loader); }
+        if (!HostProfile.phone()) try { installExit(loader); }
         catch (Throwable unavailable) { /* keep the normal host exit */ }
         findAndHookMethod(panel,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -128,12 +128,12 @@ final class HeadsUpPull {
                     hit.inset(hit.width()/6,0);
                     if (!hit.contains((int)e.getRawX(),(int)e.getRawY())) return;
                     Object manager=getObjectField(h,"mHeadsUpManager");
-                    Object entry=callMethod(manager,"getHeadsUpEntry",getObjectField(row,"mKey"));
+                    Object entry=callMethod(manager,"getHeadsUpEntry",NotificationWindow.rowKey(row));
                     if (entry==null || SystemClock.elapsedRealtime()<getLongField(entry,"mPostTime")) return;
                     View parent=row;
                     while (!panel.isInstance(parent) && parent.getParent() instanceof View v) parent=v;
                     if (!panel.isInstance(parent)) return;
-                    Object adapter=getObjectField(row,"mEntryAdapter");
+                    Object adapter=NotificationWindow.binding(row);
                     PendingIntent action=target(row,adapter);
                     if (action==null) return;
                     active=new Pull((ViewGroup)parent,row,adapter,action,e,height,manager,entry);
@@ -248,7 +248,7 @@ final class HeadsUpPull {
                         return;
                     if (EntryPolicy.coverOwnsExit(false,p.args[0]==current.endingEntry,
                             getObjectField(p.args[0],"row")==current.row,
-                            getObjectField(current.row,"mEntryAdapter")==current.adapter,
+                            NotificationWindow.binding(current.row)==current.adapter,
                             !getBooleanField(view,"mIsExpanded") && !getBooleanField(view,"mWillExpand"),
                             queue.containsKey(current.row),
                             flying!=null && flying==current.endingCover && flying.valid())) {
@@ -278,7 +278,7 @@ final class HeadsUpPull {
     }
 
     private static PendingIntent target(View row,Object adapter) {
-        return adapter==null ? null : NotificationWindow.target(row.getContext(),callMethod(adapter,"getSbn"));
+        return adapter==null ? null : NotificationWindow.target(row.getContext(),NotificationWindow.notification(adapter));
     }
 
     private final class Pull implements Runnable {
@@ -326,7 +326,7 @@ final class HeadsUpPull {
             speed.addMovement(e);
             // One asynchronous geometry lookup for a qualified DOWN. It
             // cannot move a task and carries no pending intent or row.
-            hint=handoff.predictPull(rotation,panel.getWidth(),panel.getHeight(),d);
+            hint=HostProfile.phone() ? null : handoff.predictPull(rotation,panel.getWidth(),panel.getHeight(),d);
             readyMs=SystemClock.uptimeMillis()-down;
         }
 
@@ -440,7 +440,7 @@ final class HeadsUpPull {
                         if (animate) {
                             PullCover next=cover;
                             EntryPolicy.Dispatch gate=new EntryPolicy.Dispatch(SystemClock.elapsedRealtime());
-                            sent=launch.submit(row.getContext(),action,gate,delivered->{
+                            sent=launch.submit(row,action,gate,delivered->{
                                 if (flying!=next) return;
                                 if (delivered) exit.confirm();
                                 else next.close();
@@ -464,7 +464,7 @@ final class HeadsUpPull {
                             // Never perform the send IPC or collapse a panel
                             // on this dispatch, even when no cover was built.
                             EntryPolicy.Dispatch ticket=bare.begin(SystemClock.elapsedRealtime());
-                            sent=launch.submit(row.getContext(),action,ticket,delivered->{
+                            sent=launch.submit(row,action,ticket,delivered->{
                                 if (!bare.finish(ticket,delivered,SystemClock.elapsedRealtime())) return;
                                 try {
                                     if (eligible(row) && row.getDisplay().getRotation()==rotation)
@@ -492,7 +492,7 @@ final class HeadsUpPull {
             if (!blocked) {
                 Matrix live=row.getAnimationMatrix();
                 if ((displaced ? !stretch.equals(live) : live!=null) ||
-                        row.getAnimation()!=null || adapter!=getObjectField(row,"mEntryAdapter") ||
+                        row.getAnimation()!=null || adapter!=NotificationWindow.binding(row) ||
                         (cover!=null && (!cover.valid() || posted!=getLongField(entry,"mPostTime")))) {
                     resetStretch();
                     clearCover();
@@ -577,8 +577,8 @@ final class HeadsUpPull {
         }
 
         boolean samePost() {
-            return adapter==getObjectField(row,"mEntryAdapter") &&
-                    entry==callMethod(manager,"getHeadsUpEntry",getObjectField(row,"mKey")) &&
+            return adapter==NotificationWindow.binding(row) &&
+                    entry==callMethod(manager,"getHeadsUpEntry",NotificationWindow.rowKey(row)) &&
                     posted==getLongField(entry,"mPostTime");
         }
 
@@ -604,7 +604,7 @@ final class HeadsUpPull {
             if (next==null) return;
             try {
                 if (!row.isAttachedToWindow() || !getBooleanField(row,"mIsHeadsUp") ||
-                        adapter!=getObjectField(row,"mEntryAdapter") || posted!=getLongField(entry,"mPostTime") ||
+                        adapter!=NotificationWindow.binding(row) || posted!=getLongField(entry,"mPostTime") ||
                         row.getTransitionAlpha()!=(hidden ? 0 : 1) || row.getAnimation()!=null) {
                     next.close();
                 } else if (exit.take(phase)) {
@@ -641,7 +641,7 @@ final class HeadsUpPull {
                 }
                 boolean removed;
                 try {
-                    removed=Boolean.TRUE.equals(end.invoke(manager,getObjectField(row,"mKey"),"PadFlow",true));
+                    removed=Boolean.TRUE.equals(end.invoke(manager,NotificationWindow.rowKey(row),"PadFlow",true));
                 } finally {
                     if (ending==this) ending=null;
                     endingEntry=null;
@@ -707,7 +707,7 @@ final class HeadsUpPull {
                 try {
                     if (!row.isShown() || row.getDisplay()==null || row.getDisplay().getRotation()!=rotation ||
                             row.getAnimation()!=null || !stretch.equals(row.getAnimationMatrix()) ||
-                            adapter!=getObjectField(row,"mEntryAdapter") || !getBooleanField(row,"mIsHeadsUp") ||
+                            adapter!=NotificationWindow.binding(row) || !getBooleanField(row,"mIsHeadsUp") ||
                             posted!=getLongField(entry,"mPostTime") || (cover!=null && !cover.valid())) {
                         stopReturn(); return;
                     }

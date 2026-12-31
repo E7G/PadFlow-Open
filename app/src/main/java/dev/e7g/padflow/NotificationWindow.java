@@ -81,7 +81,7 @@ final class NotificationWindow {
                 if (owner.isInstance(candidate)) scheduleRow((View)candidate);
             }
         };
-        for (String method:new String[]{"onAttachedToWindow","setEntryAdapter","setOnKeyguard","setUserExpanded"})
+        for (String method:new String[]{"onAttachedToWindow",HostProfile.phone() ? "onNotificationUpdated" : "setEntryAdapter","setOnKeyguard","setUserExpanded"})
             XposedBridge.hookAllMethods(owner,method,update);
         XposedBridge.hookAllMethods(content,"setExpandedChild",update);
         XposedBridge.hookAllMethods(wrapper,"onContentUpdated",update);
@@ -136,10 +136,23 @@ final class NotificationWindow {
         return header;
     }
 
+    // Android 15 binds NotificationEntry directly; newer builds use an adapter.
+    static Object binding(View row) {
+        return getObjectField(row,HostProfile.phone() ? "mEntry" : "mEntryAdapter");
+    }
+
+    static Object notification(Object binding) {
+        return HostProfile.phone() ? getObjectField(binding,"mSbn") : callMethod(binding,"getSbn");
+    }
+
+    static Object rowKey(View row) {
+        return getObjectField(HostProfile.phone() ? binding(row) : row,"mKey");
+    }
+
     private static StatusBarNotification current(View owner,boolean panel) {
-        Object source=panel ? owner : getObjectField(owner,"mEntryAdapter");
+        Object source=panel ? owner : binding(owner);
         if (source==null) return null;
-        Object entry=panel ? getObjectField(source,"mSbn") : callMethod(source,"getSbn");
+        Object entry=panel ? getObjectField(source,"mSbn") : notification(source);
         return entry instanceof StatusBarNotification item ? item : null;
     }
 
@@ -261,7 +274,7 @@ final class NotificationWindow {
                     return;
                 }
                 if (!tap.take(SystemClock.uptimeMillis())) return;
-                prepare(this,getHeight(),null).sendFromPanel(getContext(),checked);
+                prepare(this,getHeight(),null).sendFromPanel(row,checked);
             } catch (Throwable unavailable) {
                 Toast.makeText(getContext(),"此通知暂时无法以小窗打开",Toast.LENGTH_SHORT).show();
             }
@@ -337,9 +350,33 @@ final class NotificationWindow {
     }
 
     record Launch(Rect destination,Bundle options,SideBridge.Pull pull) {
+        // Use the same SystemUI starter as the row's own NotificationClicker.
+        // Never grant background privileges or change keyguard policy. No fallback
+        // send on failure: an accepted native request must only run once.
+        private void phoneClick(View source,PendingIntent action) {
+            View row=source;
+            while (row!=null && !row.getClass().getName().equals(
+                    "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow"))
+                row=row.getParent() instanceof View v ? v : null;
+            if (row==null || !row.isAttachedToWindow() || row.getDisplay()==null ||
+                    row.getDisplay().getDisplayId()!=0 || getBooleanField(row,"mShowingPublic") ||
+                    !action.equals(target(row.getContext(),current(row,false))))
+                throw new IllegalStateException();
+            Object click=getObjectField(row,"mOnClickListener");
+            if (click==null || !click.getClass().getName().equals(
+                    "com.android.systemui.statusbar.notification.NotificationClicker"))
+                throw new IllegalStateException();
+            Object starter=getObjectField(getObjectField(click,"mNotificationActivityStarter"),"mActivityStarter");
+            callMethod(starter,"startPendingIntentWithoutDismissing",action,false,null,null,null,options);
+        }
+
         @android.annotation.SuppressLint("WrongConstant") // SystemUI's hidden statusbar service
-        private void sendFromPanel(Context ctx,PendingIntent action) throws PendingIntent.CanceledException {
-            try { action.send(ctx,0,null,null,null,null,options); }
+        private void sendFromPanel(View source,PendingIntent action) throws PendingIntent.CanceledException {
+            Context ctx=source.getContext();
+            try {
+                if (HostProfile.phone()) phoneClick(source,action);
+                else action.send(ctx,0,null,null,null,null,options);
+            }
             catch (PendingIntent.CanceledException | RuntimeException failure) {
                 if (pull!=null) pull.cancel();
                 throw failure;
@@ -350,8 +387,18 @@ final class NotificationWindow {
 
         // Pinned row only. The shade was already collapsed, so never close
         // a panel the user may have opened while waiting for delivery.
-        boolean submit(Context ctx,PendingIntent action,EntryPolicy.Dispatch gate,Consumer<Boolean> result) {
+        boolean submit(View source,PendingIntent action,EntryPolicy.Dispatch gate,Consumer<Boolean> result) {
+            Context ctx=source.getContext();
             Handler main=new Handler(Looper.getMainLooper());
+            if (HostProfile.phone()) {
+                if (Looper.myLooper()!=Looper.getMainLooper() || !gate.take(SystemClock.elapsedRealtime()))
+                    return false;
+                try {
+                    phoneClick(source,action);
+                    main.post(()->result.accept(true));
+                    return true;
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); return false; }
+            }
             try {
                 sender.execute(()->{
                     boolean sent=false;
@@ -406,11 +453,13 @@ final class NotificationWindow {
             }
         }
         // Snapshot only once. Late results must not retarget a flying cover.
-        boolean automatic=gesture && SideLanding.systemPlacement(
+        boolean automatic=!HostProfile.phone() && gesture && SideLanding.systemPlacement(
                 pull==null ? null : pull.placement,paired,reused);
         Rect destination=automatic ? null : new Rect(x,y,x+w,y+h);
-        ActivityOptions launch=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height)
-                .setPendingIntentBackgroundActivityStartMode(
+        ActivityOptions launch=ActivityOptions.makeClipRevealAnimation(source,0,0,source.getWidth(),height);
+        // API 35: keep platform launch policy; never request an unrestricted grant.
+        if (android.os.Build.VERSION.SDK_INT>=36)
+            launch.setPendingIntentBackgroundActivityStartMode(
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE);
         if (destination!=null) launch.setLaunchBounds(destination);
         Bundle options=launch.toBundle();

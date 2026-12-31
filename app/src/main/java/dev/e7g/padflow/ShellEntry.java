@@ -62,11 +62,46 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             }
         });
         XposedBridge.log("PadFlow: phone shortcut ready");
+        // This Launcher3 routes FLOATING to a secondary display while the
+        // native FREE_FORM factory is compiled out. Keep the original menu
+        // and eligibility; substitute only its single eligible shortcut.
+        String factory="com.android.quickstep.TaskShortcutFactory";
+        Class<?> shortcuts=findClass(factory,loader);
+        Class<?> floating=findClass(factory+"$FloatingSystemShortcut",loader);
+        Class<?> nativeItem=findClass(factory+"$FreeformSystemShortcut",loader);
+        Class<?> events=findClass("com.android.launcher3.logging.StatsLogManager$LauncherEvent",loader);
+        findAndHookMethod(factory+"$6",loader,"getShortcuts",
+                "com.android.quickstep.views.RecentsViewContainer","com.android.quickstep.views.TaskContainer",
+                new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || !(p.getResult() instanceof java.util.List<?> items) ||
+                        items.size()!=1 || !floating.isInstance(items.get(0)) ||
+                        !(p.args[0] instanceof android.app.Activity owner) || owner.isDestroyed() ||
+                        owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0) return;
+                try {
+                    if (p.thisObject!=getStaticObjectField(shortcuts,"FLOATING") ||
+                            (boolean)callMethod(getStaticObjectField(shortcuts,"FREE_FORM"),
+                                    "isAvailable",owner)) return;
+                    Object task=callMethod(p.args[1],"getTask");
+                    Object key=getObjectField(task,"key");
+                    if (getIntField(key,"id")<0 || getIntField(key,"userId")!=0 ||
+                            getIntField(key,"displayId")!=0 || getIntField(key,"windowingMode")!=1 ||
+                            !getBooleanField(task,"isDockable") || taskLocked(owner,null)) return;
+                    Object old=items.get(0);
+                    Object item=newInstance(nativeItem,getIntField(old,"mIconResId"),
+                            getIntField(old,"mLabelResId"),owner,p.args[1],
+                            getStaticObjectField(events,"LAUNCHER_SYSTEM_SHORTCUT_FREE_FORM_TAP"));
+                    p.setResult(java.util.Collections.singletonList(item));
+                } catch (Throwable unavailable) { report(unavailable); }
+            }
+        });
     }
 
     @Override public void handleLoadPackage(LoadPackageParam p) {
         if (!HostProfile.supported(Build.VERSION.SDK_INT,Build.DEVICE) || !p.packageName.equals(p.processName)) return;
         if (phone() && HOME.equals(p.packageName)) {
+            try { new PhoneSwipe().install(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
             try { phoneShortcut(p.classLoader); }
             catch (Throwable missing) { report(missing); }
             return;
@@ -88,7 +123,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             try { installRecentsFocus(p.classLoader); }
             catch (Throwable missing) { report(missing); }
         }
-        if (!phone()) try { NotificationWindow.install(p.classLoader,handoff); }
+        try { NotificationWindow.install(p.classLoader,handoff); }
         catch (Throwable missing) { report(missing); }
         try {
             caption=new FullCaption(bars,bubbleEdge,slots,windows,handoff.arrivals);

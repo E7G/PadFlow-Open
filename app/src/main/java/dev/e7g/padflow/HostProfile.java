@@ -16,6 +16,19 @@ final class HostProfile {
         return chiron(android.os.Build.VERSION.SDK_INT,android.os.Build.DEVICE);
     }
 
+    static boolean returnRotation(int from,int home) {
+        return from>=0 && from<=3 && (from==home || ((from&1)!=0 && home==0));
+    }
+
+    // Phone gesture navigation: leave the assistant corners, quick switch,
+    // straight-up Home and long Overview holds to the launcher.
+    static boolean diagonal(float startX,float bottom,float dx,float up,float width,float d,long ms) {
+        float across=Math.abs(dx);
+        return d>0 && width>0 && startX>=width*.21f && startX<=width*.79f &&
+                bottom>=0 && bottom<=32*d && ms>=0 && ms<=650 &&
+                across>=62*d && up>=104*d && across>=up*.39f && across<=up*.94f;
+    }
+
     static boolean retiredPicker(boolean sameOwner,boolean samePicker,boolean focused,
                                  boolean visible,boolean requested) {
         return sameOwner && samePicker && !focused && !visible && !requested;

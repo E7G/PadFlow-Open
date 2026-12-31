@@ -4,6 +4,25 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void allowPortraitHomeAfterLandscapeTaskButNotAnArbitraryRotation() {
+        for (int from=-1;from<=4;from++) for (int home=0;home<4;home++)
+            assertEquals(from==home || (home==0 && (from==1 || from==3)),
+                    HostProfile.returnRotation(from,home));
+    }
+
+    @Test public void shortDiagonalsLeaveOrdinaryNavigationAlone() {
+        for (int sign:new int[]{-1,1}) {
+            assertTrue(HostProfile.diagonal(540,8,sign*283,460,1080,2.5f,190));
+            assertTrue(HostProfile.diagonal(1080,8,sign*180,302,2160,2.5f,120));
+            assertFalse(HostProfile.diagonal(540,8,sign*283,460,1080,2.5f,700));
+            assertFalse(HostProfile.diagonal(540,8,sign*283,800,1080,2.5f,220));
+            assertFalse(HostProfile.diagonal(540,8,sign*480,320,1080,2.5f,220));
+            assertFalse(HostProfile.diagonal(540,88,sign*283,460,1080,2.5f,220));
+            assertFalse(HostProfile.diagonal(12,8,sign*283,460,1080,2.5f,220));
+            assertFalse(HostProfile.diagonal(540,8,sign*156,247,1080,2.5f,100));
+        }
+    }
+
     @Test public void onlyTheSameInvisibleRetiredPickerMaySkipTeardown() {
         for (int i=0;i<32;i++) {
             assertEquals(i==3,HostProfile.retiredPicker((i&1)!=0,(i&2)!=0,(i&4)!=0,
