@@ -284,8 +284,10 @@ final class RecentFreeform implements View.OnClickListener {
                 Object config=getObjectField(manager,"mConfig");
                 Object animation=getObjectField(config,"currentAnimation");
                 if (state==normal && stable==normal &&
-                        !(animation instanceof AnimatorSet set && set.isStarted()))
+                        !(animation instanceof AnimatorSet set && set.isStarted())) {
+                    android.util.Log.d("PadFlowLift","overview tail guard");
                     hideFinishedOverview(manager,recents);
+                }
             } catch (Throwable ignored) { /* stock state remains the fallback */ }
         });
         // This hides only the view, not its launcher window. No
