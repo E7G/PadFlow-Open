@@ -47,7 +47,12 @@ final class RemoteDock {
     private static WeakReference<LiftSnapshot> landing=new WeakReference<>(null);
 
     static void pin(DockLaunch launch,LiftSnapshot cover) {
-        if (cover!=null && current(launch) && cover.pin(launch)) landing=new WeakReference<>(cover);
+        if (cover==null) LiftSnapshot.coverStep(-1);
+        else if (!current(launch)) LiftSnapshot.coverStep(-2);
+        else if (cover.pin(launch)) {
+            landing=new WeakReference<>(cover);
+            LiftSnapshot.coverStep(2);
+        } else LiftSnapshot.coverStep(-3);
     }
 
     private static void supersede() {

@@ -112,6 +112,35 @@ final class LiftBarrier implements Runnable {
         return 550-(now-start);
     }
 
+    // One host layout before the request, one after a covered submission.
+    // A bind, timeout or superseding request cannot renew either allowance.
+    static final class SerialLayout {
+        private final int task;
+        private final long start,generation;
+        private boolean spent;
+        private DockLaunch submitted;
+
+        SerialLayout(int task,long start,long generation) {
+            this.task=task; this.start=start; this.generation=generation;
+        }
+
+        void submit(DockLaunch launch) {
+            if (submitted==null && launch!=null && launch.task==task) {
+                submitted=launch;
+                spent=false;
+            }
+        }
+
+        DockLaunch submitted() { return submitted; }
+
+        boolean take(int id,long current,long now,boolean busy,boolean pending) {
+            if (spent) return false;
+            spent=true;
+            return current==generation && remaining(task,id,start,now,busy)>0 &&
+                    (submitted==null || pending);
+        }
+    }
+
     // A cold rebind can retire the aligned thumbnail before open().
     // Never borrow a new gesture's root, controller or timeout.
     static boolean serialGap(long start,long now,long generation,long current,

@@ -202,32 +202,59 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (card!=null && !owns && observer!=null && observer.isAlive() &&
                 root.isHardwareAccelerated()) alignmentCommit=wake;
     }
-    private long serialStart,serialGeneration;
+    private LiftBarrier.SerialLayout serial;
     private static int corrected;
 
     void observeSerial(long start,long generation) {
         if (card!=null && DockLaunch.isCorner(side) && DockLaunch.coverWidth(rotation,width,height)>0) {
-            serialStart=start;
-            serialGeneration=generation;
+            serial=new LiftBarrier.SerialLayout(id,start,generation);
         }
     }
 
-    // A first grid layout can reapply the task's persistent scale or
-    // translation after alignment, before Quickstep finishes. Rebase once
-    // inside the same pre-draw, not on a later open callback. Never fight
-    // a new clip, new gesture, dismissal or a live/locked thumbnail.
+    void submitted(RecentFreeform request,DockLaunch launch) {
+        if (serial==null || pinned!=null || staged==null || input==null || listening ||
+                preparedFor!=request || !RemoteDock.current(launch)) return;
+        serial.submit(launch);
+        // The host already finished its switch. Never re-register its
+        // old frame receipt inside a post-submit geometry correction.
+        draw=null;
+        finish=null;
+    }
+
+    // Cold layout can rewrite the scale both before finish and during
+    // the asynchronous launch. Correct at most once in each phase,
+    // only with intact clips and the original static card.
     private boolean rebaseSerial() {
-        long start=serialStart;
-        serialStart=0;
-        if (start<=0 || serialGeneration!=RemoteDock.generation() ||
-                !frame.intact() || !clip.intact() || chip.snapshot!=this ||
-                LiftBarrier.remaining(id,id,start,SystemClock.uptimeMillis(),
-                        chip.drag.moving() || chip.bridge!=null || card.getAnimation()!=null)==0 ||
-                !chip.swipeReady(id) || ValueAnimator.getDurationScale()!=1 ||
-                visibleImage()==null) return false;
+        if (serial==null || !frame.intact() || !clip.intact() || chip.snapshot!=this) return false;
+        DockLaunch launch=serial.submitted();
+        if (!serial.take(id,RemoteDock.generation(),SystemClock.uptimeMillis(),
+                chip.drag.moving() || chip.bridge!=null || card.getAnimation()!=null,
+                launch!=null && staged!=null && preparedFor!=null && input!=null &&
+                        RemoteDock.current(launch) && launch.fresh(SystemClock.elapsedRealtime()))) {
+            coverStep(-16);
+            return false;
+        }
+        // finishRecentsAnimation may have released the controller before
+        // focus comes back. Only the already submitted request may use
+        // the same finishing-state check as RecentFreeform.open().
+        if (!chip.swipeReady(id)) {
+            if (launch==null || !chip.swipeReady(id,true)) {
+                coverStep(-17);
+                return false;
+            }
+            coverStep(7);
+        }
+        if (ValueAnimator.getDurationScale()!=1 || visibleImage()==null) {
+            coverStep(-18);
+            return false;
+        }
         releaseAlignment();
         align();
-        if (card==null || !aligned()) return false;
+        if (card==null || !aligned()) { coverStep(-19); return false; }
+        if (launch!=null) {
+            if (staged==null || !readyToCover(launch)) { coverStep(-20); return false; }
+            coverStep(5);
+        }
         if (corrected++<4) android.util.Log.d("PadFlowLift","serial tile rebased before draw");
         return true;
     }
@@ -396,7 +423,11 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     // Keep only the existing thumbnail at the corner, not its TaskView.
     boolean pin(DockLaunch launch) {
-        if (!readyToCover(launch)) return false;
+        if (!readyToCover(launch)) {
+            if (android.os.Trace.isEnabled()) coverStep(!aligned() ? -4 :
+                    !thumb.isShown() ? -5 : staleCard() ? -6 : -7);
+            return false;
+        }
         ViewGroup host=(ViewGroup)root;
         Class<?> type=findClass("android.view.GhostView",null);
         if (callStaticMethod(type,"getGhost",thumb)!=null) return false;
@@ -418,6 +449,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             if (ghost==null) return false;
         }
         pinned=launch;
+        serial=null;
         if (staged!=null) {
             discardStage();
             if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.overviewFace",3);
@@ -605,9 +637,13 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         } catch (RuntimeException | LinkageError unavailable) { stopListening(); }
     }
 
+    static void coverStep(int phase) {
+        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.coverStep",phase);
+    }
     void listen(RecentFreeform request,DockLaunch launch) {
         if (launch!=pinned || launch==null || listening || ghost==null || !inputSlot() ||
                 !launch.coverSlot(id,rotation,width,height,side,SystemClock.elapsedRealtime())) return;
+        coverStep(3);
         android.view.AttachedSurfaceControl parent=root.getRootSurfaceControl();
         if (parent==null) return;
         int x=Math.round(launch.toX),y=Math.round(launch.toY);
@@ -818,6 +854,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         if (card==null) return true;
         try {
             if (staleCard()) {
+                coverStep(-10);
                 reset(); return true;
             }
             if (pinned!=null) {
@@ -827,15 +864,20 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             }
             if ((boolean)callMethod(card,"isRunningTask") && !getBooleanField(card,"shouldShowScreenshot")
                     && !modelShowsScreenshot()) {
-                if (owns) reset(); else frame.reset();
+                if (owns) { coverStep(-11); reset(); } else frame.reset();
                 return true;
             }
             if (owns) {
                 if (!aligned()) {
-                    if (!rebaseSerial()) reset();
+                    coverStep(!frame.intact() || !clip.intact() ? -12 :
+                            serial==null ? -13 : serial.submitted()!=null ? 6 : 4);
+                    if (!rebaseSerial()) { coverStep(-14); reset(); }
                 } else if (staged!=null) {
                     if (!thumb.isShown() || thumb.getRootView()!=root || thumb.getAlpha()!=1 ||
-                            thumb.getTransitionAlpha()!=1 || card.getTransitionAlpha()!=1) reset();
+                            thumb.getTransitionAlpha()!=1 || card.getTransitionAlpha()!=1) {
+                        coverStep(-15);
+                        reset();
+                    }
                     else if (thumb.isDirty()) staged.invalidate();
                 }
             } else if ((boolean)callMethod(callMethod(card,"getRecentsView"),"isGestureActive")) {
@@ -965,7 +1007,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
             catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
         }
         removeGhost(faded);
-        serialStart=0;
+        serial=null;
         releaseAlignment();
         if (chip.snapshot==this) { chip.snapshot=null; chip.display(); }
         chip=null; card=null; thumb=root=null; observer=null;

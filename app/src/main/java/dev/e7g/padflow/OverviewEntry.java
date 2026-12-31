@@ -727,8 +727,9 @@ final class OverviewEntry {
             return ready;
         }
 
-        boolean swipeReady(int task) {
-            return gate.boundTo(task) && !busy() && interactive(card,false);
+        boolean swipeReady(int task) { return swipeReady(task,false); }
+        boolean swipeReady(int task,boolean finishing) {
+            return gate.boundTo(task) && !busy() && interactive(card,finishing);
         }
 
         // After Quickstep has settled it can still be winding down the live

@@ -88,6 +88,33 @@ public class LiftBarrierTest {
         assertFalse(next.credit(frame,1,129));
     }
 
+    private DockLaunch coldLaunch() {
+        return new DockLaunch(42,0,1200,1920,1.75f,241,443,718,1033,0,330);
+    }
+
+    @Test public void coldLayoutCanChangeOnceMoreOnlyAfterCoveredSubmission() {
+        LiftBarrier.SerialLayout s=new LiftBarrier.SerialLayout(42,158,7);
+        assertTrue(s.take(42,7,272,false,false));
+        DockLaunch launch=coldLaunch();
+        s.submit(launch);
+        assertTrue(s.submitted()==launch);
+        assertTrue(s.take(42,7,338,false,true));
+        s.submit(coldLaunch());
+        assertTrue(s.submitted()==launch);
+        assertFalse(s.take(42,7,339,false,true));
+    }
+
+    @Test public void coldLayoutCannotBorrowASecondPassFromAnotherSelectionOrExtendItsDeadline() {
+        for (int i=0;i<7;i++) {
+            LiftBarrier.SerialLayout s=new LiftBarrier.SerialLayout(42,158,7);
+            assertTrue(s.take(42,7,272,false,false));
+            if (i==5) s.submit(new DockLaunch(43,0,1200,1920,1.75f,241,443,718,1033,0,330));
+            else if (i!=6) s.submit(coldLaunch());
+            assertFalse(s.take(i==0?43:42,i==1?8:7,i==2?399:338,i==3,i!=4));
+            assertFalse(s.take(42,7,338,false,true));
+        }
+    }
+
     @Test public void serialGapRequiresOriginalControllerTaskAndUnexpiredAttempt() {
         Object owner=new Object();
         assertTrue(LiftBarrier.serialGap(120,360,3,3,owner,owner,8,8));

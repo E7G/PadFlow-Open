@@ -376,8 +376,11 @@ final class RecentFreeform implements View.OnClickListener {
                         }
                         boolean covered=tile!=null && launch.replaceSplash(task,orientation,width,height,side,
                                 SystemClock.elapsedRealtime(),tile.readyToCover(launch));
-                        if (covered) callMethod(options,"setDisableStartingWindow",true);
-                        else if (coverReports++<4) android.util.Log.d("PadFlowLift",
+                        LiftSnapshot.coverStep(covered ? 1 : -8);
+                        if (covered) {
+                            callMethod(options,"setDisableStartingWindow",true);
+                            if (tile==serialTile) tile.submitted(this,launch);
+                        } else if (coverReports++<4) android.util.Log.d("PadFlowLift",
                                 "cover unavailable: "+(tile==null ? "released" :
                                         tile.aligned() ? "geometry" : "unaligned"));
                     } catch (RuntimeException | LinkageError unavailable) { /* stock launch */ }
