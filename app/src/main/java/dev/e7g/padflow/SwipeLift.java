@@ -649,6 +649,7 @@ final class SwipeLift {
         gripResult=0;
         paintedStart=adjacentStart=false;
         retireNear();
+        leftDockAtSettle=false;
         columnGrip=-1; dockPose=-1; projectedReach=compactHold=leftReleaseGrip=wideStop=false;
         columnRetreat=columnSeam=seamFrames=false;
     }
@@ -723,6 +724,22 @@ final class SwipeLift {
     // A first rolling or upright left drop can lose the prepared cover
     // between commit and draw. Wait for binding and use the ordinary
     // ready-chip path with its one-shot serial realignment instead.
+    // No early static switch. The left tile must have actually reached
+    // its end pose when Quickstep settled, and still be there on return.
+    private boolean leftDockAtSettle;
+
+    void noteLeftDock(int task,long now,int rotation,boolean green) {
+        leftDockAtSettle=green && leftClock() && coldLeft(task,now,rotation);
+    }
+
+    boolean returnedLane(int task,int rotation,boolean green) {
+        if (!green || rotation!=1 || !waitForLanding() || !canBridge(task) || taken)
+            return false;
+        if (rightReach()) return reachClock();
+        return leftDockAtSettle && leftClock() && settledLeft(task,rotation) &&
+                !rolling && dockPose>=upAt+landingMs;
+    }
+
     boolean coldLeft(int task,long now,int rotation) {
         return rotation==1 && !rolling && canStageLeft(task,now,rotation,true);
     }
@@ -1310,6 +1327,7 @@ final class SwipeLift {
         columnTurn=false;
         columnGrip=-1;
         quietLeft=-1;
+        leftDockAtSettle=false;
         leftPaced=leftReleaseGrip=physicalHold=reachPaced=portraitHold=wideLeft=directOpening=false;
         columnRetreat=columnSeam=seamFrames=false;
         openingFloor=-1;

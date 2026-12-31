@@ -53,12 +53,12 @@ final class SwipeEntry {
 
     private static final String DISPATCH="dev.e7g.padflow.serialDispatch";
 
-    private boolean coldOwner() {
+    private boolean coldOwner(boolean start) {
         return QUICK_GUIDE && rotation==1 && startup.serial(true) && drawHook &&
-                greenReach && lift.reachClock() && lift.rightReach() && lift.waitForLanding() &&
+                lift.returnedLane(task,rotation,greenReach) &&
                 !lift.handingOff() && !attempted && !awaitingSettle && preparation==null &&
                 handler!=null && chip!=null && chip.snapshot==null && cutGrid==overview &&
-                !gridLost && captureOwner(serialController,false) &&
+                !gridLost && captureOwner(serialController,start) &&
                 getObjectField(overview,"mRecentsAnimationController")==serialController;
     }
 
@@ -67,7 +67,7 @@ final class SwipeEntry {
     private void rememberDispatch(XC_MethodHook.MethodHookParam p) {
         if (!waitingForEnd || endWake) return;
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.serialJoin",1);
-        if (!coldOwner() || !captureOwner(serialController,true)) return;
+        if (!coldOwner(true)) return;
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.serialJoin",2);
         if (!(getObjectField(handler,"mTaskSnapshotCache") instanceof java.util.HashMap<?,?> cache)
                 || cache.size()!=1) return;
@@ -83,7 +83,7 @@ final class SwipeEntry {
         p.setObjectExtra(DISPATCH,null);
         if (p.hasThrowable() || handler==null || getObjectField(p.thisObject,"f$0")!=handler) return;
         if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.serialJoin",3);
-        if (!coldOwner()) return;
+        if (!coldOwner(false)) return;
         Object state=getObjectField(handler,"mStateCallback");
         Object entry=ticket.take(task,releaseGeneration,SystemClock.uptimeMillis(),
                 serialController,card,endWake && !waitingForEnd,
@@ -870,8 +870,10 @@ final class SwipeEntry {
                         serialController=getObjectField(overview,"mRecentsAnimationController");
                     bindTime=SystemClock.uptimeMillis();
                     ShellEntry.liftPhase(1);
-                    // Trace the former cold-cover lanes without scheduling a
-                    // frame or consuming the current screenshot request.
+                    // Latch the exact left dock write at settle, not after
+                    // a potentially slow launcher callback.
+                    if (QUICK_GUIDE && startup.serial(true))
+                        lift.noteLeftDock(task,bindTime,rotation,greenReach);
                     if (QUICK_GUIDE && startup.serial(true) && android.os.Trace.isEnabled()) {
                         int lane=greenReach ? (lift.coldReach(task,bindTime,rotation,true) ? 1 :
                                 lift.coldLeft(task,bindTime,rotation) ? 2 : 0) :

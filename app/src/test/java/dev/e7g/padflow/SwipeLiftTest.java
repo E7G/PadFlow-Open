@@ -660,6 +660,8 @@ public class SwipeLiftTest {
             assertTrue(s.settle(23,true,end));
             assertTrue(s.canStageLeft(23,end,1,true));
             assertFalse(s.coldLeft(23,end,1));
+            s.noteLeftDock(23,end,1,true);
+            assertFalse(s.returnedLane(23,1,true));
             s.clear();
             assertEquals(0,s.carryPermille());
         }
@@ -2895,10 +2897,15 @@ public class SwipeLiftTest {
             assertTrue(s.settle(23,true,430));
             assertTrue(s.canStageReach(23,436));
             assertEquals(hz==60,s.coldReach(23,436,1,true));
+            assertEquals(hz==60,s.returnedLane(23,1,true));
+            assertFalse(s.returnedLane(23,3,true));
+            assertFalse(s.returnedLane(23,1,false));
+            assertFalse(s.returnedLane(24,1,true));
             assertFalse(s.coldReach(23,436,3,true));
             assertFalse(s.coldReach(23,436,0,true));
             assertEquals(1,s.take(23,true,437));
             assertFalse(s.coldReach(23,438,1,true));
+            assertFalse(s.returnedLane(23,1,true));
         }
     }
 
@@ -4614,6 +4621,30 @@ public class SwipeLiftTest {
         s.destination(false);
         assertFalse(s.needsOpeningFrame(42,305));
         assertFalse(s.mergeReleaseInsets(42,0));
+    }
+
+    @Test public void coldLeftReturnCannotBorrowALaterDockOrAnotherTask() {
+        for (int i=0;i<9;i++) {
+            SwipeLift s=leftRelease();
+            s.paceLeft(1,60,1,true);
+            s.tuneLeft(294);
+            s.destination(true);
+            if (i!=1) s.alignPage(23,300,299,1,false);
+            if (i!=2) s.alignSettle(23,300,300,1);
+            assertTrue(s.project(23,0,0,1920,1200,i==3?391:392));
+            assertTrue(s.settle(23,true,393));
+            assertFalse(s.returnedLane(23,1,true));
+            s.noteLeftDock(23,i==4?433:393,i==5?0:1,i!=6);
+            if (i==7) s.rejectWrite();
+            assertTrue(s.project(23,0,0,1920,1200,416));
+            if (i==8) assertEquals(0,s.take(23,true,417));
+            assertEquals(i==0,s.returnedLane(23,1,true));
+            assertFalse(s.returnedLane(23,0,true));
+            assertFalse(s.returnedLane(23,1,false));
+            assertFalse(s.returnedLane(24,1,true));
+            s.clear();
+            assertFalse(s.returnedLane(23,1,true));
+        }
     }
 
     @Test public void leftPreparationNeedsBothClocksAndALiveEndPose() {
