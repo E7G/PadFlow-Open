@@ -227,18 +227,31 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
     private boolean rebaseSerial() {
         if (serial==null || !frame.intact() || !clip.intact() || chip.snapshot!=this) return false;
         DockLaunch launch=serial.submitted();
-        if (!serial.take(id,RemoteDock.generation(),SystemClock.uptimeMillis(),
-                chip.drag.moving() || chip.bridge!=null || card.getAnimation()!=null,
+        boolean busy=chip.drag.moving() || chip.bridge!=null || card.getAnimation()!=null;
+        boolean preparing=launch==null && preparedFor!=null;
+        if (preparing) {
+            if (!serial.takePrepared(id,RemoteDock.generation(),SystemClock.uptimeMillis(),busy) ||
+                    staged==null || input==null || inputFace==null || surface==null || !surface.isValid() ||
+                    !fixedInput || listening || pinned!=null || !inputSlot() || !preparedFor.preparing(this,chip)) {
+                coverStep(-21);
+                return false;
+            }
+            // The host has already finished its screenshot dispatch. As
+            // after submit, align() must not re-register that old callback.
+            draw=null;
+            finish=null;
+            coverStep(8);
+        } else if (!serial.take(id,RemoteDock.generation(),SystemClock.uptimeMillis(),busy,
                 launch!=null && staged!=null && preparedFor!=null && input!=null &&
                         RemoteDock.current(launch) && launch.fresh(SystemClock.elapsedRealtime()))) {
             coverStep(-16);
             return false;
         }
         // finishRecentsAnimation may have released the controller before
-        // focus comes back. Only the already submitted request may use
-        // the same finishing-state check as RecentFreeform.open().
+        // focus comes back. Only the validated finish callback or submitted
+        // request may use the same finishing-state check as open().
         if (!chip.swipeReady(id)) {
-            if (launch==null || !chip.swipeReady(id,true)) {
+            if ((!preparing && launch==null) || !chip.swipeReady(id,true)) {
                 coverStep(-17);
                 return false;
             }
@@ -251,7 +264,10 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
         releaseAlignment();
         align();
         if (card==null || !aligned()) { coverStep(-19); return false; }
-        if (launch!=null) {
+        if (preparing) {
+            if (staged==null || !staged.isAttachedToWindow()) { coverStep(-22); return false; }
+            coverStep(9);
+        } else if (launch!=null) {
             if (staged==null || !readyToCover(launch)) { coverStep(-20); return false; }
             coverStep(5);
         }

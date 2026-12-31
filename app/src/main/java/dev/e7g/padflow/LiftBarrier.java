@@ -112,12 +112,12 @@ final class LiftBarrier implements Runnable {
         return 550-(now-start);
     }
 
-    // One host layout before the request, one after a covered submission.
-    // A bind, timeout or superseding request cannot renew either allowance.
+    // One correction per boundary: screenshot, prepared input and covered
+    // submission. A later phase cannot borrow an unused earlier correction.
     static final class SerialLayout {
         private final int task;
         private final long start,generation;
-        private boolean spent;
+        private boolean spent,prepared;
         private DockLaunch submitted;
 
         SerialLayout(int task,long start,long generation) {
@@ -132,6 +132,13 @@ final class LiftBarrier implements Runnable {
         }
 
         DockLaunch submitted() { return submitted; }
+
+        boolean takePrepared(int id,long current,long now,boolean busy) {
+            if (prepared || submitted!=null) return false;
+            prepared=true;
+            spent=true;
+            return current==generation && remaining(task,id,start,now,busy)>0;
+        }
 
         boolean take(int id,long current,long now,boolean busy,boolean pending) {
             if (spent) return false;

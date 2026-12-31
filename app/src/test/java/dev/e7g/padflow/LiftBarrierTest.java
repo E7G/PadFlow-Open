@@ -115,6 +115,32 @@ public class LiftBarrierTest {
         }
     }
 
+    @Test public void coldSecondPreRequestReflowKeepsThePreparedPhaseSeparate() {
+        LiftBarrier.SerialLayout s=new LiftBarrier.SerialLayout(42,151,7);
+        assertTrue(s.take(42,7,253,false,false));
+        assertTrue(s.takePrepared(42,7,320,false));
+        assertFalse(s.takePrepared(42,7,321,false));
+        assertFalse(s.take(42,7,322,false,false));
+        s.submit(coldLaunch());
+        assertFalse(s.takePrepared(42,7,340,false));
+        assertTrue(s.take(42,7,341,false,true));
+        assertFalse(s.take(42,7,342,false,true));
+    }
+
+    @Test public void inputPreparationCannotExtendTheSerialDeadlineOrReplaceOwnership() {
+        for (int i=0;i<5;i++) {
+            LiftBarrier.SerialLayout s=new LiftBarrier.SerialLayout(42,151,7);
+            assertFalse(s.takePrepared(i==0?43:42,i==1?8:7,i==2?392:i==3?150:320,i==4));
+            assertFalse(s.takePrepared(42,7,320,false));
+            assertFalse(s.take(42,7,320,false,false));
+        }
+        LiftBarrier.SerialLayout atLimit=new LiftBarrier.SerialLayout(42,151,7);
+        assertTrue(atLimit.takePrepared(42,7,391,false));
+        assertFalse(atLimit.take(42,7,391,false,false));
+        atLimit.submit(coldLaunch());
+        assertFalse(atLimit.take(42,7,392,false,true));
+    }
+
     @Test public void serialGapRequiresOriginalControllerTaskAndUnexpiredAttempt() {
         Object owner=new Object();
         assertTrue(LiftBarrier.serialGap(120,360,3,3,owner,owner,8,8));

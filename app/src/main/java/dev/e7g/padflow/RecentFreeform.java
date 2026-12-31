@@ -324,6 +324,13 @@ final class RecentFreeform implements View.OnClickListener {
             android.util.Log.d("PadFlowLift","await grid transition");
     }
 
+    // Called only during a serial reflow between finishRecentsAnimation
+    // and open(). Never promotes a frame receipt into a launch.
+    boolean preparing(LiftSnapshot tile,OverviewEntry.Chip chip) {
+        return finishing && host==null && source==null && serialTile==tile && serialChip==chip &&
+                chip.card==card && chip.snapshot==tile && valid(true);
+    }
+
     private void open() {
         try {
             if (side>=0 && source==null) ShellEntry.liftPhase(5);
