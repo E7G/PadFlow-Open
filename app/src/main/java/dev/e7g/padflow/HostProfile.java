@@ -16,6 +16,23 @@ final class HostProfile {
         return chiron(android.os.Build.VERSION.SDK_INT,android.os.Build.DEVICE);
     }
 
+    // Keep a drag target on both sides of the outline, without reserving
+    // the stock 15dp strip over the window underneath. Corners are separate.
+    static int phoneEdge(int outset,int dpi) {
+        if (dpi<120 || dpi>640 || outset<=0) return outset;
+        return Math.min(outset,Math.round(6f*dpi/160));
+    }
+
+    static int cascade(int screen,int height,int top,int bottom,float density) {
+        int center=(screen-height)/2;
+        int margin=Math.round(32*density);
+        if (top<0 || bottom<=top || bottom>screen || center<=margin) return center;
+        int gap=Math.round(60*density);
+        int limit=screen-height-margin;
+        if (top+gap<=limit) return Math.min(limit,Math.max(center,top+gap));
+        return Math.max(margin,Math.min(center,bottom-height-gap));
+    }
+
     static boolean returnRotation(int from,int home) {
         return from>=0 && from<=3 && (from==home || ((from&1)!=0 && home==0));
     }

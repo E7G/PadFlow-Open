@@ -4,6 +4,27 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void cascadeLeavesAnExposedHandleAndKeepsNavigationClear() {
+        assertEquals(493,HostProfile.cascade(2160,1475,343,1818,2.5f));
+        assertEquals(80,HostProfile.cascade(2160,1475,575,1655,2.5f));
+        assertEquals(342,HostProfile.cascade(2160,1475,-1,1818,2.5f));
+        for (int y=0;y<=685;y++) {
+            int pos=HostProfile.cascade(2160,1475,y,y+1475,2.5f);
+            assertTrue(pos>=80 && pos<=605 && Math.abs(pos-y)>=150);
+        }
+    }
+
+    @Test public void phoneResizeStripDoesNotCoverTheNeighbourAtEightDp() {
+        assertEquals(15,HostProfile.phoneEdge(38,400));
+        assertEquals(38,HostProfile.phoneEdge(38,0));
+        assertEquals(0,HostProfile.phoneEdge(0,400));
+        for (int dpi=120;dpi<=640;dpi++) {
+            int edge=HostProfile.phoneEdge(100,dpi);
+            assertTrue(edge>0 && edge<8f*dpi/160);
+            assertEquals(3,HostProfile.phoneEdge(3,dpi));
+        }
+    }
+
     @Test public void allowPortraitHomeAfterLandscapeTaskButNotAnArbitraryRotation() {
         for (int from=-1;from<=4;from++) for (int home=0;home<4;home++)
             assertEquals(from==home || (home==0 && (from==1 || from==3)),

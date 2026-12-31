@@ -457,6 +457,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         lastRadius=-1;
         // Don't overwrite Shell's launch transition. Only reset a transform that we own.
         paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active(),null,false,mounting);
+        if (firstVisible && ShellEntry.phone() && ox==0 && oy==0)
+            checkPhoneCaption();
         if (firstVisible && arrivingSide>=0) ShellEntry.liftPhase(14);
         if (ox==0 && oy==0 && !(boolean)callMethod(info,"hasParentTask")) {
             if (firstVisible && ShellEntry.phone() && ReopenPlacement.outside(m)) {
@@ -521,6 +523,51 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private boolean liveBounds(boolean front) {
         return sameBounds(liveTask(front));
+    }
+
+    // A no-root TO_FRONT can be aborted after the organizer has already
+    // changed mode. The observer then has no Change from which to create the
+    // caption or restore the parent position. Reconcile only a missing decor
+    // after Shell is idle, never replace an existing caption or replay OPEN.
+    private void checkPhoneCaption() {
+        try {
+            SparseArray<?> captions=(SparseArray<?>)getObjectField(decor,"mWindowDecorByTaskId");
+            int id=currentInfo.taskId;
+            if (captions.get(id)!=null) return;
+            Object owner=header;
+            Rect initial=new Rect(bounds);
+            int orientation=rotation;
+            long start=SystemClock.elapsedRealtime();
+            Runnable reconcile=()->{
+                try {
+                    if (!idle() || owner!=header || group.get(id)!=this || captions.get(id)!=null ||
+                            !lastFocused || exiting || menu!=null || rotation!=orientation ||
+                            !bounds.equals(initial) || offsetX!=0 || offsetY!=0 || !m.atHome() ||
+                            m.mode!=Motion.Mode.NORMAL || viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE ||
+                            SystemClock.elapsedRealtime()-start>1000 || locked()) return;
+                    RunningTaskInfo live=liveTask(true);
+                    if (!sameBounds(live) || getIntField(live,"userId")!=0 ||
+                            !(getObjectField(live,"positionInParent") instanceof Point pos) ||
+                            !pos.equals(initial.left,initial.top) ||
+                            !(boolean)callMethod(decor,"shouldShowWindowDecor",live)) return;
+                    try (SurfaceControl.Transaction show=new SurfaceControl.Transaction();
+                         SurfaceControl.Transaction finish=new SurfaceControl.Transaction()) {
+                        callMethod(decor,"onTaskChanging",live,task,show,finish);
+                        if (captions.get(id)==null) return;
+                        // A fullscreen leash has no task clip. Without it the
+                        // modal app would still intercept taps outside its frame.
+                        show.merge(finish).setPosition(task,pos.x,pos.y)
+                                .setCrop(task,new Rect(0,0,initial.width(),initial.height())).apply();
+                        android.util.Log.d("PadFlowSwipe","restored missing phone caption");
+                    }
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            };
+            handler.postDelayed(()->{
+                if (closed || header!=owner || captions.get(id)!=null) return;
+                try { callMethod(getObjectField(decor,"mTransitions"),"runOnIdle",reconcile); }
+                catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            },96);
+        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
     private boolean sameBounds(RunningTaskInfo live) {
@@ -1047,8 +1094,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void keepVisible(boolean fromCaption) {
         if (cover.active()) return;
+        boolean phone=ShellEntry.phone();
         if (closed || raised || exiting || header==null || !task.isValid() ||
-                !"clover".equals(android.os.Build.DEVICE)) return;
+                (!phone && !"clover".equals(android.os.Build.DEVICE))) return;
         try {
             RunningTaskInfo live=liveVisibleTask();
             if (live==null || locked()) return;
@@ -1057,6 +1105,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (!getBooleanField(live,"isFocused") && !(fromCaption && tabHasFocus(user))) return;
             Object config=getObjectField(getObjectField(live,"configuration"),"windowConfiguration");
             if ((boolean)callMethod(config,"isAlwaysOnTop")) return;
+            if (phone) {
+                // No desktop repository on the Android 15 caption host.
+                // Only claim an ordinary, focused root on the primary user.
+                if (user==0 && lastFocused && getBooleanField(live,"isFocused") &&
+                        decor.getClass().getName().equals("com.android.wm.shell.windowdecor.CaptionWindowDecorViewModel"))
+                    setRaised(true);
+                return;
+            }
             Object controller=getObjectField(decor,"mDesktopTasksController");
             Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",getIntField(live,"userId"));
             if (managedRoot(repo,getObjectField(decor,"mPinnedLayerController"),live.taskId)) return;
@@ -4621,8 +4677,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 callMethod(wct,"removeTask",token);
                 callMethod(starter,"startRemoveTransition",wct);
             } else if (route==WindowExit.SEND_BACK && action==Motion.Action.MINIMIZE) {
+                exiting=true;
+                if (raised) callMethod(wct,"setAlwaysOnTop",token,false);
                 callMethod(wct,"reorder",token,false);
                 callMethod(starter,"startMinimizedModeTransition",wct);
+                raised=false;
             } else recover();
             return;
         }
@@ -4762,9 +4821,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (starter==null || liveVisibleTask()==null ||
                         (boolean)callMethod(currentInfo,"hasParentTask")) { recover(); return; }
                 Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+                if (raised) callMethod(wct,"setAlwaysOnTop",token,false);
                 callMethod(wct,"setWindowingMode",token,1);
                 callMethod(wct,"setBounds",token,new Rect());
+                exiting=true;
                 callMethod(starter,"startWindowingModeTransition",1,wct);
+                raised=false;
                 return;
             }
             // Use the same transition and lock-task checks as Shell's caption buttons.

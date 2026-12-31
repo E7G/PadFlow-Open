@@ -34,6 +34,35 @@ public final class ShellEntry implements IXposedHookLoadPackage {
 
     static boolean phone() { return HostProfile.phone(); }
 
+    // Shell derives both the drag receiver and its outside sink from this
+    // one geometry. Never edit a live input channel or forward a tap.
+    private static void phoneResize(ClassLoader loader) {
+        String ns="com.android.wm.shell.windowdecor.";
+        Class<?> geometry=findClass(ns+"DragResizeWindowGeometry",loader);
+        findAndHookMethod(ns+"DragResizeInputListener",loader,"setGeometry",geometry,int.class,
+                new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    Object g=p.args[0];
+                    if (g==null || getIntField(p.thisObject,"mDisplayId")!=0 ||
+                            !(getObjectField(p.thisObject,"mTaskInfo") instanceof RunningTaskInfo task) ||
+                            !eligible(task) || getIntField(task,"userId")!=0 ||
+                            (boolean)callMethod(task,"hasParentTask")) return;
+                    Object disabled=getObjectField(g,"mDisabledEdge");
+                    if (!(disabled instanceof Enum<?> edge) || !"NONE".equals(edge.name())) return;
+                    int old=getIntField(g,"mResizeHandleEdgeOutset");
+                    int size=HostProfile.phoneEdge(old,((android.content.res.Configuration)
+                            getObjectField(task,"configuration")).densityDpi);
+                    if (old==size) return;
+                    p.args[0]=newInstance(geometry,getIntField(g,"mTaskCornerRadius"),
+                            getObjectField(g,"mTaskSize"),size,getIntField(g,"mResizeHandleEdgeInset"),
+                            getIntField(getObjectField(g,"mFineTaskCorners"),"mCornerSize"),
+                            getIntField(getObjectField(g,"mLargeTaskCorners"),"mCornerSize"),disabled);
+                } catch (Throwable unsupported) { /* use the untouched Shell geometry */ }
+            }
+        });
+    }
+
     static void stableBounds(Object layout,android.graphics.Rect out) {
         callMethod(layout,phone() ? "getStableBounds" : "getStableBoundsForDesktopMode",out);
     }
@@ -118,6 +147,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             return;
         }
         if (!UI.equals(p.packageName)) return;
+        if (phone()) try { phoneResize(p.classLoader); }
+        catch (Throwable unavailable) { report(unavailable); }
         slots.driveColumn=chain->TaskWindow.driveColumn(windows,chain);
         if ("clover".equals(Build.DEVICE)) {
             try { installRecentsFocus(p.classLoader); }

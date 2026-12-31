@@ -167,16 +167,21 @@ final class NotificationWindow {
             return;
         }
         if (button==null) {
-            if (!(callMethod(header,"getExpandButton") instanceof View expand) ||
+            // chiron API 35 binds both children in onFinishInflate but has
+            // neither getter. Never search descendants of a grouped row.
+            boolean phone=HostProfile.phone();
+            Object anchor=phone ? getObjectField(header,"mExpandButton") : callMethod(header,"getExpandButton");
+            Object title=phone ? getObjectField(header,"mTopLineView") : callMethod(header,"getTopLineView");
+            if (!(anchor instanceof View expand) ||
                     expand.getParent()!=header || expand.getId()==View.NO_ID ||
-                    !(callMethod(header,"getTopLineView") instanceof View line) ||
+                    !(title instanceof View line) ||
                     line.getParent()!=header || !(line.getLayoutParams() instanceof RelativeLayout.LayoutParams top) ||
                     !anchored(top,header,expand.getId())) return;
             button=new ActionButton(row.getContext());
             button.setId(View.generateViewId());
             RelativeLayout.LayoutParams lp=new RelativeLayout.LayoutParams(button.side,button.side);
             lp.addRule(RelativeLayout.START_OF,expand.getId());
-            lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            lp.addRule(phone ? RelativeLayout.CENTER_VERTICAL : RelativeLayout.ALIGN_PARENT_TOP);
             header.addView(button,lp);
             // RelativeLayout follows START_OF through GONE anchors, so a
             // revoked action hands its space back to the original top line.

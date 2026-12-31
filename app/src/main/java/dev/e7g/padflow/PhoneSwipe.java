@@ -45,7 +45,7 @@ final class PhoneSwipe {
                 p.args[0]=(Runnable)()->{
                     done.run();
                     long until=SystemClock.uptimeMillis()+((r.rotation&1)==0 ? 180 : 340);
-                    r.owner.getWindow().getDecorView().post(()->open(r,until));
+                    r.owner.getWindow().getDecorView().post(()->open(r,until,0));
                 };
             }
         });
@@ -135,7 +135,7 @@ final class PhoneSwipe {
             return;
         }
         if (!release && badge!=null && root==decor) return;
-        int id=task(handler);
+        int id=task(handler,release);
         if (id<0 || owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0) return;
         if (!release) {
             hide();
@@ -161,6 +161,10 @@ final class PhoneSwipe {
     }
 
     private static int task(Object handler) {
+        return task(handler,false);
+    }
+
+    private static int task(Object handler,boolean release) {
         if (!getBooleanField(handler,"mGestureStarted") || getBooleanField(handler,"mCanceled") ||
                 getObjectField(handler,"mRecentsAnimationController")==null) return -1;
         Object view=getObjectField(handler,"mRecentsView");
@@ -176,10 +180,24 @@ final class PhoneSwipe {
         Object top=getObjectField(running,"mTopTask");
         if (top==null || getIntField(top,"displayId")!=0 || getIntField(top,"userId")!=0 ||
                 !android.os.Process.myUserHandle().equals(android.os.UserHandle.getUserHandleForUid(0)) ||
-                !getBooleanField(top,"supportsMultiWindow") ||
-                (int)callMethod(top,"getWindowingMode")!=1 || (int)callMethod(top,"getActivityType")!=1) return -1;
+                !getBooleanField(top,"supportsMultiWindow") || (int)callMethod(top,"getActivityType")!=1) return -1;
         int id=getIntField(top,"taskId");
-        return id==(int)callMethod(running,"getTaskId") ? id : -1;
+        if (id<0 || id!=(int)callMethod(running,"getTaskId")) return -1;
+        int mode=(int)callMethod(top,"getWindowingMode");
+        if (mode==1) return id;
+        // CachedTaskInfo is not a mode-change receipt. After maximizing a
+        // freeform, only the same task's closing animation can supersede it.
+        if (mode!=5) return -1;
+        Object targets=getObjectField(handler,"mRecentsAnimationTargets");
+        Object target=targets==null ? null : callMethod(targets,"findTask",id);
+        Object live=target==null ? null : getObjectField(target,"taskInfo");
+        boolean match=live!=null && getIntField(target,"mode")==1 &&
+                getIntField(live,"taskId")==id && getIntField(live,"displayId")==0 &&
+                getIntField(live,"userId")==0 && getBooleanField(live,"supportsMultiWindow") &&
+                (int)callMethod(live,"getWindowingMode")==1 && (int)callMethod(live,"getActivityType")==1 &&
+                !(boolean)callMethod(live,"hasParentTask");
+        if (release) android.util.Log.d("PadFlowSwipe","cached freeform, closing fullscreen="+match);
+        return match ? id : -1;
     }
 
     private boolean valid(Request r,int limit) {
@@ -189,7 +207,30 @@ final class PhoneSwipe {
                 HostProfile.returnRotation(r.rotation,r.owner.getDisplay().getRotation());
     }
 
-    private void open(Request r,long until) {
+    // A raised freeform can retain window focus indefinitely over a fully
+    // resumed Home. Require the actual visible Home and a different raised
+    // root, not just a completed gesture or a launcher animation callback.
+    private static Rect peerAboveHome(Activity a,int task) {
+        Object state=callMethod(a,"getStateManager");
+        Object normal=getStaticObjectField(findClass("com.android.launcher3.LauncherState",
+                a.getClassLoader()),"NORMAL");
+        if (callMethod(state,"getState")!=normal || callMethod(state,"getCurrentStableState")!=normal ||
+                (boolean)callMethod(state,"isInTransition") || !(boolean)callMethod(a,"isResumed")) return null;
+        Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+        Object peer=callMethod(atm,"getFocusedRootTaskInfo");
+        if (peer==null || getIntField(peer,"taskId")==task || getIntField(peer,"displayId")!=0 ||
+                getIntField(peer,"userId")!=0 || (int)callMethod(peer,"getActivityType")!=1 ||
+                (int)callMethod(peer,"getWindowingMode")!=5 || !getBooleanField(peer,"isVisible")) return null;
+        Object cfg=getObjectField(getObjectField(peer,"configuration"),"windowConfiguration");
+        if (!(boolean)callMethod(cfg,"isAlwaysOnTop")) return null;
+        Object desktop=callMethod(atm,"getRootTaskInfoOnDisplay",0,2,0);
+        if (desktop==null || getIntField(desktop,"displayId")!=0 || getIntField(desktop,"userId")!=0 ||
+                !getBooleanField(desktop,"isVisible") ||
+                !a.getComponentName().equals(getObjectField(desktop,"topActivity"))) return null;
+        return (Rect)callMethod(cfg,"getBounds");
+    }
+
+    private void open(Request r,long until,int frame) {
         try {
             Activity a=r.owner;
             if (!valid(r,1300) || SystemClock.uptimeMillis()>until ||
@@ -200,23 +241,30 @@ final class PhoneSwipe {
             }
             // The controller can finish before InputDispatcher transfers focus.
             // Yield frames only while this exact Home transition is current.
-            if (!a.hasWindowFocus()) {
-                a.getWindow().getDecorView().postOnAnimation(()->open(r,until));
+            Rect peer=null;
+            if (!a.hasWindowFocus() && (frame==2 || frame==6)) peer=peerAboveHome(a,r.task);
+            if (!a.hasWindowFocus() && peer==null) {
+                a.getWindow().getDecorView().postOnAnimation(()->open(r,until,frame+1));
                 return;
             }
-            if (ShellEntry.taskLocked(a,null) || a.getSystemService(KeyguardManager.class).isKeyguardLocked())
+            if (!valid(r,1300) || SystemClock.uptimeMillis()>until ||
+                    ShellEntry.taskLocked(a,null) || a.getSystemService(KeyguardManager.class).isKeyguardLocked())
                 return;
             serial++;
             Rect area=a.getWindowManager().getMaximumWindowMetrics().getBounds();
             float d=a.getResources().getDisplayMetrics().density;
             int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
             int left=area.centerX()-w/2,top=area.centerY()-h/2;
+            if (peer!=null) {
+                // Leave the earlier title reachable even with equal launch sizes.
+                top=area.top+HostProfile.cascade(area.height(),h,peer.top-area.top,peer.bottom-area.top,d);
+            }
             ActivityOptions options=ActivityOptions.makeBasic().setLaunchDisplayId(0)
                     .setLaunchBounds(new Rect(left,top,left+w,top+h));
             callMethod(options,"setLaunchWindowingMode",5);
             boolean sent=(boolean)callMethod(callStaticMethod(wrapper,"getInstance"),
                     "startActivityFromRecents",new Class<?>[]{int.class,ActivityOptions.class},r.task,options);
-            android.util.Log.d("PadFlowSwipe","phone launch="+sent);
+            android.util.Log.d("PadFlowSwipe","phone launch="+sent+" peer="+(peer!=null));
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 }
