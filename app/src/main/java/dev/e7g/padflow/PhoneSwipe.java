@@ -28,7 +28,8 @@ final class PhoneSwipe {
     private float x,y;
     private Request pending;
 
-    private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at) {}
+    private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
+                           int springMs) {}
 
     void install(ClassLoader loader) {
         launcher=findClass(QS+"LauncherSwipeHandlerV2",loader);
@@ -76,6 +77,50 @@ final class PhoneSwipe {
             }
         });
         XposedBridge.log("PadFlow: phone swipe ready");
+        try { installSpringFinish(loader); }
+        catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+    }
+
+    // On chiron HOME uses RectFSpringAnim, not the duration-based AnimatorSet.
+    // Use the launcher's normal END path; never synthesize controller callbacks
+    // or cancel a gesture, another parallel animation, a handoff or PiP.
+    private void installSpringFinish(ClassLoader loader) {
+        Class<?> base=findClass(QS+"AbsSwipeUpHandler",loader);
+        var finish=findMethodExact(base,"endRunningWindowAnim",boolean.class);
+        findAndHookMethod(base,"animateToProgressInternal",float.class,float.class,long.class,
+                android.view.animation.Interpolator.class,findClass(QS+"GestureState$GestureEndTarget",loader),
+                PointF.class,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Request r=pending;
+                if (p.hasThrowable() || r==null || r.handler!=p.thisObject || p.args[4]!=home ||
+                        r.springMs<0 || !valid(r,600)) return;
+                try {
+                    Object[] animations=(Object[])getObjectField(r.handler,"mRunningWindowAnim");
+                    Object controller=getObjectField(r.handler,"mRecentsAnimationController");
+                    if (animations==null || animations.length!=1 || animations[0]==null || controller==null ||
+                            !springOwned(r)) return;
+                    Object anim=animations[0];
+                    Object parallel=getObjectField(r.handler,"mParallelRunningAnim");
+                    r.owner.getWindow().getDecorView().postOnAnimationDelayed(()->{
+                        try {
+                            if (!springOwned(r) || animations[0]!=anim ||
+                                    getObjectField(r.handler,"mRunningWindowAnim")!=animations ||
+                                    getObjectField(r.handler,"mParallelRunningAnim")!=parallel ||
+                                    getObjectField(r.handler,"mRecentsAnimationController")!=controller ||
+                                    task(r.handler)!=r.task) return;
+                            finish.invoke(r.handler,false);
+                        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                    },r.springMs);
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            }
+        });
+    }
+
+    private boolean springOwned(Request r) {
+        return pending==r && valid(r,900) && !getBooleanField(r.handler,"mCanceled") &&
+                !getBooleanField(r.handler,"mIsSwipingPipToHome") &&
+                !getBooleanField(r.handler,"mHandOffAnimationToHome") &&
+                callMethod(getObjectField(r.handler,"mGestureState"),"getEndTarget")==home;
     }
 
     private void reset() {
@@ -156,7 +201,8 @@ final class PhoneSwipe {
             decor.getOverlay().add(badge);
             return;
         }
-        Request r=new Request(handler,owner,id,inputRotation,serial,SystemClock.uptimeMillis());
+        Request r=new Request(handler,owner,id,inputRotation,serial,SystemClock.uptimeMillis(),
+                HostProfile.homeSpringMs(duration));
         if (decor.postDelayed(()->{ if (pending==r) pending=null; },1300)) pending=r;
     }
 

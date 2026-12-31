@@ -37,6 +37,13 @@ final class HostProfile {
         return from>=0 && from<=3 && (from==home || ((from&1)!=0 && home==0));
     }
 
+    // Time for the original Home spring, measured from the start of the
+    // animation (not DOWN). A slow, deliberate drag keeps more of the arc.
+    static int homeSpringMs(long gestureMs) {
+        if (gestureMs<0 || gestureMs>650) return -1;
+        return (int)Math.max(120,Math.min(230,60+gestureMs/2));
+    }
+
     // Phone gesture navigation: leave the assistant corners, quick switch,
     // straight-up Home and long Overview holds to the launcher.
     static boolean diagonal(float startX,float bottom,float dx,float up,float width,float d,long ms) {

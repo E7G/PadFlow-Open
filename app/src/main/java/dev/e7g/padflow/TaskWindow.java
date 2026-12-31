@@ -562,11 +562,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     }
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             };
-            handler.postDelayed(()->{
+            // Give the organizer batch a frame to publish its transition.
+            // runOnIdle also waits for pending, sync-ready and active tracks.
+            // Don't add another fixed 96 ms after a no-root abort.
+            clock.postFrameCallback(ignored->{
                 if (closed || header!=owner || captions.get(id)!=null) return;
                 try { callMethod(getObjectField(decor,"mTransitions"),"runOnIdle",reconcile); }
                 catch (Throwable unavailable) { ShellEntry.report(unavailable); }
-            },96);
+            });
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 

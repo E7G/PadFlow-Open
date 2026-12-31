@@ -4,6 +4,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void onlyValidatedGesturesHaveABoundedHomeSpring() {
+        assertEquals(-1,HostProfile.homeSpringMs(-1));
+        assertEquals(-1,HostProfile.homeSpringMs(651));
+        assertEquals(121,HostProfile.homeSpringMs(122));
+        assertEquals(167,HostProfile.homeSpringMs(215));
+        int previous=120;
+        for (int ms=0;ms<=650;ms++) {
+            int delay=HostProfile.homeSpringMs(ms);
+            assertTrue(delay>=previous && delay<=230);
+            previous=delay;
+        }
+    }
+
     @Test public void cascadeLeavesAnExposedHandleAndKeepsNavigationClear() {
         assertEquals(493,HostProfile.cascade(2160,1475,343,1818,2.5f));
         assertEquals(80,HostProfile.cascade(2160,1475,575,1655,2.5f));
