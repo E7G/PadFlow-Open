@@ -12,6 +12,7 @@ import static de.robv.android.xposed.XposedHelpers.*;
 /** Extend only the existing back exclusion on the primary display.
  * No event hooks, input monitors, gesture setting or repository changes. */
 final class ShellBubbleEdge {
+    private static final String DISPLAY=HostProfile.phone() ? "mDisplayId" : "mMainDisplayId";
     private static final String BACK="com.android.systemui.navigationbar.gestural.EdgeBackGestureHandler";
     private final ArrayList<BubbleHit> pins=new ArrayList<>();
     private Handler main;
@@ -29,7 +30,7 @@ final class ShellBubbleEdge {
         main=new Handler(Looper.getMainLooper());
         Class<?> host=findClass(BACK,loader);
         Class<?> listener=findClass(BACK+"$1$$ExternalSyntheticLambda0",loader);
-        findField(host,"mMainDisplayId");
+        findField(host,DISPLAY);
         findField(host,"mExcludeRegion");
         findField(findClass(BACK+"$1",loader),"this$0");
         findField(listener,"f$0");
@@ -52,7 +53,7 @@ final class ShellBubbleEdge {
     }
 
     private void observe(Object owner,boolean refreshed) {
-        if (getIntField(owner,"mMainDisplayId")!=0) return;
+        if (getIntField(owner,DISPLAY)!=0) return;
         Region dest=(Region)getObjectField(owner,"mExcludeRegion");
         if (dest==null) return;
         if (Looper.myLooper()==main.getLooper()) bind(dest,refreshed);

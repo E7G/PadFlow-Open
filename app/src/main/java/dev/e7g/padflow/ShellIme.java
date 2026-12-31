@@ -75,7 +75,7 @@ final class ShellIme {
             }
         });
         // Optional. Incompatible builds keep independent geometry submission.
-        try { installJoin(loader,host); }
+        if (!ShellEntry.phone()) try { installJoin(loader,host); }
         catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 

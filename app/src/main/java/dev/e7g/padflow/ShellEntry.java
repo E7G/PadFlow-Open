@@ -32,8 +32,45 @@ public final class ShellEntry implements IXposedHookLoadPackage {
     private static final String HOME="com.android.launcher3";
     private static final String LISTENER="com.android.wm.shell.freeform.FreeformTaskListener";
 
+    static boolean phone() { return HostProfile.phone(); }
+
+    static void stableBounds(Object layout,android.graphics.Rect out) {
+        callMethod(layout,phone() ? "getStableBounds" : "getStableBoundsForDesktopMode",out);
+    }
+
+    static boolean taskLocked(Context context,Object decor) {
+        if (!phone()) return (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked");
+        android.app.ActivityManager am=context.getSystemService(android.app.ActivityManager.class);
+        return am==null || am.getLockTaskModeState()!=android.app.ActivityManager.LOCK_TASK_MODE_NONE;
+    }
+
+    // Android 15 owns the menu, eligibility and launch. Only size the native
+    // freeform choice, never the unrelated shortcuts or the swipe handler.
+    private static void phoneShortcut(ClassLoader loader) {
+        findAndHookMethod("com.android.quickstep.TaskShortcutFactory$FreeformSystemShortcut",loader,
+                "makeLaunchOptions","com.android.quickstep.views.RecentsViewContainer",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || !(p.getResult() instanceof android.app.ActivityOptions options) ||
+                        !(p.args[0] instanceof android.app.Activity owner) || owner.isDestroyed() ||
+                        owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0) return;
+                android.graphics.Rect area=owner.getWindowManager().getMaximumWindowMetrics().getBounds();
+                if (area.isEmpty()) return;
+                float density=owner.getResources().getDisplayMetrics().density;
+                int w=DockCrop.taskWidth(area.width(),density),h=DockCrop.taskHeight(area.height(),density);
+                int x=area.centerX()-w/2,y=area.centerY()-h/2;
+                options.setLaunchBounds(new android.graphics.Rect(x,y,x+w,y+h));
+            }
+        });
+        XposedBridge.log("PadFlow: phone shortcut ready");
+    }
+
     @Override public void handleLoadPackage(LoadPackageParam p) {
-        if (Build.VERSION.SDK_INT!=37 || !p.packageName.equals(p.processName)) return;
+        if (!HostProfile.supported(Build.VERSION.SDK_INT,Build.DEVICE) || !p.packageName.equals(p.processName)) return;
+        if (phone() && HOME.equals(p.packageName)) {
+            try { phoneShortcut(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
+            return;
+        }
         if (HOME.equals(p.packageName)) {
             try { DockDrop.installHome(p.classLoader); }
             catch (Throwable missing) { report(missing); }
@@ -51,14 +88,14 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             try { installRecentsFocus(p.classLoader); }
             catch (Throwable missing) { report(missing); }
         }
-        try { NotificationWindow.install(p.classLoader,handoff); }
+        if (!phone()) try { NotificationWindow.install(p.classLoader,handoff); }
         catch (Throwable missing) { report(missing); }
         try {
             caption=new FullCaption(bars,bubbleEdge,slots,windows,handoff.arrivals);
             caption.install(p.classLoader);
         }
         catch (Throwable missing) { report(missing); }
-        try { new DockDrop().installShell(p.classLoader); }
+        if (!phone()) try { new DockDrop().installShell(p.classLoader); }
         catch (Throwable missing) { report(missing); }
         try {
             Class<?> listener=findClass(LISTENER,p.classLoader);
@@ -102,7 +139,9 @@ public final class ShellEntry implements IXposedHookLoadPackage {
                             SurfaceControl leash=(SurfaceControl)p.args[1];
                             if (!leash.isValid() || !eligible(info)) return;
                             Object decor=getObjectField(p.thisObject,"mWindowDecorationViewModel");
-                            handoff.reopen.bind(decor);
+                            if (phone() && (decor==null || !decor.getClass().getName().equals(
+                                    "com.android.wm.shell.windowdecor.CaptionWindowDecorViewModel"))) return;
+                            if (!phone()) handoff.reopen.bind(decor);
                             Object displays=getObjectField(decor,"mDisplayController");
                             Context ctx=(Context)callMethod(displays,"getDisplayContext",0);
                             Object organizer=getObjectField(p.thisObject,"mShellTaskOrganizer");
@@ -135,6 +174,9 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             slots.keyboardChanged=this::keyboardChanged;
             try { ime.install(p.classLoader); }
             catch (Throwable missing) { report(missing); }
+            // The phone reports rotation through DisplayImeController too,
+            // but has no matching desktop transition / corner relay hooks.
+            if (phone()) return;
             try { installLiveRotation(p.classLoader); }
             catch (Throwable missing) { report(missing); }
             findAndHookMethod("com.android.wm.shell.sysui.ShellInit",p.classLoader,"init",new XC_MethodHook(){

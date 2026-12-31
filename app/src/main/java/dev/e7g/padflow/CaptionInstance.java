@@ -18,6 +18,7 @@ import static de.robv.android.xposed.XposedHelpers.*;
  * launcher entry in the active primary profile. Never replay task data. */
 final class CaptionInstance {
     static InstanceTarget preview(Context ctx,Object decor,RunningTaskInfo info) {
+        if (ShellEntry.phone()) return null;
         try {
             ComponentName base=info.baseActivity,top=info.topActivity;
             int user=getIntField(info,"userId");

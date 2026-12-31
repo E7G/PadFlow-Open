@@ -52,7 +52,7 @@ final class FullCaption {
     }
 
     void install(ClassLoader loader) {
-        try { arrivals.install(loader); }
+        if (!ShellEntry.phone()) try { arrivals.install(loader); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         Class<?> listener=findClass("com.android.wm.shell.fullscreen.FullscreenTaskListener",loader);
         Class<?> bar=findClass("com.android.systemui.statusbar.phone.PhoneStatusBarView",loader);
@@ -77,7 +77,7 @@ final class FullCaption {
             try { installSplitHandoff(loader); }
             catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         }
-        try { installTint(loader); }
+        if (!ShellEntry.phone()) try { installTint(loader); }
         catch (Throwable failure) { ShellEntry.report(failure); }
     }
 
@@ -797,7 +797,7 @@ final class FullCaption {
         final float d;
         CaptionMenu menu;
         SideHandle edge;
-        boolean queued;
+        boolean queued,recheckedUnlock;
         void scheduleEdge(int delay) {
             if (!queued) queued=shell.postDelayed(showEdge,delay);
         }
@@ -826,7 +826,7 @@ final class FullCaption {
         }
         private RunningTaskInfo railBacking() {
             if (backing!=this || !leash.isValid() || !unlocked(ctx) ||
-                    (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked")) return null;
+                    ShellEntry.taskLocked(ctx,decor)) return null;
             RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
             return available(info) && matches(info) ? info : null;
         }
@@ -866,6 +866,15 @@ final class FullCaption {
                 if (area.left!=0 || area.top!=0 || top.getPackageName().equals(PICKER) ||
                         area.width()<12*Math.round(18*d) || area.height()<4*Math.round(74*d)) {
                     dropEdge(); return;
+                }
+                // On chiron the fullscreen task resumed 403 ms before keyguard
+                // cleared. Its first 240 ms attach is too early. Keep only one
+                // retry on this Session; a new task cancels it in anchor().
+                if (HostProfile.phone() && current==this && !recheckedUnlock && !unlocked(ctx)) {
+                    recheckedUnlock=true;
+                    dropEdge();
+                    scheduleEdge(320);
+                    return;
                 }
                 if (railSource()==null) {
                     // The old focus may disappear before Picker reports its
@@ -967,6 +976,22 @@ final class FullCaption {
             } catch (Throwable failure) { ShellEntry.report(failure); }
         }
 
+        // Chiron can keep the finished Picker$Side task for the full activity
+        // destroy timeout. Never wait for process teardown once the original
+        // app owns focus and the exact picker is no longer on screen.
+        private boolean pickerPending(int closing,Session front) {
+            RunningTaskInfo side=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",closing);
+            if (side==null) return false;
+            if (!HostProfile.phone() || front!=this || current!=this || backing!=this ||
+                    sheet>=0 || side.taskId!=closing || getIntField(side,"displayId")!=0 ||
+                    side.baseIntent==null) return true;
+            return !HostProfile.retiredPicker(
+                    getIntField(side,"userId")==(int)callStaticMethod(UserHandle.class,"myUserId"),
+                    new ComponentName(PICKER,PICKER+".Picker$Side").equals(side.baseIntent.getComponent()),
+                    getBooleanField(side,"isFocused"),getBooleanField(side,"isVisible"),
+                    getBooleanField(side,"isVisibleRequested"));
+        }
+
         private void resumeCurrent(SidePair request,int closing,ComponentName entry) {
             if (currentRequest!=request) return;
             try {
@@ -985,7 +1010,7 @@ final class FullCaption {
                     }
                 }
                 boolean waiting=front==null || front.id==closing ||
-                        (front.id==id && callMethod(organizer,"getRunningTaskInfo",closing)!=null);
+                        (front.id==id && pickerPending(closing,front));
                 RunningTaskInfo info=waiting ? null : front==this && current==null ? railSource() : front.live();
                 boolean same=info!=null && matches(info) && leash==front.leash &&
                         (entry==null || SidePair.sameEntry(entry,info.topActivity,info.baseActivity));
@@ -1068,7 +1093,7 @@ final class FullCaption {
         }
         RunningTaskInfo live() {
             if (current!=this || !leash.isValid() || !unlocked(ctx) ||
-                    (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked")) return null;
+                    ShellEntry.taskLocked(ctx,decor)) return null;
             RunningTaskInfo info=(RunningTaskInfo)callMethod(organizer,"getRunningTaskInfo",id);
             return available(info) && getBooleanField(info,"isFocused") && matches(info) ? info : null;
         }
@@ -1080,7 +1105,7 @@ final class FullCaption {
                     getIntField(layout,"mWidth")!=area.width() ||
                     getIntField(layout,"mHeight")!=area.height()) return null;
             Rect work=new Rect();
-            callMethod(layout,"getStableBoundsForDesktopMode",work);
+            ShellEntry.stableBounds(layout,work);
             return work;
         }
 

@@ -93,6 +93,7 @@ final class CaptionSplit {
     }
 
     static SplitTarget preview(Object decor,Object organizer,RunningTaskInfo source) {
+        if (ShellEntry.phone()) return null;
         try {
             if (!supported(source) || (boolean)callMethod(source,"hasParentTask")) return null;
             Object controller=getObjectField(decor,"mDesktopTasksController");
@@ -127,6 +128,7 @@ final class CaptionSplit {
     }
 
     static SplitTarget fromBar(Object decor,RunningTaskInfo source) {
+        if (ShellEntry.phone()) return null;
         try {
             Object ctrl=getObjectField(decor,"mDesktopTasksController");
             Object split=getObjectField(ctrl,"splitScreenController");

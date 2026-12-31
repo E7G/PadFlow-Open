@@ -6,10 +6,10 @@ android {
     compileSdk 36
     defaultConfig {
         applicationId 'dev.e7g.padflow'
-        minSdk 36
+        minSdk 35
         targetSdk 36
-        versionCode 764
-        versionName '0.434.0'
+        versionCode 770
+        versionName '0.440.0'
     }
     buildTypes {
         release {

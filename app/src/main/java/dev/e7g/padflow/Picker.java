@@ -166,8 +166,10 @@ public class Picker extends Activity {
         int flags=prefs.getInt("hidden",0);
         boolean[] show={(flags&SideRail.HIDE_HANDLE)==0,(flags&SideRail.HIDE_DOTS)==0,
                 (flags&SideRail.HIDE_IN_OVERVIEW)==0};
+        String[] labels=HostProfile.phone() ? new String[]{"显示侧边栏","显示全屏应用顶部三点"} :
+                new String[]{"显示侧边栏","显示全屏应用顶部三点","任务视图中保留悬浮小窗"};
         new android.app.AlertDialog.Builder(this).setTitle("小窗入口")
-                .setMultiChoiceItems(new String[]{"显示侧边栏","显示全屏应用顶部三点","任务视图中保留悬浮小窗"},show,
+                .setMultiChoiceItems(labels,show,
                         (dlg,index,on)->show[index]=on)
                 .setPositiveButton("完成",(dlg,which)->{
                     int hidden=(show[0] ? 0 : SideRail.HIDE_HANDLE)|(show[1] ? 0 : SideRail.HIDE_DOTS)|
@@ -706,11 +708,11 @@ public class Picker extends Activity {
             lp.bottomMargin=dp(4);
             page.addView(currentButton,lp);
         }
-        boolean supported=android.os.Build.VERSION.SDK_INT==37;
+        boolean supported=HostProfile.supported(android.os.Build.VERSION.SDK_INT,android.os.Build.DEVICE);
         TextView intro=new TextView(this);
         if (side) intro.setText(getString(split==null ? R.string.rail_pin : R.string.rail_split,
                 getString(fromLeft ? R.string.pull_right : R.string.pull_left)));
-        else intro.setText(supported ? R.string.intro : R.string.unsupported);
+        else intro.setText(HostProfile.phone() ? R.string.phone_intro : supported ? R.string.intro : R.string.unsupported);
         intro.setTextSize(15);
         intro.setPadding(0,dp(8),0,dp(10));
         page.addView(intro);
@@ -729,7 +731,7 @@ public class Picker extends Activity {
             help.setText(R.string.help);
             help.setContentDescription(getString(R.string.show_guide));
             help.setOnClickListener(v->new android.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.title).setMessage(R.string.guide)
+                    .setTitle(R.string.title).setMessage(HostProfile.phone() ? R.string.phone_guide : R.string.guide)
                     .setPositiveButton(android.R.string.ok,null).show());
             heading.addView(help);
         }
@@ -836,6 +838,21 @@ public class Picker extends Activity {
             }
             intro.setVisibility(tight ? View.GONE : View.VISIBLE);
             heading.setVisibility(ime>0 ? View.GONE : View.VISIBLE);
+            if (!side && HostProfile.phone()) {
+                Rect screen=getWindowManager().getCurrentWindowMetrics().getBounds();
+                boolean beside=HostProfile.beside(false,screen.width(),screen.height(),ime,p.top,dp(58));
+                int orientation=beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+                if (page.getOrientation()!=orientation) {
+                    page.setOrientation(orientation);
+                    search.setLayoutParams(new LinearLayout.LayoutParams(beside ? dp(232) : -1,dp(52)));
+                    list.setLayoutParams(new LinearLayout.LayoutParams(beside ? 0 : -1,beside ? -1 : 0,1));
+                    empty.setLayoutParams(new LinearLayout.LayoutParams(beside ? 0 : -1,beside ? -1 : 0,1));
+                }
+                if (beside) {
+                    v.setPadding(p.left+dp(12),p.top,p.right+dp(12),Math.max(p.bottom,ime));
+                    return i;
+                }
+            }
             v.setPadding(p.left+dp(16),p.top+dp(12),p.right+dp(16),
                     Math.max(panelHost==null ? 0 : dp(12),Math.max(p.bottom,ime))+
                             (ime>0 && isInMultiWindowMode() ? dp(36) : 0));
@@ -2208,6 +2225,8 @@ public class Picker extends Activity {
         try {
             launchPending = true;
             if (landing!=null) landing.watch(options);
+            if (!side && HostProfile.phone() && row!=null && row.getWindowInsetsController()!=null)
+                row.getWindowInsetsController().hide(WindowInsets.Type.ime());
             startActivity(launcherIntent(app),options);
             if (side) {
                 if (landing==null) finish();

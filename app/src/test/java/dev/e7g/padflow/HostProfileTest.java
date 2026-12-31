@@ -1,0 +1,49 @@
+package dev.e7g.padflow;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class HostProfileTest {
+    @Test public void onlyTheSameInvisibleRetiredPickerMaySkipTeardown() {
+        for (int i=0;i<32;i++) {
+            assertEquals(i==3,HostProfile.retiredPicker((i&1)!=0,(i&2)!=0,(i&4)!=0,
+                    (i&8)!=0,(i&16)!=0));
+        }
+    }
+
+    @Test public void onlyTheObservedPhoneOptsInToTheLegacyShell() {
+        assertTrue(HostProfile.supported(35,"chiron"));
+        assertFalse(HostProfile.supported(35,"clover"));
+        assertFalse(HostProfile.supported(35,null));
+        assertFalse(HostProfile.supported(36,"chiron"));
+        assertTrue(HostProfile.supported(37,"clover"));
+        assertFalse(HostProfile.chiron(37,"chiron"));
+    }
+
+    @Test public void landscapeImeCanLeaveLessThanOneResultBelowSearch() {
+        assertTrue(HostProfile.beside(false,2160,1080,836,70,145));
+        assertFalse(HostProfile.beside(true,2160,1080,836,70,145));
+        assertFalse(HostProfile.beside(false,2160,1080,0,70,145));
+        assertFalse(HostProfile.beside(false,1080,2160,836,70,145));
+        assertFalse(HostProfile.beside(false,2160,1080,575,70,145));
+    }
+
+    @Test public void landscapePickerReturnsToPortraitHomeWithReachableGrip() {
+        Motion m=new Motion(2.5f,new EdgeSlots());
+        m.sync(0,70,1080,2100,1025,799,568,141,1080,2160);
+        assertTrue(ReopenPlacement.outside(m));
+        assertTrue(m.fitRestored());
+        assertEquals(55,m.x,0);
+        assertEquals(141,m.y,0);
+        assertFalse(m.fitRestored());
+    }
+
+    @Test public void nativeAndPickerLaunchSizesFitBothPhoneRotations() {
+        assertEquals(778,DockCrop.taskWidth(1080,2.5f));
+        assertEquals(1475,DockCrop.taskHeight(2160,2.5f));
+        assertEquals(1025,DockCrop.taskWidth(2160,2.5f));
+        assertEquals(799,DockCrop.taskHeight(1080,2.5f));
+        assertTrue(BarPolicy.fits(1080,70,540,2.5f,false));
+        assertNotNull(CaptionPlan.fit(550,650,2.5f));
+    }
+}

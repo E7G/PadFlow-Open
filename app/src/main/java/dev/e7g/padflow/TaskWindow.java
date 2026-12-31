@@ -374,7 +374,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (next.isEmpty() || next.width()<180*m.density || next.height()<140*m.density) return false;
         int ox=pos==null ? 0 : pos.x-next.left;
         int oy=pos==null ? 0 : pos.y-next.top;
-        callMethod(layout,"getStableBoundsForDesktopMode",stable);
+        ShellEntry.stableBounds(layout,stable);
         if (stable.isEmpty()) return false;
         veil.bind(context,info,getIntField(info,"userId"),handler,task,this::veilReady);
         boolean night=(cfg.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
@@ -459,7 +459,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active(),null,false,mounting);
         if (firstVisible && arrivingSide>=0) ShellEntry.liftPhase(14);
         if (ox==0 && oy==0 && !(boolean)callMethod(info,"hasParentTask")) {
-            if (firstVisible && ReopenPlacement.outside(m)) {
+            if (firstVisible && ShellEntry.phone() && ReopenPlacement.outside(m)) {
+                // Home may already have rotated before this first appearance;
+                // there is no earlier freeform position to restore on chiron.
+                handler.removeCallbacks(reconcileRotation);
+                handler.postDelayed(reconcileRotation,520);
+            } else if (firstVisible && ReopenPlacement.outside(m)) {
                 // Hidden/detached tasks can miss the entire rotation. The
                 // transition observer can also run before listener registration.
                 reopening=handler.postDelayed(settleReopen,660);
@@ -528,7 +533,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         Object layout=callMethod(displays,"getDisplayLayout",0);
         if (layout==null || getIntField(layout,"mRotation")!=to) return false;
         Rect area=new Rect();
-        callMethod(layout,"getStableBoundsForDesktopMode",area);
+        ShellEntry.stableBounds(layout,area);
         LiveRotation.Layout next=new LiveRotation.Layout(to,
                 getIntField(layout,"mWidth"),getIntField(layout,"mHeight"),
                 area.left,area.top,area.right,area.bottom);
@@ -652,6 +657,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         try {
             if (!idle() || locked() || !getBooleanField(currentInfo,"isVisible")) return;
             if (rotation!=getIntField(callMethod(displays,"getDisplayLayout",0),"mRotation")) return;
+            if (ShellEntry.phone() && (!sameBounds(liveVisibleTask()) || menu!=null)) return;
             boolean checkGrip=normalForPlacement(false);
             boolean moved=m.fitRestored();
             boolean reveal=checkGrip && slots.revealOnRotation(m);
@@ -719,7 +725,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             Object layout=callMethod(displays,"getDisplayLayout",0);
             if (layout==null || rotation!=getIntField(layout,"mRotation")) return;
             Rect work=new Rect();
-            callMethod(layout,"getStableBoundsForDesktopMode",work);
+            ShellEntry.stableBounds(layout,work);
             if (!work.equals(stable)) return;
             cancelReopen();
             if (!slots.reopen.correct(live.taskId,token,m)) return;
@@ -1103,7 +1109,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void keepMiniAbove() {
-        if (cover.active()) return;
+        if (cover.active() || ShellEntry.phone()) return;
         if (closed || exiting || header==null || m.mode!=Motion.Mode.MINI ||
                 m.animating() || m.departing() || !task.isValid()) return;
         try {
@@ -1171,7 +1177,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (live!=null && token.equals(getObjectField(live,"token")) &&
                     getIntField(live,"userId")==getIntField(currentInfo,"userId") &&
                     getIntField(live,"displayId")==0) {
-                Object pins=getObjectField(decor,"mPinnedLayerController");
+                Object pins=ShellEntry.phone() ? null : getObjectField(decor,"mPinnedLayerController");
                 if (pins==null || !(boolean)callMethod(pins,"isPinned",live.taskId)) {
                     if (home!=null && (!plainSwitchRoot(live) || !bounds.equals(nativeBounds(live)) ||
                             !getBooleanField(live,"isResizeable") || !getBooleanField(live,"supportsMultiWindow")))
@@ -1186,7 +1192,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private boolean locked() {
-        return (boolean)callMethod(getObjectField(decor,"mLockTaskChangeListener"),"isTaskLocked");
+        return ShellEntry.taskLocked(context,decor);
     }
 
     // One check only, on a real title drag. Do not poll WM from the input
@@ -1442,6 +1448,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private OpenFocus.Dispatch focus(boolean titleFinger,boolean headerDown,boolean fingerTab) {
         if (getBooleanField(currentInfo,"isFocused")) return null;
+        if (ShellEntry.phone()) {
+            if (!locked() && liveVisibleTask()!=null && !(boolean)callMethod(currentInfo,"hasParentTask")) {
+                Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+                callMethod(wct,"reorder",token,true);
+                callMethod(organizer,"applyTransaction",wct);
+            }
+            return null;
+        }
         if (fingerTab && headerDown && titleFinger && hasTab()) {
             boolean trace=android.os.Trace.isEnabled();
             boolean home=launchFrame==null;
@@ -4585,6 +4599,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (live==null || !ShellEntry.eligible(live) || live.taskId!=currentInfo.taskId ||
                 !token.equals(getObjectField(live,"token"))) return WindowExit.CANCEL;
         int user=getIntField(live,"userId");
+        if (ShellEntry.phone()) return WindowExit.route(action,user==getIntField(currentInfo,"userId"),
+                lastFocused && getBooleanField(live,"isFocused"),getBooleanField(live,"isVisible"),
+                false,(boolean)callMethod(live,"hasParentTask"),false);
         Object controller=getObjectField(decor,"mDesktopTasksController");
         Object repo=callMethod(getObjectField(controller,"userRepositories"),"getProfile",user);
         Object desk=callMethod(repo,"getDeskIdForTask",live.taskId);
@@ -4596,6 +4613,19 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void exit(WindowExit route,Motion.Action action) {
+        if (ShellEntry.phone()) {
+            Object starter=getObjectField(getObjectField(decor,"mTaskOperations"),"mTransitionStarter");
+            if (starter==null) { recover(); return; }
+            Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+            if (route==WindowExit.CLOSE && action==Motion.Action.CLOSE) {
+                callMethod(wct,"removeTask",token);
+                callMethod(starter,"startRemoveTransition",wct);
+            } else if (route==WindowExit.SEND_BACK && action==Motion.Action.MINIMIZE) {
+                callMethod(wct,"reorder",token,false);
+                callMethod(starter,"startMinimizedModeTransition",wct);
+            } else recover();
+            return;
+        }
         Object controller=getObjectField(decor,"mDesktopTasksController");
         if (route==WindowExit.DESKTOP) {
             if (action==Motion.Action.CLOSE) callMethod(decor,"closeTask",currentInfo,Boolean.FALSE);
@@ -4727,6 +4757,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             else resetTask();
             pending.set(bounds);
             handler.postDelayed(timeout,750);
+            if (ShellEntry.phone()) {
+                Object starter=getObjectField(getObjectField(decor,"mTaskOperations"),"mTransitionStarter");
+                if (starter==null || liveVisibleTask()==null ||
+                        (boolean)callMethod(currentInfo,"hasParentTask")) { recover(); return; }
+                Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+                callMethod(wct,"setWindowingMode",token,1);
+                callMethod(wct,"setBounds",token,new Rect());
+                callMethod(starter,"startWindowingModeTransition",1,wct);
+                return;
+            }
             // Use the same transition and lock-task checks as Shell's caption buttons.
             Class<?> type=findClass("com.android.wm.shell.shared.desktopmode.DesktopModeTransitionSource",
                     decor.getClass().getClassLoader());
