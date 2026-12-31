@@ -25,6 +25,47 @@ public class SwipeLiftTest {
         return s;
     }
 
+    @Test public void uprightPreviewOnlyBorrowsAnApproachingProjectedFrame() {
+        for (int direction:new int[]{-1,1}) {
+            SwipeLift s=portraitStroke(600,600+direction*245,1337,true,159);
+            assertEquals(-1,s.corner);
+            assertEquals(0,s.nearGridUntil(0,160));
+            assertTrue(s.project(42,0,0,1200,1920,160));
+            assertEquals(0,s.nearGridUntil(1,161));
+            assertEquals(207,s.nearGridUntil(0,161));
+            assertEquals(-1,s.pauseDue());
+            assertFalse(s.ready(201));
+            assertEquals(0,s.nearGridUntil(0,207));
+            s.move(600+direction*269,1280,210);
+            assertEquals(0,s.carryGridUntil(0,210));
+        }
+    }
+
+    @Test public void uprightPreviewRelinquishesOnRetreatOrLostWrite() {
+        for (int n=0;n<5;n++) {
+            SwipeLift s=portraitStroke(600,845,1337,true,159);
+            assertTrue(s.project(42,0,0,1200,1920,160));
+            assertEquals(207,s.nearGridUntil(0,161));
+            if (n==0) s.rejectWrite();
+            if (n==1) s.move(825,1390,175);
+            if (n==2) s.clear();
+            if (n==3) s.move(331,1280,175);
+            if (n==4) s.move(869,1280,175);
+            assertEquals(0,s.nearGridUntil(0,179));
+            assertEquals(n==4 ? 207 : 0,s.carryGridUntil(0,179));
+            if (n==4) {
+                assertTrue(s.project(42,0,0,1200,1920,180));
+                assertEquals(0,s.carryGridUntil(0,181));
+                assertTrue(s.cutOverview(42,0,1,-1));
+            }
+        }
+        for (int[] p:new int[][]{{600,1280,180},{845,1440,159},{845,1337,360}}) {
+            SwipeLift s=portraitStroke(600,p[0],p[1],true,p[2]);
+            s.project(42,0,0,1200,1920,p[2]+1);
+            assertEquals(0,s.nearGridUntil(0,p[2]+2));
+        }
+    }
+
     @Test public void directCutRequiresTheSameProjectedDiagonalEvenOnSlowEntry() {
         for (int x:new int[]{331,869}) for (int at:new int[]{180,390}) {
             SwipeLift s=portraitStroke(600,x,1280,true,at);

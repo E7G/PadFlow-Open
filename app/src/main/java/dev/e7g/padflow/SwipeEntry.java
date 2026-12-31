@@ -2471,8 +2471,17 @@ final class SwipeEntry {
             if (QUICK_GUIDE) {
                 boolean cut=(!cardRevealed || snapshot.inOverlay()) &&
                         lift.cutOverview(task,rotation,writtenSide,hiddenSide);
+                // On upright clover the first fully compact live tile can
+                // present one frame before the launcher's matching buffer.
+                // Borrow only the bounded approach preview. Never give it
+                // a hidden side that could be used as release evidence.
+                boolean lead=!cut && near>0 && rotation==0 && writtenSide<0 &&
+                        !cardRevealed && !gridLost && handler!=null &&
+                        getObjectField(consumer,"mInteractionHandler")==handler &&
+                        endTarget(gesture)==null && topId(gesture)==task;
                 quietChrome(cut || preview || lift.quietChrome(signalled));
-                cutGrid(grid,quiet && cut,true);
+                cutGrid(grid,quiet && (cut || lead),true);
+                if (lead) hiddenSide=-1;
                 preview&=quiet;
                 traceChrome();
             }

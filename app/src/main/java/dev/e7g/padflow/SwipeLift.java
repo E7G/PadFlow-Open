@@ -341,8 +341,13 @@ final class SwipeLift {
     private long nearEnd=-1, pendingCut;
     private boolean nearStroke,nearPose;
 
+    private boolean nearLane(int rotation) {
+        return rotation==1 ? LiftCue.compactLane(width,height,radius) :
+                density==1.75f && LiftCue.portraitLane(width,height,radius,rotation);
+    }
+
     long nearGridUntil(int rotation,long now) {
-        if (!live() || rotation!=1 || !nearPose || corner>=0 || released ||
+        if (!live() || !nearLane(rotation) || !nearPose || corner>=0 || released ||
                 paused || previewVeto || nearEnd==0 || now<lastPosition) return 0;
         if (nearEnd<0) nearEnd=lastPosition+48;
         return now<nearEnd ? nearEnd : 0;
@@ -352,7 +357,7 @@ final class SwipeLift {
     // next projection: the last compact tile is still on screen. Do not
     // renew the deadline, borrow a pose for drop or wait past a write.
     long carryGridUntil(int rotation,long now) {
-        return pendingCut>now && now>=lastPosition && rotation==1 && live() &&
+        return pendingCut>now && now>=lastPosition && nearLane(rotation) && live() &&
                 !released && !paused && !previewVeto ? pendingCut : 0;
     }
 
@@ -391,9 +396,8 @@ final class SwipeLift {
         if (!live() || released || previewVeto || !compactHold || !anchored || !fadePeers())
             return false;
         boolean continuing=previousCorner==corner;
-        // Upright has a separate projection receipt. Do not borrow the
-        // landscape near-corner prediction or its early pause check. Hide
-        // peers only once the live tile was actually fitted to this column.
+        // Keep the upright corner receipt independent of the short
+        // pre-corner visual cut. No borrowed dwell or pause credit.
         if (LiftCue.portraitLane(width,height,radius,rotation)) {
             // A fast diagonal may already be stationary at 140 ms. Recheck
             // its age on a real traversal, not just on the last MOVE. No
@@ -1401,7 +1405,8 @@ final class SwipeLift {
         nearStroke=nearEnd!=0 && lane>=.70f && lane<.999f && corner<0 &&
                 time-begun>=140 && time-begun<=220 && py>height*.5f && py<y &&
                 (px-origin)*(px-x)>0 && (nearEnd<0 || (px-origin)*(x-origin)>0) &&
-                LiftCue.compactLane(width,height,radius) && centralStroke(origin,width,height,density);
+                ((LiftCue.compactLane(width,height,radius) && centralStroke(origin,width,height,density)) ||
+                 (nearLane(0) && Math.abs(origin-width*.5f)<=56*density));
         if (!nearStroke && nearEnd>0) retireNear();
         x=px; y=py; lastPosition=time;
         float up=oy-y;
@@ -1760,9 +1765,15 @@ final class SwipeLift {
         // On a steep diagonal the visible crop can already be a mini
         // while the travel latch still lacks the final horizontal pixels.
         // The crop can quiet the grid; only the latch can choose a corner.
-        nearPose=nearStroke && !released && coverage>=.8f && !rolling &&
-                crop.width>0 && crop.width<=2*DockLaunch.coverWidth(1,width,height) &&
-                crop.height>0 && crop.height<=4f/3*DockLaunch.COVER_HEIGHT;
+        if (nearStroke && !released && coverage>=.8f && !rolling && crop.width>0 && crop.height>0) {
+            // The upright pre-compact face is taller. Limit both axes:
+            // neither a wide page swipe nor a tall uncropped task qualifies.
+            nearPose=nearLane(0)
+                    ? crop.width<=1.75f*DockLaunch.coverWidth(0,width,height) &&
+                      crop.height<=1.75f*DockLaunch.COVER_HEIGHT
+                    : crop.width<=2*DockLaunch.coverWidth(1,width,height) &&
+                      crop.height<=4f/3*DockLaunch.COVER_HEIGHT;
+        }
         if (!released && corner>=0 && strength==1 && approach==1) {
             if (width<height) {
                 columnGrip=corner;
