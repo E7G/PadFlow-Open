@@ -270,6 +270,30 @@ final class RecentFreeform implements View.OnClickListener {
         try { callMethod(manager,"reapplyState",Boolean.TRUE); }
         catch (Throwable unavailable) { /* optional Launcher3 API */ }
         if (!(overview instanceof View recents)) return;
+        hideFinishedOverview(manager,recents);
+        // reapplyState() can enqueue a Launcher traversal which writes the
+        // old RecentsView visibility after the synchronous hide above.  A
+        // single guarded next-frame pass closes that race without keeping a
+        // permanent overlay or touching a later Overview entry.
+        recents.postOnAnimation(() -> {
+            try {
+                Class<?> states=findClass("com.android.launcher3.LauncherState",recents.getClass().getClassLoader());
+                Object normal=getStaticObjectField(states,"NORMAL");
+                Object state=callMethod(manager,"getState");
+                Object stable=callMethod(manager,"getCurrentStableState");
+                Object config=getObjectField(manager,"mConfig");
+                Object animation=getObjectField(config,"currentAnimation");
+                if (state==normal && stable==normal &&
+                        !(animation instanceof AnimatorSet set && set.isStarted()))
+                    hideFinishedOverview(manager,recents);
+            } catch (Throwable ignored) { /* stock state remains the fallback */ }
+        });
+        // This hides only the view, not its launcher window. No
+        // onWindowVisibilityChanged receipt follows a forced Home cut.
+        OverviewEntry.clearGrid(recents.getContext());
+    }
+
+    private static void hideFinishedOverview(Object manager,View recents) {
         try { recents.animate().cancel(); } catch (Throwable ignored) { }
         try { callMethod(recents,"setOverviewStateEnabled",Boolean.FALSE); }
         catch (Throwable unavailable) { }
@@ -281,9 +305,6 @@ final class RecentFreeform implements View.OnClickListener {
         catch (Throwable unavailable) { }
         recents.setVisibility(View.INVISIBLE);
         recents.setAlpha(1f);
-        // This hides only the view, not its launcher window. No
-        // onWindowVisibilityChanged receipt follows a forced Home cut.
-        OverviewEntry.clearGrid(recents.getContext());
     }
 
     // Quickstep writes mState at animation start, mCurrentStableState at
