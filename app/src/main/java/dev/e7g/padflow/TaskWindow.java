@@ -655,11 +655,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // Give the organizer batch a frame to publish its transition.
             // runOnIdle also waits for pending, sync-ready and active tracks.
             // Don't add another fixed 96 ms after a no-root abort.
-            clock.postFrameCallback(ignored->{
+            clock.postFrameCallback(ignored->PhoneReturn.afterHomeDraw(token,initial,()->{
                 if (closed || header!=owner) return;
                 try { callMethod(getObjectField(decor,"mTransitions"),"runOnIdle",reconcile); }
                 catch (Throwable unavailable) { ShellEntry.report(unavailable); }
-            });
+            }));
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 

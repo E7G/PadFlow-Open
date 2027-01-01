@@ -32,6 +32,7 @@ final class PhoneSwipe {
     private java.lang.ref.WeakReference<Object> landingRunner;
     private final RectF adjusted=new RectF();
     private long landingAt;
+    private long offeredSerial=-1;
     private HostProfile.PhoneLanding landing;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
@@ -57,10 +58,14 @@ final class PhoneSwipe {
                         android.util.Log.d("PadFlowSwipe","early Home verified");
                     } catch (Throwable unavailable) { ShellEntry.report(unavailable); return; }
                 }
+                boolean checkFinish=offeredSerial==r.serial;
                 p.args[0]=(Runnable)()->{
                     done.run();
                     long until=SystemClock.uptimeMillis()+((r.rotation&1)==0 ? 180 : 340);
-                    r.owner.getWindow().getDecorView().post(()->open(r,until,0));
+                    r.owner.getWindow().getDecorView().post(()->{
+                        if (checkFinish && alreadyWindowed(r.task)) return;
+                        open(r,until,0);
+                    });
                 };
             }
         });
@@ -207,6 +212,22 @@ final class PhoneSwipe {
                             !springOwned(r)) return;
                     Object anim=animations[0];
                     Object parallel=getObjectField(r.handler,"mParallelRunningAnim");
+                    // Sending at finish races the binder call to Shell. Prepare
+                    // shortly before END; only a real finish-to-Home can consume it.
+                    if (landingFactory!=null) r.owner.getWindow().getDecorView().postDelayed(()->{
+                        try {
+                            if (pending!=r || landingRunner==null || landing==null ||
+                                    animations[0]!=anim || getObjectField(r.handler,"mRunningWindowAnim")!=animations ||
+                                    getObjectField(r.handler,"mParallelRunningAnim")!=parallel ||
+                                    getObjectField(r.handler,"mRecentsAnimationController")!=controller ||
+                                    getBooleanField(controller,"mFinishRequested") ||
+                                    !landing.equals(planLanding(r)) || !verified(r)) return;
+                            Object compat=getObjectField(controller,"mController");
+                            if (getObjectField(compat,"mAnimationController") instanceof android.os.IInterface remote &&
+                                    PhoneReturn.finishHome(r.owner,remote.asBinder(),r.task,landing))
+                                offeredSerial=r.serial;
+                        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                    },Math.max(0,r.springMs-48));
                     r.owner.getWindow().getDecorView().postOnAnimationDelayed(()->{
                         try {
                             if (!springOwned(r) || animations[0]!=anim ||
@@ -388,6 +409,15 @@ final class PhoneSwipe {
                 !getBooleanField(desktop,"isVisible") ||
                 !a.getComponentName().equals(getObjectField(desktop,"topActivity"))) return null;
         return (Rect)callMethod(cfg,"getBounds");
+    }
+
+    private static boolean alreadyWindowed(int task) {
+        try {
+            Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+            Object root=callMethod(atm,"getRootTaskInfoOnDisplay",5,1,0);
+            return root!=null && getIntField(root,"taskId")==task &&
+                    (int)callMethod(root,"getWindowingMode")==5;
+        } catch (Throwable missing) { ShellEntry.report(missing); return false; }
     }
 
     private void open(Request r,long until,int frame) {

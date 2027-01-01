@@ -4,6 +4,33 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void homeFinishIsBoundToOneControllerNotJustTheSameTask() {
+        var t=new HostProfile.HomeTicket();
+        Object a=new String("same"),b=new String("same");
+        t.offer(a,1,2,7,151,343,929,1818);
+        assertNull(t.take(b,3));
+        var offer=t.take(a,4);
+        assertEquals(7,offer.task());
+        assertTrue(offer.matches(HostProfile.PhoneLanding.centered(1080,2160,2.5f)));
+        assertFalse(offer.matches(HostProfile.PhoneLanding.centered(1080,2162,2.5f)));
+        assertFalse(offer.matches(null));
+        t.offer(a,1,4,7,151,343,929,1818);
+        assertNull(t.take(a,5));
+    }
+
+    @Test public void invalidExpiredAndSupersededHomeOffersFailClosed() {
+        var t=new HostProfile.HomeTicket();
+        Object a=new Object(),b=new Object();
+        t.offer(a,5,3,7,1,2,3,4);
+        t.offer(a,2,3,7,1,2,1,4);
+        assertNull(t.take(a,5));
+        t.offer(a,6,7,7,1,2,3,4);
+        t.offer(b,7,8,7,1,2,3,4);
+        assertNull(t.take(a,9));
+        assertNull(t.take(b,120000008));
+        assertNull(t.take(b,9));
+    }
+
     @Test public void landingLeavesFirstFrameAndSettlesBeforeSpringEnd() {
         assertEquals(0f,HostProfile.PhoneLanding.blend(400,-1),0);
         for (long swipe=0;swipe<=650;swipe++) {

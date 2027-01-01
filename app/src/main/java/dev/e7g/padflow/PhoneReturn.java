@@ -9,20 +9,76 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.SurfaceControl;
 import java.util.List;
+import java.util.Map;
 import de.robv.android.xposed.XC_MethodHook;
 import static de.robv.android.xposed.XposedHelpers.*;
 
-/** A15: omit the redundant TO_FRONT tween after Quickstep's Home spring.
- * Notification only: no task handles, surfaces or launch authority. */
+/** A15: keep the closing task in the Home finish when possible.
+ * Otherwise omit the redundant TO_FRONT tween. No task token or surface
+ * crosses the process boundary; Shell always uses its own live state. */
 final class PhoneReturn extends BroadcastReceiver {
     private static final String ACTION="dev.e7g.padflow.PHONE_RETURN";
     private static final String ACCESS="android.permission.MANAGE_ACTIVITY_TASKS";
     private static final String HOME="com.android.launcher3";
     private static final int TO_FRONT=3;
     private final HostProfile.ReturnHint hint=new HostProfile.ReturnHint();
+    private final HostProfile.HomeTicket ticket=new HostProfile.HomeTicket();
+    private final ThreadLocal<Closing> finishing=new ThreadLocal<>();
+    private record Closing(Object transition,Object token,SurfaceControl surface,
+                           SurfaceControl.Transaction finish,Rect source,Rect target,float density) {}
+
+    // WindowDecoration.relayout and the abort repair both write window-sized
+    // crops. Don't let either clip a still-projected fullscreen buffer.
+    private static final class CaptionFence implements Runnable {
+        private final Handler owner=new Handler(Looper.myLooper());
+        private final Object token;
+        private final Rect target;
+        private Runnable waiting;
+
+        CaptionFence(Closing c,SurfaceControl.Transaction draw) {
+            token=c.token;
+            target=c.target;
+            draw.addTransactionCommittedListener(owner::post,()->{
+                owner.removeCallbacks(this);
+                release(true);
+            });
+        }
+        @Override public void run() { release(false); }
+        private void release(boolean committed) {
+            if (fence==this) fence=null;
+            Runnable next=waiting;
+            waiting=null;
+            if (next!=null) {
+                android.util.Log.d("PadFlowSwipe",committed ? "Home draw ready" : "Home draw timeout");
+                next.run();
+            }
+        }
+    }
+    private static volatile CaptionFence fence;
+
+    static void afterHomeDraw(Object token,Rect bounds,Runnable action) {
+        CaptionFence f=fence;
+        if (f!=null && f.owner.getLooper()==Looper.myLooper() && f.token.equals(token) &&
+                f.target.equals(bounds)) f.waiting=action;
+        else action.run();
+    }
+
+    static boolean finishHome(Context context,IBinder controller,int task,HostProfile.PhoneLanding goal) {
+        if (controller==null) return false;
+        Intent intent=new Intent(ACTION);
+        android.os.Bundle extras=new android.os.Bundle();
+        // Return the controller only to its owner, not a task identifier
+        // that could match a later gesture on the same application.
+        extras.putBinder("home",controller);
+        intent.putExtras(extras);
+        Rect bounds=new Rect(goal.left(),goal.top(),goal.right(),goal.bottom());
+        return send(context,intent,SystemClock.elapsedRealtimeNanos(),task,bounds);
+    }
 
     static long offer(Context context,int task,Rect bounds) {
         long issued=SystemClock.elapsedRealtimeNanos();
@@ -34,8 +90,12 @@ final class PhoneReturn extends BroadcastReceiver {
     }
 
     private static boolean notifyShell(Context context,long issued,int task,Rect bounds) {
+        return send(context,new Intent(ACTION),issued,task,bounds);
+    }
+
+    private static boolean send(Context context,Intent intent,long issued,int task,Rect bounds) {
         try {
-            Intent hint=new Intent(ACTION).setPackage("com.android.systemui")
+            Intent hint=intent.setPackage("com.android.systemui")
                     .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_FOREGROUND)
                     .putExtra("stamp",issued).putExtra("task",task).putExtra("bounds",bounds);
             context.sendBroadcast(hint,ACCESS,BroadcastOptions.makeBasic()
@@ -50,6 +110,13 @@ final class PhoneReturn extends BroadcastReceiver {
                     getSentFromUid()!=context.getPackageManager().getPackageUid(HOME,0)) return;
             Rect bounds=intent.getParcelableExtra("bounds",Rect.class);
             int id=intent.getIntExtra("task",-1);
+            if (intent.hasExtra("home")) {
+                IBinder controller=intent.getExtras().getBinder("home");
+                if (controller instanceof android.os.Binder && bounds!=null && id>=0)
+                    ticket.offer(controller,intent.getLongExtra("stamp",0),SystemClock.elapsedRealtimeNanos(),
+                            id,bounds.left,bounds.top,bounds.right,bounds.bottom);
+                return;
+            }
             if (bounds==null) {
                 if (id!=-1) return;
                 bounds=new Rect();
@@ -60,6 +127,8 @@ final class PhoneReturn extends BroadcastReceiver {
     }
 
     void install(ClassLoader loader) {
+        try { installFinish(loader); }
+        catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         findAndHookMethod("com.android.wm.shell.transition.TransitionAnimationHelper",loader,
                 "loadAttributeAnimation",int.class,"android.window.TransitionInfo",
                 "android.window.TransitionInfo$Change",int.class,
@@ -88,6 +157,110 @@ final class PhoneReturn extends BroadcastReceiver {
                 });
             }
         });
+    }
+
+    private void installFinish(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.transition.Transitions",loader,"onFinish",
+                IBinder.class,"android.window.WindowContainerTransaction",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Closing c=finishing.get();
+                if (c==null || p.args[0]!=c.transition || p.args[1]==null) return;
+                finishing.remove();
+                try { merge(p,c); }
+                catch (Throwable missing) { ShellEntry.report(missing); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.getObjectExtra("pfHomeDraw") instanceof SurfaceControl.Transaction draw) draw.close();
+            }
+        });
+        findAndHookMethod("com.android.wm.shell.recents.RecentsTransitionHandler$RecentsController",
+                loader,"finishInner",boolean.class,boolean.class,"com.android.internal.os.IResultReceiver",
+                String.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Object controller=p.thisObject;
+                var offer=ticket.take(controller,SystemClock.elapsedRealtimeNanos());
+                if (offer==null || !(boolean)p.args[0] || p.args[2]==null || finishing.get()!=null) return;
+                try {
+                    Closing c=closing(controller,offer);
+                    if (c!=null) {
+                        finishing.set(c);
+                        p.setObjectExtra("pfHome",c);
+                    }
+                } catch (Throwable missing) { ShellEntry.report(missing); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.getObjectExtra("pfHome")!=null) finishing.remove();
+            }
+        });
+    }
+
+    private static Closing closing(Object controller,HostProfile.HomeTicket.Offer offer) {
+        Context app=AndroidAppHelper.currentApplication();
+        if (app==null || app.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked() ||
+                ShellEntry.taskLocked(app,null) || getBooleanField(controller,"mKeyguardLocked") ||
+                getBooleanField(controller,"mOpeningSeparateHome") ||
+                getBooleanField(controller,"mPausingSeparateHome") ||
+                getObjectField(controller,"mPipTransaction")!=null ||
+                !(getObjectField(controller,"mPausingTasks") instanceof List<?> list) || list.size()!=1 ||
+                !(getObjectField(controller,"mClosingTasks") instanceof List<?> closing) || !closing.isEmpty() ||
+                !(getObjectField(controller,"mOpeningTasks") instanceof List<?> opening) || !opening.isEmpty())
+            return null;
+        Object state=list.get(0);
+        if (getBooleanField(state,"mIsTranslucent") ||
+                !(getObjectField(state,"mTaskInfo") instanceof RunningTaskInfo task) ||
+                task.taskId!=offer.task() || !task.isRunning || getIntField(task,"displayId")!=0 ||
+                getIntField(task,"userId")!=0 || !getBooleanField(task,"supportsMultiWindow") ||
+                (int)callMethod(task,"getActivityType")!=1 || (int)callMethod(task,"getWindowingMode")!=1 ||
+                (boolean)callMethod(task,"hasParentTask")) return null;
+        var configuration=(android.content.res.Configuration)getObjectField(task,"configuration");
+        Object cfg=getObjectField(configuration,"windowConfiguration");
+        Rect area=(Rect)callMethod(cfg,"getBounds");
+        if (area.left!=0 || area.top!=0 || (int)callMethod(cfg,"getRotation")!=0) return null;
+        var goal=HostProfile.PhoneLanding.centered(area.width(),area.height(),configuration.densityDpi/160f);
+        if (!offer.matches(goal)) return null;
+        Object token=getObjectField(state,"mToken"),transition=getObjectField(controller,"mTransition");
+        if (transition==null || token==null || !token.equals(getObjectField(task,"token")) ||
+                !(getObjectField(state,"mTaskSurface") instanceof SurfaceControl surface) || !surface.isValid() ||
+                !(getObjectField(controller,"mFinishTransaction") instanceof SurfaceControl.Transaction finish))
+            return null;
+        return new Closing(transition,token,surface,finish,new Rect(area),
+                new Rect(goal.left(),goal.top(),goal.right(),goal.bottom()),goal.density());
+    }
+
+    private static void merge(XC_MethodHook.MethodHookParam p,Closing c) {
+        Object wct=p.args[1];
+        Object active=((Map<?,?>)getObjectField(p.thisObject,"mKnownTransitions")).get(c.transition);
+        if (active==null || getBooleanField(active,"mAborted") || !c.surface.isValid() ||
+                getObjectField(active,"mFinishT")!=c.finish ||
+                getObjectField(active,"mMerged") instanceof List<?> merged && !merged.isEmpty() ||
+                !((List<?>)callMethod(wct,"getHierarchyOps")).isEmpty()) return;
+        Map<?,?> changes=(Map<?,?>)callMethod(wct,"getChanges");
+        if (!changes.isEmpty() && (changes.size()!=1 ||
+                !changes.containsKey(callMethod(c.token,"asBinder")))) return;
+        Object add=newInstance(wct.getClass());
+        callMethod(add,"setWindowingMode",c.token,5);
+        callMethod(add,"setBounds",c.token,c.target);
+        callMethod(add,"reorder",c.token,true);
+        // The old buffer is still fullscreen when Shell applies mFinishT.
+        // Preserve the spring's projection until WM merges the reset into
+        // the first main-window draw at the new size (not a timer).
+        int w=c.target.width(),h=c.target.height();
+        float sx=(float)w/c.source.width(),sy=(float)h/c.source.height();
+        float radius=Math.round(18*c.density);
+        SurfaceControl.Transaction draw=new SurfaceControl.Transaction();
+        p.setObjectExtra("pfHomeDraw",draw);
+        draw.setPosition(c.surface,c.target.left,c.target.top)
+                .setScale(c.surface,1,1).setCrop(c.surface,new Rect(0,0,w,h));
+        TaskCurve.apply(draw,c.surface,radius);
+        CaptionFence next=new CaptionFence(c,draw);
+        callMethod(add,"setBoundsChangeTransaction",c.token,draw);
+        callMethod(wct,"merge",add,true);
+        c.finish.setPosition(c.surface,c.target.left,c.target.top)
+                .setScale(c.surface,sx,sy).setCrop(c.surface,c.source).setVisibility(c.surface,true);
+        TaskCurve.apply(c.finish,c.surface,radius/Math.max(sx,sy));
+        // Keep the existing recovery path if the app never presents a draw.
+        if (next.owner.postDelayed(next,350)) fence=next;
+        android.util.Log.d("PadFlowSwipe","single Home finish");
     }
 
     private boolean matches(Object transition,Object change) {

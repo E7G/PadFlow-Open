@@ -113,6 +113,35 @@ final class HostProfile {
         return from>=0 && from<=3 && (from==home || home==0);
     }
 
+    // A controller belongs to exactly one Quickstep animation. Do not keep
+    // its task graph alive if the broadcast arrives after finishInner.
+    static final class HomeTicket {
+        private static final long TTL=120_000_000L;
+        private java.lang.ref.WeakReference<Object> owner;
+        private long newest;
+        private Offer pending;
+        record Offer(int task,int left,int top,int right,int bottom) {
+            boolean matches(PhoneLanding expected) {
+                return expected!=null && left==expected.left && top==expected.top &&
+                        right==expected.right && bottom==expected.bottom;
+            }
+        }
+        synchronized void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b) {
+            if (controller==null || stamp<=newest || stamp>now || now-stamp>TTL ||
+                    id<0 || l<0 || t<0 || r<=l || b<=t) return;
+            newest=stamp;
+            owner=new java.lang.ref.WeakReference<>(controller);
+            pending=new Offer(id,l,t,r,b);
+        }
+        synchronized Offer take(Object controller,long now) {
+            if (pending==null || controller==null || owner.get()!=controller) return null;
+            Offer result=pending;
+            pending=null;
+            owner=null;
+            return now>=newest && now-newest<=TTL ? result : null;
+        }
+    }
+
     // Issued after the Home animation, not at gesture start. The next
     // matching task consumes the hint even if its geometry has changed.
     static final class ReturnHint {
