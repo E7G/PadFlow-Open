@@ -305,11 +305,18 @@ final class PhoneSwipe {
                 // Leave the earlier title reachable even with equal launch sizes.
                 top=area.top+HostProfile.cascade(area.height(),h,peer.top-area.top,peer.bottom-area.top,d);
             }
-            ActivityOptions options=ActivityOptions.makeBasic().setLaunchDisplayId(0)
-                    .setLaunchBounds(new Rect(left,top,left+w,top+h));
+            Rect target=new Rect(left,top,left+w,top+h);
+            ActivityOptions options=ActivityOptions.makeBasic().setLaunchDisplayId(0).setLaunchBounds(target);
             callMethod(options,"setLaunchWindowingMode",5);
-            boolean sent=(boolean)callMethod(callStaticMethod(wrapper,"getInstance"),
-                    "startActivityFromRecents",new Class<?>[]{int.class,ActivityOptions.class},r.task,options);
+            Object manager=callStaticMethod(wrapper,"getInstance");
+            long issued=peer==null && a.hasWindowFocus() ? PhoneReturn.offer(a,r.task,target) : 0;
+            boolean sent=false;
+            try {
+                sent=(boolean)callMethod(manager,"startActivityFromRecents",
+                        new Class<?>[]{int.class,ActivityOptions.class},r.task,options);
+            } finally {
+                if (!sent && issued!=0) PhoneReturn.cancel(a,issued);
+            }
             android.util.Log.d("PadFlowSwipe","phone launch="+sent+" peer="+(peer!=null));
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }

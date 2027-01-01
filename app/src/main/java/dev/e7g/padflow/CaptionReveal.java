@@ -10,7 +10,7 @@ final class CaptionReveal {
         left=plan.left;
         top=plan.top;
         anchorX=plan.title==null ? left+plan.width*.5f : plan.title.center();
-        anchorY=Math.round(24*density)*.5f;
+        anchorY=(plan.title==null ? Math.round(24*density) : plan.title.row())*.5f;
         inverse=1/zoom;
     }
 

@@ -178,7 +178,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int w=lower ? strip.buffer : Math.min(visibleWidth,Math.round((compact ? 156 : 76)*d));
         if (!compact && title!=null) w=title.width();
         int h=compact ? compactHeight(w,m.w,m.h) :
-                lower ? cornerHeight : Math.round(24*d);
+                lower ? cornerHeight : title!=null ? title.row() : Math.round(24*d);
         if (compact && PIXEL_MINI) {
             int raster=LiftDock.miniRaster(m.displayWidth,m.displayHeight,d,m.w,m.h);
             if (raster!=0) {
@@ -251,8 +251,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int changes=p.update(taskWidth,taskHeight,sx,sy,
                 width,height,foot.width,foot.height,reset);
         if ((changes&GripProjection.TOP)!=0) {
-            float x=title==null ? p.topX : title.x(p.topX,p.topScale);
-            tx.setScale(layer,p.topScale,p.vertical).setPosition(layer,x,0);
+            tx.setScale(layer,p.topScale,p.vertical).setPosition(layer,p.topX,0);
         }
         if ((changes&GripProjection.BOTTOM)!=0)
             tx.setScale(foot.layer,p.bottomScale,p.vertical).setPosition(foot.layer,0,p.bottomY);

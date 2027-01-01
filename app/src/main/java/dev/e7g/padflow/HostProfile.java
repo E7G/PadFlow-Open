@@ -16,26 +16,27 @@ final class HostProfile {
         return chiron(android.os.Build.VERSION.SDK_INT,android.os.Build.DEVICE);
     }
 
-    // The A15 caption has one button before the spacer and three after it.
-    // Reserve the margins too: the full host, not just the dots, takes input.
-    record PhoneTitle(int left,int width,int row) {
-        static PhoneTitle fit(int span,int stride,float d) {
-            if (!(d>0 && d<=10) || stride<32*d || stride>64*d || span<=0) return null;
-            int end=span-3*stride;
-            int w=Math.min(Math.round(76*d),end-stride);
-            if (w<Math.ceil(48*d)) return null;
-            return new PhoneTitle(Math.min((span-w)/2,end-w),w,stride);
-        }
-        float center() { return left+width*.5f; }
-        float x(float centered,float scale) {
-            return Math.max(0,Math.min(centered,center()-width*scale*.5f));
-        }
+    // Validate the A15 layout before hiding any control. A different
+    // caption must keep all of its original affordances.
+    static boolean phoneButton(int index,String name) {
+        return switch (index) {
+            case 0 -> "back_button".equals(name);
+            case 2 -> "minimize_window".equals(name);
+            case 3 -> "maximize_window".equals(name);
+            case 4 -> "close_window".equals(name);
+            default -> false;
+        };
     }
 
-    static boolean phoneMinus(boolean raised,boolean focused,Object bound,Object listener,
-                              Object expected,Object clicked) {
-        return raised && focused && bound!=null && bound.equals(listener) &&
-                expected!=null && expected==clicked;
+    record PhoneTitle(int left,int width,int row) {
+        static PhoneTitle fit(int span,int stride,float d) {
+            if (!(d>0 && d<=10) || stride<32*d || stride>64*d || span<4*stride) return null;
+            int w=Math.round(76*d);
+            // The themed 42dp inset is rounded once; button margins are
+            // rounded individually, so the stride can be one pixel larger.
+            return new PhoneTitle((span-w)/2,w,Math.min(stride,Math.round(42*d)));
+        }
+        float center() { return left+width*.5f; }
     }
 
     // Keep a drag target on both sides of the outline, without reserving
@@ -69,6 +70,36 @@ final class HostProfile {
 
     static boolean returnRotation(int from,int home) {
         return from>=0 && from<=3 && (from==home || ((from&1)!=0 && home==0));
+    }
+
+    // Issued after the Home animation, not at gesture start. The next
+    // matching task consumes the hint even if its geometry has changed.
+    static final class ReturnHint {
+        private long newest;
+        private volatile int task=-1;
+        private int left,top,right,bottom;
+        private static final long TTL_NS=350_000_000L;
+
+        synchronized void receive(long stamp,long now,int id,int l,int t,int r,int b) {
+            if (stamp<=0 || stamp>now || stamp<newest || now-stamp>TTL_NS) return;
+            if (stamp==newest && id>=0) return;
+            newest=stamp;
+            task=id>=0 && l>=0 && t>=0 && r>l && b>t ? id : -1;
+            left=l; top=t; right=r; bottom=b;
+        }
+        boolean active(long now) {
+            if (task<0) return false;
+            synchronized (this) {
+                if (now<newest) return false;
+                if (now-newest>TTL_NS) task=-1;
+                return task>=0;
+            }
+        }
+        synchronized boolean take(long now,int id,int l,int t,int r,int b) {
+            if (!active(now) || id!=task) return false;
+            task=-1;
+            return left==l && top==t && right==r && bottom==b;
+        }
     }
 
     // Time for the original Home spring, measured from the start of the

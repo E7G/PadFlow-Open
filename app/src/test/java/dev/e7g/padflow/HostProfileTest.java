@@ -4,6 +4,34 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void returnHintIsBoundToTheTaskAndFirstMatchingChange() {
+        var hint=new HostProfile.ReturnHint();
+        hint.receive(10,15,42,1,2,51,92);
+        assertFalse(hint.take(16,43,1,2,51,92));
+        assertTrue(hint.take(17,42,1,2,51,92));
+        hint.receive(10,18,42,1,2,51,92);
+        assertFalse(hint.take(19,42,1,2,51,92));
+        hint.receive(20,20,42,1,2,51,92);
+        assertFalse(hint.take(21,42,1,3,51,92));
+        assertFalse(hint.take(22,42,1,2,51,92));
+    }
+
+    @Test public void returnHintRejectsFailedLaunchesReorderingAndExpiry() {
+        var hint=new HostProfile.ReturnHint();
+        hint.receive(10,10,3,1,2,51,92);
+        hint.receive(10,11,-1,0,0,0,0);
+        assertFalse(hint.active(12));
+        hint.receive(19,20,-1,0,0,0,0);
+        hint.receive(19,21,3,1,2,51,92);
+        assertFalse(hint.active(22));
+        hint.receive(30,30,3,1,2,51,92);
+        hint.receive(29,31,-1,0,0,0,0);
+        assertTrue(hint.active(350_000_030));
+        assertFalse(hint.take(350_000_031,3,1,2,51,92));
+        hint.receive(350_000_080,350_000_040,3,1,2,51,92);
+        assertFalse(hint.active(350_000_081));
+    }
+
     @Test public void phoneBarUsesLiveStageOrderAndKeepsBothWindowActions() {
         Object token=new Object();
         for (boolean wide:new boolean[]{false,true}) {
@@ -30,50 +58,45 @@ public class HostProfileTest {
         assertNull(SplitTarget.phone(1,null,false,1,false,false,true));
     }
 
-    @Test public void minusIsOnlyForOurPinnedTaskAndTheExactLiveButton() {
-        Object token=new Object(), button=new Object();
-        assertTrue(HostProfile.phoneMinus(true,true,token,token,button,button));
-        assertFalse(HostProfile.phoneMinus(false,true,token,token,button,button));
-        assertFalse(HostProfile.phoneMinus(true,false,token,token,button,button));
-        assertFalse(HostProfile.phoneMinus(true,true,token,new Object(),button,button));
-        assertFalse(HostProfile.phoneMinus(true,true,token,token,button,new Object()));
-        assertFalse(HostProfile.phoneMinus(true,true,null,null,button,button));
-        assertFalse(HostProfile.phoneMinus(true,true,token,token,null,null));
+    @Test public void onlyKnownButtonsInTheNativeOrderAreHidden() {
+        String[] names={"back_button",null,"minimize_window","maximize_window","close_window"};
+        for (int i=0;i<names.length;i++) {
+            for (int j=0;j<names.length;j++)
+                assertEquals(i==j && i!=1,HostProfile.phoneButton(i,names[j]));
+            assertFalse(HostProfile.phoneButton(i,"unrelated"));
+        }
+        assertFalse(HostProfile.phoneButton(5,"close_window"));
     }
 
-    @Test public void reserveAllFourPhoneButtonsBeforePositioningTheGrip() {
-        var small=HostProfile.PhoneTitle.fit(558,106,2.5f);
-        assertEquals(106,small.left());
-        assertEquals(134,small.width());
-        assertEquals(173f,small.center(),0);
-        var wide=HostProfile.PhoneTitle.fit(778,106,2.5f);
-        assertEquals(270,wide.left());
-        assertEquals(190,wide.width());
-        assertEquals(540f,HostProfile.PhoneTitle.fit(1080,106,2.5f).center(),0);
-        for (int span=550;span<=1080;span++) {
+    @Test public void phoneDotsStayCenteredAcrossResize() {
+        for (int span=424;span<=1080;span++) {
             var t=HostProfile.PhoneTitle.fit(span,106,2.5f);
-            assertTrue(t.width()>=120 && t.left()>=106 && t.left()+t.width()<=span-318);
-            assertEquals(t.left(),t.x((span-t.width())*.5f,1),0);
-            assertEquals(0,t.x(0,(float)span/t.width()),0);
+            assertEquals(190,t.width());
+            assertEquals(105,t.row());
+            assertEquals(span*.5f,t.center(),.5f);
+            assertTrue(t.left()>=0 && t.left()+t.width()<=span);
         }
+        assertEquals(279f,HostProfile.PhoneTitle.fit(558,106,2.5f).center(),0);
+        assertEquals(389f,HostProfile.PhoneTitle.fit(778,106,2.5f).center(),0);
     }
 
     @Test public void phoneMenuExpandsFromDotsAndClearsStockBar() {
         var t=HostProfile.PhoneTitle.fit(558,106,2.5f);
         var p=CaptionPlan.fit(558,1080,2.5f,null,null,t);
-        assertEquals(111,p.top);
+        assertEquals(110,p.top);
         var reveal=new CaptionReveal(p,2.5f,1);
         reveal.set(.5f);
-        assertEquals((173+p.left)*.5f,reveal.x,0);
+        assertEquals((279+p.left)*.5f,reveal.x,0);
+        assertEquals((52.5f+p.top)*.5f,reveal.y,0);
         reveal.set(1);
         assertEquals(15,reveal.x,0);
-        assertEquals(111,reveal.y,0);
+        assertEquals(110,reveal.y,0);
         assertNull(CaptionPlan.fit(558,280,2.5f,null,null,t));
         assertEquals(65,CaptionPlan.fit(558,1080,2.5f).top);
     }
 
     @Test public void unknownPhoneCaptionSizesCannotShrinkTheGripArbitrarily() {
-        assertNull(HostProfile.PhoneTitle.fit(543,106,2.5f));
+        assertNull(HostProfile.PhoneTitle.fit(423,106,2.5f));
         assertNull(HostProfile.PhoneTitle.fit(778,0,2.5f));
         assertNull(HostProfile.PhoneTitle.fit(778,Integer.MAX_VALUE,2.5f));
         assertNull(HostProfile.PhoneTitle.fit(778,106,Float.NaN));

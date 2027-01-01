@@ -526,12 +526,22 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return sameBounds(liveTask(front));
     }
 
-    // Read actual button footprints only at layout. Never change Shell's
-    // child visibility, listeners, inset or caption surface.
+    private ViewGroup phoneRow;
+    private View[] phoneHidden;
+
     private HostProfile.PhoneTitle phoneTitle() {
-        if (m.fit.zoom!=1 || m.slotUser!=0 || !task.isValid()) return null;
         try {
             Object caption=((SparseArray<?>)getObjectField(decor,"mWindowDecorByTaskId")).get(currentInfo.taskId);
+            HostProfile.PhoneTitle title=stylePhoneTitle(caption);
+            return m.fit.zoom==1 ? title : null;
+        } catch (Throwable incompatible) { return null; }
+    }
+
+    // Preserve the caption inset, parent drag listener and layout.
+    // Check the full row before making any button non-interactive.
+    private HostProfile.PhoneTitle stylePhoneTitle(Object caption) {
+        if (m.slotUser!=0 || !task.isValid()) return null;
+        try {
             if (caption==null || !caption.getClass().getName().equals(
                     "com.android.wm.shell.windowdecor.CaptionWindowDecoration") ||
                     !(getObjectField(caption,"mTaskSurface") instanceof SurfaceControl leash) ||
@@ -550,29 +560,51 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     if (!(v instanceof android.widget.Space) || lp.weight<=0) return null;
                     continue;
                 }
-                if (!(v instanceof android.widget.Button) || lp.weight!=0 || lp.width<=0 ||
+                if (!(v instanceof android.widget.Button) || v.getId()==View.NO_ID ||
+                        !HostProfile.phoneButton(i,v.getResources().getResourceEntryName(v.getId())) ||
+                        lp.weight!=0 || lp.width<=0 ||
                         lp.leftMargin<0 || lp.rightMargin<0) return null;
                 int size=lp.width+lp.leftMargin+lp.rightMargin;
                 if (i!=0 && size!=stride) return null;
                 stride=size;
             }
-            return HostProfile.PhoneTitle.fit(bounds.width(),stride,m.density);
+            HostProfile.PhoneTitle title=HostProfile.PhoneTitle.fit(bounds.width(),stride,m.density);
+            if (title!=null) hidePhoneButtons(row);
+            return title;
         } catch (Throwable incompatible) { return null; }
     }
 
-    boolean phoneMinus(View clicked,Object listenerToken) {
-        if (!idle() || exiting || header.title==null || menu!=null ||
-                m.mode!=Motion.Mode.NORMAL || drawn!=Motion.Mode.NORMAL || !m.atHome() ||
-                !clicked.isAttachedToWindow() || !clicked.isShown() || locked()) return false;
-        RunningTaskInfo live=liveTask(true);
-        if (!sameBounds(live) || !header.title.equals(phoneTitle())) return false;
-        Object caption=((SparseArray<?>)getObjectField(decor,"mWindowDecorByTaskId")).get(live.taskId);
-        ViewGroup row=(ViewGroup)getObjectField(getObjectField(caption,"mResult"),"mRootView");
-        // A15 reports AlwaysOnTop=undefined for the focused freeform.
-        // Require our own raise request AND the currently focused root;
-        // do not infer ownership from the configuration flag.
-        return HostProfile.phoneMinus(raised,lastFocused,token,listenerToken,row.getChildAt(2),clicked)
-                && toggleCompact();
+    // Rotation or a theme change can replace the caption without
+    // replacing the task or relaying out the PadFlow grip.
+    void refreshPhoneTitle(Object caption,RunningTaskInfo info) {
+        if (closed || header==null || handler.getLooper()!=Looper.myLooper() ||
+                !token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
+                getIntField(info,"userId")!=0) return;
+        stylePhoneTitle(caption);
+    }
+
+    private void hidePhoneButtons(ViewGroup row) {
+        if (phoneHidden!=null && phoneRow!=row) restorePhoneButtons();
+        if (phoneHidden==null) {
+            phoneRow=row;
+            phoneHidden=new View[5];
+        }
+        for (int i=0;i<5;i++) {
+            if (i==1) continue;
+            View v=row.getChildAt(i);
+            if (v.getVisibility()!=View.VISIBLE) continue;
+            phoneHidden[i]=v;
+            v.setVisibility(View.INVISIBLE);
+        }
+    }
+
+    private void restorePhoneButtons() {
+        if (phoneHidden==null) return;
+        for (View v:phoneHidden)
+            if (v!=null && v.getParent()==phoneRow && v.getVisibility()==View.INVISIBLE)
+                v.setVisibility(View.VISIBLE);
+        phoneHidden=null;
+        phoneRow=null;
     }
 
     private void latePhoneTitle() {
@@ -5169,6 +5201,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void releaseGrips() {
+        restorePhoneButtons();
         dropFooter();
         discardReserve();
         clearStandby();
