@@ -408,6 +408,18 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     private View ghost;
     private DockLaunch pinned;
+    private final OverviewGate.GridTail gridTail=new OverviewGate.GridTail();
+
+    void homeChecked(DockLaunch request,long selection) {
+        gridTail.checked(request,pinned,selection,
+                android.view.animation.AnimationUtils.currentAnimationTimeMillis());
+    }
+
+    boolean gridIdle(View grid) {
+        return pinned!=null && gridTail.ready(RemoteDock.selection(),
+                android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                grid.getVisibility()==View.INVISIBLE && grid.getAnimation()==null);
+    }
     private final Rect tile=new Rect();
     private final Matrix local=new Matrix();
     private int tileLeft,tileTop,tileWidth,tileHeight,draws;
@@ -756,6 +768,7 @@ final class LiftSnapshot implements ViewTreeObserver.OnPreDrawListener,Runnable 
 
     private void removeGhost(boolean faded) {
         stopListening();
+        gridTail.reset();
         if (pinned==null) return;
         pinned=null;
         int paints=ghost instanceof CornerTile face ? face.paints : -1;

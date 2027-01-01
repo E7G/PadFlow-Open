@@ -4,6 +4,33 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    @Test public void gridTailKeepsNormalFrameAndRejectsUnownedOrRecycledPin() {
+        OverviewGate.GridTail tail=new OverviewGate.GridTail();
+        Object pin=new Object();
+        tail.checked(null,null,17,101);
+        tail.checked(pin,new Object(),17,101);
+        assertFalse(tail.ready(17,119,true));
+        tail.checked(pin,pin,17,120);
+        assertFalse(tail.ready(17,120,true));
+        assertTrue(tail.ready(17,136,true));
+        tail.reset();
+        assertFalse(tail.ready(17,153,true));
+    }
+
+    @Test public void gridTailAbandonsInterruptedNormalWithoutLateRelease() {
+        Object pin=new Object();
+        OverviewGate.GridTail tail=new OverviewGate.GridTail();
+        tail.checked(pin,pin,1,120);
+        assertFalse(tail.ready(2,137,true));
+        assertFalse(tail.ready(1,155,true));
+        tail.checked(pin,pin,2,160);
+        assertFalse(tail.ready(2,160,false));
+        assertFalse(tail.ready(2,180,true));
+        tail.checked(pin,pin,2,190);
+        assertFalse(tail.ready(2,185,true));
+        assertFalse(tail.ready(2,199,true));
+    }
+
     @Test public void tailGuardOnlyRunsAfterStableNormalWithoutAnimation() {
         assertTrue(OverviewGate.tailGuard(true,true,false));
         assertFalse(OverviewGate.tailGuard(false,true,false));

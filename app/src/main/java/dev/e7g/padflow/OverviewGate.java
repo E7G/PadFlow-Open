@@ -12,6 +12,30 @@ final class OverviewGate {
         return currentNormal && stableNormal && !animationRunning;
     }
 
+    // The NORMAL check runs in the animation phase, before pre-draw. Keep
+    // the parent hidden for that entire frame. A second traversal must still
+    // belong to the same selection, with the pager hidden by Launcher itself.
+    static final class GridTail {
+        private long selection,frame=-1;
+
+        void checked(Object request,Object pinned,long owner,long now) {
+            if (request==null || request!=pinned || now<0 || frame>=0) return;
+            selection=owner;
+            frame=now;
+        }
+
+        boolean ready(long current,long now,boolean invisible) {
+            if (frame<0) return false;
+            if (selection!=current || !invisible || now<frame) {
+                reset();
+                return false;
+            }
+            return now>frame;
+        }
+
+        void reset() { frame=-1; }
+    }
+
     // Bind each zero-argument query independently. A pooled card, the
     // split controller and the gesture's target can all change between reads.
     static final class Query {

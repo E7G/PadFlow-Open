@@ -231,15 +231,18 @@ final class RecentFreeform implements View.OnClickListener {
                 // with no second full-grid animation after the tile has landed.
                 Object normal=getStaticObjectField(states,"NORMAL");
                 cutOverviewTail(manager,normal);
+                LiftSnapshot landing=null;
                 if (callMethod(manager,"getState")==normal &&
                         callMethod(manager,"getCurrentStableState")==normal) {
                     ShellEntry.liftPhase(19);
                     if (DockLaunch.isCorner(side) && launch!=null && selection==RemoteDock.selection()) {
-                        LiftSnapshot tile=OverviewEntry.cover(card);
-                        if (tile!=null) tile.listen(this,launch);
+                        landing=OverviewEntry.cover(card);
+                        if (landing!=null) landing.listen(this,launch);
                     }
                 }
-                finishLauncherHome(manager,overview);
+                // launchCovered bypasses onClick and never owns serialTile.
+                // Both paths must use the tile from the successful HOME handoff.
+                finishLauncherHome(manager,overview,launch,landing);
             } else callMethod(host,"returnToHomescreenAfterFreeformShortcut");
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
@@ -266,7 +269,7 @@ final class RecentFreeform implements View.OnClickListener {
      * reapplication and hide only the already-finished Overview view; this is
      * never called for a failed launch.
      */
-    private static void finishLauncherHome(Object manager,Object overview) {
+    private void finishLauncherHome(Object manager,Object overview,DockLaunch launch,LiftSnapshot landing) {
         try { callMethod(manager,"reapplyState",Boolean.TRUE); }
         catch (Throwable unavailable) { /* optional Launcher3 API */ }
         if (!(overview instanceof View recents)) return;
@@ -277,6 +280,7 @@ final class RecentFreeform implements View.OnClickListener {
         // permanent overlay or touching a later Overview entry.
         recents.postOnAnimation(() -> {
             try {
+                if (selection!=RemoteDock.selection() || !recents.isAttachedToWindow()) return;
                 Class<?> states=findClass("com.android.launcher3.LauncherState",recents.getClass().getClassLoader());
                 Object normal=getStaticObjectField(states,"NORMAL");
                 Object state=callMethod(manager,"getState");
@@ -289,6 +293,8 @@ final class RecentFreeform implements View.OnClickListener {
                     if (android.os.Trace.isEnabled())
                         android.os.Trace.setCounter("PadFlow.overviewTail",
                                 recents.getVisibility()==View.INVISIBLE ? 1 : 0);
+                    if (recents.getVisibility()==View.INVISIBLE && landing!=null)
+                        landing.homeChecked(launch,selection);
                 }
             } catch (Throwable ignored) { /* stock state remains the fallback */ }
         });

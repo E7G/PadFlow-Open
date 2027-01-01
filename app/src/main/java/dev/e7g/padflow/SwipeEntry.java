@@ -2465,6 +2465,16 @@ final class SwipeEntry {
                 restorePeers();
                 return true;
             }
+            // Once Quickstep owns an invisible pager, stop walking its
+            // children. Keep the pinned tile and its input channel alive;
+            // the usual timeout still owns the rest of the swipe state.
+            if (QUICK_GUIDE && finishing && quiet && !gridLost && !cardRevealed &&
+                    cutGrid==grid && grid.getTransitionAlpha()==0 &&
+                    chip.snapshot==snapshot && snapshot.gridIdle(grid)) {
+                restorePeers();
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.gridIdle",1);
+                return true;
+            }
             // Do not turn a reversible preview into a receipt for UP.
             // Keep peerAlpha owned by the normal gesture/settle path.
             boolean eligible=QUICK_GUIDE && !finishing && !signalled && shown && consumer!=null;
