@@ -71,6 +71,14 @@ final class RecentLanding {
     // the incoming task's much shorter Stage deadline.
     record Reserve(Stage size) {
         static final int DELAY=520, TTL=10000;
+        // Once the hidden view has expired, keep only its geometry.
+        // One further focus change may prepare a new view, never poll.
+        boolean retry(long now,int user,int rotation,int side,int width,int height) {
+            return now>=size.at && now-size.at>=TTL && now-size.at<6L*TTL &&
+                    user==0 && size.user==user && rotation==1 && size.rotation==rotation &&
+                    DockLaunch.isCorner(side) && side==size.side &&
+                    width==size.width && height==size.height;
+        }
         boolean accepts(Stage target,long now) {
             return target!=null && DockLaunch.isCorner(size.side) && target.side==size.side &&
                     size.user==target.user && size.rotation==target.rotation &&

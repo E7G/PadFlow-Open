@@ -185,7 +185,7 @@ final class EdgeSlots {
         final Motion peer;
         final float next;
         final Room above;
-        boolean held,finished,landed;
+        boolean held,finished,landed,independent;
         Advance owner;
         private Runnable onFinish;
 
@@ -384,6 +384,28 @@ final class EdgeSlots {
 
     private void resolveRoom(Motion m,boolean right,float requested,boolean active) {
         if (room==null) return;
+        // A real drag of the lower peer can end before OPEN's finish
+        // transaction. If its new slot clears even the projected upper
+        // peer, release only that loan. Reversing the whole column here
+        // makes the animating upper peer block the incoming corner.
+        if (active && m==room.peer && room.held && room.owner!=null &&
+                arriving!=null && room.above!=null && room.above.above==null &&
+                occupied.size()==2 && occupied.get(0)==m && occupied.get(1)==room.above.peer &&
+                m.mode==Motion.Mode.MINI && right==m.slotRightEdge && m.scale==m.slotScale &&
+                requested>=room.next && imeTop==Integer.MAX_VALUE &&
+                !rail.blocks(m,right,m.slotLeft,m.slotRight)) {
+            Room lower=room,upper=room.above;
+            Motion p=upper.peer;
+            if (!upper.held && p.mode==Motion.Mode.MINI && p.projectedY==upper.next &&
+                    p.slotUser==m.slotUser && p.slotRotation==m.slotRotation &&
+                    p.slotRightEdge==right && sameLayout(m,p) &&
+                    requested>=upper.next+p.h*p.slotScale+spacing(p,m)) {
+                room=upper;
+                lower.independent=true;
+                lower.finish(false);
+                return;
+            }
+        }
         if (!active || m!=arriving || m.mode!=Motion.Mode.MINI) {
             rollback(m);
             return;

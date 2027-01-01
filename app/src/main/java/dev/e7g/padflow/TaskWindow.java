@@ -289,6 +289,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
+            if (expiredMini!=null) retryMini();
             // A parked single window just lost focus. Warm only the idle
             // receiver here, never resolve a target or submit an order.
             if (hasTab() && idle() && group.size()==1 && getBooleanField(info,"isVisible") &&
@@ -1820,11 +1821,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             header.releaseMiniPress();
     }
 
-    // Created only for a second right-hand mini. No global cache, no
+    // Created only for a second same-side mini. No global cache, no
     // task snapshots and no polling while the user is moving a window.
     private MiniReserve reserve;
+    private RecentLanding.Reserve expiredMini;
 
     private void discardReserve() {
+        expiredMini=null;
         if (reserve!=null) reserve.clear();
     }
 
@@ -1841,17 +1844,53 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (group.size()!=2 || !focusedMini() ||
                 !"clover".equals(android.os.Build.DEVICE) || m.density!=1.75f) return;
         for (int i=0;i<2;i++) group.valueAt(i).discardReserve();
-        reserve=new MiniReserve();
+        scheduleReserve(false);
+    }
+
+    private void retryMini() {
+        RecentLanding.Reserve prior=expiredMini;
+        expiredMini=null;
+        if (reserve!=null || group.size()!=2 || m.density!=1.75f ||
+                !prior.retry(SystemClock.elapsedRealtime(),m.slotUser,rotation,
+                        m.dockedRight() ? 1 : 0,bounds.width(),bounds.height()) ||
+                !quietMini(m.slotUser,rotation,m.dockedRight())) return;
+        scheduleReserve(true);
+    }
+
+    private void scheduleReserve(boolean retry) {
+        reserve=new MiniReserve(retry);
         if (!handler.postDelayed(reserve,RecentLanding.Reserve.DELAY)) reserve=null;
     }
 
     private final class MiniReserve implements Runnable,android.os.MessageQueue.IdleHandler {
         final long start=SystemClock.elapsedRealtime();
         final boolean right=m.dockedRight();
-        final Runnable expire=this::clear;
+        final boolean retry;
+        int incoming=-1;
+        final Runnable expire=this::expire;
         RecentLanding.Reserve key;
         Configuration config;
         GripLayer spare;
+
+        MiniReserve(boolean retry) { this.retry=retry; }
+
+        private void expire() {
+            if (reserve==this && !retry && spare!=null && lastFocused && rotation==1)
+                expiredMini=key;
+            clear();
+        }
+
+        private boolean fullscreenPeer() {
+            Object service=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+            Object root=callMethod(service,"getFocusedRootTaskInfo");
+            if (root==null || getIntField(root,"userId")!=m.slotUser || getIntField(root,"displayId")!=0 ||
+                    !getBooleanField(root,"isFocused") || !getBooleanField(root,"isVisible") ||
+                    !getBooleanField(root,"supportsMultiWindow") || !getBooleanField(root,"isResizeable") ||
+                    (int)callMethod(root,"getWindowingMode")!=1 || (int)callMethod(root,"getActivityType")!=1 ||
+                    (boolean)callMethod(root,"hasParentTask")) return false;
+            incoming=getIntField(root,"taskId");
+            return incoming>0 && group.get(incoming)==null;
+        }
 
         @Override public void run() {
             if (reserve!=this) return;
@@ -1865,7 +1904,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             try {
                 long now=SystemClock.elapsedRealtime();
                 int currentRotation=context.getDisplay().getRotation();
-                if (reserve!=this || now-start>900 || group.size()!=2 || !lastFocused ||
+                if (reserve!=this || now-start>900 || group.size()!=2 || (retry ? lastFocused : !lastFocused) ||
                         !quietMini(m.slotUser,rotation,right) || rotation!=currentRotation ||
                         group.get(currentInfo.taskId)!=TaskWindow.this ||
                         !group.valueAt(group.valueAt(0)==TaskWindow.this ? 1 : 0)
@@ -1873,6 +1912,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         slots.keyboardTop()!=Integer.MAX_VALUE || locked() ||
                         context.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked())
                     return false;
+                if (retry && (!fullscreenPeer() || SystemClock.elapsedRealtime()-start>900)) return false;
                 RecentLanding.Stage size=RecentLanding.geometry(m.slotUser,rotation,
                         Math.round(m.displayWidth),Math.round(m.displayHeight),m.density,right ? 1 : 0,now);
                 if (size==null || bounds.width()!=size.width() || bounds.height()!=size.height())
@@ -1894,6 +1934,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
         GripLayer take(TaskWindow next,RecentLanding.Stage size) {
             if (spare==null || closed || header==null || !task.isValid() ||
+                    (retry && (next.currentInfo==null || next.currentInfo.taskId!=incoming)) ||
                     next.context!=context || next.handler.getLooper()!=handler.getLooper() ||
                     !key.accepts(size,SystemClock.elapsedRealtime()) ||
                     !config.equals(context.getResources().getConfiguration()) ||
@@ -3897,6 +3938,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 }
                 long released=System.nanoTime();
                 Motion.Action action=m.end(grip,x,y,dx,dy,velocity.vx,velocity.vy,!dragged,released);
+                if (borrowedDrag!=null && borrowedDrag.independent) ShellEntry.liftPhase(68);
                 if (dragged && action==Motion.Action.COMMIT &&
                         (grip==Motion.Grip.LEFT || grip==Motion.Grip.RIGHT))
                     veil.released(released);

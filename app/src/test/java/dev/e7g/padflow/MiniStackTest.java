@@ -607,6 +607,60 @@ public class MiniStackTest {
         }
     }
 
+    @Test public void lowerDragReleasedBeforeIncomingDockKeepsTheUpperPreview() {
+        for (int side=0;side<=1;side++) for (boolean abort:new boolean[]{false,true}) {
+            Motion low=parked(1,side),high=parked(1,side),fresh=new Motion(1.75f,slots);
+            settle(low);
+            float original=low.slotTop;
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(1,side));
+            assertTrue(slots.predictRoom(hint,0,false));
+            var loan=slots.borrow(low,220);
+            assertNotNull(loan);
+            low.step(90_000_000L);
+            low.beginMove(false);
+            low.canShift=()->false;
+            high.step(500_000_000L);
+            var accepted=slots.settleRoom(hint,side,270);
+            assertTrue(slots.adoptRoom(42,hint.token(),fresh,accepted.stage()));
+            float dy=792-low.y;
+            low.drag(Motion.Grip.MOVE,0,dy);
+            low.end(Motion.Grip.MOVE,side==1 ? 1787 : 133,890,0,dy,0,0,false,470_000_000L);
+            assertEquals(792,low.slotTop,1);
+            assertTrue(loan.independent);
+            if (abort) slots.cancelRoom(fresh);
+            else {
+                arrive(fresh,high,side);
+                assertEquals(TOP,fresh.slotTop,0);
+            }
+            settle(high); settle(low);
+            assertEquals(abort ? TOP : original,high.slotTop,.01);
+            assertEquals(792,low.slotTop,1);
+            assertTrue(loan.finished);
+            low.hide(); high.hide(); fresh.hide();
+        }
+    }
+
+    @Test public void overlappingOrCrossEdgeReleaseDoesNotKeepAnUnsafePreview() {
+        for (int x:new int[]{133,1787}) {
+            Motion low=parked(1,1),high=parked(1,1),fresh=new Motion(1.75f,slots);
+            settle(low);
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(1,1));
+            assertTrue(slots.predictRoom(hint,0,false));
+            var loan=slots.borrow(low,220);
+            low.step(90_000_000L);
+            low.beginMove(false);
+            var accepted=slots.settleRoom(hint,1,270);
+            assertTrue(slots.adoptRoom(42,hint.token(),fresh,accepted.stage()));
+            float dx=x-1787,dy=(x==133 ? 792 : 500)-low.y;
+            low.drag(Motion.Grip.MOVE,dx,dy);
+            low.end(Motion.Grip.MOVE,x,low.y+100,dx,dy,0,0,false,470_000_000L);
+            assertTrue(loan.finished);
+            assertFalse(loan.independent);
+            assertEquals(TOP,high.projectedY,0);
+            low.hide(); high.hide(); fresh.hide();
+        }
+    }
+
     @Test public void lostPeerOrDifferentLandingRevokesEveryPreview() {
         for (int action=0;action<3;action++) {
             Motion lower=parked(1,1),upper=parked(1,1),fresh=new Motion(1.75f,slots);

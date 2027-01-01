@@ -6,6 +6,23 @@ import static dev.e7g.padflow.MotionTest.*;
 import static dev.e7g.padflow.Motion.Grip.MOVE;
 
 public class CornerTicketTest {
+    @Test public void idleRetryOnlyAfterExpiryForSameLandscapeColumn() {
+        for (int side=0;side<=1;side++) {
+            var r=new RecentLanding.Reserve(new RecentLanding.Stage(0,1,718,888,side,100));
+            for (long now:new long[]{99,100,10099,10100,60099,60100,90000}) {
+                assertEquals(now>=10100 && now<60100,r.retry(now,0,1,side,718,888));
+                assertFalse(r.retry(now,10,1,side,718,888));
+                assertFalse(r.retry(now,0,1,1-side,718,888));
+                assertFalse(r.retry(now,0,1,side,719,888));
+                assertFalse(r.retry(now,0,1,side,718,887));
+                assertFalse(r.retry(now,0,0,side,718,888));
+            }
+            assertFalse(r.accepts(new RecentLanding.Stage(0,1,718,888,side,10100),10100));
+        }
+        var portrait=new RecentLanding.Reserve(new RecentLanding.Stage(0,0,718,888,1,100));
+        assertFalse(portrait.retry(10100,0,0,1,718,888));
+    }
+
     @Test public void spareGripOnlyServesItsOwnValidColumn() {
         for (int source=-1;source<=2;source++) {
             var r=new RecentLanding.Reserve(new RecentLanding.Stage(0,1,718,888,source,100));
