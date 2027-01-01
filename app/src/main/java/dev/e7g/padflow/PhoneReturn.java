@@ -28,9 +28,22 @@ final class PhoneReturn extends BroadcastReceiver {
     private static final int TO_FRONT=3;
     private final HostProfile.ReturnHint hint=new HostProfile.ReturnHint();
     private final HostProfile.HomeTicket ticket=new HostProfile.HomeTicket();
+    private final android.util.SparseArray<TaskWindow> windows;
+
+    PhoneReturn(android.util.SparseArray<TaskWindow> windows) { this.windows=windows; }
     private final ThreadLocal<Closing> finishing=new ThreadLocal<>();
     private record Closing(Object transition,Object token,SurfaceControl surface,
-                           SurfaceControl.Transaction finish,Rect source,Rect target,float density) {}
+                           SurfaceControl.Transaction finish,Rect source,Rect target,float density,
+                           boolean pair) {}
+
+    // The existing task owns its own always-on-top bit. Only claim the bit
+    // we set on the arriving root, so maximize can release it before exit.
+    private static final HostProfile.HomeRaise raise=new HostProfile.HomeRaise();
+
+    static boolean takeRaise(Object token,Rect bounds) {
+        return raise.take(token,bounds.left,bounds.top,bounds.right,bounds.bottom,
+                SystemClock.elapsedRealtime());
+    }
 
     // WindowDecoration.relayout and the abort repair both write window-sized
     // crops. Don't let either clip a still-projected fullscreen buffer.
@@ -75,6 +88,7 @@ final class PhoneReturn extends BroadcastReceiver {
         // Return the controller only to its owner, not a task identifier
         // that could match a later gesture on the same application.
         extras.putBinder("home",controller);
+        extras.putInt("peer",goal.peer());
         intent.putExtras(extras);
         Rect bounds=new Rect(goal.left(),goal.top(),goal.right(),goal.bottom());
         return send(context,intent,SystemClock.elapsedRealtimeNanos(),task,bounds);
@@ -114,7 +128,7 @@ final class PhoneReturn extends BroadcastReceiver {
                 IBinder controller=intent.getExtras().getBinder("home");
                 if (controller instanceof android.os.Binder && bounds!=null && id>=0)
                     ticket.offer(controller,intent.getLongExtra("stamp",0),SystemClock.elapsedRealtimeNanos(),
-                            id,bounds.left,bounds.top,bounds.right,bounds.bottom);
+                            id,bounds.left,bounds.top,bounds.right,bounds.bottom,intent.getIntExtra("peer",-1));
                 return;
             }
             if (bounds==null) {
@@ -194,7 +208,7 @@ final class PhoneReturn extends BroadcastReceiver {
         });
     }
 
-    private static Closing closing(Object controller,HostProfile.HomeTicket.Offer offer) {
+    private Closing closing(Object controller,HostProfile.HomeTicket.Offer offer) {
         Context app=AndroidAppHelper.currentApplication();
         if (app==null || app.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked() ||
                 ShellEntry.taskLocked(app,null) || getBooleanField(controller,"mKeyguardLocked") ||
@@ -217,6 +231,12 @@ final class PhoneReturn extends BroadcastReceiver {
         Rect area=(Rect)callMethod(cfg,"getBounds");
         if (area.left!=0 || area.top!=0 || (int)callMethod(cfg,"getRotation")!=0) return null;
         var goal=HostProfile.PhoneLanding.centered(area.width(),area.height(),configuration.densityDpi/160f);
+        if (windows.size()!=0) {
+            if (goal==null || windows.size()!=1 || offer.peer()!=windows.keyAt(0)) return null;
+            Rect other=windows.valueAt(0).phoneHomePeer();
+            if (other==null) return null;
+            goal=goal.beside(area.height(),offer.peer(),other.top,other.bottom);
+        }
         if (!offer.matches(goal)) return null;
         Object token=getObjectField(state,"mToken"),transition=getObjectField(controller,"mTransition");
         if (transition==null || token==null || !token.equals(getObjectField(task,"token")) ||
@@ -224,7 +244,7 @@ final class PhoneReturn extends BroadcastReceiver {
                 !(getObjectField(controller,"mFinishTransaction") instanceof SurfaceControl.Transaction finish))
             return null;
         return new Closing(transition,token,surface,finish,new Rect(area),
-                new Rect(goal.left(),goal.top(),goal.right(),goal.bottom()),goal.density());
+                new Rect(goal.left(),goal.top(),goal.right(),goal.bottom()),goal.density(),goal.peer()>=0);
     }
 
     private static void merge(XC_MethodHook.MethodHookParam p,Closing c) {
@@ -240,6 +260,9 @@ final class PhoneReturn extends BroadcastReceiver {
         Object add=newInstance(wct.getClass());
         callMethod(add,"setWindowingMode",c.token,5);
         callMethod(add,"setBounds",c.token,c.target);
+        // TaskDisplayArea orders always-on-top tasks separately. A reorder
+        // before joining that group can leave the old input surface above us.
+        if (c.pair) callMethod(add,"setAlwaysOnTop",c.token,true);
         callMethod(add,"reorder",c.token,true);
         // The old buffer is still fullscreen when Shell applies mFinishT.
         // Preserve the spring's projection until WM merges the reset into
@@ -255,12 +278,14 @@ final class PhoneReturn extends BroadcastReceiver {
         CaptionFence next=new CaptionFence(c,draw);
         callMethod(add,"setBoundsChangeTransaction",c.token,draw);
         callMethod(wct,"merge",add,true);
+        if (c.pair) raise.sent(c.token,c.target.left,c.target.top,c.target.right,c.target.bottom,
+                SystemClock.elapsedRealtime());
         c.finish.setPosition(c.surface,c.target.left,c.target.top)
                 .setScale(c.surface,sx,sy).setCrop(c.surface,c.source).setVisibility(c.surface,true);
         TaskCurve.apply(c.finish,c.surface,radius/Math.max(sx,sy));
         // Keep the existing recovery path if the app never presents a draw.
         if (next.owner.postDelayed(next,350)) fence=next;
-        android.util.Log.d("PadFlowSwipe","single Home finish");
+        android.util.Log.d("PadFlowSwipe",c.pair ? "paired Home finish" : "single Home finish");
     }
 
     private boolean matches(Object transition,Object change) {

@@ -4,28 +4,42 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void onlyClaimTheNewHomeWindowAtItsVerifiedBoundsOnce() {
+        var claim=new HostProfile.HomeRaise();
+        Object token=new Object();
+        claim.sent(token,151,493,929,1968,10);
+        assertFalse(claim.take(new Object(),151,493,929,1968,11));
+        assertTrue(claim.take(token,151,493,929,1968,11));
+        assertFalse(claim.take(token,151,493,929,1968,12));
+        claim.sent(token,151,493,929,1968,13);
+        assertFalse(claim.take(token,151,343,929,1818,14));
+        assertFalse(claim.take(token,151,493,929,1968,15));
+        claim.sent(token,151,493,929,1968,16);
+        assertFalse(claim.take(token,151,493,929,1968,1017));
+    }
+
     @Test public void homeFinishIsBoundToOneControllerNotJustTheSameTask() {
         var t=new HostProfile.HomeTicket();
         Object a=new String("same"),b=new String("same");
-        t.offer(a,1,2,7,151,343,929,1818);
+        t.offer(a,1,2,7,151,343,929,1818,-1);
         assertNull(t.take(b,3));
         var offer=t.take(a,4);
         assertEquals(7,offer.task());
         assertTrue(offer.matches(HostProfile.PhoneLanding.centered(1080,2160,2.5f)));
         assertFalse(offer.matches(HostProfile.PhoneLanding.centered(1080,2162,2.5f)));
         assertFalse(offer.matches(null));
-        t.offer(a,1,4,7,151,343,929,1818);
+        t.offer(a,1,4,7,151,343,929,1818,-1);
         assertNull(t.take(a,5));
     }
 
     @Test public void invalidExpiredAndSupersededHomeOffersFailClosed() {
         var t=new HostProfile.HomeTicket();
         Object a=new Object(),b=new Object();
-        t.offer(a,5,3,7,1,2,3,4);
-        t.offer(a,2,3,7,1,2,1,4);
+        t.offer(a,5,3,7,1,2,3,4,-1);
+        t.offer(a,2,3,7,1,2,1,4,-1);
         assertNull(t.take(a,5));
-        t.offer(a,6,7,7,1,2,3,4);
-        t.offer(b,7,8,7,1,2,3,4);
+        t.offer(a,6,7,7,1,2,3,4,-1);
+        t.offer(b,7,8,7,1,2,3,4,-1);
         assertNull(t.take(a,9));
         assertNull(t.take(b,120000008));
         assertNull(t.take(b,9));
@@ -48,7 +62,7 @@ public class HostProfileTest {
 
     @Test public void phoneSpringEndsOnTheSamePixelsAsTheLaunch() {
         var target=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
-        assertEquals(new HostProfile.PhoneLanding(151,343,929,1818,2.5f),target);
+        assertEquals(new HostProfile.PhoneLanding(151,343,929,1818,2.5f,-1),target);
         assertEquals(45f,target.radius(1080,2160)*778f/1080f,.01f);
         assertEquals(0f,target.radius(Float.NaN,2160),0f);
         assertNull(HostProfile.PhoneLanding.centered(2160,1080,2.5f));
@@ -61,6 +75,33 @@ public class HostProfileTest {
             assertEquals(w/2,a.left()+(a.right()-a.left())/2);
             assertEquals(h/2,a.top()+(a.bottom()-a.top())/2);
         }
+    }
+
+    @Test public void homeSpringKeepsBothTitlesReachableAfterResize() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        assertEquals(493,a.beside(2160,9,343,1818).top());
+        assertEquals(343,a.beside(2160,9,493,1300).top());
+        assertNull(a.beside(2160,9,-1,600));
+        for (int top=0;top<=1560;top++) {
+            var b=a.beside(2160,9,top,top+600);
+            assertTrue(Math.abs(b.top()-top)>=150);
+            assertTrue(b.top()>=80 && b.bottom()<=2080);
+            assertEquals(1475,b.bottom()-b.top());
+        }
+    }
+
+    @Test public void shellMustConfirmTheSamePeerEvenAtTheSameCoordinates() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        var t=new HostProfile.HomeTicket();
+        Object c=new Object();
+        t.offer(c,1,2,7,151,343,929,1818,7);
+        assertNull(t.take(c,2));
+        t.offer(c,3,4,7,151,343,929,1818,9);
+        var offer=t.take(c,5);
+        assertTrue(offer.matches(a.beside(2160,9,493,1968)));
+        assertFalse(offer.matches(a));
+        assertFalse(offer.matches(a.beside(2160,10,493,1968)));
+        assertFalse(offer.matches(a.beside(2160,9,343,1818)));
     }
 
     @Test public void cascadedReturnOnlyMatchesTheNewTaskAtItsOffset() {

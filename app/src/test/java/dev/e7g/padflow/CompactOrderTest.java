@@ -59,6 +59,21 @@ public class CompactOrderTest {
         assertNull(CompactLayers.Root.top(null,0));
     }
 
+    @Test public void phoneReturnNeedsTheExactTopPairInTheSameUser() {
+        var home=root(6,0,0,0,false,false);
+        var old=root(42,1,1,0,true,false);
+        var front=root(9,2,2,0,true,true);
+        var rows=new CompactLayers.Root[]{home,front,old};
+        assertSame(front,CompactLayers.Root.phonePair(rows,9,42));
+        assertNull(CompactLayers.Root.phonePair(rows,42,9));
+        assertNull(CompactLayers.Root.phonePair(rows,9,9));
+        assertNull(CompactLayers.Root.phonePair(rows,9,43));
+        rows[2]=root(42,1,1,1,true,false);
+        assertNull(CompactLayers.Root.phonePair(rows,9,42));
+        rows[2]=root(42,1,1,0,false,false);
+        assertNull(CompactLayers.Root.phonePair(rows,9,42));
+    }
+
     @Test public void committedLandingRequiresContiguousBlockAndRealFocus() {
         var home=root(6,0,0,0,false,false);
         var old=root(42,1,1,0,true,false);

@@ -84,13 +84,24 @@ final class HostProfile {
 
     // Same integer midpoint convention as the final activity launch, even
     // when the height is odd. The spring radius is in source buffer pixels.
-    record PhoneLanding(int left,int top,int right,int bottom,float density) {
+    record PhoneLanding(int left,int top,int right,int bottom,float density,int peer) {
         static PhoneLanding centered(int width,int height,float density) {
             if (width<=0 || height<=width || !Float.isFinite(density) || density<=0) return null;
             int w=DockCrop.taskWidth(width,density),h=DockCrop.taskHeight(height,density);
             if (w<=0 || h<=0) return null;
             int x=width/2-w/2,y=height/2-h/2;
-            return new PhoneLanding(x,y,x+w,y+h,density);
+            return new PhoneLanding(x,y,x+w,y+h,density,-1);
+        }
+        // Keep the existing title reachable without moving the older task.
+        // Use the actual top, not bottom minus the new height after a resize.
+        PhoneLanding beside(int screen,int task,int otherTop,int otherBottom) {
+            if (task<0 || peer>=0 || otherTop<0 || otherBottom<=otherTop || otherBottom>screen) return null;
+            int gap=Math.round(60*density),margin=Math.round(32*density);
+            int y=top,h=bottom-top,limit=screen-margin-h;
+            if (Math.abs(top-otherTop)<gap)
+                y=otherTop+gap<=limit ? otherTop+gap : otherTop-gap;
+            if (y<margin || y>limit || Math.abs(y-otherTop)<gap) return null;
+            return new PhoneLanding(left,y,right,y+h,density,task);
         }
         float radius(float w,float h) {
             if (!(w>0 && h>0 && Float.isFinite(w) && Float.isFinite(h))) return 0;
@@ -113,6 +124,26 @@ final class HostProfile {
         return from>=0 && from<=3 && (from==home || home==0);
     }
 
+    static final class HomeRaise {
+        private Object token;
+        private int left,top,right,bottom;
+        private long at;
+
+        synchronized void sent(Object task,int l,int t,int r,int b,long now) {
+            token=task;
+            left=l; top=t; right=r; bottom=b;
+            at=now;
+        }
+
+        synchronized boolean take(Object task,int l,int t,int r,int b,long now) {
+            if (token==null) return false;
+            if (now<at || now-at>1000) { token=null; return false; }
+            if (!token.equals(task)) return false;
+            token=null;
+            return left==l && top==t && right==r && bottom==b;
+        }
+    }
+
     // A controller belongs to exactly one Quickstep animation. Do not keep
     // its task graph alive if the broadcast arrives after finishInner.
     static final class HomeTicket {
@@ -120,18 +151,18 @@ final class HostProfile {
         private java.lang.ref.WeakReference<Object> owner;
         private long newest;
         private Offer pending;
-        record Offer(int task,int left,int top,int right,int bottom) {
+        record Offer(int task,int left,int top,int right,int bottom,int peer) {
             boolean matches(PhoneLanding expected) {
-                return expected!=null && left==expected.left && top==expected.top &&
+                return expected!=null && peer==expected.peer && left==expected.left && top==expected.top &&
                         right==expected.right && bottom==expected.bottom;
             }
         }
-        synchronized void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b) {
+        synchronized void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer) {
             if (controller==null || stamp<=newest || stamp>now || now-stamp>TTL ||
-                    id<0 || l<0 || t<0 || r<=l || b<=t) return;
+                    id<0 || peer==id || peer< -1 || l<0 || t<0 || r<=l || b<=t) return;
             newest=stamp;
             owner=new java.lang.ref.WeakReference<>(controller);
-            pending=new Offer(id,l,t,r,b);
+            pending=new Offer(id,l,t,r,b,peer);
         }
         synchronized Offer take(Object controller,long now) {
             if (pending==null || controller==null || owner.get()!=controller) return null;

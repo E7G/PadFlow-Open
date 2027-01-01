@@ -267,7 +267,7 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         catch (Throwable unavailable) { report(unavailable); }
         if (phone()) try { phoneOpen(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
-        if (phone()) try { new PhoneReturn().install(p.classLoader); }
+        if (phone()) try { new PhoneReturn(windows).install(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         if (phone()) try { phoneClose(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }

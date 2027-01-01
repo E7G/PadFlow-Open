@@ -224,6 +224,54 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     SurfaceControl layerTask() { return task; }
 
+    private Object phonePair;
+    private int phoneFocusEpoch;
+
+    Rect phoneHomePeer() { return phoneHomePeer(false); }
+
+    private Rect phoneHomePeer(boolean refocus) {
+        if (!idle(refocus) || exiting || rotation!=0 || !raised || !m.atHome() || m.fit.active() ||
+                m.mode!=Motion.Mode.NORMAL || viewport.adjusted || (!refocus && menu!=null) || barTransition!=null ||
+                offsetX!=0 || offsetY!=0 || veil.visible() || cover.active()) return null;
+        RunningTaskInfo live=liveVisibleTask();
+        if (!sameBounds(live) || getIntField(live,"userId")!=0) return null;
+        Object cfg=getObjectField(getObjectField(live,"configuration"),"windowConfiguration");
+        return (boolean)callMethod(cfg,"isAlwaysOnTop") ? new Rect(bounds) : null;
+    }
+
+    // WM can already focus the new root while Shell's finish surface still
+    // routes overlapping touches to the previous root. Reconcile only this
+    // confirmed adjacent pair on arrival and on a real change of focus.
+    // An open title menu must not prevent the first switch back.
+    private void orderPhonePair(int id,Rect target,boolean refocus) {
+        if (group.size()!=2 || group.get(id)!=this) return;
+        int peer=group.keyAt(group.keyAt(0)==id ? 1 : 0);
+        TaskWindow old=group.get(peer);
+        if (refocus && (phonePair==null || old.phonePair!=phonePair)) return;
+        Object pair=phonePair;
+        int epoch=phoneFocusEpoch;
+        long at=SystemClock.uptimeMillis();
+        Rect expected=new Rect(target);
+        CompactLayers.preview(handler,roots->{
+            try {
+                var front=CompactLayers.Root.phonePair(roots,id,peer);
+                if (front==null || SystemClock.uptimeMillis()-at>200 ||
+                        group.size()!=2 || group.get(id)!=this || group.get(peer)!=old ||
+                        epoch!=phoneFocusEpoch || phonePair!=pair || (refocus && old.phonePair!=pair) ||
+                        !lastFocused || old.lastFocused || locked() || !matchesRoot(front) ||
+                        !expected.equals(phoneHomePeer(refocus)) || old.phoneHomePeer()==null) return;
+                for (var r:roots) if (r.rank()==front.rank()-1 && old.matchesRoot(r)) {
+                    try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
+                        tx.setLayer(old.task,r.rank()).setLayer(task,front.rank()).apply();
+                    }
+                    if (!refocus) phonePair=old.phonePair=new Object();
+                    android.util.Log.d("PadFlowSwipe",refocus ? "paired focus order" : "paired surface order");
+                    return;
+                }
+            } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+        });
+    }
+
     boolean compactCandidate() {
         return !closed && header!=null && m.mode!=Motion.Mode.NORMAL && !m.departing();
     }
@@ -281,6 +329,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         boolean focused=getBooleanField(info,"isFocused");
         boolean focusChanged=lastFocused!=focused;
         lastFocused=focused;
+        if (focusChanged) phoneFocusEpoch++;
         // A new ordinary app can cover an already-unfocused mini without
         // delivering a second focusChanged callback to that mini. Repair the
         // compact root from the real focused-root receipt as part of this
@@ -380,6 +429,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         veil.bind(context,info,getIntField(info,"userId"),handler,task,this::veilReady);
         boolean night=(cfg.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         if (header!=null) header.updateDots(info.taskDescription,night,focused);
+        if (header==null && !raised && ShellEntry.phone() && r==0 &&
+                (boolean)callMethod(window,"isAlwaysOnTop") && PhoneReturn.takeRaise(token,next)) {
+            raised=true;
+            android.util.Log.d("PadFlowSwipe","owned paired raise");
+            orderPhonePair(info.taskId,next,false);
+        } else if (phonePair!=null && focusChanged && focused && raised && r==0 && !exiting) {
+            orderPhonePair(info.taskId,next,true);
+        }
         if (!raised && focused && (header==null || focusChanged) && !exiting) {
             handler.removeCallbacks(raiseVisible);
             handler.post(raiseVisible);
@@ -2214,9 +2271,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         request();
     }
 
-    private boolean idle() {
+    private boolean idle() { return idle(false); }
+
+    private boolean idle(boolean allowTitle) {
         return handler.getLooper()==Looper.myLooper() && !closed && header!=null &&
-                source==null && !commit && pending.isEmpty() && !m.animating() &&
+                (source==null || (allowTitle && source==header)) && !commit && pending.isEmpty() && !m.animating() &&
                 !entry.active() && task.isValid();
     }
 

@@ -51,6 +51,14 @@ final class CompactLayers implements Runnable {
             }
             return mask==(1<<count)-1 ? top : null;
         }
+
+        static Root phonePair(Root[] roots,int arriving,int peer) {
+            Root front=landing(roots,2);
+            if (front==null || front.id!=arriving || front.user!=0 || arriving==peer) return null;
+            for (Root r:roots) if (r.rank==front.rank-1)
+                return r.id==peer && r.user==0 && !front.token.equals(r.token) ? front : null;
+            return null;
+        }
     }
     private final SparseArray<TaskWindow> windows;
     private final SparseArray<Lease> active=new SparseArray<>();

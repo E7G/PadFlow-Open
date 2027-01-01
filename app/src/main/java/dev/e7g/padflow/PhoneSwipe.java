@@ -188,8 +188,22 @@ final class PhoneSwipe {
         }
         Rect area=r.owner.getWindowManager().getMaximumWindowMetrics().getBounds();
         if (area.left!=0 || area.top!=0) return null;
-        return HostProfile.PhoneLanding.centered(area.width(),area.height(),
+        var target=HostProfile.PhoneLanding.centered(area.width(),area.height(),
                 r.owner.getResources().getDisplayMetrics().density);
+        // An already raised freeform may not be a participant in Recents.
+        // Query just the top standard freeform on this display, not all tasks.
+        Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+        Object peer=callMethod(atm,"getRootTaskInfoOnDisplay",5,1,0);
+        if (peer==null || !getBooleanField(peer,"isVisible")) return target;
+        int id=getIntField(peer,"taskId");
+        if (target==null || id==r.task || getIntField(peer,"displayId")!=0 ||
+                getIntField(peer,"userId")!=0 || (int)callMethod(peer,"getActivityType")!=1 ||
+                (int)callMethod(peer,"getWindowingMode")!=5 || (boolean)callMethod(peer,"hasParentTask"))
+            return null;
+        Object cfg=getObjectField(getObjectField(peer,"configuration"),"windowConfiguration");
+        if (!(boolean)callMethod(cfg,"isAlwaysOnTop")) return null;
+        Rect other=(Rect)callMethod(cfg,"getBounds");
+        return target.beside(area.height(),id,other.top,other.bottom);
     }
 
     // On chiron HOME uses RectFSpringAnim, not the duration-based AnimatorSet.
