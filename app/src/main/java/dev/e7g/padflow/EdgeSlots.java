@@ -521,8 +521,6 @@ final class EdgeSlots {
         m.projectionPending=false;
         stacksDirty=true;
         occupied.remove(m);
-        if (active && m.mode==Motion.Mode.MINI && imeTop==Integer.MAX_VALUE && !occupied.isEmpty())
-            stack.makeRoom(occupied,m,right,requested);
         for (int side=0;side<2;side++,right=!right) {
             boolean bubble=m.mode==Motion.Mode.TAB;
             float height=m.h*m.scale, width=bubble ? height : m.w*m.scale;
@@ -531,6 +529,12 @@ final class EdgeSlots {
             float best=Float.POSITIVE_INFINITY, result=0;
             boolean reserve=rail.blocks(m,right,x,x+width) && imeTop==Integer.MAX_VALUE;
             float padding=m.bubble.space;
+            // A rejected drop must not publish a speculative peer animation.
+            // Only displace neighbours if this exact requested slot can win.
+            if (side==0 && active && m.mode==Motion.Mode.MINI && imeTop==Integer.MAX_VALUE && !occupied.isEmpty() &&
+                    requested>=minY && requested<=maxY &&
+                    !(reserve && rail.overlaps(requested,height,padding)))
+                stack.makeRoom(occupied,m,right,requested,rail);
             // The closest legal y is either the requested value or an obstacle edge.
             for (int k=reserve ? -3 : -1;k<occupied.size()*2;k++) {
                 float candidate=requested;
@@ -543,8 +547,7 @@ final class EdgeSlots {
                     candidate=k%2==0 ? other.slotTop-height-spacing : other.slotBottom+spacing;
                 }
                 if (candidate<minY || candidate>maxY || Math.abs(candidate-requested)>=best) continue;
-                if (reserve && candidate+height+padding>rail.top+.01f &&
-                        candidate<rail.bottom+padding-.01f) continue;
+                if (reserve && rail.overlaps(candidate,height,padding)) continue;
                 boolean clear=true;
                 for (int i=0;i<occupied.size();i++) {
                     Motion o=occupied.get(i);

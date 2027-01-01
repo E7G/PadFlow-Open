@@ -283,6 +283,12 @@ final class SideRail {
                 (left() ? x<strip+gap : end>width-strip-gap);
     }
 
+    // Vertical interval for a footprint already checked by blocks().
+    // Use the same clearance for the incoming slot and every shifted peer.
+    boolean overlaps(float y,float h,float padding) {
+        return y+h+padding>top+.01f && y<bottom+padding-.01f;
+    }
+
     // Reject a fully occupied destination. Do not hide the only handle or
     // save an incidental IME/mini-window avoidance as the new preference.
     boolean place(ArrayList<Motion> windows,int keyboard,int w,int h,int r,boolean onLeft,int center) {

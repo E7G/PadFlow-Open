@@ -1057,6 +1057,143 @@ public class MiniStackTest {
         assertEquals(1,frames);
     }
 
+    private Motion withRail(boolean right) {
+        Motion m=create();
+        m.slotRotation=1;
+        slots.rail.restore(right ? 0 : -3600);
+        assertEquals(367,slots.railY(1920,1200,0,1,1.75f));
+        return m;
+    }
+
+    private Motion placed(boolean right,float y) {
+        Motion m=create();
+        m.slotRotation=1;
+        m.mode=Motion.Mode.MINI;
+        m.scale=LiftDock.height(1920,1200,m.density)/m.h;
+        assertTrue(slots.place(m,right,y,TOP,1081-m.h*m.scale,21,true));
+        return m;
+    }
+
+    @Test public void aDropOnTheStripCannotStartAnUnusableNeighbourShift() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion old=withRail(right);
+            assertTrue(old.reserveCorner(right ? 1 : 0));
+            Motion next=placed(right,180);
+            assertEquals(TOP,old.slotTop,.01);
+            assertEquals(0,frames);
+            assertEquals(508,next.slotTop,.01);
+            assertEquals(right,next.slotRightEdge);
+            assertEquals(367,slots.railY(1920,1200,0,1,1.75f));
+            next.hide(); old.hide();
+        }
+    }
+
+    @Test public void cornerShiftClearsTheWholeHandleOnEitherEdge() {
+        for (boolean right:new boolean[]{false,true}) {
+            Motion old=withRail(right);
+            assertTrue(old.reserveCorner(right ? 1 : 0));
+            Motion next=create();
+            next.slotRotation=1;
+            assertTrue(next.reserveCorner(right ? 1 : 0));
+            assertEquals(TOP,next.slotTop,.01);
+            assertEquals(508,old.slotTop,.01);
+            settle(old);
+            assertEquals(367,slots.railY(1920,1200,0,1,1.75f));
+            assertEquals(right,old.slotRightEdge);
+            old.hide(); next.hide();
+        }
+        assertEquals(2,frames);
+    }
+
+    @Test public void upwardShiftStopsAboveTheExpandedStrip() {
+        Motion incoming=withRail(true);
+        Motion old=placed(true,736);
+        incoming.mode=Motion.Mode.MINI;
+        incoming.scale=LiftDock.height(1920,1200,incoming.density)/incoming.h;
+        assertTrue(slots.place(incoming,true,760,TOP,1081-incoming.h*incoming.scale,21,true));
+        assertEquals(760,incoming.slotTop,.01);
+        assertEquals(356,old.slotBottom,.01);
+        assertEquals(1,frames);
+        settle(old);
+        assertEquals(367,slots.railY(1920,1200,0,1,1.75f));
+    }
+
+    @Test public void aFullColumnFallsBackWithoutShiftingAnyOfItsThreeWindows() {
+        Motion first=withRail(true);
+        assertTrue(first.reserveCorner(1));
+        Motion second=placed(true,TOP);
+        settle(first);
+        Motion third=placed(true,TOP);
+        settle(first); settle(second);
+        assertEquals(3,frames);
+        assertEquals(508,second.slotTop,.01);
+        assertEquals(second.slotBottom+GAP,first.slotTop,.01);
+        assertEquals(TOP,third.slotTop,.01);
+        Motion fourth=placed(true,TOP);
+        assertFalse(fourth.slotRightEdge);
+        assertEquals(TOP,fourth.slotTop,.01);
+        assertEquals(3,frames);
+        assertEquals(367,slots.railY(1920,1200,0,1,1.75f));
+    }
+
+    @Test public void anOccupiedTailCancelsTheWholeShiftButNotTheDrop() {
+        Motion first=withRail(true);
+        assertTrue(first.reserveCorner(1));
+        Motion second=placed(true,TOP);
+        settle(first);
+        first.canShift=()->false;
+        Motion third=placed(true,TOP);
+        assertEquals(1,frames);
+        assertEquals(TOP,second.slotTop,.01);
+        assertEquals(508,first.slotTop,.01);
+        assertTrue(third.slotRightEdge);
+        assertEquals(first.slotBottom+GAP,third.slotTop,.01);
+    }
+
+    @Test public void directionCostIncludesTheDistanceAcrossTheStrip() {
+        withRail(true).hide();
+        Motion old=placed(true,508);
+        Motion incoming=placed(true,514);
+        assertEquals(514,incoming.slotTop,.01);
+        assertEquals(incoming.slotBottom+GAP,old.slotTop,.01);
+        assertEquals(1,frames);
+    }
+
+    private Motion phoneMini() {
+        Motion m=new Motion(2.5f,slots);
+        m.sync(0,70,1080,2100,558,1080,261,575,1080,2160);
+        m.canShift=()->true;
+        m.slotShifted=()->{ frames++; m.resumeMini(0); };
+        assertTrue(m.reserveCorner(1));
+        return m;
+    }
+
+    @Test public void portraitPhoneKeepsTheLiveStripInPlaceEvenDuringReflow() {
+        assertEquals(685,slots.railY(1080,2160,0,0,2.5f));
+        slots.railChanged=()->assertEquals(685,slots.railY(1080,2160,0,0,2.5f));
+        Motion a=phoneMini(),b=phoneMini();
+        settle(a);
+        Motion c=phoneMini();
+        settle(a); settle(b);
+        assertEquals(100,c.y,.01);
+        assertEquals(345.1,b.y,.01);
+        assertEquals(885,a.y,.01);
+        assertEquals(3,frames);
+    }
+
+    @Test public void portraitPhoneDoesNotReserveAnInvisibleHandle() {
+        slots.railY(1080,2160,0,0,2.5f);
+        slots.rail.park();
+        Motion a=phoneMini(),b=phoneMini();
+        settle(a);
+        Motion c=phoneMini();
+        settle(a); settle(b);
+        assertEquals(100,c.y,.01);
+        assertEquals(345.1,b.y,.01);
+        assertEquals(590.2,a.y,.01);
+        assertEquals(3,frames);
+    }
+
     @Test public void middleDropChoosesShorterUpOrDownPath() {
         Motion old=mini(1);
         moveRight(old,410);

@@ -10,7 +10,7 @@ final class MiniStack {
     private final ArrayList<Motion> column=new ArrayList<>();
     private float[] trial=new float[4],best=new float[4];
 
-    void makeRoom(ArrayList<Motion> slots,Motion drop,boolean right,float y) {
+    void makeRoom(ArrayList<Motion> slots,Motion drop,boolean right,float y,SideRail rail) {
         try {
             int first=-1,last=-1;
             float gap=6*drop.density,end=y+drop.h*drop.scale;
@@ -42,7 +42,7 @@ final class MiniStack {
             // Bottom first: indices below split move down, the rest up.
             // Include a split between hits, not just the two extremes.
             for (int split=first;split<=last+1;split++) {
-                float distance=push(split-1,-1,end,gap)+push(split,1,y,gap);
+                float distance=push(split-1,-1,end,gap,rail)+push(split,1,y,gap,rail);
                 if (distance>=cost) continue;
                 cost=distance;
                 System.arraycopy(trial,0,best,0,n);
@@ -62,7 +62,7 @@ final class MiniStack {
         }
     }
 
-    private float push(int i,int step,float edge,float gap) {
+    private float push(int i,int step,float edge,float gap,SideRail rail) {
         float distance=0;
         for (;i>=0 && i<column.size();i+=step) {
             Motion peer=column.get(i);
@@ -70,6 +70,12 @@ final class MiniStack {
             float y=step<0 ? Math.max(peer.slotTop,edge+gap) : Math.min(peer.slotTop,edge-gap-h);
             if (Math.abs(y-peer.slotTop)<=.01f) y=peer.slotTop;
             else {
+                // Adjust the trial before costing it and propagating the
+                // next edge. A blocked chain cannot partially move a peer.
+                int padding=peer.bubble.space;
+                if (rail.blocks(peer,peer.slotRightEdge,peer.slotLeft,peer.slotRight) &&
+                        rail.overlaps(y,h,padding))
+                    y=step<0 ? rail.bottom+padding : rail.top-padding-h;
                 if (y<peer.top+12*peer.density || y+h>peer.bottom-12*peer.density ||
                         peer.animating() || peer.canShift==null || peer.slotShifted==null ||
                         !peer.canShift.getAsBoolean()) return Float.POSITIVE_INFINITY;
