@@ -309,7 +309,10 @@ final class PhoneSwipe {
             ActivityOptions options=ActivityOptions.makeBasic().setLaunchDisplayId(0).setLaunchBounds(target);
             callMethod(options,"setLaunchWindowingMode",5);
             Object manager=callStaticMethod(wrapper,"getInstance");
-            long issued=peer==null && a.hasWindowFocus() ? PhoneReturn.offer(a,r.task,target) : 0;
+            // A raised peer can own focus over the resumed, stable Home.
+            // Only the returning task moves in that case; Shell still rejects
+            // any transition that also contains a change for the peer.
+            long issued=peer!=null || a.hasWindowFocus() ? PhoneReturn.offer(a,r.task,target) : 0;
             boolean sent=false;
             try {
                 sent=(boolean)callMethod(manager,"startActivityFromRecents",

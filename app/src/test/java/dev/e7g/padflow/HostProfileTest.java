@@ -4,6 +4,20 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void cascadedReturnOnlyMatchesTheNewTaskAtItsOffset() {
+        int top=HostProfile.cascade(2160,1475,343,1818,2.5f);
+        assertEquals(493,top);
+        var hint=new HostProfile.ReturnHint();
+        hint.receive(10,11,2,151,top,929,top+1475);
+        assertFalse(hint.take(12,1,151,343,929,1818));
+        assertFalse(hint.take(13,1,151,493,929,1968));
+        assertTrue(hint.take(14,2,151,493,929,1968));
+        assertFalse(hint.take(15,2,151,493,929,1968));
+        hint.receive(16,17,2,151,top,929,top+1475);
+        assertFalse(hint.take(18,2,151,343,929,1818));
+        assertFalse(hint.take(19,2,151,493,929,1968));
+    }
+
     @Test public void returnHintIsBoundToTheTaskAndFirstMatchingChange() {
         var hint=new HostProfile.ReturnHint();
         hint.receive(10,15,42,1,2,51,92);
