@@ -289,6 +289,15 @@ final class SideRail {
         return y+h+padding>top+.01f && y<bottom+padding-.01f;
     }
 
+    // A top-corner preview only translates down, at fixed width and scale.
+    // Protect the whole sweep, including the vacated slot of the new tile.
+    // Round outwards just as reflow() does for the touch strip.
+    boolean blocksDescent(Motion peer,float next) {
+        return blocks(peer,peer.slotRightEdge,peer.slotLeft,peer.slotRight) &&
+                Math.floor(peer.slotTop)<bottom+gap &&
+                Math.ceil(next+peer.h*peer.slotScale)+gap>top;
+    }
+
     // Reject a fully occupied destination. Do not hide the only handle or
     // save an incidental IME/mini-window avoidance as the new preference.
     boolean place(ArrayList<Motion> windows,int keyboard,int w,int h,int r,boolean onLeft,int center) {

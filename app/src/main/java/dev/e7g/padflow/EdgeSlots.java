@@ -298,11 +298,7 @@ final class EdgeSlots {
         Motion first=occupied.get(n-1);
         boolean right=stage.side()==1;
         float gap=6*first.density,top=first.top+2*gap;
-        // The outgoing task's own sidebar can move with its recents leash.
-        // Ignore only its obsolete fullscreen strip during projection.
-        // resolveRoom still checks the real, current strip before commit.
-        if (first.slotTop!=top || (!outgoingRail &&
-                rail.blocks(first,right,first.slotLeft,first.slotRight))) return false;
+        if (first.slotTop!=top) return false;
         float next=top;
         Room chain=null;
         for (int i=n-1;i>=0;i--) {
@@ -321,7 +317,10 @@ final class EdgeSlots {
             float height=p.h*p.slotScale;
             next=next+height+gap;
             if (next<=p.slotTop+.01f) break;
-            if (next+height>p.bottom-2*gap || p.canShift==null || p.slotShifted==null ||
+            // Only the departing fullscreen task can lend its own strip.
+            // A live handle farther down the edge need not delay this column.
+            if (next+height>p.bottom-2*gap || (!outgoingRail && rail.blocksDescent(p,next)) ||
+                    p.canShift==null || p.slotShifted==null ||
                     !p.canShift.getAsBoolean()) return false;
             chain=new Room(p,next,chain);
         }
@@ -393,12 +392,12 @@ final class EdgeSlots {
                 occupied.size()==2 && occupied.get(0)==m && occupied.get(1)==room.above.peer &&
                 m.mode==Motion.Mode.MINI && right==m.slotRightEdge && m.scale==m.slotScale &&
                 requested>=room.next && imeTop==Integer.MAX_VALUE &&
-                !rail.blocks(m,right,m.slotLeft,m.slotRight)) {
+                !rail.blocksDescent(m,requested)) {
             Room lower=room,upper=room.above;
             Motion p=upper.peer;
             if (!upper.held && p.mode==Motion.Mode.MINI && p.projectedY==upper.next &&
                     p.slotUser==m.slotUser && p.slotRotation==m.slotRotation &&
-                    p.slotRightEdge==right && sameLayout(m,p) &&
+                    p.slotRightEdge==right && sameLayout(m,p) && !rail.blocksDescent(p,upper.next) &&
                     requested>=upper.next+p.h*p.slotScale+spacing(p,m)) {
                 room=upper;
                 lower.independent=true;
@@ -415,10 +414,11 @@ final class EdgeSlots {
             Motion p=r.peer;
             if (p.slotRightEdge!=right || p.slotUser!=m.slotUser ||
                     p.slotRotation!=m.slotRotation || !sameLayout(p,m) ||
+                    p.displayWidth!=m.displayWidth || p.displayHeight!=m.displayHeight ||
                     p.w!=m.w || p.h!=m.h || m.scale!=p.slotScale ||
                     (r.above==null && requested!=p.slotTop) ||
                     p.projectedY!=(r.held ? p.slotTop : r.next) ||
-                    rail.blocks(m,right,p.slotLeft,p.slotRight)) {
+                    rail.blocksDescent(p,r.next)) {
                 rollback(null);
                 return;
             }

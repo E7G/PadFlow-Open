@@ -95,9 +95,10 @@ public class MiniStackTest {
     }
 
     @Test public void predictedColumnClearsTheSlotBeforeSettleAtNormalCadence() {
-        for (int side=0;side<=1;side++) {
+        for (int side=0;side<=1;side++) for (boolean live:new boolean[]{false,true}) {
             Motion bottom=parked(1,side),top=parked(1,side);
             settle(bottom);
+            if (live) assertEquals(955,liveStrip(1,side,8500));
             float pitch=bottom.y-TOP;
             var hint=new EdgeSlots.Advance(42,new Object(),landing(1,side));
             assertTrue(slots.predictRoom(hint,0,false));
@@ -108,6 +109,7 @@ public class MiniStackTest {
                 assertEquals(i<7,pair.submit(i*16_666_667L,(mask,y)->{
                     assertEquals(3,mask);
                     assertEquals(pitch,y[0]-y[1],.01f);
+                    if (live) assertTrue(Math.ceil(y[0]+bottom.slotScale*bottom.h)+11<=955);
                     assertTrue(y[1]>prior[0] && y[1]-prior[0]<=.22f*pitch);
                     prior[0]=y[1];
                 }));
@@ -120,7 +122,7 @@ public class MiniStackTest {
             slots.expireRoom(hint);
             settle(bottom); settle(top);
             assertEquals(TOP,top.y,0);
-            bottom.hide(); top.hide();
+            bottom.hide(); top.hide(); slots.rail.clear();
         }
     }
 
@@ -273,6 +275,108 @@ public class MiniStackTest {
         assertEquals(y,p.y,0);
         assertEquals(y,p.slotTop,0);
         assertEquals(TOP,fresh.y,0);
+    }
+
+    private int liveStrip(int rotation,int side,int center) {
+        slots.rail.restore(side==1 ? center : -center);
+        return slots.railY(rotation==1 ? 1920 : 1200,rotation==1 ? 1200 : 1920,
+                0,rotation,1.75f);
+    }
+
+    @Test public void distantHandleDoesNotDelayTheSameEdgeCornerUntilOpen() {
+        for (int rotation=0;rotation<=1;rotation++) for (int side=0;side<=1;side++) {
+            Motion old=parked(rotation,side),next=new Motion(1.75f,slots);
+            int y=liveStrip(rotation,side,8000);
+            assertTrue(slots.rail.blocks(old,side==1,old.slotLeft,old.slotRight));
+            var hint=new EdgeSlots.Advance(43,new Object(),landing(rotation,side));
+            assertTrue(slots.predictRoom(hint,0,false));
+            old.step(30_000_000L);
+            float partial=old.y;
+            assertTrue(partial>TOP && partial<old.projectedY);
+            assertEquals(TOP,old.slotTop,0);
+            var accepted=slots.settleRoom(hint,side,200);
+            assertNotNull(accepted);
+            assertTrue(slots.adoptRoom(43,hint.token(),next,accepted.stage()));
+            arrive(next,old,side);
+            assertEquals(partial,old.y,0);
+            assertEquals(TOP,next.y,0);
+            assertEquals(next.slotBottom+GAP,old.slotTop,.01);
+            settle(old);
+            assertEquals(y,liveStrip(rotation,side,8000));
+            old.hide(); next.hide(); slots.rail.clear();
+        }
+        assertEquals(4,frames);
+    }
+
+    @Test public void returningHandleBelowTheColumnDoesNotReverseTheLoan() {
+        Motion lower=parked(0,1),upper=parked(0,1),next=new Motion(1.75f,slots);
+        settle(lower);
+        float oldBottom=lower.slotBottom;
+        var hint=new EdgeSlots.Advance(43,new Object(),landing(0,1));
+        assertTrue(slots.advanceRoom(hint,0,true));
+        lower.step(60_000_000L); upper.step(60_000_000L);
+        int y=liveStrip(0,1,8000);
+        assertTrue(slots.adoptRoom(43,hint.token(),next,hint.stage()));
+        arrive(next,upper,1);
+        assertEquals(TOP,next.y,0);
+        assertEquals(next.slotBottom+GAP,upper.slotTop,.01);
+        assertEquals(oldBottom+GAP,lower.slotTop,.01);
+        assertEquals(3,frames);
+        settle(lower); settle(upper);
+        assertEquals(y,liveStrip(0,1,8000));
+    }
+
+    @Test public void aHandleThatOnlyBlocksTheLastPeerVetoesTheEntireLoan() {
+        Motion lower=parked(0,1),upper=parked(0,1);
+        settle(lower);
+        float before=lower.y;
+        assertEquals(799,liveStrip(0,1,4500));
+        var hint=new EdgeSlots.Advance(43,new Object(),landing(0,1));
+        assertFalse(slots.predictRoom(hint,0,false));
+        assertEquals(1,frames);
+        assertEquals(before,lower.projectedY,0);
+        assertEquals(TOP,upper.projectedY,0);
+        assertTrue(slots.advanceRoom(hint,0,true));
+        upper.step(70_000_000L); lower.step(70_000_000L);
+        Motion next=new Motion(1.75f,slots);
+        assertTrue(slots.adoptRoom(43,hint.token(),next,hint.stage()));
+        arrive(next,upper,1);
+        settle(lower); settle(upper);
+        assertEquals(before,lower.y,0);
+        assertEquals(TOP,upper.y,0);
+        assertFalse(next.slotRightEdge && next.y==TOP);
+    }
+
+    @Test public void portraitPreviewNeedsTheEntirePixelGutterAndCanBeCancelled() {
+        Motion p=parked(0,1);
+        var hint=new EdgeSlots.Advance(43,new Object(),landing(0,1));
+        // Projected bottom 633.52 rounds out to 634. Keep all 11 px clear.
+        assertEquals(644,liveStrip(0,1,3693));
+        assertFalse(slots.predictRoom(hint,0,false));
+        assertEquals(645,liveStrip(0,1,3698));
+        assertTrue(slots.predictRoom(hint,0,false));
+        p.step(50_000_000L);
+        assertTrue(p.y>TOP);
+        slots.expireRoom(hint);
+        settle(p);
+        assertEquals(TOP,p.y,0);
+        assertEquals(TOP,p.slotTop,0);
+        assertNull(slots.borrow(p,210));
+    }
+
+    @Test public void displayChangeWithUnchangedWorkAreaRevokesPreviewBeforeCommit() {
+        Motion peer=parked(0,1),fresh=new Motion(1.75f,slots);
+        var hint=new EdgeSlots.Advance(43,new Object(),landing(0,1));
+        liveStrip(0,1,8000);
+        assertTrue(slots.advanceRoom(hint,0,false));
+        peer.step(70_000_000L);
+        assertTrue(slots.adoptRoom(43,hint.token(),fresh,hint.stage()));
+        fresh.sync(0,49,1200,1822,(int)peer.w,(int)peer.h,241,120,1200,1950);
+        assertTrue(fresh.reserveCorner(1));
+        settle(peer);
+        assertEquals(TOP,peer.slotTop,0);
+        assertEquals(TOP,peer.y,0);
+        assertFalse(fresh.slotRightEdge && fresh.y==TOP);
     }
 
     @Test public void onlyDepartingHandleCanLendItsOldStripAndCannotOverrideCurrentRail() {
@@ -637,6 +741,38 @@ public class MiniStackTest {
             assertEquals(792,low.slotTop,1);
             assertTrue(loan.finished);
             low.hide(); high.hide(); fresh.hide();
+        }
+    }
+
+    @Test public void portraitLowerDragRechecksTheStripAtTheActualDrop() {
+        for (int side=0;side<=1;side++) for (boolean blocked:new boolean[]{false,true}) {
+            Motion low=parked(0,side),high=parked(0,side),fresh=new Motion(1.75f,slots);
+            settle(low);
+            assertEquals(1471,liveStrip(0,side,8000));
+            var hint=new EdgeSlots.Advance(42,new Object(),landing(0,side));
+            assertTrue(slots.predictRoom(hint,0,false));
+            var loan=slots.borrow(low,220);
+            assertNotNull(loan);
+            low.step(90_000_000L);
+            low.beginMove(false);
+            low.canShift=()->false;
+            high.step(500_000_000L);
+            var accepted=slots.settleRoom(hint,side,270);
+            assertTrue(slots.adoptRoom(42,hint.token(),fresh,accepted.stage()));
+            float dy=(blocked ? 1280 : 1010)-low.y;
+            low.drag(Motion.Grip.MOVE,0,dy);
+            low.end(Motion.Grip.MOVE,side==1 ? 1067 : 133,low.y+100,0,dy,0,0,false,470_000_000L);
+            assertTrue(loan.finished);
+            assertEquals(!blocked,loan.independent);
+            assertTrue(low.slotBottom+11<=1471 || low.slotTop>=1612);
+            if (blocked) assertEquals(TOP,high.projectedY,0);
+            else {
+                assertEquals(1010,low.slotTop,1);
+                arrive(fresh,high,side);
+                assertEquals(TOP,fresh.slotTop,0);
+                assertEquals(fresh.slotBottom+GAP,high.slotTop,.01);
+            }
+            low.hide(); high.hide(); fresh.hide(); slots.rail.clear();
         }
     }
 
