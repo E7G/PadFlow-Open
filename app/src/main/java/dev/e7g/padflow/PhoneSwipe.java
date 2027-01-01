@@ -29,7 +29,7 @@ final class PhoneSwipe {
     private Request pending;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
-                           int springMs) {}
+                           int springMs,boolean early) {}
 
     void install(ClassLoader loader) {
         launcher=findClass(QS+"LauncherSwipeHandlerV2",loader);
@@ -43,6 +43,14 @@ final class PhoneSwipe {
                 if (r==null || r.handler!=p.thisObject || !(p.args[0] instanceof Runnable done)) return;
                 pending=null;
                 if (!valid(r,1200)) return;
+                if (r.early) {
+                    try {
+                        // We observed a real UP before the animation was
+                        // bound. Only accept the exact closing fullscreen.
+                        if (!verified(r)) return;
+                        android.util.Log.d("PadFlowSwipe","early Home verified");
+                    } catch (Throwable unavailable) { ShellEntry.report(unavailable); return; }
+                }
                 p.args[0]=(Runnable)()->{
                     done.run();
                     long until=SystemClock.uptimeMillis()+((r.rotation&1)==0 ? 180 : 340);
@@ -58,12 +66,11 @@ final class PhoneSwipe {
                 pending=null;
                 if (p.hasThrowable() || Boolean.TRUE.equals(p.args[3]) || !valid(r,340) ||
                         !(p.getResult() instanceof Enum<?> target) ||
-                        (target!=home && !"RECENTS".equals(target.name()) &&
-                                !"NEW_TASK".equals(target.name()))) return;
+                        !HostProfile.phoneTarget(r.early,target.name())) return;
                 try {
-                    if (task(r.handler)!=r.task) return;
+                    if (task(r.handler,false,r.early)!=r.task) return;
                     pending=r;
-                    p.setResult(home);
+                    if (!r.early) p.setResult(home);
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             }
         });
@@ -107,7 +114,7 @@ final class PhoneSwipe {
                                     getObjectField(r.handler,"mRunningWindowAnim")!=animations ||
                                     getObjectField(r.handler,"mParallelRunningAnim")!=parallel ||
                                     getObjectField(r.handler,"mRecentsAnimationController")!=controller ||
-                                    task(r.handler)!=r.task) return;
+                                    !verified(r)) return;
                             finish.invoke(r.handler,false);
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                     },r.springMs);
@@ -180,7 +187,8 @@ final class PhoneSwipe {
             return;
         }
         if (!release && badge!=null && root==decor) return;
-        int id=task(handler,release);
+        boolean early=release && getObjectField(handler,"mRecentsAnimationController")==null;
+        int id=task(handler,release,early);
         if (id<0 || owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0) return;
         if (!release) {
             hide();
@@ -202,17 +210,17 @@ final class PhoneSwipe {
             return;
         }
         Request r=new Request(handler,owner,id,inputRotation,serial,SystemClock.uptimeMillis(),
-                HostProfile.homeSpringMs(duration));
+                HostProfile.homeSpringMs(duration),early);
         if (decor.postDelayed(()->{ if (pending==r) pending=null; },1300)) pending=r;
     }
 
-    private static int task(Object handler) {
-        return task(handler,false);
+    private static boolean verified(Request r) {
+        return task(r.handler,false,false)==r.task && (!r.early || closingFullscreen(r.handler,r.task));
     }
 
-    private static int task(Object handler,boolean release) {
+    private static int task(Object handler,boolean release,boolean early) {
         if (!getBooleanField(handler,"mGestureStarted") || getBooleanField(handler,"mCanceled") ||
-                getObjectField(handler,"mRecentsAnimationController")==null) return -1;
+                (!early && getObjectField(handler,"mRecentsAnimationController")==null)) return -1;
         Object view=getObjectField(handler,"mRecentsView");
         // LauncherRecentsView does not inherit both private RecentsView helpers.
         // Match the two predicates in the Android 15 implementation directly.
@@ -233,17 +241,21 @@ final class PhoneSwipe {
         if (mode==1) return id;
         // CachedTaskInfo is not a mode-change receipt. After maximizing a
         // freeform, only the same task's closing animation can supersede it.
-        if (mode!=5) return -1;
+        if (mode!=5 || early) return -1;
+        boolean match=closingFullscreen(handler,id);
+        if (release) android.util.Log.d("PadFlowSwipe","cached freeform, closing fullscreen="+match);
+        return match ? id : -1;
+    }
+
+    private static boolean closingFullscreen(Object handler,int id) {
         Object targets=getObjectField(handler,"mRecentsAnimationTargets");
         Object target=targets==null ? null : callMethod(targets,"findTask",id);
         Object live=target==null ? null : getObjectField(target,"taskInfo");
-        boolean match=live!=null && getIntField(target,"mode")==1 &&
+        return live!=null && getIntField(target,"mode")==1 &&
                 getIntField(live,"taskId")==id && getIntField(live,"displayId")==0 &&
                 getIntField(live,"userId")==0 && getBooleanField(live,"supportsMultiWindow") &&
                 (int)callMethod(live,"getWindowingMode")==1 && (int)callMethod(live,"getActivityType")==1 &&
                 !(boolean)callMethod(live,"hasParentTask");
-        if (release) android.util.Log.d("PadFlowSwipe","cached freeform, closing fullscreen="+match);
-        return match ? id : -1;
     }
 
     private boolean valid(Request r,int limit) {

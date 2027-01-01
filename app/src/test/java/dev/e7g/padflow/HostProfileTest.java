@@ -210,9 +210,20 @@ public class HostProfileTest {
         }
     }
 
-    @Test public void allowPortraitHomeAfterLandscapeTaskButNotAnArbitraryRotation() {
-        for (int from=-1;from<=4;from++) for (int home=0;home<4;home++)
-            assertEquals(from==home || (home==0 && (from==1 || from==3)),
+    @Test public void releaseBeforeControllerOnlyObservesNativeHome() {
+        for (boolean early:new boolean[]{true,false}) {
+            assertTrue(HostProfile.phoneTarget(early,"HOME"));
+            assertEquals(!early,HostProfile.phoneTarget(early,"RECENTS"));
+            assertEquals(!early,HostProfile.phoneTarget(early,"NEW_TASK"));
+            assertFalse(HostProfile.phoneTarget(early,"LAST_TASK"));
+            assertFalse(HostProfile.phoneTarget(early,"ALL_APPS"));
+            assertFalse(HostProfile.phoneTarget(early,null));
+        }
+    }
+
+    @Test public void allowOnlyOriginalRotationOrUprightPhoneHome() {
+        for (int from=-1;from<=4;from++) for (int home=-1;home<=4;home++)
+            assertEquals(from>=0 && from<=3 && (from==home || home==0),
                     HostProfile.returnRotation(from,home));
     }
 

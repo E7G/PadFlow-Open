@@ -77,8 +77,15 @@ final class HostProfile {
         return Math.max(margin,Math.min(center,bottom-height-gap));
     }
 
+    static boolean phoneTarget(boolean early,String target) {
+        // Do not redirect another navigation action before the controller exists.
+        return "HOME".equals(target) || (!early && ("RECENTS".equals(target) || "NEW_TASK".equals(target)));
+    }
+
     static boolean returnRotation(int from,int home) {
-        return from>=0 && from<=3 && (from==home || ((from&1)!=0 && home==0));
+        // Quickstep can return to its fixed upright Home during the gesture,
+        // including from reverse portrait (same dimensions, different axes).
+        return from>=0 && from<=3 && (from==home || home==0);
     }
 
     // Issued after the Home animation, not at gesture start. The next
