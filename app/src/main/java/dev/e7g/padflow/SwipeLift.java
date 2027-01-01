@@ -341,6 +341,33 @@ final class SwipeLift {
     private long nearEnd=-1, pendingCut;
     private boolean nearStroke,nearPose;
 
+    // Main-loop only. One wake per provisional cut, never per MOVE.
+    // Ending a preview is a draw decision: a raw MOVE can still carry
+    // the old projection, so it must not disarm the wake by itself.
+    abstract static class GridExpiry implements Runnable {
+        private boolean pending;
+        abstract boolean post(long deadline);
+        abstract void remove();
+        abstract void redraw();
+
+        final boolean arm(long deadline) {
+            if (!pending) pending=post(deadline);
+            return pending;
+        }
+
+        final void cancel() {
+            if (!pending) return;
+            pending=false;
+            remove();
+        }
+
+        @Override public final void run() {
+            if (!pending) return;
+            pending=false;
+            redraw();
+        }
+    }
+
     private boolean nearLane(int rotation) {
         return rotation==1 ? LiftCue.compactLane(width,height,radius) :
                 density==1.75f && LiftCue.portraitLane(width,height,radius,rotation);

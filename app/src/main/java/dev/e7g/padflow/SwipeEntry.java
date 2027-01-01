@@ -2256,6 +2256,24 @@ final class SwipeEntry {
     private boolean collectPeers;
     private int previewCorner=-1;
     private static final int NEAR_GRID=-2;
+    // View.postInvalidateDelayed cannot retract a stale full-grid redraw.
+    // Keep only our own message, using the original absolute uptime.
+    private final SwipeLift.GridExpiry gridExpiry=new SwipeLift.GridExpiry() {
+        @Override boolean post(long deadline) {
+            boolean queued=main.postAtTime(this,deadline);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.nearWake",queued ? 1 : -1);
+            return queued;
+        }
+        @Override void remove() {
+            main.removeCallbacks(this);
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.nearWake",2);
+        }
+        @Override void redraw() {
+            if (previewCorner!=NEAR_GRID || peerOwner==null || overview==null) return;
+            overview.invalidate();
+            if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.nearWake",3);
+        }
+    };
     private int childCount;
 
     private float gridAlpha(boolean confirmed) {
@@ -2514,8 +2532,10 @@ final class SwipeEntry {
             if (nextPreview!=previewCorner) {
                 // No new scan on promotion: the same cards are already
                 // hidden. Invalidate once at expiry if the finger stops
-                // short. No delayed callback owns the grid or a gesture.
-                if (nextPreview==NEAR_GRID) overview.postInvalidateDelayed(near-now);
+                // short. Promotion or reversal already has this traversal.
+                if (nextPreview==NEAR_GRID) {
+                    if (!gridExpiry.arm(near)) overview.postInvalidateDelayed(near-now);
+                } else if (previewCorner==NEAR_GRID) gridExpiry.cancel();
                 collectPeers|=preview && previewCorner!=NEAR_GRID;
                 if (android.os.Trace.isEnabled()) {
                     if (nextPreview==NEAR_GRID || previewCorner==NEAR_GRID)
@@ -2590,6 +2610,7 @@ final class SwipeEntry {
     }
 
     private void restorePeers() {
+        gridExpiry.cancel();
         traceSharedGrid=false;
         previewCorner=-1;
         snapshot.releaseGrid();

@@ -1081,6 +1081,71 @@ public class SwipeLiftTest {
         }
     }
 
+    private static final class TestWake extends SwipeLift.GridExpiry {
+        long due=-1;
+        int posts,removes,draws;
+        boolean accept=true;
+        @Override boolean post(long time) { posts++; due=time; return accept; }
+        @Override void remove() { removes++; }
+        @Override void redraw() { draws++; }
+    }
+
+    @Test public void approachPromotionRetractsOnlyTheOldGridWake() {
+        for (int sign:new int[]{-1,1}) {
+            TestWake wake=new TestWake();
+            SwipeLift s=near(sign,264,781,159);
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            assertTrue(wake.arm(s.nearGridUntil(1,163)));
+            assertEquals(207,wake.due);
+            assertTrue(s.move(960+sign*288,748,181));
+            assertEquals(207,s.carryGridUntil(1,182));
+            assertTrue(s.project(23,0,0,1650,1031,190));
+            assertTrue(s.previewGrid(1));
+            wake.cancel();
+            wake.cancel();
+            wake.run();
+            assertEquals(1,wake.posts);
+            assertEquals(1,wake.removes);
+            assertEquals(0,wake.draws);
+            assertEquals(tick(sign,181).promptDue(1),s.promptDue(1));
+        }
+    }
+
+    @Test public void heldApproachExpiresOnceEvenBetweenMoveAndProjection() {
+        TestWake wake=new TestWake();
+        SwipeLift s=near(1,264,781,159);
+        assertTrue(s.project(23,0,0,1650,1031,162));
+        assertTrue(wake.arm(s.nearGridUntil(1,163)));
+        s.move(1231,770,199);
+        assertEquals(207,s.carryGridUntil(1,206));
+        assertTrue(wake.arm(247));
+        assertEquals(207,wake.due);
+        assertEquals(1,wake.posts);
+        assertEquals(0,s.carryGridUntil(1,wake.due));
+        wake.run();
+        wake.run();
+        wake.cancel();
+        assertEquals(1,wake.draws);
+        assertEquals(0,wake.removes);
+        assertFalse(s.ready(207));
+    }
+
+    @Test public void rejectedWakeAndRetiredGestureCannotConsumeTheNextDeadline() {
+        TestWake wake=new TestWake();
+        wake.accept=false;
+        assertFalse(wake.arm(207));
+        wake.run();
+        assertEquals(0,wake.draws);
+        wake.accept=true;
+        assertTrue(wake.arm(307));
+        wake.cancel();
+        assertTrue(wake.arm(507));
+        assertEquals(507,wake.due);
+        wake.run();
+        assertEquals(1,wake.draws);
+        assertEquals(1,wake.removes);
+    }
+
     @Test public void intermediateMovesCannotBuyMoreTimeOrOpenAWindow() {
         SwipeLift s=near(1,264,781,159);
         assertTrue(s.project(23,0,0,1650,1031,162));
