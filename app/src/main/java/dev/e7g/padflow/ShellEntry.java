@@ -260,6 +260,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             catch (Throwable missing) { report(missing); }
             try { phoneShortcut(p.classLoader); }
             catch (Throwable missing) { report(missing); }
+            try { CaptionSplit.install(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
             return;
         }
         if (HOME.equals(p.packageName)) {
@@ -285,6 +287,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         if (phone()) try { phoneClose(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         if (phone()) try { phoneMaximize(p.classLoader); }
+        catch (Throwable unavailable) { report(unavailable); }
+        if (phone()) try { CaptionSplit.installPhoneShell(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         slots.driveColumn=chain->TaskWindow.driveColumn(windows,chain);
         if ("clover".equals(Build.DEVICE)) {

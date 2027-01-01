@@ -13,7 +13,7 @@ import java.util.Set;
 import de.robv.android.xposed.XC_MethodHook;
 import static de.robv.android.xposed.XposedHelpers.*;
 
-/** Adapt clover's own split selection and paired task transition. */
+/** Native split selection; paired/replacement transitions are clover only. */
 final class CaptionSplit {
     // Quickstep skips its listener when desktop mode and app handles are both off.
     // Use its own controller and lifecycle; don't force desktop mode on the display.
@@ -67,6 +67,65 @@ final class CaptionSplit {
                 } catch (Throwable unsupported) { ShellEntry.report(unsupported); }
             }
         });
+    }
+
+    // Android 15 CaptionWindowDecorViewModel.setSplitScreenController is a
+    // no-op. Follow the real Shell instance, scoped to its task organizer.
+    private static volatile java.lang.ref.WeakReference<Object> phoneSplit=
+            new java.lang.ref.WeakReference<>(null);
+
+    static void installPhoneShell(ClassLoader loader) {
+        Class<?> type=findClass("com.android.wm.shell.splitscreen.SplitScreenController",loader);
+        findMethodExact(type,"requestEnterSplitSelect",int.class,RunningTaskInfo.class,
+                Rect.class,findClass("android.window.WindowContainerTransaction",null));
+        findAndHookMethod(type,"onInit",new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!p.hasThrowable()) phoneSplit=new java.lang.ref.WeakReference<>(p.thisObject);
+            }
+        });
+    }
+
+    // Only the fullscreen three-dot menu calls this. The side picker and
+    // drag targets require different Shell contracts on Android 15.
+    static SplitTarget fromMenu(Object decor,Object organizer,RunningTaskInfo source) {
+        if (!ShellEntry.phone()) return fromBar(decor,source);
+        try {
+            return phoneTarget(phoneSplit.get(),organizer,source);
+        } catch (Throwable missing) { ShellEntry.report(missing); return null; }
+    }
+
+    private static SplitTarget phoneTarget(Object split,Object organizer,RunningTaskInfo source) {
+        // FullCaption.live() already verified visibility, fullscreen, user,
+        // task identity, resizeability, focus and the unlocked display.
+        if (split==null || organizer==null || getObjectField(split,"mTaskOrganizer")!=organizer ||
+                getIntField(source,"userId")!=0 || source.baseActivity==null ||
+                getObjectField(source,"realActivity")==null) return null;
+        Object stage=getObjectField(split,"mStageCoordinator");
+        if (stage==null || getObjectField(stage,"mSplitLayout")==null ||
+                !(getObjectField(stage,"mSelectListeners") instanceof Set<?> listeners)) return null;
+        return SplitTarget.phone(source.taskId,getObjectField(source,"token"),
+                (boolean)callMethod(split,"isLeftRightSplit"),listeners.size(),
+                (boolean)callMethod(split,"isSplitScreenVisible"),
+                (boolean)callMethod(split,"isTaskInSplitScreen",source.taskId),
+                getBooleanField(source,"isFocused"));
+    }
+
+    static void selectMenu(Object decor,Object organizer,RunningTaskInfo source,SplitTarget target,boolean first) {
+        if (target==null) return;
+        if (!ShellEntry.phone()) {
+            if (target.matches(fromBar(decor,source))) launch(decor,source,target,first);
+            return;
+        }
+        Object split=phoneSplit.get();
+        if (!target.matches(phoneTarget(split,organizer,source))) return;
+        Object config=getObjectField(getObjectField(source,"configuration"),"windowConfiguration");
+        Rect origin=new Rect((Rect)callMethod(config,"getBounds"));
+        if (origin.isEmpty()) return;
+        // A15 applies this transaction when the chooser OPENS, not on pairing.
+        // A fullscreen task needs no desktop exit. Leave its mode alone:
+        // Back resets the chooser, but does not undo a staging mode change.
+        Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+        callMethod(split,"requestEnterSplitSelect",first ? 0 : 1,source,origin,wct);
     }
 
     private static boolean supported(RunningTaskInfo info) {

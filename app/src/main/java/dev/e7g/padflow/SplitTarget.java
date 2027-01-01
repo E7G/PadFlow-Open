@@ -37,6 +37,14 @@ final class SplitTarget {
                 task,token,Route.SELECT,-1,null);
     }
 
+    // The phone caption only requests a first stage. Do not replace an
+    // existing pane or start a selection without the launcher listener.
+    static SplitTarget phone(int task,Object token,boolean horizontal,int listeners,
+                             boolean visible,boolean member,boolean focused) {
+        return listeners==1 && !visible && !member && focused ?
+                fullscreen(task,token,horizontal) : null;
+    }
+
     // Physical order is independent of MAIN/SIDE (they can be exchanged).
     static SplitTarget replace(int source,int user,boolean horizontal,
                                int first,int firstUser,Object firstToken,

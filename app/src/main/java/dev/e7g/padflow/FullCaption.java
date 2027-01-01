@@ -1229,7 +1229,7 @@ final class FullCaption {
                 if (hideDots || (tapped>=0 && tapped==dismissed)) return;
                 RunningTaskInfo info=live();
                 if (info==null || area.left!=0 || area.top!=0 || width!=area.width()) return;
-                CaptionPlan p=CaptionPlan.fromBar(width,area.height(),d,bar,CaptionSplit.fromBar(decor,info));
+                CaptionPlan p=CaptionPlan.fromBar(width,area.height(),d,bar,CaptionSplit.fromMenu(decor,organizer,info));
                 if (p==null) return;
                 // Task info can carry the new bounds before Display has
                 // advanced. Bind the rotation at actual menu presentation.
@@ -1260,8 +1260,7 @@ final class FullCaption {
                 RunningTaskInfo info=live();
                 if (info==null || ctx.getDisplay().getRotation()!=menuRotation) return;
                 if (choice==CaptionPlan.Choice.FIRST || choice==CaptionPlan.Choice.LAST) {
-                    if (panel.split!=null && panel.split.matches(CaptionSplit.fromBar(decor,info)))
-                        CaptionSplit.launch(decor,info,panel.split,choice==CaptionPlan.Choice.FIRST);
+                    CaptionSplit.selectMenu(decor,organizer,info,panel.split,choice==CaptionPlan.Choice.FIRST);
                     return;
                 }
                 if (choice!=CaptionPlan.Choice.SMALL && choice!=CaptionPlan.Choice.MINI) return;

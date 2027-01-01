@@ -4,6 +4,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void phoneBarUsesLiveStageOrderAndKeepsBothWindowActions() {
+        Object token=new Object();
+        for (boolean wide:new boolean[]{false,true}) {
+            SplitTarget t=SplitTarget.phone(17,token,wide,1,false,false,true);
+            CaptionPlan p=CaptionPlan.fromBar(wide ? 2160 : 1080,wide ? 1080 : 2160,2.5f,70,t);
+            assertSame(t,p.split);
+            assertEquals(720,p.width);
+            assertEquals(wide ? "左分屏" : "上分屏",t.label(true));
+            assertEquals(wide ? "右分屏" : "下分屏",t.label(false));
+            assertTrue(t.matches(SplitTarget.phone(17,token,wide,1,false,false,true)));
+            assertFalse(t.matches(SplitTarget.phone(17,token,!wide,1,false,false,true)));
+            assertFalse(t.matches(SplitTarget.phone(18,token,wide,1,false,false,true)));
+            assertFalse(t.matches(SplitTarget.phone(17,new Object(),wide,1,false,false,true)));
+        }
+    }
+
+    @Test public void phoneBarNeedsASingleListenerAndAnUnsplitFocusedTask() {
+        Object t=new Object();
+        assertNull(SplitTarget.phone(1,t,false,0,false,false,true));
+        assertNull(SplitTarget.phone(1,t,false,2,false,false,true));
+        assertNull(SplitTarget.phone(1,t,false,1,true,false,true));
+        assertNull(SplitTarget.phone(1,t,false,1,false,true,true));
+        assertNull(SplitTarget.phone(1,t,false,1,false,false,false));
+        assertNull(SplitTarget.phone(1,null,false,1,false,false,true));
+    }
+
     @Test public void minusIsOnlyForOurPinnedTaskAndTheExactLiveButton() {
         Object token=new Object(), button=new Object();
         assertTrue(HostProfile.phoneMinus(true,true,token,token,button,button));
