@@ -338,7 +338,8 @@ final class SwipeLift {
     // A live tile may already be nearly mini-sized one traversal before
     // the corner exists. Borrow only a reversible visual cut. Never let
     // the provisional side qualify a corner, a prompt or a dwell.
-    private long nearEnd=-1, pendingCut;
+    private static final int APPROACH_MS=48;
+    private long nearEnd=-1, pendingCut, nearSample;
     private boolean nearStroke,nearPose;
 
     // Main-loop only. One wake per provisional cut, never per MOVE.
@@ -376,7 +377,7 @@ final class SwipeLift {
     private long approachDeadline(int rotation,long now) {
         if (!live() || !nearLane(rotation) || !nearPose || corner>=0 || released ||
                 paused || previewVeto || nearEnd==0 || now<lastPosition) return 0;
-        return nearEnd<0 ? lastPosition+48 : nearEnd;
+        return nearEnd<0 ? nearSample+APPROACH_MS : nearEnd;
     }
 
     // The attaching MOVE can precede the first projection. Request a
@@ -392,6 +393,9 @@ final class SwipeLift {
         nearEnd=deadline;
         return now<deadline ? deadline : 0;
     }
+
+    // Only sampled on entry to an actual near preview, not on every MOVE.
+    long nearAttachDelay() { return lastPosition-nearSample; }
 
     // Only for a host already hiding the grid. MOVE can run before the
     // next projection: the last compact tile is still on screen. Do not
@@ -1446,12 +1450,17 @@ final class SwipeLift {
         // before following latches, including a central landscape stroke.
         // Keep only an existing cut; never grant a corner or extend its lease.
         boolean bridging=advancing && !following && lane<1;
+        // A stationary attach can be 1-4 polls late. Neither the entry
+        // band nor its visual deadline can be earned by polling. Keep
+        // lastPosition on the host clock for real corner dwell below.
         nearStroke=nearEnd!=0 && lane>=.70f && (lane<.999f || bridging) && corner<0 &&
-                time-begun>=140 && time-begun<=220 && py>height*.5f && py<y &&
+                lastMove>=0 && lastMove<=time && time-lastMove<APPROACH_MS &&
+                lastMove-begun>=140 && lastMove-begun<=220 && py>height*.5f && py<y &&
                 (px-origin)*(px-x)>0 && (nearEnd<0 || (px-origin)*(x-origin)>0) &&
                 ((LiftCue.compactLane(width,height,radius) && centralStroke(origin,width,height,density)) ||
                  (nearLane(0) && Math.abs(origin-width*.5f)<=56*density));
-        if (!nearStroke && nearEnd>0) retireNear();
+        if (nearStroke) nearSample=lastMove;
+        else if (nearEnd>0) retireNear();
         x=px; y=py; lastPosition=time;
         float up=oy-y;
         // A sideways app switch or pulling back down must not move the live tile.

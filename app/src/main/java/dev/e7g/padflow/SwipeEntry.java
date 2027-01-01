@@ -1817,7 +1817,10 @@ final class SwipeEntry {
             main.postDelayed(idle,1550);
             return;
         }
-        boolean change=lift.move(lastX,lastY,time,preview.lastMove(),greenLeft);
+        // A handler retry reuses the last MOVE. A live callback has its own
+        // event time even after attachment cleared the polling state.
+        long sample=batch!=null ? time : preview.lastMove();
+        boolean change=lift.move(lastX,lastY,time,sample,greenLeft);
         if (!lift.live()) { clear(); return; }
         if (change) {
             releasedEdge=null;
@@ -2558,6 +2561,10 @@ final class SwipeEntry {
                 // short. Promotion or reversal already has this traversal.
                 if (nextPreview==NEAR_GRID) {
                     if (!gridExpiry.arm(near)) overview.postInvalidateDelayed(near-now);
+                    if (android.os.Trace.isEnabled()) {
+                        android.os.Trace.setCounter("PadFlow.nearAttach",lift.nearAttachDelay());
+                        android.os.Trace.setCounter("PadFlow.nearRemaining",near-now);
+                    }
                 } else if (previewCorner==NEAR_GRID) gridExpiry.cancel();
                 collectPeers|=preview && previewCorner!=NEAR_GRID;
                 if (android.os.Trace.isEnabled()) {

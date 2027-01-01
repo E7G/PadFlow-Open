@@ -1232,6 +1232,89 @@ public class SwipeLiftTest {
         }
     }
 
+    private static SwipeLift polledApproach(int r,int sign,long move,int attempts) {
+        int w=r==0 ? 1200 : 1920,h=r==0 ? 1920 : 1200;
+        int x=w/2+sign*(r==0 ? 220 : 250),y=r==0 ? 1365 : 805;
+        SwipeLift.Approach a=new SwipeLift.Approach();
+        a.start(w/2,h-5);
+        Object state=new Object(),host=new Object();
+        SwipeLift.Preview p=new SwipeLift.Preview();
+        assertTrue(p.arm(state,23,host,move));
+        long now=move;
+        for (int i=1;i<=attempts;i++) {
+            now=p.due(now);
+            assertEquals(move+i*24,now);
+            assertEquals(i==attempts ? Step.ATTACH : Step.WAIT,
+                    p.attempt(now,state,23,host,i==attempts));
+        }
+        assertEquals(move,p.lastMove());
+        assertTrue(a.sample(x,y,w,h,1.75f,now));
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,w,h,1.75f,a.x,a.y));
+        s.reachable(w/2,0);
+        s.move(x,y,now,p.lastMove(),false);
+        assertTrue(s.project(23,0,0,r==0 ? w : 1650,r==0 ? h : 1031,now+1));
+        assertEquals(-1,s.corner);
+        assertEquals(-1,s.pauseDue());
+        return s;
+    }
+
+    @Test public void firstIdlePollConsumesPartOfTheExistingApproachBudget() {
+        for (int r=0;r<=1;r++) for (int sign:new int[]{-1,1}) {
+            SwipeLift s=polledApproach(r,sign,159,1);
+            assertTrue(s.joinApproach(23,r,-1,184));
+            assertEquals(207,s.nearGridUntil(r,185));
+            assertEquals(207,s.nearGridUntil(r,206));
+            assertEquals(0,s.nearGridUntil(r,207));
+        }
+    }
+
+    @Test public void secondPollCannotReviveAStationaryApproach() {
+        for (int r=0;r<=1;r++) for (int sign:new int[]{-1,1}) {
+            SwipeLift s=polledApproach(r,sign,159,2);
+            assertFalse(s.joinApproach(23,r,-1,208));
+            assertEquals(0,s.nearGridUntil(r,209));
+            assertFalse(s.ready(300));
+        }
+    }
+
+    @Test public void pollingDoesNotAgeAnEarlyMoveIntoTheApproachBand() {
+        for (int r=0;r<=1;r++) {
+            SwipeLift s=polledApproach(r,1,139,1);
+            assertFalse(s.joinApproach(23,r,-1,164));
+            assertEquals(0,s.nearGridUntil(r,165));
+            assertEquals(188,polledApproach(r,1,140,1).nearGridUntil(r,166));
+        }
+    }
+
+    @Test public void approachBandUsesEventTimeAcrossAllFourIdleChecks() {
+        for (int r=0;r<=1;r++) for (int sign:new int[]{-1,1})
+            for (int move=85;move<=221;move++) for (int n=0;n<=4;n++) {
+                SwipeLift s=polledApproach(r,sign,move,n);
+                long draw=move+24L*n+2;
+                boolean allowed=move>=140 && move<=220 && draw<move+48;
+                assertEquals(allowed,s.joinApproach(23,r,-1,draw-1));
+                assertEquals(allowed ? move+48 : 0,s.nearGridUntil(r,draw));
+                if (allowed) assertEquals(24L*n,s.nearAttachDelay());
+                assertEquals(0,s.nearGridUntil(r,Math.max(draw,move+48)));
+            }
+    }
+
+    @Test public void aRealMoveAfterPollingCanStillEarnAnOrdinaryCorner() {
+        for (int sign:new int[]{-1,1}) for (int n=1;n<=2;n++) {
+            SwipeLift s=polledApproach(1,sign,159,n);
+            long t=159+24L*n+7;
+            long deadline=n==1 ? 207 : 0;
+            assertEquals(deadline,s.nearGridUntil(1,t-1));
+            assertTrue(s.move(960+sign*288,748,t));
+            assertEquals(deadline,s.carryGridUntil(1,t+1));
+            assertTrue(s.project(23,0,0,1650,1031,t+2));
+            assertTrue(s.joinProjection(23,1,sign==1 ? 1 : 0));
+            assertEquals(t+64,s.pauseDue());
+            assertFalse(s.ready(t+63));
+        }
+    }
+
     private static SwipeLift firstApproach(int r,int sign) {
         int w=r==0 ? 1200 : 1920,h=r==0 ? 1920 : 1200;
         int x=w/2+sign*(r==0 ? 220 : 250),y=r==0 ? 1365 : 805;
