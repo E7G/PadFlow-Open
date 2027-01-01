@@ -2490,11 +2490,11 @@ final class SwipeEntry {
             if (QUICK_GUIDE) {
                 boolean cut=(!cardRevealed || snapshot.inOverlay()) &&
                         lift.cutOverview(task,rotation,writtenSide,hiddenSide);
-                // On upright clover the first fully compact live tile can
-                // present one frame before the launcher's matching buffer.
-                // Borrow only the bounded approach preview. Never give it
-                // a hidden side that could be used as release evidence.
-                boolean lead=!cut && near>0 && rotation==0 && writtenSide<0 &&
+                // Both clover orientations can present the compact task one
+                // display before the launcher buffer. The existing 48 ms
+                // approach gate also checks the calibrated lane and crop.
+                // Do not use this visual lead as release evidence.
+                boolean lead=!cut && near>0 && writtenSide<0 &&
                         !cardRevealed && !gridLost && handler!=null &&
                         getObjectField(consumer,"mInteractionHandler")==handler &&
                         endTarget(gesture)==null && topId(gesture)==task;

@@ -980,6 +980,52 @@ public class SwipeLiftTest {
         }
     }
 
+    @Test public void landscapeApproachKeepsItsOwnDeadlineAcrossTheFractionalLatch() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=near(sign,264,781,159);
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            assertEquals(207,s.nearGridUntil(1,163));
+            int side=sign>0 ? 1 : 0;
+            s.move(960+sign*279,770,169);
+            assertEquals(-1,s.corner);
+            assertEquals(207,s.carryGridUntil(1,170));
+            assertTrue(s.project(23,0,0,1650,1031,171));
+            assertEquals(207,s.nearGridUntil(1,172));
+            assertFalse(s.cutOverview(23,1,side,-1));
+            assertFalse(s.ready(172));
+            assertTrue(s.move(960+sign*288,748,181));
+            assertEquals(207,s.carryGridUntil(1,182));
+            assertTrue(s.project(23,0,0,1650,1031,190));
+            assertTrue(s.cutOverview(23,1,side,-1));
+            assertEquals(tick(sign,181).promptDue(1),s.promptDue(1));
+        }
+    }
+
+    @Test public void landscapeFractionalLatchDoesNotAcquireRenewOrSurviveRetreat() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift fresh=near(sign,279,770,169);
+            assertTrue(fresh.project(23,0,0,1650,1031,171));
+            assertEquals(0,fresh.nearGridUntil(1,172));
+            for (int mode=0;mode<4;mode++) {
+                SwipeLift s=near(sign,264,781,159);
+                assertTrue(s.project(23,0,0,1650,1031,162));
+                assertEquals(207,s.nearGridUntil(1,163));
+                s.move(960+sign*279,770,169);
+                assertTrue(s.project(23,0,0,1650,1031,171));
+                assertEquals(0,s.nearGridUntil(3,172));
+                assertEquals(207,s.nearGridUntil(1,172));
+                if (mode==0) s.move(960+sign*270,780,176);
+                if (mode==1) s.rejectWrite();
+                if (mode==2) s.pause(true);
+                if (mode==3) assertEquals(207,s.nearGridUntil(1,206));
+                int now=mode==3 ? 207 : 180;
+                assertEquals(0,s.nearGridUntil(1,now));
+                assertEquals(0,s.carryGridUntil(1,now));
+                assertFalse(s.ready(now));
+            }
+        }
+    }
+
     @Test public void approachCanGiveWayToARegularPreviewWithoutLendingTime() {
         for (int sign:new int[]{-1,1}) {
             SwipeLift s=near(sign,264,781,159);

@@ -1403,9 +1403,9 @@ final class SwipeLift {
                 (px-width*.5f)*(x-width*.5f)>0;
         nearPose=false;
         // The lane can round up to the selection threshold one MOVE
-        // before following latches. Preserve an existing upright cut on
-        // that sample only; neither grant a corner nor extend its lease.
-        boolean bridging=advancing && nearLane(0) && !following && lane<1;
+        // before following latches, including a central landscape stroke.
+        // Keep only an existing cut; never grant a corner or extend its lease.
+        boolean bridging=advancing && !following && lane<1;
         nearStroke=nearEnd!=0 && lane>=.70f && (lane<.999f || bridging) && corner<0 &&
                 time-begun>=140 && time-begun<=220 && py>height*.5f && py<y &&
                 (px-origin)*(px-x)>0 && (nearEnd<0 || (px-origin)*(x-origin)>0) &&
