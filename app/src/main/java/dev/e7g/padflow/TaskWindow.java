@@ -2823,7 +2823,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     boolean captionClick() {
-        if (menu!=null) { hideCaption(); return true; }
+        if (menu!=null) {
+            boolean closing=menu.closing();
+            hideCaption();
+            if (!closing) return true;
+        }
         if (m.visualMode()!=Motion.Mode.NORMAL) return toggleCompact();
         try {
             if (!idle() || locked() || !getBooleanField(currentInfo,"isVisible")) return false;
@@ -3826,7 +3830,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             int a=e.getActionMasked();
             if (a==MotionEvent.ACTION_DOWN) {
                 captionAfterDrop=false;
-                if (menu!=null) dismissCaption(menu,e.getDownTime());
+                if (menu!=null) menu.dismiss(e.getDownTime());
                 cancelRotation();
                 cancelCorner();
                 if (locked()) return false;

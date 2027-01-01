@@ -4,6 +4,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CaptionMenuTest {
+    @Test public void tapsDuringCollapseCanReopenTheMenu() {
+        assertEquals(-1L,CaptionMenu.consumedDown(true,12345678901L));
+        assertEquals(-1L,CaptionMenu.consumedDown(true,-1));
+    }
+
+    @Test public void dismissingAnOpenMenuStillConsumesOnlyTheSameDown() {
+        long down=12345678901L;
+        assertEquals(down,CaptionMenu.consumedDown(false,down));
+        assertNotEquals(down+1,CaptionMenu.consumedDown(false,down));
+        assertEquals(-1L,CaptionMenu.consumedDown(false,-1));
+    }
+
     @Test public void acceptsQuickSettlingTap() {
         assertTrue(CaptionMenu.inputReady(.10f));
         assertTrue(CaptionMenu.inputReady(.45f));

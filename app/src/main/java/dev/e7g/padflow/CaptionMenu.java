@@ -118,7 +118,12 @@ final class CaptionMenu extends LinearLayout {
         armIdle();
     }
 
-    private void dismiss(long down) { owner.dismissCaption(this,down); }
+    // Once collapse has relinquished the input region the remaining layer
+    // is only visual. Neither OUTSIDE nor a direct title DOWN may consume
+    // the next click on behalf of that layer.
+    static long consumedDown(boolean closing,long down) { return closing ? -1 : down; }
+    boolean closing() { return closing; }
+    void dismiss(long down) { owner.dismissCaption(this,consumedDown(closing,down)); }
 
     private void place(float fraction) {
         reveal.set(fraction);

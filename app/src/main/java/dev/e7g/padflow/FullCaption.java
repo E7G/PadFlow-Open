@@ -1225,7 +1225,11 @@ final class FullCaption {
 
         void toggle(int width,int bar,long tapped) {
             try {
-                if (menu!=null) { hide(); return; }
+                if (menu!=null) {
+                    boolean closing=menu.closing();
+                    hide();
+                    if (!closing) return;
+                }
                 if (hideDots || (tapped>=0 && tapped==dismissed)) return;
                 RunningTaskInfo info=live();
                 if (info==null || area.left!=0 || area.top!=0 || width!=area.width()) return;
