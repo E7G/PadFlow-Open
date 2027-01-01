@@ -34,6 +34,48 @@ public final class ShellEntry implements IXposedHookLoadPackage {
 
     static boolean phone() { return HostProfile.phone(); }
 
+    // Stock caption maximize requests fullscreen (or inherits the fullscreen
+    // display mode). Keep Shell's own bounds, transition and callbacks.
+    private void phoneMaximize(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionHandler",loader,
+                "startWindowingModeTransition",int.class,"android.window.WindowContainerTransaction",
+                new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if ((int)p.args[0]!=1 || p.args[1]==null) return;
+                try {
+                    if (!((java.util.List<?>)callMethod(p.args[1],"getHierarchyOps")).isEmpty()) return;
+                    java.util.Map<?,?> changes=(java.util.Map<?,?>)callMethod(p.args[1],"getChanges");
+                    if (changes.size()!=1) return;
+                    var entry=changes.entrySet().iterator().next();
+                    int target=(int)callMethod(entry.getValue(),"getWindowingMode");
+                    for (int i=0;i<windows.size();i++)
+                        if (windows.valueAt(i).phoneMaximizing(p.thisObject,entry.getKey(),target)) return;
+                } catch (Throwable unavailable) { report(unavailable); }
+            }
+        });
+    }
+
+    // Both stock X and PadFlow submit the same single-task REMOVE here.
+    // Observe it, never replace or replay the original transition.
+    private void phoneClose(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionHandler",loader,
+                "startRemoveTransition","android.window.WindowContainerTransaction",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || !(p.getResult() instanceof android.os.IBinder id)) return;
+                try {
+                    if (windows.size()!=1 || p.args[0]==null ||
+                            !((java.util.Map<?,?>)callMethod(p.args[0],"getChanges")).isEmpty()) return;
+                    java.util.List<?> ops=(java.util.List<?>)callMethod(p.args[0],"getHierarchyOps");
+                    if (ops.size()!=1) return;
+                    Object op=ops.get(0);
+                    if ((int)callMethod(op,"getType")!=getStaticIntField(op.getClass(),
+                            "HIERARCHY_OP_TYPE_REMOVE_TASK")) return;
+                    windows.valueAt(0).phoneClosing(p.thisObject,id,callMethod(op,"getContainer"));
+                } catch (Throwable unavailable) { report(unavailable); }
+            }
+        });
+    }
+
     // This Shell's minus only reorders to bottom. That transition aborts
     // on our always-on-top root. Never hook generic View clicks.
     private void phoneMinus(ClassLoader loader) {
@@ -239,6 +281,10 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         if (phone()) try { phoneOpen(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         if (phone()) try { phoneMinus(p.classLoader); }
+        catch (Throwable unavailable) { report(unavailable); }
+        if (phone()) try { phoneClose(p.classLoader); }
+        catch (Throwable unavailable) { report(unavailable); }
+        if (phone()) try { phoneMaximize(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         slots.driveColumn=chain->TaskWindow.driveColumn(windows,chain);
         if ("clover".equals(Build.DEVICE)) {

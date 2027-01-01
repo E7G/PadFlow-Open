@@ -4801,6 +4801,49 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 pinned!=null && (boolean)callMethod(pinned,"isPinned",live.taskId));
     }
 
+    boolean phoneMaximizing(Object starter,Object changed,int target) {
+        if (!idle() || exiting || token==null || m.slotUser!=0 ||
+                !WindowExit.phoneMaximize(target,callMethod(token,"asBinder"),changed,raised,lastFocused) ||
+                getObjectField(getObjectField(decor,"mTaskOperations"),"mTransitionStarter")!=starter ||
+                !sameBounds(liveTask(true)) || locked()) return false;
+        lowerForExit();
+        if (raised) { exiting=false; return false; }
+        // A rejected stock maximize leaves the old task in freeform.
+        // A successful one detaches this TaskWindow and cancels the callback.
+        handler.removeCallbacks(restoreAfterSwitch);
+        handler.postDelayed(restoreAfterSwitch,750);
+        return true;
+    }
+
+    void phoneClosing(Object starter,android.os.IBinder id,Object container) {
+        if (Looper.myLooper()!=handler.getLooper() || closed || exiting || !raised ||
+                !lastFocused || m.slotUser!=0 || header==null || !task.isValid() ||
+                token==null || callMethod(token,"asBinder")!=container ||
+                getObjectField(getObjectField(decor,"mTaskOperations"),"mTransitionStarter")!=starter ||
+                liveTask(true)==null || locked()) return;
+        Object transitions=getObjectField(starter,"mTransitions");
+        java.util.Map<?,?> known=(java.util.Map<?,?>)getObjectField(transitions,"mKnownTransitions");
+        Object record=known.get(id);
+        if (record==null || getObjectField(record,"mHandler")!=starter) return;
+        Object owner=token;
+        long start=SystemClock.uptimeMillis();
+        handler.postDelayed(()->{
+            try {
+                if (closed || exiting || !raised || header==null || !task.isValid() ||
+                        !owner.equals(token) || group.size()!=1 || group.valueAt(0)!=this ||
+                        !WindowExit.pendingPhoneClose(record,known.get(id),
+                                (java.util.List<?>)getObjectField(transitions,"mPendingTransitions"),
+                                known.size(),SystemClock.uptimeMillis()-start) ||
+                        getObjectField(record,"mInfo")!=null || locked()) return;
+                // On the last A15 window, the app can pause after the final
+                // placement. Releasing our own raise requests another WM
+                // traversal. No focus, bounds or transition state is forced.
+                setRaised(false);
+                android.util.Log.d("PadFlowClose","released pending phone raise");
+            } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+        },64);
+    }
+
     private void exit(WindowExit route,Motion.Action action) {
         if (ShellEntry.phone()) {
             Object starter=getObjectField(getObjectField(decor,"mTaskOperations"),"mTransitionStarter");
@@ -4954,12 +4997,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (starter==null || liveVisibleTask()==null ||
                         (boolean)callMethod(currentInfo,"hasParentTask")) { recover(); return; }
                 Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
-                if (raised) callMethod(wct,"setAlwaysOnTop",token,false);
                 callMethod(wct,"setWindowingMode",token,1);
                 callMethod(wct,"setBounds",token,new Rect());
-                exiting=true;
+                // A15 applies mode changes before hierarchy ops. Once in
+                // fullscreen Task.setAlwaysOnTop(false) exits early even
+                // when the raw flag is still set. Release while freeform.
+                lowerForExit();
                 callMethod(starter,"startWindowingModeTransition",1,wct);
-                raised=false;
                 return;
             }
             // Use the same transition and lock-task checks as Shell's caption buttons.
