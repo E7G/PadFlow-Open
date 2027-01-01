@@ -532,8 +532,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private HostProfile.PhoneTitle phoneTitle() {
         try {
             Object caption=((SparseArray<?>)getObjectField(decor,"mWindowDecorByTaskId")).get(currentInfo.taskId);
-            HostProfile.PhoneTitle title=stylePhoneTitle(caption);
-            return m.fit.zoom==1 ? title : null;
+            return stylePhoneTitle(caption);
         } catch (Throwable incompatible) { return null; }
     }
 
@@ -568,7 +567,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (i!=0 && size!=stride) return null;
                 stride=size;
             }
-            HostProfile.PhoneTitle title=HostProfile.PhoneTitle.fit(bounds.width(),stride,m.density);
+            HostProfile.PhoneTitle title=HostProfile.PhoneTitle.fit(bounds.width(),stride,m.density,m.fit.zoom);
             if (title!=null) hidePhoneButtons(row);
             return title;
         } catch (Throwable incompatible) { return null; }

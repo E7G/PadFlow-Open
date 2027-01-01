@@ -30,11 +30,20 @@ final class HostProfile {
 
     record PhoneTitle(int left,int width,int row) {
         static PhoneTitle fit(int span,int stride,float d) {
-            if (!(d>0 && d<=10) || stride<32*d || stride>64*d || span<4*stride) return null;
-            int w=Math.round(76*d);
+            return fit(span,stride,d,1);
+        }
+        // The caption belongs to the scaled task. The grip, reveal anchor
+        // and menu plan use display pixels, not the original task bounds.
+        static PhoneTitle fit(int span,int stride,float d,float zoom) {
+            if (!(d>0 && d<=10 && zoom>0 && zoom<=1) ||
+                    stride<32*d || stride>64*d || span<4*stride) return null;
+            int visible=Math.round(span*zoom);
+            int w=Math.min(visible,Math.round(76*d));
+            if (w<Math.ceil(48*d)) return null;
             // The themed 42dp inset is rounded once; button margins are
             // rounded individually, so the stride can be one pixel larger.
-            return new PhoneTitle((span-w)/2,w,Math.min(stride,Math.round(42*d)));
+            int h=Math.min(stride,Math.round(42*d));
+            return new PhoneTitle((visible-w)/2,w,Math.max(Math.round(24*d),Math.round(h*zoom)));
         }
         float center() { return left+width*.5f; }
     }

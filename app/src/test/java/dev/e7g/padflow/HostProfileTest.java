@@ -80,6 +80,66 @@ public class HostProfileTest {
         assertEquals(389f,HostProfile.PhoneTitle.fit(778,106,2.5f).center(),0);
     }
 
+    @Test public void landscapeCaptionUsesTheProjectedHeightAndKeepsTheMenuBelowIt() {
+        float zoom=RotationFit.projection(2160,950,550,1100,15);
+        var title=HostProfile.PhoneTitle.fit(550,106,2.5f,zoom);
+        assertEquals(91,title.row());
+        assertEquals(190,title.width());
+        assertEquals(237.5f,title.center(),.5f);
+        var plan=CaptionPlan.fit(550*zoom,1100*zoom,2.5f,null,null,title);
+        assertEquals(96,plan.top);
+        var reveal=new CaptionReveal(plan,2.5f,zoom);
+        reveal.set(.5f);
+        assertEquals((title.center()+plan.left)*.5f,reveal.x*zoom,.001f);
+        assertEquals((45.5f+96)*.5f,reveal.y*zoom,.001f);
+        reveal.set(1);
+        assertEquals(96,reveal.y*zoom,.001f);
+        assertEquals(1,reveal.scale*zoom,.001f);
+    }
+
+    @Test public void rotatedGripAndMenuRoundTripWithoutChangingTheTaskBuffer() {
+        Motion m=new Motion(2.5f);
+        GripProjection projection=new GripProjection();
+        for (boolean wide:new boolean[]{false,true,false,true,false}) {
+            int w=wide ? 2160 : 1080,h=wide ? 1080 : 2160;
+            m.sync(0,70,w,h-60,550,1100,361,575,w,h);
+            assertEquals(550,m.w,0);
+            assertEquals(1100,m.h,0);
+            var title=HostProfile.PhoneTitle.fit((int)m.w,106,m.density,m.fit.zoom);
+            assertEquals(wide ? 91 : 105,title.row());
+            assertEquals(GripProjection.TOP|GripProjection.BOTTOM,
+                    projection.update(m.w,(int)m.h,m.scaleX(),m.scale,title.width(),title.row(),550,80,false));
+            float gripCenter=(projection.topX+title.width()*.5f*projection.topScale)*m.scaleX();
+            assertEquals(m.w*m.scaleX()*.5f,gripCenter,.001f);
+            assertEquals(gripCenter,title.center(),.5f);
+            assertEquals(190,title.width()*projection.topScale*m.scaleX(),.001f);
+            float hitBottom=title.row()*projection.vertical*m.scale;
+            var plan=CaptionPlan.fit(m.w*m.scaleX(),m.h*m.scale,m.density,null,null,title);
+            var reveal=new CaptionReveal(plan,m.density,m.fit.zoom);
+            reveal.set(1);
+            assertEquals(5,reveal.y*m.scale-hitBottom,.001f);
+            if (!wide) {
+                assertEquals(361,m.x,0);
+                assertEquals(575,m.y,0);
+            }
+        }
+    }
+
+    @Test public void phoneTitleNeverScalesItsTouchTargetTwice() {
+        for (int span:new int[]{550,558,778,1080}) for (int h=300;h<=1100;h++) {
+            float zoom=h/1100f;
+            var t=HostProfile.PhoneTitle.fit(span,106,2.5f,zoom);
+            assertEquals(Math.min(190,Math.round(span*zoom)),t.width());
+            assertEquals(span*zoom*.5f,t.center(),.76f);
+            assertTrue(t.row()>=60);
+            assertEquals(Math.max(60,Math.round(105*zoom)),t.row());
+            var plan=CaptionPlan.fit(span*zoom,h,2.5f,null,null,t);
+            if (plan!=null) assertTrue(plan.top>=t.row()+5);
+        }
+        for (float z:new float[]{Float.NaN,Float.POSITIVE_INFINITY,0,-1,.1f,1.01f})
+            assertNull(HostProfile.PhoneTitle.fit(550,106,2.5f,z));
+    }
+
     @Test public void phoneMenuExpandsFromDotsAndClearsStockBar() {
         var t=HostProfile.PhoneTitle.fit(558,106,2.5f);
         var p=CaptionPlan.fit(558,1080,2.5f,null,null,t);
