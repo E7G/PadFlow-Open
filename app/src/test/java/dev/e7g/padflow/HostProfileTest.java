@@ -4,6 +4,38 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void landingLeavesFirstFrameAndSettlesBeforeSpringEnd() {
+        assertEquals(0f,HostProfile.PhoneLanding.blend(400,-1),0);
+        for (long swipe=0;swipe<=650;swipe++) {
+            int duration=HostProfile.homeSpringMs(swipe);
+            float previous=0;
+            for (int ms=-1;ms<=duration+5;ms++) {
+                float weight=HostProfile.PhoneLanding.blend(ms,duration);
+                assertTrue(weight>=previous && weight<=1);
+                if (ms<=20) assertEquals(0f,weight,0);
+                if (ms>=duration-20) assertEquals(1f,weight,0);
+                previous=weight;
+            }
+        }
+    }
+
+    @Test public void phoneSpringEndsOnTheSamePixelsAsTheLaunch() {
+        var target=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        assertEquals(new HostProfile.PhoneLanding(151,343,929,1818,2.5f),target);
+        assertEquals(45f,target.radius(1080,2160)*778f/1080f,.01f);
+        assertEquals(0f,target.radius(Float.NaN,2160),0f);
+        assertNull(HostProfile.PhoneLanding.centered(2160,1080,2.5f));
+        assertNull(HostProfile.PhoneLanding.centered(1080,2160,0));
+        for (int w=701;w<=1440;w++) {
+            int h=2*w+1;
+            var a=HostProfile.PhoneLanding.centered(w,h,2.75f);
+            assertEquals(DockCrop.taskWidth(w,2.75f),a.right()-a.left());
+            assertEquals(DockCrop.taskHeight(h,2.75f),a.bottom()-a.top());
+            assertEquals(w/2,a.left()+(a.right()-a.left())/2);
+            assertEquals(h/2,a.top()+(a.bottom()-a.top())/2);
+        }
+    }
+
     @Test public void cascadedReturnOnlyMatchesTheNewTaskAtItsOffset() {
         int top=HostProfile.cascade(2160,1475,343,1818,2.5f);
         assertEquals(493,top);

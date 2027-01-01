@@ -82,6 +82,31 @@ final class HostProfile {
         return "HOME".equals(target) || (!early && ("RECENTS".equals(target) || "NEW_TASK".equals(target)));
     }
 
+    // Same integer midpoint convention as the final activity launch, even
+    // when the height is odd. The spring radius is in source buffer pixels.
+    record PhoneLanding(int left,int top,int right,int bottom,float density) {
+        static PhoneLanding centered(int width,int height,float density) {
+            if (width<=0 || height<=width || !Float.isFinite(density) || density<=0) return null;
+            int w=DockCrop.taskWidth(width,density),h=DockCrop.taskHeight(height,density);
+            if (w<=0 || h<=0) return null;
+            int x=width/2-w/2,y=height/2-h/2;
+            return new PhoneLanding(x,y,x+w,y+h,density);
+        }
+        float radius(float w,float h) {
+            if (!(w>0 && h>0 && Float.isFinite(w) && Float.isFinite(h))) return 0;
+            float scale=Math.max((right-left)/w,(bottom-top)/h);
+            return Math.min(.25f*Math.min(w,h),Math.round(18*density)/scale);
+        }
+        // Keep the first frame under Quickstep control. Reserve a frame
+        // before END: the fling axes can otherwise stop short of the target.
+        static float blend(long elapsed,int duration) {
+            if (duration<=40 || elapsed<=20) return 0;
+            if (elapsed>=duration-20) return 1;
+            float t=(elapsed-20)/(float)(duration-40);
+            return t*t*(3-2*t);
+        }
+    }
+
     static boolean returnRotation(int from,int home) {
         // Quickstep can return to its fixed upright Home during the gesture,
         // including from reverse portrait (same dimensions, different axes).

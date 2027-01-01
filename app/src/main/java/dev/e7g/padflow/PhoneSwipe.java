@@ -5,6 +5,7 @@ import android.app.ActivityOptions;
 import android.app.KeyguardManager;
 import android.graphics.PointF;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -27,6 +28,11 @@ final class PhoneSwipe {
     private int pointer=-1,inputRotation;
     private float x,y;
     private Request pending;
+    private java.lang.ref.WeakReference<Object> landingFactory;
+    private java.lang.ref.WeakReference<Object> landingRunner;
+    private final RectF adjusted=new RectF();
+    private long landingAt;
+    private HostProfile.PhoneLanding landing;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
                            int springMs,boolean early) {}
@@ -86,6 +92,99 @@ final class PhoneSwipe {
         XposedBridge.log("PadFlow: phone swipe ready");
         try { installSpringFinish(loader); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+        try { installLanding(loader); }
+        catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+    }
+
+    // Keep Quickstep in charge of the actual leash, crop and spring.
+    // Use its generic factory, not a workspace icon that can disappear or
+    // jump across the screen when the same task returns as a window.
+    private void installLanding(ClassLoader loader) {
+        Class<?> factory=findClass(QS+"SwipeUpAnimationLogic$HomeAnimationFactory",loader);
+        Class<?> generic=findClass(QS+"LauncherSwipeHandlerV2$2",loader);
+        Class<?> taskView=findClass(QS+"views.TaskView",loader);
+        Class<?> runner=findClass(QS+"SwipeUpAnimationLogic$SpringAnimationRunner",loader);
+        var owner=findField(runner,"mAnimationFactory");
+        findAndHookMethod(runner,"onUpdate",RectF.class,float.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) throws IllegalAccessException {
+                Request r=pending;
+                if (r==null || landingFactory==null || !(p.args[0] instanceof RectF rect) ||
+                        rect.isEmpty()) return;
+                if (landingRunner==null) {
+                    Object f=landingFactory.get();
+                    if (f==null || owner.get(p.thisObject)!=f) return;
+                    landingRunner=new java.lang.ref.WeakReference<>(p.thisObject);
+                    landingAt=SystemClock.uptimeMillis();
+                }
+                if (p.thisObject!=landingRunner.get()) return;
+                float w=HostProfile.PhoneLanding.blend(SystemClock.uptimeMillis()-landingAt,r.springMs);
+                if (w==0) return;
+                // RectFSpringAnim shares its rect with other listeners. Only
+                // replace the argument to this runner; keep progress intact.
+                adjusted.set(rect.left+(landing.left()-rect.left)*w,
+                        rect.top+(landing.top()-rect.top)*w,
+                        rect.right+(landing.right()-rect.right)*w,
+                        rect.bottom+(landing.bottom()-rect.bottom)*w);
+                p.args[0]=adjusted;
+            }
+        });
+        findAndHookMethod(factory,"getWindowAlpha",float.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (landingFactory!=null && p.thisObject==landingFactory.get()) p.setResult(1f);
+            }
+        });
+        findAndHookMethod(factory,"getEndRadius",RectF.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (landingFactory==null || p.thisObject!=landingFactory.get() ||
+                        !(p.args[0] instanceof RectF crop)) return;
+                float radius=landing.radius(crop.width(),crop.height());
+                if (radius>0) p.setResult(radius);
+            }
+        });
+        findAndHookMethod(factory,"getWindowTargetRect",new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Request r=pending;
+                if (r==null || landing==null || p.thisObject.getClass()!=generic) return;
+                try {
+                    if (getObjectField(p.thisObject,"this$0")!=r.handler ||
+                            callMethod(p.thisObject,"getTargetTaskView")!=null || !springOwned(r)) return;
+                    landingFactory=new java.lang.ref.WeakReference<>(p.thisObject);
+                    p.setResult(new RectF(landing.left(),landing.top(),landing.right(),landing.bottom()));
+                    android.util.Log.d("PadFlowSwipe","direct window spring");
+                } catch (Throwable missing) { ShellEntry.report(missing); }
+            }
+        });
+        findAndHookMethod(launcher,"findWorkspaceView",java.util.List.class,taskView,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Request r=pending;
+                if (r==null || r.handler!=p.thisObject || landingFactory!=null) return;
+                try {
+                    if (p.args[1]!=null &&
+                            callMethod(getObjectField(r.handler,"mRecentsView"),"getRunningTaskView")!=p.args[1])
+                        return;
+                    landing=planLanding(r);
+                    if (landing!=null) p.setResult(null);
+                } catch (Throwable missing) { ShellEntry.report(missing); }
+            }
+        });
+    }
+
+    private HostProfile.PhoneLanding planLanding(Request r) {
+        if (r.rotation!=android.view.Surface.ROTATION_0 || r.owner.getDisplay()==null ||
+                r.owner.getDisplay().getRotation()!=android.view.Surface.ROTATION_0 ||
+                !springOwned(r) || getBooleanField(r.handler,"mIsSwipeForSplit") ||
+                !closingFullscreen(r.handler,r.task)) return null;
+        Object targets=getObjectField(r.handler,"mRecentsAnimationTargets");
+        if (!(getObjectField(targets,"apps") instanceof Object[] apps) || apps.length!=1 ||
+                !(getObjectField(targets,"unfilteredApps") instanceof Object[] all)) return null;
+        for (Object remote:all) {
+            Object info=getObjectField(remote,"taskInfo");
+            if (info!=null && (int)callMethod(info,"getWindowingMode")==5) return null;
+        }
+        Rect area=r.owner.getWindowManager().getMaximumWindowMetrics().getBounds();
+        if (area.left!=0 || area.top!=0) return null;
+        return HostProfile.PhoneLanding.centered(area.width(),area.height(),
+                r.owner.getResources().getDisplayMetrics().density);
     }
 
     // On chiron HOME uses RectFSpringAnim, not the duration-based AnimatorSet.
@@ -131,6 +230,9 @@ final class PhoneSwipe {
     }
 
     private void reset() {
+        landingFactory=null;
+        landingRunner=null;
+        landing=null;
         down=-1;
         serial++;
         pending=null;
