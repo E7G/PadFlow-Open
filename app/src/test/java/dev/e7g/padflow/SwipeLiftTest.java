@@ -1232,6 +1232,76 @@ public class SwipeLiftTest {
         }
     }
 
+    private static SwipeLift firstApproach(int r,int sign) {
+        int w=r==0 ? 1200 : 1920,h=r==0 ? 1920 : 1200;
+        int x=w/2+sign*(r==0 ? 220 : 250),y=r==0 ? 1365 : 805;
+        SwipeLift.Approach a=new SwipeLift.Approach();
+        a.start(w/2,h-5);
+        assertTrue(a.sample(x,y,w,h,1.75f,159));
+        SwipeLift s=new SwipeLift();
+        assertTrue(s.begin(23,w,h,1.75f,a.x,a.y));
+        s.reachable(w/2,0);
+        s.move(x,y,159);
+        assertEquals(1,s.peerAlpha(false,r,false),0);
+        assertFalse(s.joinApproach(23,r,-1,160));
+        assertTrue(s.project(23,0,0,r==0 ? w : 1650,r==0 ? h : 1031,162));
+        assertEquals(-1,s.corner);
+        assertFalse(s.joinProjection(23,r,-1));
+        return s;
+    }
+
+    @Test public void firstProjectedApproachCanRequestTheMissingDrawOnBothAxes() {
+        for (int r=0;r<=1;r++) for (int sign:new int[]{-1,1}) {
+            SwipeLift s=firstApproach(r,sign);
+            assertTrue(s.joinApproach(23,r,-1,162));
+            assertTrue(s.peerAlpha(false,r,false)<1);
+            assertFalse(s.cutOverview(23,r,-1,-1));
+            assertEquals(-1,s.pauseDue());
+            assertFalse(s.ready(206));
+            assertEquals(207,s.nearGridUntil(r,170));
+            assertFalse(s.joinApproach(23,r,-1,171));
+            assertEquals(207,s.nearGridUntil(r,206));
+            assertEquals(0,s.nearGridUntil(r,207));
+        }
+    }
+
+    @Test public void requestAloneCannotLendAnUndrawnApproachToAnotherMove() {
+        for (int sign:new int[]{-1,1}) {
+            SwipeLift s=near(sign,264,781,159);
+            assertTrue(s.project(23,0,0,1650,1031,162));
+            assertTrue(s.joinApproach(23,1,-1,162));
+            assertTrue(s.move(960+sign*288,748,181));
+            assertEquals(0,s.carryGridUntil(1,182));
+            assertFalse(s.joinApproach(23,1,-1,182));
+            assertTrue(s.project(23,0,0,1650,1031,190));
+            assertTrue(s.joinProjection(23,1,sign==1 ? 1 : 0));
+        }
+    }
+
+    @Test public void missingDrawCannotBeRequestedForAStaleOrRejectedProjection() {
+        for (int r=0;r<=1;r++) for (int action=0;action<5;action++) {
+            SwipeLift s=firstApproach(r,1);
+            assertFalse(s.joinApproach(24,r,-1,162));
+            assertFalse(s.joinApproach(23,1-r,-1,162));
+            assertFalse(s.joinApproach(23,r,0,162));
+            assertFalse(s.joinApproach(23,r,1,162));
+            assertFalse(s.joinApproach(23,r,-1,158));
+            assertFalse(s.joinApproach(23,r,-1,207));
+            switch (action) {
+                case 0 -> s.rejectWrite();
+                case 1 -> s.pause(true);
+                case 2 -> s.clear();
+                case 3 -> s.releaseAt(r==0 ? 820 : 1210,r==0 ? 1365 : 805,169,false,false);
+                case 4 -> s.move(s.width/2f,s.height*.89f,168);
+            }
+            assertFalse(s.joinApproach(23,r,-1,170));
+            assertEquals(0,s.nearGridUntil(r,170));
+        }
+        SwipeLift large=near(1,242,803,158);
+        assertTrue(large.project(23,0,0,1650,1031,160));
+        assertFalse(large.joinApproach(23,1,-1,163));
+    }
+
     @Test public void lastMoveCanAttachBeforeTheFirstRealCrop() {
         for (int sign:new int[]{-1,1}) for (int delay:new int[]{0,5,32,48}) {
             int x=960+sign*288,side=sign>0 ? 1 : 0;

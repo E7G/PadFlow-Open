@@ -2253,7 +2253,7 @@ final class SwipeEntry {
     private final android.view.ViewTreeObserver.OnPreDrawListener peerDraw=this::drawPeers;
     private android.view.ViewTreeObserver peerOwner;
     private float peerAlpha=1;
-    private boolean collectPeers;
+    private boolean collectPeers,awaitingApproach;
     private int previewCorner=-1;
     private static final int NEAR_GRID=-2;
     // View.postInvalidateDelayed cannot retract a stale full-grid redraw.
@@ -2292,6 +2292,7 @@ final class SwipeEntry {
     // Many MOVE events can arrive before one traversal. Only draw the
     // latest depth; cancellation restores the original views immediately.
     private void shadePeers(float alpha,boolean refresh) {
+        awaitingApproach=false;
         if (alpha==1) { restorePeers(); return; }
         if (!(overview instanceof android.view.ViewGroup)) return;
         if (peerOwner==null) {
@@ -2386,8 +2387,12 @@ final class SwipeEntry {
     // Hide only the launcher grid, not the live surface or the gesture owner.
     private void joinProjectedGrid() {
         if (cutGrid!=null || gridLost || cardRevealed || signalled || !shown ||
-                consumer==null || handler==null || !lift.joinProjection(task,rotation,writtenSide))
-            return;
+                consumer==null || handler==null) return;
+        boolean approach=writtenSide<0;
+        if (approach) {
+            if (peerOwner!=null || !lift.joinApproach(task,rotation,writtenSide,
+                    SystemClock.uptimeMillis())) return;
+        } else if (!lift.joinProjection(task,rotation,writtenSide)) return;
         try {
             if (!valid() || card.getParent()!=overview ||
                     getObjectField(consumer,"mInteractionHandler")!=handler ||
@@ -2398,6 +2403,13 @@ final class SwipeEntry {
             if (first) shadePeers(gridAlpha(false),false);
             if (peerOwner==null || !peerOwner.isAlive() ||
                     peerOwner!=root.getViewTreeObserver()) return;
+            // No corner yet. drawPeers must recheck the host and the
+            // absolute deadline before changing any view or arming expiry.
+            if (approach) {
+                awaitingApproach=true;
+                if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.nearJoin",1);
+                return;
+            }
             quietChrome(true);
             if (!quiet) return;
             cutGrid(overview,true,false);
@@ -2519,8 +2531,19 @@ final class SwipeEntry {
                         !cardRevealed && !gridLost && handler!=null &&
                         getObjectField(consumer,"mInteractionHandler")==handler &&
                         endTarget(gesture)==null && topId(gesture)==task;
+                // A rejected write or expired first crop has no prior fade
+                // to resume. Do not dim the pager on a stale registration.
+                if ((awaitingApproach || near>0) && !cut && !lead) {
+                    restorePeers();
+                    return true;
+                }
                 quietChrome(cut || preview || lift.quietChrome(signalled));
                 cutGrid(grid,quiet && (cut || lead),true);
+                if (awaitingApproach && cutGrid!=grid) {
+                    restorePeers();
+                    return true;
+                }
+                awaitingApproach=false;
                 if (lead) hiddenSide=-1;
                 preview&=quiet;
                 traceChrome();
@@ -2610,6 +2633,7 @@ final class SwipeEntry {
     }
 
     private void restorePeers() {
+        awaitingApproach=false;
         gridExpiry.cancel();
         traceSharedGrid=false;
         previewCorner=-1;

@@ -373,11 +373,24 @@ final class SwipeLift {
                 density==1.75f && LiftCue.portraitLane(width,height,radius,rotation);
     }
 
-    long nearGridUntil(int rotation,long now) {
+    private long approachDeadline(int rotation,long now) {
         if (!live() || !nearLane(rotation) || !nearPose || corner>=0 || released ||
                 paused || previewVeto || nearEnd==0 || now<lastPosition) return 0;
-        if (nearEnd<0) nearEnd=lastPosition+48;
-        return now<nearEnd ? nearEnd : 0;
+        return nearEnd<0 ? lastPosition+48 : nearEnd;
+    }
+
+    // The attaching MOVE can precede the first projection. Request a
+    // pre-draw, not a cut: only the traversal can start the 48 ms lease.
+    boolean joinApproach(int task,int rotation,int writtenSide,long now) {
+        return task==id && writtenSide==-1 && nearPose && anchored && nearEnd<0 && now>=0 &&
+                now<approachDeadline(rotation,now);
+    }
+
+    long nearGridUntil(int rotation,long now) {
+        long deadline=approachDeadline(rotation,now);
+        if (deadline==0) return 0;
+        nearEnd=deadline;
+        return now<deadline ? deadline : 0;
     }
 
     // Only for a host already hiding the grid. MOVE can run before the
