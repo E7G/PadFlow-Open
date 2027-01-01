@@ -23,6 +23,14 @@ final class HostProfile {
         return Math.min(outset,Math.round(6f*dpi/160));
     }
 
+    // Never suppress Shell's initial radius or carry ownership into a
+    // replacement task, another user or an unrelated layout.
+    static boolean ownsPhoneCurve(Object bound,Object incoming,int user,float applied,
+                                  boolean visible,boolean sameBounds,boolean matchingCommit,boolean sameSurface) {
+        return bound!=null && bound.equals(incoming) && user==0 && visible &&
+                Float.isFinite(applied) && applied>0 && (sameBounds || matchingCommit) && sameSurface;
+    }
+
     static int cascade(int screen,int height,int top,int bottom,float density) {
         int center=(screen-height)/2;
         int margin=Math.round(32*density);

@@ -34,6 +34,45 @@ public final class ShellEntry implements IXposedHookLoadPackage {
 
     static boolean phone() { return HostProfile.phone(); }
 
+    // On chiron the caption writes its theme radius into BOTH transactions,
+    // one of which may be applied on a later draw. Do not race it with a
+    // second transaction. -1 leaves the current task surface curve alone.
+    private void phoneCorners(ClassLoader loader) {
+        String ns="com.android.wm.shell.windowdecor.";
+        Class<?> caption=findClass(ns+"CaptionWindowDecoration",loader);
+        Class<?> params=findClass(ns+"WindowDecoration$RelayoutParams",loader);
+        java.lang.reflect.Field radius=findField(params,"mCornerRadius");
+        if (radius.getType()!=int.class) return;
+        findAndHookMethod(ns+"WindowDecoration",loader,"relayout",params,
+                SurfaceControl.Transaction.class,SurfaceControl.Transaction.class,
+                "android.window.WindowContainerTransaction",android.view.View.class,
+                ns+"WindowDecoration$RelayoutResult",new XC_MethodHook(){
+            private static final String KEY="dev.e7g.padflow.captionRadius";
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (p.thisObject.getClass()!=caption || p.args[0]==null) return;
+                try {
+                    int old=radius.getInt(p.args[0]);
+                    if (old<=0 || !(getObjectField(p.args[0],"mRunningTaskInfo") instanceof RunningTaskInfo info))
+                        return;
+                    TaskWindow w=windows.get(info.taskId);
+                    if (w==null || !(getObjectField(p.thisObject,"mTaskSurface") instanceof SurfaceControl leash) ||
+                            !w.ownsPhoneCurve(info,leash)) return;
+                    p.setObjectExtra(KEY,old);
+                    radius.setInt(p.args[0],-1);
+                } catch (Throwable unavailable) { report(unavailable); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.thisObject.getClass()!=caption) return;
+                try {
+                    // RelayoutParams is reused. Restore even on a throwing
+                    // relayout, but never undo a newer host assignment.
+                    if (p.getObjectExtra(KEY) instanceof Integer old && radius.getInt(p.args[0])==-1)
+                        radius.setInt(p.args[0],old);
+                } catch (Throwable unavailable) { report(unavailable); }
+            }
+        });
+    }
+
     // Shell derives both the drag receiver and its outside sink from this
     // one geometry. Never edit a live input channel or forward a tap.
     private static void phoneResize(ClassLoader loader) {
@@ -148,6 +187,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         }
         if (!UI.equals(p.packageName)) return;
         if (phone()) try { phoneResize(p.classLoader); }
+        catch (Throwable unavailable) { report(unavailable); }
+        if (phone()) try { phoneCorners(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         slots.driveColumn=chain->TaskWindow.driveColumn(windows,chain);
         if ("clover".equals(Build.DEVICE)) {

@@ -3352,6 +3352,50 @@ public class SwipeLiftTest {
         return s;
     }
 
+    private static SwipeLift wideGridRelease(int side) {
+        if (side==1) return pocket(true);
+        SwipeLift s=leftRelease();
+        s.paceLeft(1,60,1,true);
+        s.tuneLeft(294);
+        s.destination(true);
+        return s;
+    }
+
+    @Test public void bothLandscapeCornersCanJoinAnAlreadyPendingHiddenDraw() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=wideGridRelease(side);
+            int duration=s.landingMs();
+            assertEquals(0,s.peerAlpha(true),0);
+            assertTrue(s.cutOverview(23,1,side,side));
+            assertTrue(s.shareGridDraw(23,1,0,0,true,true));
+            assertEquals(duration,s.landingMs());
+            assertFalse(s.shareGridDraw(24,1,0,0,true,true));
+            assertFalse(s.shareGridDraw(23,1,0,0,true,false));
+            assertFalse(s.shareGridDraw(23,1,0,0,false,true));
+            assertFalse(s.shareGridDraw(23,1,.015f,0,true,true));
+            assertFalse(s.shareGridDraw(23,1,0,.015f,true,true));
+            for (int rotation:new int[]{0,2,3})
+                assertFalse(s.shareGridDraw(23,rotation,0,0,true,true));
+            assertTrue(s.settle(23,true,420));
+            assertFalse(s.shareGridDraw(23,1,0,0,true,true));
+        }
+    }
+
+    @Test public void revokedLandscapeProjectionOrClockCannotJoin() {
+        for (int side:new int[]{0,1}) {
+            SwipeLift s=wideGridRelease(side);
+            s.rejectWrite();
+            assertFalse(s.shareGridDraw(23,1,0,0,true,true));
+            s=wideGridRelease(side);
+            s.destination(false);
+            assertFalse(s.shareGridDraw(23,1,0,0,true,true));
+        }
+        SwipeLift unpaced=leftRelease();
+        unpaced.destination(true);
+        assertTrue(unpaced.canBridge(23));
+        assertFalse(unpaced.shareGridDraw(23,1,0,0,true,true));
+    }
+
     @Test public void redrawCanJoinOnlyTheSameHiddenPortraitLanding() {
         for (int side:new int[]{0,1}) {
             SwipeLift s=uprightColumn(side);

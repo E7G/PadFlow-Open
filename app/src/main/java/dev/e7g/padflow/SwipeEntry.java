@@ -2290,7 +2290,10 @@ final class SwipeEntry {
         boolean join=refresh && QUICK_GUIDE && endScope!=null &&
                 (greenReach || (lift.heldUpright() && (confirmedLeft || confirmedHeldRight))) &&
                 !collectPeers && peerOwner.isAlive() && peerOwner==root.getViewTreeObserver() &&
-                lift.shareGridDraw(task,rotation,peerAlpha,alpha,gridQuiet,hint.awaitingLandingDraw(root));
+                lift.shareGridDraw(task,rotation,peerAlpha,alpha,gridQuiet,hint.awaitingLandingDraw(root)) &&
+                (rotation!=1 || (greenReach && quiet && !gridLost && cutGrid==overview &&
+                        hiddenSide==lift.corner && lift.cutOverview(task,rotation,writtenSide,hiddenSide) &&
+                        overview.getTransitionAlpha()==0 && overview.getAnimation()==null));
         collectPeers|=refresh;
         if (join) {
             if (android.os.Trace.isEnabled()) {

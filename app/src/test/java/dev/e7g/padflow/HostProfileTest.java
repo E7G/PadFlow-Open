@@ -81,6 +81,23 @@ public class HostProfileTest {
         assertFalse(HostProfile.beside(false,2160,1080,575,70,145));
     }
 
+    @Test public void onlyKeepCurvesOnTheSameVisiblePhoneSurface() {
+        Object token=new Object();
+        for (float applied:new float[]{45,206.95f,70}) {
+            assertFalse(HostProfile.ownsPhoneCurve(token,token,0,applied,true,false,false,true));
+            for (boolean ack:new boolean[]{true,false}) {
+                assertTrue(HostProfile.ownsPhoneCurve(token,token,0,applied,true,!ack,ack,true));
+                assertFalse(HostProfile.ownsPhoneCurve(null,null,0,applied,true,!ack,ack,true));
+                assertFalse(HostProfile.ownsPhoneCurve(token,new Object(),0,applied,true,!ack,ack,true));
+                assertFalse(HostProfile.ownsPhoneCurve(token,token,10,applied,true,!ack,ack,true));
+                assertFalse(HostProfile.ownsPhoneCurve(token,token,0,applied,false,!ack,ack,true));
+                assertFalse(HostProfile.ownsPhoneCurve(token,token,0,applied,true,!ack,ack,false));
+            }
+        }
+        for (float invalid:new float[]{-1,0,Float.NaN,Float.POSITIVE_INFINITY})
+            assertFalse(HostProfile.ownsPhoneCurve(token,token,0,invalid,true,true,true,true));
+    }
+
     @Test public void landscapePickerReturnsToPortraitHomeWithReachableGrip() {
         Motion m=new Motion(2.5f,new EdgeSlots());
         m.sync(0,70,1080,2100,1025,799,568,141,1080,2160);

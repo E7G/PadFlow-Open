@@ -2362,13 +2362,18 @@ final class SwipeLift {
     }
 
     boolean handingOff() { return taken; }
-    // Only share an existing traversal for a fully hidden, unchanged
-    // portrait grid. The pre-draw listener must still rescan its children.
+    // Only share a pending traversal for a fully hidden, unchanged grid.
+    // The pre-draw listener must still rescan its children.
     boolean shareGridDraw(int task,int rotation,float previous,float next,
                           boolean hidden,boolean pending) {
-        return hidden && pending && previous==0 && next==0 && canBridge(task) &&
-                quick && !columnTurn && !settled && !taken &&
-                (landingMs==SHORT_MS || heldPortraitClock()) &&
+        if (!hidden || !pending || previous!=0 || next!=0 || !canBridge(task) ||
+                !quick || columnTurn || settled || taken) return false;
+        // On a wide short trip the duration may already have been tuned.
+        // Require the selected lane's actual clock and unrejected MOVE.
+        if (rotation==1 && LiftCue.compactLane(width,height,radius))
+            return corner==0 ? leftClock() && leftGripReady() :
+                    rightReach() && reachClock() && projectedReach;
+        return (landingMs==SHORT_MS || heldPortraitClock()) &&
                 LiftCue.portraitLane(width,height,radius,rotation);
     }
 

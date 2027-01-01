@@ -574,6 +574,23 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
+    boolean ownsPhoneCurve(RunningTaskInfo info,SurfaceControl surface) {
+        if (handler.getLooper()!=Looper.myLooper() || closed || exiting || header==null ||
+                currentInfo==null || currentInfo.taskId!=info.taskId || m.slotUser!=0 ||
+                !task.isValid() || !surface.isValid() || !TaskCurve.available() ||
+                !getBooleanField(currentInfo,"isVisible") || !ShellEntry.eligible(info) ||
+                (boolean)callMethod(info,"hasParentTask")) return false;
+        // Shell relayout runs before update() receives the same WCT
+        // acknowledgement. A restored window can already be at the new
+        // position while bounds still describes its pre-dock home.
+        Object config=getObjectField(getObjectField(info,"configuration"),"windowConfiguration");
+        Object next=callMethod(config,"getBounds");
+        return HostProfile.ownsPhoneCurve(token,getObjectField(info,"token"),getIntField(info,"userId"),
+                lastRadius,getBooleanField(info,"isVisible"),bounds.equals(next),
+                !pending.isEmpty() && pending.equals(next),
+                (boolean)callMethod(task,"isSameSurface",surface));
+    }
+
     private boolean sameBounds(RunningTaskInfo live) {
         return live!=null && bounds.equals(callMethod(getObjectField(getObjectField(live,"configuration"),
                 "windowConfiguration"),"getBounds"));

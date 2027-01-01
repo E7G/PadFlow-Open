@@ -10,6 +10,8 @@ import static de.robv.android.xposed.XposedHelpers.findMethodExact;
 final class TaskCurve {
     private static MethodHandle corner=resolve();
 
+    static boolean available() { return corner!=null; }
+
     private static MethodHandle resolve() {
         try {
             return MethodHandles.lookup().unreflect(findMethodExact(SurfaceControl.Transaction.class,

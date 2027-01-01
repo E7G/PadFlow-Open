@@ -150,10 +150,14 @@ final class LiftOverlay extends Drawable implements Runnable,View.OnAttachStateC
     }
 
     @Override public void draw(Canvas c) {
+        boolean firstLanding=landingPending;
         landingPending=false;
         if (root==null || cue.alpha<=0) return;
         drawn=true;
         paintTargets(c);
+        if (firstLanding && compactLane && rotation==1 && cue.landing() &&
+                c.isHardwareAccelerated() && android.os.Trace.isEnabled())
+            android.os.Trace.setCounter("PadFlow.cueDraw",cue.side);
         if (compactLane && rotation==1 && cue.heldFor(cue.side) && c.isHardwareAccelerated())
             heldDraw.run();
     }
