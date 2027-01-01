@@ -98,6 +98,26 @@ public class HostProfileTest {
             assertFalse(HostProfile.ownsPhoneCurve(token,token,0,invalid,true,true,true,true));
     }
 
+    @Test public void onlyFreshRootOpenAtTheSameRotationOwnsTheFinishCurve() {
+        for (int rotation=0;rotation<4;rotation++) {
+            assertTrue(HostProfile.phoneOpen(1,false,rotation,rotation,rotation));
+            assertFalse(HostProfile.phoneOpen(1,true,rotation,rotation,rotation));
+            assertFalse(HostProfile.phoneOpen(1,false,rotation^1,rotation,rotation));
+            assertFalse(HostProfile.phoneOpen(1,false,rotation,rotation,rotation^1));
+            for (int mode:new int[]{0,2,3,4,5,6})
+                assertFalse(HostProfile.phoneOpen(mode,false,rotation,rotation,rotation));
+        }
+        assertFalse(HostProfile.phoneOpen(1,false,-1,-1,-1));
+    }
+
+    @Test public void phoneOpenAndFirstNeutralDragUseTheSameBufferRadius() {
+        Motion m=new Motion(2.5f,new EdgeSlots());
+        m.sync(0,70,1080,2100,558,1080,261,575,1080,2160);
+        assertTrue(m.atHome());
+        assertEquals(45,m.bufferRadius(false),0);
+        assertEquals(45,m.bufferRadius(false,1),0);
+    }
+
     @Test public void landscapePickerReturnsToPortraitHomeWithReachableGrip() {
         Motion m=new Motion(2.5f,new EdgeSlots());
         m.sync(0,70,1080,2100,1025,799,568,141,1080,2160);

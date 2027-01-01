@@ -574,6 +574,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
     }
 
+    void finishPhoneOpen(RunningTaskInfo info,Object change,SurfaceControl.Transaction finish) {
+        if (!idle() || !m.atHome() || m.mode!=Motion.Mode.NORMAL || viewport.adjusted ||
+                offsetX!=0 || offsetY!=0 || lastRadius!=m.bufferRadius(false) ||
+                !HostProfile.phoneOpen((int)callMethod(change,"getMode"),callMethod(change,"getParent")!=null,
+                        (int)callMethod(change,"getStartRotation"),(int)callMethod(change,"getEndRotation"),rotation) ||
+                !bounds.equals(callMethod(change,"getEndAbsBounds")) ||
+                !(callMethod(change,"getLeash") instanceof SurfaceControl leash) ||
+                !ownsPhoneCurve(info,leash)) return;
+        TaskCurve.apply(finish,task,lastRadius);
+    }
+
     boolean ownsPhoneCurve(RunningTaskInfo info,SurfaceControl surface) {
         if (handler.getLooper()!=Looper.myLooper() || closed || exiting || header==null ||
                 currentInfo==null || currentInfo.taskId!=info.taskId || m.slotUser!=0 ||

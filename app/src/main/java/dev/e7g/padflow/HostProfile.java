@@ -31,6 +31,10 @@ final class HostProfile {
                 Float.isFinite(applied) && applied>0 && (sameBounds || matchingCommit) && sameSurface;
     }
 
+    static boolean phoneOpen(int mode,boolean parent,int start,int end,int rotation) {
+        return mode==1 && !parent && start>=0 && start<=3 && start==end && end==rotation;
+    }
+
     static int cascade(int screen,int height,int top,int bottom,float density) {
         int center=(screen-height)/2;
         int margin=Math.round(32*density);

@@ -73,6 +73,32 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         });
     }
 
+    // A new caption can populate the finish transaction before the
+    // organizer publishes our grips. The observer runs before Shell
+    // applies it. Join that transaction only; never retain or apply it.
+    private void phoneOpen(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.freeform.FreeformTaskTransitionObserver",loader,
+                "onTransitionFinished",android.os.IBinder.class,boolean.class,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (p.hasThrowable() || (boolean)p.args[1] || windows.size()==0) return;
+                try {
+                    Object transitions=getObjectField(p.thisObject,"mTransitions");
+                    Object record=((java.util.Map<?,?>)getObjectField(transitions,"mKnownTransitions")).get(p.args[0]);
+                    if (record==null || getBooleanField(record,"mAborted") ||
+                            getObjectField(record,"mMerged") instanceof java.util.List<?> merged && !merged.isEmpty() ||
+                            !(getObjectField(record,"mFinishT") instanceof SurfaceControl.Transaction finish)) return;
+                    Object info=getObjectField(record,"mInfo");
+                    if (info==null || (int)callMethod(info,"getRootCount")!=1) return;
+                    for (Object change:(java.util.List<?>)callMethod(info,"getChanges")) {
+                        if (!(callMethod(change,"getTaskInfo") instanceof RunningTaskInfo task)) continue;
+                        TaskWindow w=windows.get(task.taskId);
+                        if (w!=null) w.finishPhoneOpen(task,change,finish);
+                    }
+                } catch (Throwable unavailable) { report(unavailable); }
+            }
+        });
+    }
+
     // Shell derives both the drag receiver and its outside sink from this
     // one geometry. Never edit a live input channel or forward a tap.
     private static void phoneResize(ClassLoader loader) {
@@ -189,6 +215,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         if (phone()) try { phoneResize(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         if (phone()) try { phoneCorners(p.classLoader); }
+        catch (Throwable unavailable) { report(unavailable); }
+        if (phone()) try { phoneOpen(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         slots.driveColumn=chain->TaskWindow.driveColumn(windows,chain);
         if ("clover".equals(Build.DEVICE)) {
