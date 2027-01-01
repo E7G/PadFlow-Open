@@ -34,6 +34,26 @@ public final class ShellEntry implements IXposedHookLoadPackage {
 
     static boolean phone() { return HostProfile.phone(); }
 
+    // This Shell's minus only reorders to bottom. That transition aborts
+    // on our always-on-top root. Never hook generic View clicks.
+    private void phoneMinus(ClassLoader loader) {
+        findAndHookMethod("com.android.wm.shell.windowdecor.CaptionWindowDecorViewModel$CaptionTouchEventListener",
+                loader,"onClick",android.view.View.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    if (!(p.args[0] instanceof android.widget.Button button) ||
+                            !(button.getParent() instanceof android.widget.LinearLayout row) ||
+                            row.getChildCount()!=5 || row.getChildAt(2)!=button ||
+                            !"minimize_window".equals(button.getResources().getResourceEntryName(button.getId())))
+                        return;
+                    TaskWindow w=windows.get(getIntField(p.thisObject,"mTaskId"));
+                    if (w!=null && w.phoneMinus(button,getObjectField(p.thisObject,"mTaskToken")))
+                        p.setResult(null);
+                } catch (Throwable unavailable) { report(unavailable); }
+            }
+        });
+    }
+
     // On chiron the caption writes its theme radius into BOTH transactions,
     // one of which may be applied on a later draw. Do not race it with a
     // second transaction. -1 leaves the current task surface curve alone.
@@ -217,6 +237,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
         if (phone()) try { phoneCorners(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         if (phone()) try { phoneOpen(p.classLoader); }
+        catch (Throwable unavailable) { report(unavailable); }
+        if (phone()) try { phoneMinus(p.classLoader); }
         catch (Throwable unavailable) { report(unavailable); }
         slots.driveColumn=chain->TaskWindow.driveColumn(windows,chain);
         if ("clover".equals(Build.DEVICE)) {

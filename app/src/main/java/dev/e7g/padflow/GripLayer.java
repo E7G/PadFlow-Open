@@ -24,6 +24,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
     private SurfaceControlViewHost host;
     private Object manager;
     private int width,height;
+    HostProfile.PhoneTitle title;
     private FooterGeometry strip;
     private Motion.Mode mode;
     private Motion motion;
@@ -175,6 +176,7 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
         int visibleWidth=Math.max(1,Math.round(m.w*unit));
         if (lower && strip==null) strip=new FooterGeometry(m.displayWidth,m.displayHeight);
         int w=lower ? strip.buffer : Math.min(visibleWidth,Math.round((compact ? 156 : 76)*d));
+        if (!compact && title!=null) w=title.width();
         int h=compact ? compactHeight(w,m.w,m.h) :
                 lower ? cornerHeight : Math.round(24*d);
         if (compact && PIXEL_MINI) {
@@ -248,8 +250,10 @@ final class GripLayer extends View implements Choreographer.VsyncCallback {
                       float taskWidth,float sx,int taskHeight,float sy,boolean reset) {
         int changes=p.update(taskWidth,taskHeight,sx,sy,
                 width,height,foot.width,foot.height,reset);
-        if ((changes&GripProjection.TOP)!=0)
-            tx.setScale(layer,p.topScale,p.vertical).setPosition(layer,p.topX,0);
+        if ((changes&GripProjection.TOP)!=0) {
+            float x=title==null ? p.topX : title.x(p.topX,p.topScale);
+            tx.setScale(layer,p.topScale,p.vertical).setPosition(layer,x,0);
+        }
         if ((changes&GripProjection.BOTTOM)!=0)
             tx.setScale(foot.layer,p.bottomScale,p.vertical).setPosition(foot.layer,0,p.bottomY);
     }

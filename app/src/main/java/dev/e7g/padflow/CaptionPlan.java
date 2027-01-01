@@ -8,9 +8,11 @@ final class CaptionPlan {
     final float left;
     final SplitTarget split;
     final InstanceTarget instance;
+    final HostProfile.PhoneTitle title;
 
     private CaptionPlan(float span,int width,int height,int top,SplitTarget split,InstanceTarget instance,
-                        boolean fullscreen) {
+                        boolean fullscreen,HostProfile.PhoneTitle title) {
+        this.title=title;
         this.fullscreen=fullscreen;
         this.split=split;
         this.instance=instance;
@@ -29,10 +31,15 @@ final class CaptionPlan {
     }
 
     static CaptionPlan fit(float span,float visible,float density,SplitTarget split,InstanceTarget instance) {
+        return fit(span,visible,density,split,instance,null);
+    }
+
+    static CaptionPlan fit(float span,float visible,float density,SplitTarget split,InstanceTarget instance,
+                           HostProfile.PhoneTitle title) {
         if (!(density>0 && Float.isFinite(density) && span>0 && Float.isFinite(span)
                 && visible>0 && Float.isFinite(visible))) return null;
         int inset=Math.round(6*density);
-        int top=Math.round(26*density);
+        int top=title==null ? Math.round(26*density) : title.row()+Math.round(2*density);
         int available=(int)span-2*inset;
         int min=(int)Math.ceil(48*density);
         if (available<5*min) split=null;
@@ -41,7 +48,7 @@ final class CaptionPlan {
         int w=Math.min(Math.round(desired*density),available);
         int h=Math.min(Math.round(68*density),(int)visible-top-Math.round(32*density));
         if (w<Math.ceil(144*density) || h<Math.ceil(48*density)) return null;
-        return new CaptionPlan(span,w,h,top,split,instance,false);
+        return new CaptionPlan(span,w,h,top,split,instance,false,title);
     }
 
     static CaptionPlan fromBar(int span,int visible,float density,int bar,SplitTarget split) {
@@ -54,7 +61,7 @@ final class CaptionPlan {
         int top=bar+Math.round(6*density);
         int h=Math.round(68*density);
         if (min<1 || w<min*2 || h<min || visible-bar<Math.round(106*density)) return null;
-        return new CaptionPlan(span,w,h,top,split,null,true);
+        return new CaptionPlan(span,w,h,top,split,null,true,null);
     }
 
     /** Cancel rather than slide between controls, especially into close. */

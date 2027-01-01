@@ -4,6 +4,55 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void minusIsOnlyForOurPinnedTaskAndTheExactLiveButton() {
+        Object token=new Object(), button=new Object();
+        assertTrue(HostProfile.phoneMinus(true,true,token,token,button,button));
+        assertFalse(HostProfile.phoneMinus(false,true,token,token,button,button));
+        assertFalse(HostProfile.phoneMinus(true,false,token,token,button,button));
+        assertFalse(HostProfile.phoneMinus(true,true,token,new Object(),button,button));
+        assertFalse(HostProfile.phoneMinus(true,true,token,token,button,new Object()));
+        assertFalse(HostProfile.phoneMinus(true,true,null,null,button,button));
+        assertFalse(HostProfile.phoneMinus(true,true,token,token,null,null));
+    }
+
+    @Test public void reserveAllFourPhoneButtonsBeforePositioningTheGrip() {
+        var small=HostProfile.PhoneTitle.fit(558,106,2.5f);
+        assertEquals(106,small.left());
+        assertEquals(134,small.width());
+        assertEquals(173f,small.center(),0);
+        var wide=HostProfile.PhoneTitle.fit(778,106,2.5f);
+        assertEquals(270,wide.left());
+        assertEquals(190,wide.width());
+        assertEquals(540f,HostProfile.PhoneTitle.fit(1080,106,2.5f).center(),0);
+        for (int span=550;span<=1080;span++) {
+            var t=HostProfile.PhoneTitle.fit(span,106,2.5f);
+            assertTrue(t.width()>=120 && t.left()>=106 && t.left()+t.width()<=span-318);
+            assertEquals(t.left(),t.x((span-t.width())*.5f,1),0);
+            assertEquals(0,t.x(0,(float)span/t.width()),0);
+        }
+    }
+
+    @Test public void phoneMenuExpandsFromDotsAndClearsStockBar() {
+        var t=HostProfile.PhoneTitle.fit(558,106,2.5f);
+        var p=CaptionPlan.fit(558,1080,2.5f,null,null,t);
+        assertEquals(111,p.top);
+        var reveal=new CaptionReveal(p,2.5f,1);
+        reveal.set(.5f);
+        assertEquals((173+p.left)*.5f,reveal.x,0);
+        reveal.set(1);
+        assertEquals(15,reveal.x,0);
+        assertEquals(111,reveal.y,0);
+        assertNull(CaptionPlan.fit(558,280,2.5f,null,null,t));
+        assertEquals(65,CaptionPlan.fit(558,1080,2.5f).top);
+    }
+
+    @Test public void unknownPhoneCaptionSizesCannotShrinkTheGripArbitrarily() {
+        assertNull(HostProfile.PhoneTitle.fit(543,106,2.5f));
+        assertNull(HostProfile.PhoneTitle.fit(778,0,2.5f));
+        assertNull(HostProfile.PhoneTitle.fit(778,Integer.MAX_VALUE,2.5f));
+        assertNull(HostProfile.PhoneTitle.fit(778,106,Float.NaN));
+    }
+
     @Test public void onlyValidatedGesturesHaveABoundedHomeSpring() {
         assertEquals(-1,HostProfile.homeSpringMs(-1));
         assertEquals(-1,HostProfile.homeSpringMs(651));

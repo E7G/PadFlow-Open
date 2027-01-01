@@ -16,6 +16,28 @@ final class HostProfile {
         return chiron(android.os.Build.VERSION.SDK_INT,android.os.Build.DEVICE);
     }
 
+    // The A15 caption has one button before the spacer and three after it.
+    // Reserve the margins too: the full host, not just the dots, takes input.
+    record PhoneTitle(int left,int width,int row) {
+        static PhoneTitle fit(int span,int stride,float d) {
+            if (!(d>0 && d<=10) || stride<32*d || stride>64*d || span<=0) return null;
+            int end=span-3*stride;
+            int w=Math.min(Math.round(76*d),end-stride);
+            if (w<Math.ceil(48*d)) return null;
+            return new PhoneTitle(Math.min((span-w)/2,end-w),w,stride);
+        }
+        float center() { return left+width*.5f; }
+        float x(float centered,float scale) {
+            return Math.max(0,Math.min(centered,center()-width*scale*.5f));
+        }
+    }
+
+    static boolean phoneMinus(boolean raised,boolean focused,Object bound,Object listener,
+                              Object expected,Object clicked) {
+        return raised && focused && bound!=null && bound.equals(listener) &&
+                expected!=null && expected==clicked;
+    }
+
     // Keep a drag target on both sides of the outline, without reserving
     // the stock 15dp strip over the window underneath. Corners are separate.
     static int phoneEdge(int outset,int dpi) {

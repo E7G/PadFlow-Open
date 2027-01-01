@@ -526,6 +526,62 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         return sameBounds(liveTask(front));
     }
 
+    // Read actual button footprints only at layout. Never change Shell's
+    // child visibility, listeners, inset or caption surface.
+    private HostProfile.PhoneTitle phoneTitle() {
+        if (m.fit.zoom!=1 || m.slotUser!=0 || !task.isValid()) return null;
+        try {
+            Object caption=((SparseArray<?>)getObjectField(decor,"mWindowDecorByTaskId")).get(currentInfo.taskId);
+            if (caption==null || !caption.getClass().getName().equals(
+                    "com.android.wm.shell.windowdecor.CaptionWindowDecoration") ||
+                    !(getObjectField(caption,"mTaskSurface") instanceof SurfaceControl leash) ||
+                    !leash.isValid() || !(boolean)callMethod(task,"isSameSurface",leash) ||
+                    !(getObjectField(getObjectField(caption,"mResult"),"mRootView")
+                            instanceof android.widget.LinearLayout row) ||
+                    row.getOrientation()!=android.widget.LinearLayout.HORIZONTAL ||
+                    row.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR || row.getVisibility()!=View.VISIBLE ||
+                    row.getChildCount()!=5 || row.getPaddingLeft()!=0 || row.getPaddingRight()!=0) return null;
+            int stride=0;
+            for (int i=0;i<5;i++) {
+                View v=row.getChildAt(i);
+                if (!(v.getLayoutParams() instanceof android.widget.LinearLayout.LayoutParams lp) ||
+                        v.getVisibility()==View.GONE) return null;
+                if (i==1) {
+                    if (!(v instanceof android.widget.Space) || lp.weight<=0) return null;
+                    continue;
+                }
+                if (!(v instanceof android.widget.Button) || lp.weight!=0 || lp.width<=0 ||
+                        lp.leftMargin<0 || lp.rightMargin<0) return null;
+                int size=lp.width+lp.leftMargin+lp.rightMargin;
+                if (i!=0 && size!=stride) return null;
+                stride=size;
+            }
+            return HostProfile.PhoneTitle.fit(bounds.width(),stride,m.density);
+        } catch (Throwable incompatible) { return null; }
+    }
+
+    boolean phoneMinus(View clicked,Object listenerToken) {
+        if (!idle() || exiting || header.title==null || menu!=null ||
+                m.mode!=Motion.Mode.NORMAL || drawn!=Motion.Mode.NORMAL || !m.atHome() ||
+                !clicked.isAttachedToWindow() || !clicked.isShown() || locked()) return false;
+        RunningTaskInfo live=liveTask(true);
+        if (!sameBounds(live) || !header.title.equals(phoneTitle())) return false;
+        Object caption=((SparseArray<?>)getObjectField(decor,"mWindowDecorByTaskId")).get(live.taskId);
+        ViewGroup row=(ViewGroup)getObjectField(getObjectField(caption,"mResult"),"mRootView");
+        // A15 reports AlwaysOnTop=undefined for the focused freeform.
+        // Require our own raise request AND the currently focused root;
+        // do not infer ownership from the configuration flag.
+        return HostProfile.phoneMinus(raised,lastFocused,token,listenerToken,row.getChildAt(2),clicked)
+                && toggleCompact();
+    }
+
+    private void latePhoneTitle() {
+        if (header.title==null && idle() && drawn==Motion.Mode.NORMAL && menu==null && phoneTitle()!=null) {
+            drawn=null;
+            paint(false);
+        }
+    }
+
     // A no-root TO_FRONT can be aborted after the organizer has already
     // changed mode. The observer then has no Change from which to create the
     // caption or restore the parent position. Reconcile only a missing decor
@@ -541,11 +597,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             long start=SystemClock.elapsedRealtime();
             Runnable reconcile=()->{
                 try {
-                    if (!idle() || owner!=header || group.get(id)!=this || captions.get(id)!=null ||
+                    if (!idle() || owner!=header || group.get(id)!=this ||
                             !lastFocused || exiting || menu!=null || rotation!=orientation ||
                             !bounds.equals(initial) || offsetX!=0 || offsetY!=0 || !m.atHome() ||
                             m.mode!=Motion.Mode.NORMAL || viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE ||
                             SystemClock.elapsedRealtime()-start>1000 || locked()) return;
+                    if (captions.get(id)!=null) { latePhoneTitle(); return; }
                     RunningTaskInfo live=liveTask(true);
                     if (!sameBounds(live) || getIntField(live,"userId")!=0 ||
                             !(getObjectField(live,"positionInParent") instanceof Point pos) ||
@@ -559,6 +616,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         // modal app would still intercept taps outside its frame.
                         show.merge(finish).setPosition(task,pos.x,pos.y)
                                 .setCrop(task,new Rect(0,0,initial.width(),initial.height())).apply();
+                        latePhoneTitle();
                         android.util.Log.d("PadFlowSwipe","restored missing phone caption");
                     }
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
@@ -567,7 +625,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // runOnIdle also waits for pending, sync-ready and active tracks.
             // Don't add another fixed 96 ms after a no-root abort.
             clock.postFrameCallback(ignored->{
-                if (closed || header!=owner || captions.get(id)!=null) return;
+                if (closed || header!=owner) return;
                 try { callMethod(getObjectField(decor,"mTransitions"),"runOnIdle",reconcile); }
                 catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             });
@@ -948,6 +1006,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // first visible mini frame still carries a 133x42 header buffer.
             boolean prepare=barTransition!=null && landing.pending() && visual==Motion.Mode.NORMAL;
             if (mounting!=null && arrivingSide>=0) ShellEntry.liftPhase(66);
+            if (ShellEntry.phone())
+                header.title=!prepare && visual==Motion.Mode.NORMAL ? phoneTitle() : null;
             header.layoutFor(m,frame,prepare ? Motion.Mode.MINI : visual,veil.hasGlyph());
             if (mounting!=null && arrivingSide>=0) ShellEntry.liftPhase(13);
             if (mounting!=null && !prepare && visual==Motion.Mode.NORMAL)
@@ -2759,7 +2819,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             paint(true);
             CaptionPlan p=CaptionPlan.fit(m.w*m.scaleX(),viewport.height*viewport.sy,m.density,
                     CaptionSplit.preview(decor,organizer,currentInfo),
-                    CaptionInstance.preview(context,decor,currentInfo));
+                    CaptionInstance.preview(context,decor,currentInfo),header.title);
             if (p==null) return false;
             menu=new CaptionMenu(context,this,m.density,p);
             menu.show(task,p,m.fit.zoom);
