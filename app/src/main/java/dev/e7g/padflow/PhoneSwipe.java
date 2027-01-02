@@ -428,10 +428,10 @@ final class PhoneSwipe {
                 try {
                     var decor=r.owner.getWindow().getDecorView();
                     int w=decor.getWidth(),h=decor.getHeight();
-                    if (!springOwned(r) || landing.second()>=0 || !closingFullscreen(r.handler,r.task)) return;
-                    boolean paired=landing.peer()>=0;
-                    if (paired && (r.rotation!=0 || shown.isEmpty() || previewWidth!=w || previewHeight!=h ||
-                            !landing.pairPreview(previewGoal,w,h,r.task))) return;
+                    if (!springOwned(r) || !closingFullscreen(r.handler,r.task)) return;
+                    boolean hasPeers=landing.peer()>=0 || landing.second()>=0;
+                    if (hasPeers && (r.rotation!=0 || shown.isEmpty() || previewWidth!=w || previewHeight!=h ||
+                            !landing.peerPreview(previewGoal,w,h,r.task))) return;
                     int homeRotation=r.owner.getDisplay().getRotation();
                     if (homeRotation!=android.view.Surface.ROTATION_0 || (r.rotation==2 &&
                             !landing.fromFull(r.early,r.rotation,homeRotation,r.gestureMs,(float)p.args[1],w,h))) return;
@@ -455,7 +455,7 @@ final class PhoneSwipe {
                         // another thumbnail. Never mutate the simulator's matrix.
                         var matrix=(android.graphics.Matrix)callMethod(sim,"getCurrentMatrix");
                         matrix.getValues(entryMatrix);
-                        var source=paired ? previewGoal : landing;
+                        var source=hasPeers ? previewGoal : landing;
                         if (!matrix.isAffine() || entryMatrix[0]<=0 || entryMatrix[4]<=0 ||
                                 !matrix.mapRect(start) || !source.preview(w,h,start.left,start.top,
                                 start.right,start.bottom)) return;
@@ -466,7 +466,7 @@ final class PhoneSwipe {
                             start.set(shown);
                             entryAt=shownAt;
                             android.util.Log.d("PadFlowSwipe","bounded preview handoff");
-                        } else if (paired) return; // Never guess a second window's start from the simulator.
+                        } else if (hasPeers) return; // Never substitute a peer's thumbnail for the live preview.
                     }
                     clearPreview();
                     entry.set(start);
@@ -579,7 +579,7 @@ final class PhoneSwipe {
                     Object parallel=getObjectField(r.handler,"mParallelRunningAnim");
                     // Sending at finish races the binder call to Shell. Prepare
                     // shortly before END; only a real finish-to-Home can consume it.
-                    if (landingFactory!=null) r.owner.getWindow().getDecorView().postDelayed(()->{
+                    if (landingFactory!=null && landing!=null) r.owner.getWindow().getDecorView().postDelayed(()->{
                         try {
                             if (pending!=r || landingRunner==null || landing==null || (r.rotation!=0 && !turnMapped) ||
                                     animations[0]!=anim || getObjectField(r.handler,"mRunningWindowAnim")!=animations ||
@@ -593,7 +593,7 @@ final class PhoneSwipe {
                                     PhoneReturn.finishHome(r.owner,remote.asBinder(),r.task,landing,rotation))
                                 offeredSerial=r.serial;
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
-                    },Math.max(0,r.springMs-48));
+                    },landing.offerDelay(r.springMs,r.rotation));
                     r.owner.getWindow().getDecorView().postOnAnimationDelayed(()->{
                         try {
                             if (!springOwned(r) || animations[0]!=anim ||

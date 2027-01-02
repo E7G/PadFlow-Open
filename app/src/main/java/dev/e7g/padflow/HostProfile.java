@@ -271,13 +271,18 @@ final class HostProfile {
             if (Math.abs(span.top-otherTop)<Math.round(60*density)) return null;
             return new PhoneLanding(left,span.top,right,span.bottom,density,task);
         }
-        // beside() may shift or shorten the destination, never the preview.
-        // planLanding owns peer validation; here check only source compatibility.
-        boolean pairPreview(PhoneLanding source,int width,int height,int task) {
-            return peer>=0 && peer!=task && task>=0 && second<0 && source!=null &&
-                    source.equals(centered(width,height,density)) &&
-                    left==source.left && right==source.right && top>=0 && bottom<=height &&
-                    bottom-top>=right-left && bottom-top<=source.bottom-source.top;
+        // planLanding checks the actual peers. Both layouts keep the source
+        // width, but third() can also move horizontally to expose both peers.
+        boolean peerPreview(PhoneLanding source,int width,int height,int task) {
+            if (peer<0 || task<0 || peer==task || source==null ||
+                    !source.equals(centered(width,height,density)) ||
+                    right-left!=source.right-source.left ||
+                    bottom-top<right-left || bottom-top>source.bottom-source.top) return false;
+            if (second==-1) return left==source.left && top>=0 && bottom<=height;
+            if (second<=peer || task==second) return false;
+            int pad=Math.round(6*density),margin=Math.round(32*density);
+            return top>=margin && bottom<=height-margin && left>=pad && right<=width-pad &&
+                    (left==source.left || left==pad || right==width-pad);
         }
         static boolean returned(int width,int height,float density,int minimum,
                                 Footprint window,Footprint a,Footprint b) {
@@ -388,6 +393,13 @@ final class HostProfile {
             if (elapsed>=duration-20) return 1;
             float t=elapsed/(float)(duration-20);
             return t*t*(3-2*t);
+        }
+
+        // The ticket still expires at 120 ms. Issue it closer to END on
+        // upright three-window returns, after more of the spring has run.
+        int offerDelay(int duration,int rotation) {
+            int lead=rotation==0 && second>=0 ? 20 : 48;
+            return Math.max(0,duration-lead);
         }
     }
 
