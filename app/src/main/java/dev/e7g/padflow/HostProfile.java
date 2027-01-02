@@ -277,16 +277,32 @@ final class HostProfile {
     // ratio and the native direction. The clock, not MOVE count, pays it down.
     static final class PreviewLead {
         private long first=-1;
+        private long drawing,budget;
         private float prior;
-        void reset() { first=-1; prior=0; }
+        void reset() { first=-1; prior=0; drawing=budget=0; }
         void skip() { first=-2; }
+        boolean active() { return first!=-2; }
+        boolean limited(long now) { return active() && first>=0 && drawing>0 && budget<now-first; }
         float fraction(long now,int width,int height,float x,float y,float scale,boolean selected) {
+            return fraction(now,width,height,x,y,scale,selected,0);
+        }
+        float fraction(long now,int width,int height,float x,float y,float scale,boolean selected,long draw) {
             if (first==-2) return 1;
             float inset=Math.max(Math.max(x,y),Math.max(width*(1-scale)-x,height*(1-scale)-y));
             if (!(inset>0) || width<=0 || height<=width || !(scale>0 && scale<=1)) return 1;
-            if (first<0) first=now;
+            if (first<0) { first=now; drawing=draw; }
             long age=Math.max(0,now-first);
             if (age>=64) { skip(); return 1; }
+            // A controller callback and next vsync can both write before
+            // the same traversal. Do not spend two visual steps on it.
+            // This does not change the 64 ms cutoff or delay a release.
+            if (drawing>0 && draw>=drawing && draw<=now) {
+                if (draw>drawing) {
+                    budget=Math.max(budget,Math.min(age,budget+17));
+                    drawing=draw;
+                }
+                age=budget;
+            } else drawing=0; // No reliable root clock: use the original path.
             if (!selected) {
                 prior=Math.max(prior,inset);
                 return 1;

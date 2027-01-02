@@ -50,6 +50,8 @@ final class PhoneSwipe {
     private long shownAt,entryAt;
     private int entryAge;
     private final HostProfile.PreviewLead lead=new HostProfile.PreviewLead();
+    private java.lang.reflect.Field previewWriter,previewRoot;
+    private OverviewGate.Query previewView;
     private java.lang.ref.WeakReference<Object> awaitingController;
     private long awaitingUntil;
     private java.lang.ref.WeakReference<Object> previewTarget;
@@ -177,6 +179,13 @@ final class PhoneSwipe {
         var matrix=findField(sim,"mMatrix");
         var crop=findField(sim,"mTmpCropRect");
         var write=findMethodExact(props,"setMatrix",android.graphics.Matrix.class);
+        Class<?> writer=findClassIfExists(QS+"util.SurfaceTransactionApplier",loader);
+        if (writer!=null) {
+            previewWriter=findFieldIfExists(findClass(QS+"util.TransformParams",loader),"mSyncTransactionApplier");
+            previewRoot=findFieldIfExists(writer,"mTargetViewRootImpl");
+            if (previewWriter!=null && previewRoot!=null && previewWriter.getType()==writer)
+                previewView=OverviewGate.Query.bind(previewRoot.getType(),"getView",android.view.View.class);
+        }
         findAndHookMethod(sim,"onBuildTargetParams",props,"android.view.RemoteAnimationTarget",
                 QS+"util.TransformParams",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -213,7 +222,7 @@ final class PhoneSwipe {
                         float shift=previewGoal.edgeShift(w,h,sx,sy,x,y);
                         float f=1;
                         if (down>=0 && previewGoal.previewScale(w,h,sx,sy,x,y)>0)
-                            f=lead.fraction(android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                            f=leadFraction(p.args[2],android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
                                     w,h,x+shift,y,sx,SystemClock.uptimeMillis()<=awaitingUntil);
                         if (f<1) {
                             previewMatrix.setScale(1-(1-sx)*f,1-(1-sy)*f);
@@ -233,7 +242,7 @@ final class PhoneSwipe {
                     float l=HostProfile.PhoneLanding.previewOffset(x,sx,scale,w);
                     float t=HostProfile.PhoneLanding.previewTop(y,sy,scale,h);
                     long frame=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
-                    float f=lead.fraction(frame,w,h,l,t,scale,true);
+                    float f=leadFraction(p.args[2],frame,w,h,l,t,scale,true);
                     if (f<1) {
                         l*=f;
                         t*=f;
@@ -252,6 +261,28 @@ final class PhoneSwipe {
                 }
             }
         });
+    }
+
+    private float leadFraction(Object params,long now,int w,int h,float x,float y,float scale,boolean armed) {
+        if (!lead.active()) return 1;
+        long draw=0;
+        if (previewView!=null) {
+            try {
+                Object writer=previewWriter.get(params);
+                if (writer!=null && writer.getClass()==previewWriter.getType()) {
+                    Object host=previewRoot.get(writer);
+                    if (previewView.supports(host) && previewView.read(host) instanceof android.view.View v &&
+                            v.isAttachedToWindow() && v.getWidth()==w && v.getHeight()==h)
+                        draw=v.getDrawingTime();
+                }
+            } catch (IllegalAccessException | RuntimeException | LinkageError unsupported) {
+                previewView=null; // Never drop a preview because the optional clock failed.
+            }
+        }
+        float f=lead.fraction(now,w,h,x,y,scale,armed,draw);
+        if (android.os.Trace.isEnabled() && armed && f<1)
+            android.os.Trace.setCounter("PadFlow.previewClock",draw<=0 ? 0 : lead.limited(now) ? 2 : 1);
+        return f;
     }
 
     // The controller can arrive between MOVEs. Its first apply must not

@@ -192,6 +192,49 @@ public class HostProfileTest {
         assertEquals(first,lead.fraction(200,1080,2160,14,254,scale,true),.001f);
     }
 
+    private static float previewInset(HostProfile.PreviewLead lead,long now,long drawn) {
+        return 337*lead.fraction(now,1080,2160,302,267,778/1080f,true,drawn);
+    }
+
+    @Test public void queuedTransformsBeforeTheFirstTraversalShareOneBudget() {
+        var lead=new HostProfile.PreviewLead();
+        assertEquals(91.8f,previewInset(lead,100,81),.01f);
+        assertEquals(91.8f,previewInset(lead,117,81),.01f);
+        assertTrue(lead.limited(117));
+        assertEquals(183.6f,previewInset(lead,134,117),.01f);
+        assertEquals(183.6f,previewInset(lead,139,117),.01f);
+        assertEquals(275.4f,previewInset(lead,151,134),.01f);
+        assertEquals(337,previewInset(lead,164,134),0);
+        assertFalse(lead.active());
+    }
+
+    @Test public void newTraversalDoesNotAdvanceBeyondElapsedTimeOrDelayNormalFrames() {
+        var a=new HostProfile.PreviewLead();
+        var b=new HostProfile.PreviewLead();
+        for (long t:new long[]{100,109,117,134,150,164})
+            assertEquals(previewInset(a,t,0),previewInset(b,t,t-9),.001f);
+    }
+
+    @Test public void missingOrReplacedRootClockFallsBackUntilNextGesture() {
+        for (long bad:new long[]{0,85,129}) {
+            var lead=new HostProfile.PreviewLead();
+            previewInset(lead,100,90);
+            assertEquals(183.6f,previewInset(lead,117,bad),.01f);
+            assertEquals(275.4f,previewInset(lead,134,130),.01f);
+            lead.reset();
+            assertEquals(91.8f,previewInset(lead,200,170),.01f);
+            assertEquals(91.8f,previewInset(lead,217,170),.01f);
+        }
+    }
+
+    @Test public void drawBudgetCannotRewindAnEarlierNativeFrameOrRestartAfterSkip() {
+        var lead=new HostProfile.PreviewLead();
+        assertEquals(1,lead.fraction(100,1080,2160,27,179,880/1080f,false,85),0);
+        assertEquals(221,previewInset(lead,117,85),.01f);
+        lead.skip();
+        assertEquals(337,previewInset(lead,118,85),0);
+    }
+
     @Test public void onsetCannotRewindAnObservedGestureOrTakeOverBeforeSelection() {
         var lead=new HostProfile.PreviewLead();
         assertEquals(1,lead.fraction(20,1080,2160,0,0,1,true),0);
