@@ -117,7 +117,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private CloseTrack lead;
     private boolean leadAlpha;
     private final Runnable entryTimeout=this::abortEntry;
-    private final Runnable timeout=this::recover;
+    private final Runnable timeout=this::layoutTimeout;
     private final Runnable reconcileRotation=this::settleRotation;
     private final Runnable confirmRotation=this::confirmRotation;
     private final LiveRotation liveRotation;
@@ -578,6 +578,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             return true;
         }
         ResizePress held=resizeAck && focused && ox==0 && oy==0 ? resizePress : null;
+        boolean follow=held!=null && held.translating() && ShellEntry.phone();
         SideLanding.Press arriving=slidePress!=null && r==rotation && ox==0 && oy==0 &&
                 pending.equals(next) && pending.equals(slideTo) && bounds.equals(slideFrom) &&
                 m.slotUser==getIntField(info,"userId") ? slidePress : null;
@@ -619,6 +620,15 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             localCrop.set(0,0,bounds.width(),bounds.height());
             frame.setCrop(task,localCrop);
         }
+        // Rebase before the first new-buffer paint, even if a stationary
+        // finger will never generate a second MOVE after acknowledgement.
+        follow=follow && idle() && m.atHome() && !m.fit.active() && !locked() &&
+                !viewport.adjusted && imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE;
+        if (follow) {
+            if (held.released()) m.beginMove();
+            else beginGrip(header,Motion.Grip.MOVE);
+            m.drag(Motion.Grip.MOVE,held.dx,held.dy);
+        }
         // A layout acknowledgement can replace the task's corner even
         // when its size is unchanged. The cache belongs to the previous
         // layout. Reassert once in the existing frame, not on every MOVE.
@@ -643,10 +653,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         scheduleCorner(true);
         if (arriving!=null && landed(sentPlan) && idle() && m.atHome() &&
                 slideContactAllowed() && arriving.acknowledge(sentPlan)) slidePress=arriving;
-        if (held!=null && idle() && !locked() && m.mode==Motion.Mode.NORMAL &&
-                !viewport.adjusted && imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE) {
+        if (follow && held.released()) {
+            if (m.x!=bounds.left || m.y!=bounds.top) finish(Motion.Action.COMMIT);
+        } else if (follow || (held!=null && !held.released() && idle() && !locked() &&
+                m.mode==Motion.Mode.NORMAL && !viewport.adjusted && imeCrop==0 &&
+                slots.keyboardTop()==Integer.MAX_VALUE)) {
             if (held.moved || held.grip!=Motion.Grip.MOVE) veil.interruptDraw();
-            beginGrip(held.grip==Motion.Grip.MOVE ? header : footer,held.grip);
+            if (!follow) beginGrip(held.grip==Motion.Grip.MOVE ? header : footer,held.grip);
             downX=held.x;
             downY=held.y;
             dragged=held.moved;
@@ -3848,6 +3861,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void clearLayoutPress() {
         acceptResizePress=false;
         resizePress=null;
+        if (growth!=null) growth.revert();
         slidePress=null;
     }
 
@@ -3932,11 +3946,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     !resizePress.track(view==header,e.getDownTime(),e.getRawX(),e.getRawY(),slop)) {
                 clearLayoutPress();
             } else if (action==MotionEvent.ACTION_UP) {
+                if (growth!=null && resizePress.releaseInside(m.left-pending.left,m.top-pending.top,
+                        m.right-pending.right,m.bottom-pending.bottom)) {
+                    growth.preview();
+                    return;
+                }
                 captionAfterDrop=resizePress.tap();
                 resizePress=null;
+                if (growth!=null) growth.revert();
                 if (captionAfterDrop && android.util.Log.isLoggable("PadFlowPlace",android.util.Log.DEBUG))
                     android.util.Log.d("PadFlowPlace","resize tap before layout");
-            }
+            } else if (growth!=null && resizePress.translating()) growth.preview();
         }
     }
 
@@ -5124,8 +5144,45 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // Android 15 Shell owns and applies the sync reply. No client transaction
     // travels in the WCT. Never close, apply or retain Shell's transaction.
-    private final class PhoneGrowth implements Runnable {
+    private final class PhoneGrowth implements Runnable,Choreographer.VsyncCallback {
         RunningTaskInfo layout;
+        boolean queued,translated;
+
+        void preview() {
+            if (!queued) {
+                queued=true;
+                clock.postVsyncCallback(this);
+            }
+        }
+
+        void revert() {
+            if (translated) preview();
+        }
+
+        private boolean position(SurfaceControl.Transaction tx) {
+            if (resizePress!=null && resizePress.translating() && lastFocused &&
+                    !viewport.adjusted && imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE) {
+                tx.setPosition(task,m.titleX(pending.left,pending.width(),resizePress.dx),
+                        m.titleY(pending.top,pending.height(),resizePress.dy));
+                translated=true;
+                return true;
+            }
+            if (!translated) return false;
+            translated=false;
+            tx.setPosition(task,pending.left,pending.top);
+            return true;
+        }
+
+        @Override public void onVsync(Choreographer.FrameData pulse) {
+            queued=false;
+            if (growth!=this || closed || pending.isEmpty() || !task.isValid()) return;
+            try {
+                if (!position(frame)) return;
+                long id=pulse.getPreferredFrameTimeline().getVsyncId();
+                if (id>=0) frame.setFrameTimeline(id);
+                frame.apply();
+            } catch (RuntimeException | LinkageError unsupported) { fail(unsupported); }
+        }
 
         void ready(SurfaceControl.Transaction tx) {
             if (Looper.myLooper()!=handler.getLooper() || growth!=this) return;
@@ -5133,6 +5190,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (!closed && !pending.isEmpty() && task.isValid() && lastFocused &&
                         header!=null && footer!=null && !viewport.adjusted && imeCrop==0) {
                     int w=pending.width(),h=pending.height();
+                    position(tx);
                     tx.setScale(task,1,1).setCrop(task,new Rect(0,0,w,h));
                     TaskCurve.apply(tx,task,Math.round(18*m.density));
                     header.followResize(footer,new GripProjection(),tx,w,1,h,1,true);
@@ -5155,8 +5213,18 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         }
     }
 
+    // Don't let a second, shorter timer release the old buffer before
+    // Shell replies. Keep the ordinary layout watchdog for a missing reply.
+    private void layoutTimeout() {
+        if (growth!=null && growth.layout!=null && growth.layout==currentInfo) growth.run();
+        else recover();
+    }
+
     private void cancelGrowth() {
-        if (growth!=null) handler.removeCallbacks(growth);
+        if (growth!=null) {
+            handler.removeCallbacks(growth);
+            if (growth.queued) clock.removeVsyncCallback(growth);
+        }
         growth=null;
     }
 
@@ -5190,11 +5258,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         return null;
                     });
             synchronized (list) {
-                if (!list.isEmpty() || getObjectField(queue,"mInFlight")!=null ||
-                        !handler.postDelayed(next,350)) return false;
+                if (!list.isEmpty() || getObjectField(queue,"mInFlight")!=null) return false;
                 growth=next;
                 // Never retry an ambiguous submission. Existing bounds timeout
-                // recovers a lost layout independently of the reply watchdog.
+                // recovers a lost layout or reply.
                 sent=true;
                 callMethod(queue,"queue",wct);
                 callMethod(queue,"runInSync",cb);

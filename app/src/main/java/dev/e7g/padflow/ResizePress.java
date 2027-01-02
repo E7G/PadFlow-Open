@@ -10,6 +10,8 @@ final class ResizePress {
     final long down;
     final boolean mouse;
     boolean moved;
+    float dx,dy;
+    private boolean released;
 
     private ResizePress(Motion.Grip grip,float x,float y,long down,boolean mouse) {
         this.grip=grip;
@@ -27,12 +29,27 @@ final class ResizePress {
     }
 
     boolean track(boolean header,long time,float px,float py,int slop) {
-        if (header!=(grip==Motion.Grip.MOVE) || time!=down ||
+        if (released || header!=(grip==Motion.Grip.MOVE) || time!=down ||
                 !Float.isFinite(px) || !Float.isFinite(py)) return false;
-        float dx=px-x,dy=py-y;
+        if (!Float.isFinite(px-x) || !Float.isFinite(py-y)) return false;
+        dx=px-x;
+        dy=py-y;
         moved|=dx*dx+dy*dy>slop*slop;
         return true;
     }
+
+    boolean translating() { return moved && grip==Motion.Grip.MOVE && !mouse; }
+
+    // Only a real UP wholly inside the work area can finish a translation
+    // before layout. No tap, fling, docking or split is synthesized later.
+    boolean releaseInside(float left,float top,float right,float bottom) {
+        if (!translating() || released || !(dx>=left && dx<=right && dy>=top && dy<=bottom))
+            return false;
+        released=true;
+        return true;
+    }
+
+    boolean released() { return released; }
 
     boolean tap() { return grip==Motion.Grip.MOVE && !moved; }
 }

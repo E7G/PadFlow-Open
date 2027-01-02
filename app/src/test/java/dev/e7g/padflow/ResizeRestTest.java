@@ -6,6 +6,54 @@ import static dev.e7g.padflow.Motion.Grip.*;
 import static dev.e7g.padflow.Motion.Action.COMMIT;
 
 public class ResizeRestTest {
+    @Test public void heldTitleTracksLastValidDisplacementThroughGrowth() {
+        ResizePress held=ResizePress.start(MOVE,true,540,627,77,false);
+        assertTrue(held.track(true,77,541,629,20));
+        assertFalse(held.translating());
+        assertTrue(held.track(true,77,540,723,20));
+        assertTrue(held.translating());
+        assertFalse(held.track(true,78,440,615,20));
+        assertFalse(held.track(false,77,440,615,20));
+        assertFalse(held.track(true,77,Float.NaN,615,20));
+        assertEquals(0,held.dx,0);
+        assertEquals(96,held.dy,0);
+        assertFalse(held.released());
+        assertTrue(held.releaseInside(-261,-505,169,255));
+        assertTrue(held.released());
+        assertFalse(held.releaseInside(-261,-505,169,255));
+        assertFalse(held.track(true,77,540,627,20));
+        assertEquals(96,held.dy,0);
+    }
+
+    @Test public void queuedTranslationIsNotAFlingCornerMouseOrTap() {
+        ResizePress held=ResizePress.start(MOVE,true,540,627,90,false);
+        assertFalse(held.releaseInside(-261,-505,169,255));
+        assertTrue(held.tap());
+        assertTrue(held.track(true,90,540,940,20));
+        assertFalse(held.releaseInside(-261,-505,169,255));
+        for (ResizePress p:new ResizePress[]{ResizePress.start(MOVE,true,540,627,90,true),
+                ResizePress.start(LEFT,false,540,627,90,false),
+                ResizePress.start(RIGHT,false,540,627,90,false)}) {
+            assertTrue(p.track(p.grip==MOVE,90,540,723,20));
+            assertFalse(p.translating());
+            assertFalse(p.releaseInside(-261,-505,169,255));
+        }
+    }
+
+    @Test public void projectedGripDoesNotStepWhenNewBufferArrives() {
+        for (int dx:new int[]{-1000,-211,0,93,1000}) for (int dy:new int[]{-900,-33,96,1800}) {
+            Motion m=new Motion(2.5f);
+            m.sync(0,70,1080,2080,558,1080,261,575,1080,2160);
+            float x=m.titleX(261,650,dx),y=m.titleY(575,1250,dy);
+            m.sync(0,70,1080,2080,650,1250,261,575,1080,2160);
+            m.beginTitle(false);
+            m.drag(MOVE,dx,dy);
+            assertEquals(x,m.x,.001);
+            assertEquals(y,m.y,.001);
+            assertTrue(x>=120-650 && x<=1080-120 && y>=70 && y<=2080-90);
+        }
+    }
+
     private static Motion lastFrame(Motion.Grip side,float sent,float finger,boolean restart) {
         Motion m=new Motion(1.75f);
         m.sync(0,49,1920,1102,631,1053,644,49,1920,1200);

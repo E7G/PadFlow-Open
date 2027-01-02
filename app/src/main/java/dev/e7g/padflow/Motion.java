@@ -333,6 +333,15 @@ final class Motion {
         stretchCap=Math.max(0,32*density/Math.max(w,h)-used);
     }
 
+    float titleX(float origin,float width,float dx) {
+        float reach=Math.min(48*density,width);
+        return clamp(origin+dx,left-width+reach,right-reach);
+    }
+
+    float titleY(float origin,float height,float dy) {
+        return clamp(origin+dy,Math.min(top,origin),bottom-Math.min(36*density,height));
+    }
+
     void drag(Grip grip, float dx, float dy) {
         if (!Float.isFinite(dx) || !Float.isFinite(dy)) return;
         discardHeldTap();
@@ -347,10 +356,8 @@ final class Motion {
                 y=clamp(startY+dy,Math.min(top,startY),bottom-height);
                 return;
             }
-            float width=w*scaleX();
-            float reach=Math.min(48*density,width);
-            x=clamp(startX+dx,left-width+reach,right-reach);
-            y=clamp(startY+dy,Math.min(top,startY),bottom-Math.min(36*density,h*scale));
+            x=titleX(startX,w*scaleX(),dx);
+            y=titleY(startY,h*scale,dy);
         } else if (grip == Grip.BAR) {
             if (barCatch.active) {
                 float ratio=startExtra/startScale;
