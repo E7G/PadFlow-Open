@@ -37,7 +37,7 @@ final class PhoneSwipe {
     private boolean turnMapped;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
-                           int springMs,boolean early) {}
+                           int springMs,boolean early,long gestureMs) {}
 
     void install(ClassLoader loader) {
         launcher=findClass(QS+"LauncherSwipeHandlerV2",loader);
@@ -77,12 +77,21 @@ final class PhoneSwipe {
                 if (r==null || r.handler!=p.thisObject) return;
                 pending=null;
                 if (p.hasThrowable() || Boolean.TRUE.equals(p.args[3]) || !valid(r,340) ||
-                        !(p.getResult() instanceof Enum<?> target) ||
-                        !HostProfile.phoneTarget(r.early,target.name())) return;
+                        !(p.getResult() instanceof Enum<?> target)) return;
                 try {
+                    boolean fast=HostProfile.fastTurn(r.early,target.name(),r.gestureMs,
+                            r.rotation,r.owner.getDisplay().getRotation());
+                    if (!fast && !HostProfile.phoneTarget(r.early,target.name())) return;
                     if (task(r.handler,false,r.early)!=r.task) return;
+                    if (fast) {
+                        if (getBooleanField(r.handler,"mIsSwipeForSplit") ||
+                                (getObjectField(r.handler,"mRecentsAnimationController")!=null && !verified(r))) return;
+                        // Only select the animation here. Both the merged and fallback
+                        // openings still require the matching live closing task.
+                        android.util.Log.d("PadFlowSwipe","fast diagonal before "+target.name());
+                    }
                     pending=r;
-                    if (!r.early) p.setResult(home);
+                    if (!r.early || fast) p.setResult(home);
                 } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             }
         });
@@ -124,10 +133,12 @@ final class PhoneSwipe {
                     if (r.rotation!=0) {
                         try {
                             android.view.View decor=r.owner.getWindow().getDecorView();
-                            var expected=landing.projected(decor.getHeight(),decor.getWidth(),r.rotation);
+                            int rotation=HostProfile.landingRotation(r.rotation,r.owner.getDisplay().getRotation());
+                            var expected=landing.projected(decor.getHeight(),decor.getWidth(),rotation);
                             var map=(android.graphics.Matrix)getObjectField(p.thisObject,"mHomeToWindowPositionMap");
                             adjusted.set(landing.left(),landing.top(),landing.right(),landing.bottom());
-                            turnMapped=expected!=null && map.mapRect(adjusted) &&
+                            // A symmetric rectangle alone cannot distinguish a half turn.
+                            turnMapped=expected!=null && (r.rotation!=2 || map.isIdentity()) && map.mapRect(adjusted) &&
                                     Math.round(adjusted.left)==expected.left() && Math.round(adjusted.top)==expected.top() &&
                                     Math.round(adjusted.right)==expected.right() && Math.round(adjusted.bottom)==expected.bottom();
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
@@ -187,8 +198,8 @@ final class PhoneSwipe {
     }
 
     private HostProfile.PhoneLanding planLanding(Request r) {
-        if (r.rotation==2 || r.owner.getDisplay()==null ||
-                !HostProfile.returnRotation(r.rotation,r.owner.getDisplay().getRotation()) ||
+        if (r.owner.getDisplay()==null ||
+                HostProfile.landingRotation(r.rotation,r.owner.getDisplay().getRotation())<0 ||
                 !springOwned(r) || getBooleanField(r.handler,"mIsSwipeForSplit") ||
                 !closingFullscreen(r.handler,r.task)) return null;
         Object targets=getObjectField(r.handler,"mRecentsAnimationTargets");
@@ -287,8 +298,9 @@ final class PhoneSwipe {
                                     getBooleanField(controller,"mFinishRequested") ||
                                     !landing.equals(planLanding(r)) || !verified(r)) return;
                             Object compat=getObjectField(controller,"mController");
-                            if (getObjectField(compat,"mAnimationController") instanceof android.os.IInterface remote &&
-                                    PhoneReturn.finishHome(r.owner,remote.asBinder(),r.task,landing,r.rotation))
+                            int rotation=HostProfile.landingRotation(r.rotation,r.owner.getDisplay().getRotation());
+                            if (rotation>=0 && getObjectField(compat,"mAnimationController") instanceof android.os.IInterface remote &&
+                                    PhoneReturn.finishHome(r.owner,remote.asBinder(),r.task,landing,rotation))
                                 offeredSerial=r.serial;
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                     },Math.max(0,r.springMs-48));
@@ -398,7 +410,7 @@ final class PhoneSwipe {
             return;
         }
         Request r=new Request(handler,owner,id,inputRotation,serial,SystemClock.uptimeMillis(),
-                HostProfile.homeSpringMs(duration),early);
+                HostProfile.homeSpringMs(duration),early,duration);
         if (decor.postDelayed(()->{ if (pending==r) pending=null; },1300)) pending=r;
     }
 

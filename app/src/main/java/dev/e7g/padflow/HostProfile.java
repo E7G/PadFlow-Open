@@ -92,8 +92,15 @@ final class HostProfile {
     }
 
     static boolean phoneTarget(boolean early,String target) {
-        // Do not redirect another navigation action before the controller exists.
         return "HOME".equals(target) || (!early && ("RECENTS".equals(target) || "NEW_TASK".equals(target)));
+    }
+
+    // A short diagonal may end before the closing controller is attached.
+    // Only a completed half turn can reverse the axes in a portrait swipe.
+    // Leave early horizontal switches and longer Overview gestures alone.
+    static boolean fastTurn(boolean early,String target,long duration,int from,int home) {
+        return early && from==2 && home==0 && duration>0 && duration<=180 &&
+                ("RECENTS".equals(target) || "NEW_TASK".equals(target));
     }
 
     record Footprint(int id,int left,int top,int right,int bottom) {
@@ -203,6 +210,14 @@ final class HostProfile {
         // Quickstep can return to its fixed upright Home during the gesture,
         // including from reverse portrait (same dimensions, different axes).
         return from>=0 && from<=3 && (from==home || home==0);
+    }
+
+    // A half turn can finish before Quickstep even starts the spring.
+    // Never infer this from portrait dimensions: both axes would be reversed.
+    static int landingRotation(int from,int home) {
+        if (!returnRotation(from,home)) return -1;
+        if (from==2) return home==0 ? 0 : -1;
+        return from;
     }
 
     // Android 15 delays an outside freeform press by 50 ms. An earlier

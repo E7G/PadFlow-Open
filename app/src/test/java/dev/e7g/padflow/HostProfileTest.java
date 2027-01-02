@@ -433,7 +433,20 @@ public class HostProfileTest {
         }
     }
 
-    @Test public void releaseBeforeControllerOnlyObservesNativeHome() {
+    @Test public void fastTurnRequiresAnUprightHomeAndAShortDiagonal() {
+        for (String target:new String[]{"HOME","RECENTS","NEW_TASK","LAST_TASK","ALL_APPS",null}) {
+            for (int ms:new int[]{-1,0,1,123,180,181,460,650}) {
+                for (int from=0;from<4;from++) for (int home=0;home<4;home++) {
+                    assertEquals(("RECENTS".equals(target) || "NEW_TASK".equals(target)) &&
+                                    ms>0 && ms<=180 && from==2 && home==0,
+                            HostProfile.fastTurn(true,target,ms,from,home));
+                    assertFalse(HostProfile.fastTurn(false,target,ms,from,home));
+                }
+            }
+        }
+    }
+
+    @Test public void ordinaryReleaseBeforeControllerOnlyObservesNativeHome() {
         for (boolean early:new boolean[]{true,false}) {
             assertTrue(HostProfile.phoneTarget(early,"HOME"));
             assertEquals(!early,HostProfile.phoneTarget(early,"RECENTS"));
@@ -450,8 +463,20 @@ public class HostProfileTest {
                     HostProfile.returnRotation(from,home));
     }
 
+    @Test public void halfTurnOnlyUsesTheUprightBufferAfterHomeHasRotated() {
+        for (int from=-1;from<=4;from++) for (int home=-1;home<=4;home++) {
+            int expected=-1;
+            if (from==2 && home==0) expected=0;
+            if ((from==0 || from==1 || from==3) && (home==0 || home==from)) expected=from;
+            assertEquals(expected,HostProfile.landingRotation(from,home));
+        }
+    }
+
     @Test public void shortDiagonalsLeaveOrdinaryNavigationAlone() {
         for (int sign:new int[]{-1,1}) {
+            assertTrue(HostProfile.diagonal(540,7,sign*294,491,1080,2.5f,122));
+            assertFalse(HostProfile.diagonal(540,7,sign*491,294,1080,2.5f,122));
+            assertFalse(HostProfile.diagonal(540,7,0,491,1080,2.5f,122));
             assertTrue(HostProfile.diagonal(540,8,sign*283,460,1080,2.5f,190));
             assertTrue(HostProfile.diagonal(1080,8,sign*180,302,2160,2.5f,120));
             assertFalse(HostProfile.diagonal(540,8,sign*283,460,1080,2.5f,700));

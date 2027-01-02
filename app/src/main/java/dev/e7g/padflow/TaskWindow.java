@@ -785,14 +785,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             Object owner=header;
             Rect initial=new Rect(bounds);
             int orientation=rotation;
-            long start=SystemClock.elapsedRealtime();
-            Runnable reconcile=()->{
+            java.util.function.LongConsumer reconcile=readyAt->{
                 try {
                     if (!idle() || owner!=header || group.get(id)!=this ||
                             !lastFocused || exiting || menu!=null || (turning ? rotation!=0 : rotation!=orientation) ||
                             !bounds.equals(initial) || offsetX!=0 || offsetY!=0 || !m.atHome() ||
                             m.mode!=Motion.Mode.NORMAL || viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE ||
-                            SystemClock.elapsedRealtime()-start>1000 || locked()) return;
+                            SystemClock.elapsedRealtime()-readyAt>1000 || locked()) return;
                     if (captions.get(id)!=null) { latePhoneTitle(); return; }
                     RunningTaskInfo live=liveTask(true);
                     if (!sameBounds(live) || getIntField(live,"userId")!=0 ||
@@ -817,7 +816,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             // Don't add another fixed 96 ms after a no-root abort.
             clock.postFrameCallback(ignored->PhoneReturn.afterHomeDraw(token,initial,()->{
                 if (closed || header!=owner) return;
-                try { callMethod(getObjectField(decor,"mTransitions"),"runOnIdle",reconcile); }
+                // Bound time queued behind other transitions, not the app's own draw time.
+                long readyAt=SystemClock.elapsedRealtime();
+                try { callMethod(getObjectField(decor,"mTransitions"),"runOnIdle",
+                        (Runnable)()->reconcile.accept(readyAt)); }
                 catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             }));
         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }

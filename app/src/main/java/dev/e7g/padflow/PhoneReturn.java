@@ -70,25 +70,29 @@ final class PhoneReturn extends BroadcastReceiver {
         }
         @Override public void run() { release(false); }
         private void release(boolean committed) {
-            if (fence==this) fence=null;
             Runnable next=waiting;
             waiting=null;
+            if (!fences.get().remove(token,this)) return;
             if (next!=null) {
-                android.util.Log.d("PadFlowSwipe",committed ? "Home draw ready" : "Home draw timeout");
-                next.run();
+                android.util.Log.d("PadFlowSwipe",committed ? "Home draw ready" : "Home draw expired");
+                // A watchdog is not proof that the old buffer has been replaced.
+                if (committed) next.run();
             }
         }
     }
-    private static volatile CaptionFence fence;
+    // A second app may finish its spring while the first is still drawing.
+    // The organizer and commit callbacks run on the owning Shell looper.
+    private static final ThreadLocal<Map<Object,CaptionFence>> fences=
+            ThreadLocal.withInitial(android.util.ArrayMap::new);
 
     static boolean projectingTurn(Object token,Rect bounds,int rotation) {
-        CaptionFence f=fence;
+        CaptionFence f=fences.get().get(token);
         return f!=null && rotation!=0 && rotation==f.rotation &&
                 f.owner.getLooper()==Looper.myLooper() && f.token.equals(token) && f.target.equals(bounds);
     }
 
     static void afterHomeDraw(Object token,Rect bounds,Runnable action) {
-        CaptionFence f=fence;
+        CaptionFence f=fences.get().get(token);
         if (f!=null && f.owner.getLooper()==Looper.myLooper() && f.token.equals(token) &&
                 f.target.equals(bounds)) f.waiting=action;
         else action.run();
@@ -313,8 +317,15 @@ final class PhoneReturn extends BroadcastReceiver {
         c.finish.setPosition(c.surface,c.visual.left,c.visual.top)
                 .setScale(c.surface,sx,sy).setCrop(c.surface,c.source).setVisibility(c.surface,true);
         TaskCurve.apply(c.finish,c.surface,radius/Math.max(sx,sy));
-        // Keep the existing recovery path if the app never presents a draw.
-        if (next.owner.postDelayed(next,350)) fence=next;
+        // WindowState.applyWithNextDraw has its own 5 s BLAST timeout on A15.
+        // Allow dispatch after that timeout; a normal draw never waits on this timer.
+        if (next.owner.postDelayed(next,5500)) {
+            CaptionFence stale=fences.get().put(c.token,next);
+            if (stale!=null) {
+                stale.owner.removeCallbacks(stale);
+                stale.waiting=null;
+            }
+        }
         android.util.Log.d("PadFlowSwipe",c.pair ? "paired Home finish" : "single Home finish");
     }
 
