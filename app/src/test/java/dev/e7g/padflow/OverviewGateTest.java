@@ -4,6 +4,62 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    private static class InputHost {
+        private HandlerBase mInteractionHandler;
+        private boolean mPassedPilferInputSlop,mPassedWindowMoveSlop,mPassedSlopOnThisGesture;
+    }
+    private static class HandlerBase { private Object mContainer; }
+    private static class LauncherHandler extends HandlerBase {}
+    private static class ShadowHandler extends HandlerBase { private Object mContainer; }
+    private static class StaticHost {
+        private HandlerBase mInteractionHandler;
+        private static boolean mPassedPilferInputSlop;
+        private boolean mPassedWindowMoveSlop,mPassedSlopOnThisGesture;
+    }
+    private static OverviewGate.InputAccess access() {
+        return OverviewGate.InputAccess.bind(InputHost.class,LauncherHandler.class,HandlerBase.class,Object.class);
+    }
+
+    @Test public void phoneSlopAlwaysChecksTheThreeLiveBits() throws Exception {
+        var input=access();
+        var host=new InputHost();
+        for (int i=7;i>=0;i--) {
+            host.mPassedPilferInputSlop=(i&1)!=0;
+            host.mPassedWindowMoveSlop=(i&2)!=0;
+            host.mPassedSlopOnThisGesture=(i&4)!=0;
+            assertEquals(i==7,input.passed(host));
+        }
+    }
+
+    @Test public void phoneInputNeverRetainsHandlerOrOwnerBetweenEvents() throws Exception {
+        var input=access();
+        var host=new InputHost();
+        assertTrue(input.matches(host));
+        assertNull(input.current(host));
+        host.mInteractionHandler=new LauncherHandler();
+        assertTrue(input.handles(input.current(host)));
+        Object previous=input.current(host);
+        for (int i=0;i<2;i++) {
+            Object owner=new Object();
+            host.mInteractionHandler.mContainer=owner;
+            assertSame(owner,input.owner(input.current(host)));
+        }
+        host.mInteractionHandler=new LauncherHandler();
+        assertNotSame(previous,input.current(host));
+        assertNull(input.owner(input.current(host)));
+    }
+
+    @Test public void phoneInputFallsBackForDifferentHostLayouts() {
+        var input=access();
+        assertFalse(input.matches(new InputHost(){}));
+        assertFalse(input.handles(new LauncherHandler(){}));
+        assertFalse(input.handles(null));
+        assertNull(OverviewGate.InputAccess.bind(InputHost.class,ShadowHandler.class,HandlerBase.class,Object.class));
+        assertNull(OverviewGate.InputAccess.bind(InputHost.class,LauncherHandler.class,HandlerBase.class,String.class));
+        assertNull(OverviewGate.InputAccess.bind(StaticHost.class,LauncherHandler.class,HandlerBase.class,Object.class));
+        assertNull(OverviewGate.InputAccess.bind(Object.class,LauncherHandler.class,HandlerBase.class,Object.class));
+    }
+
     @Test public void gridTailKeepsNormalFrameAndRejectsUnownedOrRecycledPin() {
         OverviewGate.GridTail tail=new OverviewGate.GridTail();
         Object pin=new Object();

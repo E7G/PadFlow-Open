@@ -22,6 +22,7 @@ import static de.robv.android.xposed.XposedHelpers.*;
 final class PhoneSwipe {
     private static final String QS="com.android.quickstep.";
     private Class<?> launcher,wrapper;
+    private OverviewGate.InputAccess input;
     private Object home;
     private ViewGroup root;
     private final Hint hint=new Hint();
@@ -65,6 +66,8 @@ final class PhoneSwipe {
         home=getStaticObjectField(findClass(QS+"GestureState$GestureEndTarget",loader),"HOME");
         findMethodExact(wrapper,"startActivityFromRecents",int.class,ActivityOptions.class);
         Class<?> consumer=findClass(QS+"inputconsumers.OtherActivityInputConsumer",loader);
+        input=OverviewGate.InputAccess.bind(consumer,launcher,findClass(QS+"AbsSwipeUpHandler",loader),
+                android.content.Context.class);
         findAndHookMethod(launcher,"finishRecentsControllerToHome",Runnable.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 Request r=pending;
@@ -284,22 +287,14 @@ final class PhoneSwipe {
 
     // A cancelled diagonal can reach full size before RecentsView's scroll
     // offset has settled. Keep only the horizontal guard, never a launch.
-    private void watchReturn(Object consumer,float dx,float up) {
-        var ref=selectedTarget;
-        selectedTarget=null;
-        if (ref==null || ref.get()==null || inputRotation!=0) return;
-        Object handler=getObjectField(consumer,"mInteractionHandler");
-        if (!launcher.isInstance(handler) || !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
-                owner.isDestroyed() || owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0 ||
+    private void watchReturn(Object handler,Activity owner,android.view.View decor,Object target,float d) {
+        if (owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0 ||
                 owner.getDisplay().getRotation()!=android.view.Surface.ROTATION_0) return;
-        var decor=owner.getWindow().getDecorView();
-        float d=decor.getResources().getDisplayMetrics().density;
-        if (!HostProfile.retracted(inputRotation,dx,up,d)) return;
         int id=task(handler,false,false);
         if (id<0) return;
         clearPreview();
         armPreview(handler,id,decor.getWidth(),decor.getHeight(),d);
-        if (previewTarget==null || previewTarget.get()!=ref.get()) {
+        if (previewTarget==null || previewTarget.get()!=target) {
             clearPreview();
             return;
         }
@@ -656,16 +651,13 @@ final class PhoneSwipe {
     // OtherActivityInputConsumer has already updated its own pause gate and
     // restarted its Alarm for this MOVE. Only give back the elapsed hold;
     // the launcher owns cancellation, haptics, resumed motion and end target.
-    private void checkHold(Object consumer,MotionEvent e) {
+    private void checkHold(Object consumer,MotionEvent e) throws IllegalAccessException {
         if (e.getActionMasked()!=MotionEvent.ACTION_MOVE || e.getDownTime()!=down ||
                 e.getPointerCount()!=1 || e.getPointerId(0)!=pointer) return;
         for (int i=0;i<e.getHistorySize();i++)
             hold.sample(e.getHistoricalX(i)-x,y-e.getHistoricalY(i),y,e.getHistoricalEventTime(i)-down);
         hold.sample(e.getX()-x,y-e.getY(),y,e.getEventTime()-down);
-        if (!hold.ready() || e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER ||
-                !getBooleanField(consumer,"mPassedPilferInputSlop") ||
-                !getBooleanField(consumer,"mPassedWindowMoveSlop") ||
-                !getBooleanField(consumer,"mPassedSlopOnThisGesture")) return;
+        if (!hold.ready() || e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER || !passed(consumer)) return;
         Object detector=getObjectField(consumer,"mMotionPauseDetector");
         if (detector==null || getBooleanField(detector,"mIsPaused") ||
                 getBooleanField(detector,"mDisallowPause") || getBooleanField(detector,"mIsTrackpadGesture") ||
@@ -674,8 +666,8 @@ final class PhoneSwipe {
         Object alarm=getObjectField(detector,"mForcePauseTimeout");
         if (alarm==null || !(boolean)callMethod(alarm,"alarmPending") ||
                 (long)callMethod(alarm,"getLastSetTimeout")!=HostProfile.TurnHold.DELAY) return;
-        Object handler=getObjectField(consumer,"mInteractionHandler");
-        if (!launcher.isInstance(handler) || !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
+        Object handler=current(consumer);
+        if (!launcher.isInstance(handler) || !(container(handler) instanceof Activity owner) ||
                 owner.isFinishing() || owner.isDestroyed() || owner.getDisplay()==null ||
                 owner.getDisplay().getDisplayId()!=0 || owner.getDisplay().getRotation()!=android.view.Surface.ROTATION_0 ||
                 getBooleanField(handler,"mIsSwipeForSplit") ||
@@ -775,7 +767,23 @@ final class PhoneSwipe {
         root=null;
     }
 
-    private void track(Object consumer,MotionEvent e) {
+    private Object current(Object consumer) throws IllegalAccessException {
+        return input!=null && input.matches(consumer) ? input.current(consumer) :
+                getObjectField(consumer,"mInteractionHandler");
+    }
+
+    private Object container(Object handler) throws IllegalAccessException {
+        return input!=null && input.handles(handler) ? input.owner(handler) : getObjectField(handler,"mContainer");
+    }
+
+    private boolean passed(Object consumer) throws IllegalAccessException {
+        if (input!=null && input.matches(consumer)) return input.passed(consumer);
+        return getBooleanField(consumer,"mPassedPilferInputSlop") &&
+                getBooleanField(consumer,"mPassedWindowMoveSlop") &&
+                getBooleanField(consumer,"mPassedSlopOnThisGesture");
+    }
+
+    private void track(Object consumer,MotionEvent e) throws IllegalAccessException {
         int action=e.getActionMasked();
         if (action==MotionEvent.ACTION_DOWN) {
             reset();
@@ -797,11 +805,13 @@ final class PhoneSwipe {
         boolean release=action==MotionEvent.ACTION_UP;
         long duration=e.getEventTime()-down;
         float dx=e.getX()-x,up=y-e.getY();
+        Object returning=null;
         if (release) {
             if (badge==null) clearPreview();
             down=-1;
             hide();
-            watchReturn(consumer,dx,up);
+            if (inputRotation==0 && selectedTarget!=null) returning=selectedTarget.get();
+            selectedTarget=null;
         }
         if (!release && inputRotation==2 && duration<=180) {
             path.move(dx,up,y,duration);
@@ -811,14 +821,22 @@ final class PhoneSwipe {
         boolean portraitMove=!release && inputRotation==0;
         boolean tooShort=portraitMove ? !HostProfile.diagonalDirection(dx,up) :
                 up<100 || (Math.abs(dx)<60 && !(release && inputRotation==2 && duration<=180));
-        if (tooShort || duration>650) { hide(); return; }
-        Object handler=getObjectField(consumer,"mInteractionHandler");
-        if (!launcher.isInstance(handler) || !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
+        boolean rejected=tooShort || duration>650;
+        if (rejected && returning==null) { hide(); return; }
+        Object handler=current(consumer);
+        if (!launcher.isInstance(handler) || !(container(handler) instanceof Activity owner) ||
                 owner.isDestroyed() || !(owner.getWindow().getDecorView() instanceof ViewGroup decor)) {
             hide();
             return;
         }
         float d=decor.getResources().getDisplayMetrics().density;
+        // Share the UP lookup, not its decision. A return can still need
+        // the horizontal guard after a long hold or a very short release.
+        if (returning!=null && HostProfile.retracted(inputRotation,dx,up,d)) {
+            watchReturn(handler,owner,decor,returning,d);
+            return;
+        }
+        if (rejected) return;
         // Quickstep retains portrait decor while handling a landscape app.
         int shortSide=Math.min(decor.getWidth(),decor.getHeight());
         int longSide=Math.max(decor.getWidth(),decor.getHeight());
@@ -829,10 +847,7 @@ final class PhoneSwipe {
                 wide ? longSide : shortSide,d,duration);
         boolean edgeOnly=!selected && portraitMove && badge==null &&
                 HostProfile.diagonalPath(x,longSide-y,dx,up,shortSide,d,duration);
-        if ((!selected && !edgeOnly) ||
-                !getBooleanField(consumer,"mPassedPilferInputSlop") ||
-                !getBooleanField(consumer,"mPassedWindowMoveSlop") ||
-                !getBooleanField(consumer,"mPassedSlopOnThisGesture")) {
+        if ((!selected && !edgeOnly) || !passed(consumer)) {
             hide();
             return;
         }

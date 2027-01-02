@@ -68,6 +68,56 @@ final class OverviewGate {
         }
     }
 
+    // Phone Quickstep can change the handler and each slop bit during a
+    // gesture. Bind the layout once, never memoize a value from a MOVE.
+    static final class InputAccess {
+        private final Class<?> consumer,launcher;
+        private final java.lang.reflect.Field handler,container,pilfer,move,gesture;
+
+        private InputAccess(Class<?> host,Class<?> child,Class<?> base,Class<?> context)
+                throws ReflectiveOperationException {
+            consumer=host;
+            launcher=child;
+            handler=field(host,"mInteractionHandler",base);
+            container=field(base,"mContainer",context);
+            pilfer=field(host,"mPassedPilferInputSlop",boolean.class);
+            move=field(host,"mPassedWindowMoveSlop",boolean.class);
+            gesture=field(host,"mPassedSlopOnThisGesture",boolean.class);
+        }
+
+        private static java.lang.reflect.Field field(Class<?> host,String name,Class<?> type)
+                throws ReflectiveOperationException {
+            var f=host.getDeclaredField(name);
+            if (f.getType()!=type || java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+                throw new NoSuchFieldException(name);
+            f.setAccessible(true);
+            return f;
+        }
+
+        static InputAccess bind(Class<?> host,Class<?> child,Class<?> base,Class<?> context) {
+            if (host==null || child==null || base==null || child.getSuperclass()!=base ||
+                    context==null || context.isPrimitive()) return null;
+            try {
+                // A subclass field with the same name would change the
+                // result of a lookup on the actual handler.
+                try { child.getDeclaredField("mContainer"); return null; }
+                catch (NoSuchFieldException inherited) {
+                    return new InputAccess(host,child,base,context);
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                return null;
+            }
+        }
+
+        boolean matches(Object host) { return host!=null && host.getClass()==consumer; }
+        boolean handles(Object value) { return value!=null && value.getClass()==launcher; }
+        Object current(Object host) throws IllegalAccessException { return handler.get(host); }
+        Object owner(Object value) throws IllegalAccessException { return container.get(value); }
+        boolean passed(Object host) throws IllegalAccessException {
+            return pilfer.getBoolean(host) && move.getBoolean(host) && gesture.getBoolean(host);
+        }
+    }
+
     // Only member descriptors belong to the launcher lifetime. Quickstep
     // can replace the target array, its sole handle or its simulator mid-swipe.
     static final class SwipeAccess {
