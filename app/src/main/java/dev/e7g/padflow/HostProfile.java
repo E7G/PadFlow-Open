@@ -231,6 +231,30 @@ final class HostProfile {
 
     // Same integer midpoint convention as the final activity launch, even
     // when the height is odd. The spring radius is in source buffer pixels.
+    // A late first preview can already be hundreds of pixels from full size.
+    // Limit the largest inset, not each edge independently: preserve aspect
+    // ratio and the native direction. The clock, not MOVE count, pays it down.
+    static final class PreviewLead {
+        private long first=-1;
+        private float prior;
+        void reset() { first=-1; prior=0; }
+        void skip() { first=-2; }
+        float fraction(long now,int width,int height,float x,float y,float scale,boolean selected) {
+            if (first==-2) return 1;
+            float inset=Math.max(Math.max(x,y),Math.max(width*(1-scale)-x,height*(1-scale)-y));
+            if (!(inset>0) || width<=0 || height<=width || !(scale>0 && scale<=1)) return 1;
+            if (first<0) first=now;
+            long age=Math.max(0,now-first);
+            if (age>=64) { skip(); return 1; }
+            if (!selected) {
+                prior=Math.max(prior,inset);
+                return 1;
+            }
+            float limit=Math.max(prior,width*(.085f+age*.005f));
+            return Math.min(1,limit/inset);
+        }
+    }
+
     record PhoneLanding(int left,int top,int right,int bottom,float density,int peer,int second) {
         PhoneLanding(int l,int t,int r,int b,float d,int peer) { this(l,t,r,b,d,peer,-1); }
         static PhoneLanding centered(int width,int height,float density) {
@@ -490,6 +514,13 @@ final class HostProfile {
     static boolean diagonalDirection(float dx,float up) {
         float across=Math.abs(dx);
         return up>0 && across>=up*.39f && across<=up*.94f;
+    }
+    // Visual lead-in only. Never use projected travel to select or release.
+    static boolean approachingDiagonal(float dx,float up,float d,long ms) {
+        if (ms<=0 || ms>180 || !(d>0) || !diagonalDirection(dx,up)) return false;
+        // At most two 60 Hz MOVE intervals ahead, and never before halfway.
+        float fraction=Math.max(.5f,ms/(ms+32f));
+        return Math.abs(dx)>=62*d*fraction && up>=104*d*fraction;
     }
     static boolean retracted(int rotation,float dx,float up,float d) {
         return rotation==0 && d>0 && Math.abs(dx)<=32*d && Math.abs(up)<=32*d;

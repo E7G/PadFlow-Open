@@ -4,6 +4,44 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void fastDiagonalCanPrepareTheFirstPoseButCannotReleaseEarly() {
+        for (int side:new int[]{-1,1}) {
+            assertTrue(HostProfile.approachingDiagonal(side*214,256,2.5f,74));
+            assertFalse(HostProfile.diagonal(540,7,side*214,256,1080,2.5f,74));
+            assertTrue(HostProfile.approachingDiagonal(side*165,198,2.5f,57));
+            assertFalse(HostProfile.approachingDiagonal(side*165,198,2.5f,170));
+            assertFalse(HostProfile.approachingDiagonal(side*165,198,2.5f,0));
+            assertFalse(HostProfile.approachingDiagonal(side*165,198,2.5f,181));
+            assertFalse(HostProfile.approachingDiagonal(side*90,120,2.5f,10));
+            assertFalse(HostProfile.approachingDiagonal(side*260,198,2.5f,57));
+        }
+    }
+
+    @Test public void latePreviewSharesOneInsetBudgetAcrossAxesAndCallbacks() {
+        var lead=new HostProfile.PreviewLead();
+        float scale=798/1080f;
+        float first=lead.fraction(100,1080,2160,268,254,scale,true);
+        assertEquals(91.8f,first*310,.01f);
+        assertEquals(first,lead.fraction(100,1080,2160,268,254,scale,true),0);
+        float second=lead.fraction(117,1080,2160,302,267,778/1080f,true);
+        assertEquals(183.6f,second*337,.01f);
+        assertEquals(1,lead.fraction(164,1080,2160,302,223,778/1080f,true),0);
+        lead.reset();
+        assertEquals(first,lead.fraction(200,1080,2160,14,254,scale,true),.001f);
+    }
+
+    @Test public void onsetCannotRewindAnObservedGestureOrTakeOverBeforeSelection() {
+        var lead=new HostProfile.PreviewLead();
+        assertEquals(1,lead.fraction(20,1080,2160,0,0,1,true),0);
+        assertEquals(1,lead.fraction(120,1080,2160,27,179,880/1080f,false),0);
+        assertEquals(221,lead.fraction(121,1080,2160,25,231,822/1080f,true)*285,.01f);
+        lead.skip();
+        assertEquals(1,lead.fraction(122,1080,2160,25,231,822/1080f,true),0);
+        lead.reset();
+        assertEquals(1,lead.fraction(200,1080,2160,11,42,.96f,true),0);
+        assertEquals(1,lead.fraction(217,1080,2160,10,50,.95f,true),0);
+    }
+
     @Test public void returningGuardRequiresTheOriginalBottomArea() {
         assertTrue(HostProfile.retracted(0,0,0,2.5f));
         assertTrue(HostProfile.retracted(0,-80,80,2.5f));

@@ -42,6 +42,9 @@ final class PhoneSwipe {
     private final float[] entryMatrix=new float[9];
     private final android.graphics.Matrix previewMatrix=new android.graphics.Matrix();
     private final RectF shown=new RectF();
+    private final HostProfile.PreviewLead lead=new HostProfile.PreviewLead();
+    private java.lang.ref.WeakReference<Object> awaitingController;
+    private long awaitingUntil;
     private java.lang.ref.WeakReference<Object> previewTarget;
     private HostProfile.PhoneLanding previewGoal;
     private int previewWidth,previewHeight;
@@ -168,8 +171,16 @@ final class PhoneSwipe {
         findAndHookMethod(sim,"onBuildTargetParams",props,"android.view.RemoteAnimationTarget",
                 QS+"util.TransformParams",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                if (previewTarget==null || previewTarget.get()!=p.args[1] || p.hasThrowable() ||
-                        landingRunner!=null) return;
+                if (p.hasThrowable() || landingRunner!=null) return;
+                if (awaitingController!=null && down>=0 && previewTarget==null) {
+                    try { bindFirstPreview(); }
+                    catch (Throwable unavailable) { clearPreview(); ShellEntry.report(unavailable); }
+                }
+                if (previewTarget==null || previewTarget.get()!=p.args[1]) {
+                    // Never pull an already moving task back towards fullscreen.
+                    if (down>=0 && inputRotation==0) lead.skip();
+                    return;
+                }
                 shown.setEmpty();
                 try {
                     if (down<0 && pending==null) {
@@ -188,6 +199,16 @@ final class PhoneSwipe {
                     float sx=entryMatrix[0],sy=entryMatrix[4],x=entryMatrix[2],y=entryMatrix[5];
                     if (badge==null && pending==null) {
                         float shift=previewGoal.edgeShift(w,h,sx,sy,x,y);
+                        float f=1;
+                        if (down>=0 && previewGoal.previewScale(w,h,sx,sy,x,y)>0)
+                            f=lead.fraction(android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                                    w,h,x+shift,y,sx,SystemClock.uptimeMillis()<=awaitingUntil);
+                        if (f<1) {
+                            previewMatrix.setScale(1-(1-sx)*f,1-(1-sy)*f);
+                            previewMatrix.postTranslate((x+shift)*f,y*f);
+                            write.invoke(p.args[0],previewMatrix);
+                            return;
+                        }
                         if (shift!=0) {
                             previewMatrix.set(original);
                             previewMatrix.postTranslate(shift,0);
@@ -199,6 +220,13 @@ final class PhoneSwipe {
                     if (scale==0) return;
                     float l=HostProfile.PhoneLanding.previewOffset(x,sx,scale,w);
                     float t=HostProfile.PhoneLanding.previewOffset(y,sy,scale,h);
+                    float f=lead.fraction(android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
+                            w,h,l,t,scale,true);
+                    if (f<1) {
+                        l*=f;
+                        t*=f;
+                        scale=1-(1-scale)*f;
+                    }
                     if (scale!=sx || scale!=sy || x!=l || y!=t) {
                         previewMatrix.setScale(scale,scale);
                         previewMatrix.postTranslate(l,t);
@@ -211,6 +239,21 @@ final class PhoneSwipe {
                 }
             }
         });
+    }
+
+    // The controller can arrive between MOVEs. Its first apply must not
+    // jump ahead of the first guarded MOVE. Never create a release here.
+    private void bindFirstPreview() {
+        Object handler=awaitingController.get();
+        awaitingController=null;
+        if (handler==null || SystemClock.uptimeMillis()>awaitingUntil ||
+                !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
+                owner.isDestroyed() || owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0 ||
+                owner.getDisplay().getRotation()!=android.view.Surface.ROTATION_0) return;
+        int id=task(handler,false,false);
+        if (id<0) return;
+        var decor=owner.getWindow().getDecorView();
+        armPreview(handler,id,decor.getWidth(),decor.getHeight(),decor.getResources().getDisplayMetrics().density);
     }
 
     private void armPreview(Object handler,int id,int w,int h,float d) {
@@ -253,6 +296,8 @@ final class PhoneSwipe {
     }
 
     private void clearPreview() {
+        awaitingController=null;
+        awaitingUntil=0;
         returnGesture=null;
         previewTarget=null;
         previewGoal=null;
@@ -552,6 +597,7 @@ final class PhoneSwipe {
     }
 
     private void reset() {
+        lead.reset();
         selectedTarget=null;
         clearPreview();
         landingFactory=null;
@@ -684,6 +730,16 @@ final class PhoneSwipe {
             return;
         }
         if (!release && badge!=null && root==decor) return;
+        boolean approaching=portraitMove && (selected && duration<=180 ||
+                edgeOnly && HostProfile.approachingDiagonal(dx,up,d,duration));
+        awaitingUntil=approaching ? e.getEventTime()+48 : 0;
+        if (approaching && previewTarget==null &&
+                getObjectField(handler,"mRecentsAnimationController")==null) {
+            if (awaitingController==null || awaitingController.get()!=handler)
+                awaitingController=new java.lang.ref.WeakReference<>(handler);
+            return;
+        }
+        awaitingController=null;
         if (edgeOnly && previewTarget!=null) return;
         boolean early=release && getObjectField(handler,"mRecentsAnimationController")==null;
         if (vertical && !early) return;
