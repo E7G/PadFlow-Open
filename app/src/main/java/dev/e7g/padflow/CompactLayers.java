@@ -52,12 +52,21 @@ final class CompactLayers implements Runnable {
             return mask==(1<<count)-1 ? top : null;
         }
 
-        static Root phonePair(Root[] roots,int arriving,int peer) {
-            Root front=landing(roots,2);
-            if (front==null || front.id!=arriving || front.user!=0 || arriving==peer) return null;
-            for (Root r:roots) if (r.rank==front.rank-1)
-                return r.id==peer && r.user==0 && !front.token.equals(r.token) ? front : null;
-            return null;
+        static Root[] phoneOrder(Root[] roots,int arriving,int... peers) {
+            int count=1+peers.length;
+            if (count!=2 && count!=3) return null;
+            Root front=landing(roots,count);
+            if (front==null || front.id!=arriving) return null;
+            Root[] order=new Root[count];
+            for (Root r:roots) {
+                int depth=front.rank-r.rank;
+                if (depth>=count) continue;
+                if (r.user!=0) return null;
+                if (depth!=0 && r.id!=peers[0] && (count!=3 || r.id!=peers[1])) return null;
+                for (Root old:order) if (old!=null && (r.id==old.id || r.token.equals(old.token))) return null;
+                order[depth]=r;
+            }
+            return order;
         }
     }
     private final SparseArray<TaskWindow> windows;

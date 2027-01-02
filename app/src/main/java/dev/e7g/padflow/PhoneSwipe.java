@@ -191,7 +191,8 @@ final class PhoneSwipe {
         var target=HostProfile.PhoneLanding.centered(area.width(),area.height(),
                 r.owner.getResources().getDisplayMetrics().density);
         // An already raised freeform may not be a participant in Recents.
-        // Query just the top standard freeform on this display, not all tasks.
+        // Keep the single-window fast path. Only a visible peer requires
+        // checking for a second freeform, never on MOVE or animation ticks.
         Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
         Object peer=callMethod(atm,"getRootTaskInfoOnDisplay",5,1,0);
         if (peer==null || !getBooleanField(peer,"isVisible")) return target;
@@ -205,7 +206,31 @@ final class PhoneSwipe {
         Rect other=(Rect)callMethod(cfg,"getBounds");
         Object info=getObjectField(apps[0],"taskInfo");
         if (info==null || getIntField(info,"taskId")!=r.task) return null;
-        return target.beside(area.height(),id,other.top,other.bottom,PhoneReturn.minimumHeight(info,target.density()));
+        int minimum=PhoneReturn.minimumHeight(info,target.density());
+        HostProfile.Footprint second=null;
+        boolean matched=false;
+        if (!(callMethod(atm,"getAllRootTaskInfosOnDisplay",0) instanceof java.util.List<?> roots)) return null;
+        for (Object root:roots) {
+            if (!getBooleanField(root,"isVisible") || (int)callMethod(root,"getWindowingMode")!=5) continue;
+            int task=getIntField(root,"taskId");
+            if (task==r.task || getIntField(root,"displayId")!=0 || getIntField(root,"userId")!=0 ||
+                    (int)callMethod(root,"getActivityType")!=1 || (boolean)callMethod(root,"hasParentTask")) return null;
+            Object config=getObjectField(getObjectField(root,"configuration"),"windowConfiguration");
+            if (!(boolean)callMethod(config,"isAlwaysOnTop")) return null;
+            Rect bounds=(Rect)callMethod(config,"getBounds");
+            if (task==id) {
+                if (matched || !other.equals(bounds) ||
+                        !getObjectField(peer,"token").equals(getObjectField(root,"token"))) return null;
+                matched=true;
+            } else {
+                if (second!=null || bounds==null) return null;
+                second=PhoneReturn.footprint(task,bounds);
+            }
+        }
+        if (!matched) return null;
+        if (second!=null) return target.third(area.width(),area.height(),
+                PhoneReturn.footprint(id,other),second,minimum);
+        return target.beside(area.height(),id,other.top,other.bottom,minimum);
     }
 
     // On chiron HOME uses RectFSpringAnim, not the duration-based AnimatorSet.

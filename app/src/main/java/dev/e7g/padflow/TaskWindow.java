@@ -230,7 +230,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // An outside app touch and the next caption touch reach WM along
     // different paths. Shell's last isFocused bit may predate both.
     private TaskWindow phoneFront() {
-        if (phonePair==null || group.size()!=2 || group.get(currentInfo.taskId)!=this ||
+        if (phonePair==null || (group.size()!=2 && group.size()!=3) || group.get(currentInfo.taskId)!=this ||
                 locked() || context.getDisplay().getRotation()!=android.view.Surface.ROTATION_0) return null;
         try {
             Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
@@ -283,33 +283,45 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     // WM can already focus the new root while Shell's finish surface still
     // routes overlapping touches to the previous root. Reconcile only this
-    // confirmed adjacent pair on arrival and on a real change of focus.
+    // confirmed contiguous group on arrival and on a real change of focus.
     // An open title menu must not prevent the first switch back.
-    private void orderPhonePair(int id,Rect target,boolean refocus) {
-        if (group.size()!=2 || group.get(id)!=this) return;
-        int peer=group.keyAt(group.keyAt(0)==id ? 1 : 0);
-        TaskWindow old=group.get(peer);
-        if (refocus && (phonePair==null || old.phonePair!=phonePair)) return;
-        Object pair=phonePair;
+    private void orderPhoneGroup(int id,Rect target,boolean refocus) {
+        int count=group.size();
+        if ((count!=2 && count!=3) || group.get(id)!=this) return;
+        TaskWindow[] members=new TaskWindow[count];
+        int[] peers=new int[count-1];
+        var pair=phonePair;
+        for (int i=0,j=0;i<count;i++) {
+            members[i]=group.valueAt(i);
+            if (group.keyAt(i)!=id) peers[j++]=group.keyAt(i);
+            if (refocus && (pair==null || members[i].phonePair!=pair)) return;
+        }
         int epoch=phoneFocusEpoch;
         long at=SystemClock.uptimeMillis();
         Rect expected=new Rect(target);
         CompactLayers.preview(handler,roots->{
             try {
-                var front=CompactLayers.Root.phonePair(roots,id,peer);
-                if (front==null || SystemClock.uptimeMillis()-at>200 ||
-                        group.size()!=2 || group.get(id)!=this || group.get(peer)!=old ||
-                        epoch!=phoneFocusEpoch || phonePair!=pair || (refocus && old.phonePair!=pair) ||
-                        !lastFocused || old.lastFocused || locked() || !matchesRoot(front) ||
-                        !expected.equals(phoneHomePeer(refocus)) || old.phoneHomePeer()==null) return;
-                for (var r:roots) if (r.rank()==front.rank()-1 && old.matchesRoot(r)) {
-                    try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
-                        tx.setLayer(old.task,r.rank()).setLayer(task,front.rank()).apply();
-                    }
-                    if (!refocus) phonePair=old.phonePair=new HostProfile.TitleOrder();
-                    android.util.Log.d("PadFlowSwipe",refocus ? "paired focus order" : "paired surface order");
-                    return;
+                var order=CompactLayers.Root.phoneOrder(roots,id,peers);
+                if (order==null || SystemClock.uptimeMillis()-at>200 || group.size()!=count ||
+                        epoch!=phoneFocusEpoch || phonePair!=pair || locked() || !lastFocused) return;
+                for (int i=0;i<count;i++) {
+                    if (members[i]!=group.valueAt(i)) return;
+                    var root=order[i];
+                    TaskWindow member=group.get(root.id());
+                    if (member==null || !member.matchesRoot(root) || member.lastFocused!=root.focused() ||
+                            (refocus && member.phonePair!=pair)) return;
+                    Rect current=member.phoneHomePeer(refocus && member==this);
+                    if (current==null || (member==this && !expected.equals(current))) return;
                 }
+                try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
+                    for (var r:order) tx.setLayer(group.get(r.id()).task,r.rank());
+                    tx.apply();
+                }
+                if (!refocus) {
+                    var shared=new HostProfile.TitleOrder();
+                    for (var member:members) member.phonePair=shared;
+                }
+                android.util.Log.d("PadFlowSwipe",refocus ? "paired focus order" : "paired surface order");
             } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
         });
     }
@@ -475,9 +487,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 (boolean)callMethod(window,"isAlwaysOnTop") && PhoneReturn.takeRaise(token,next)) {
             raised=true;
             android.util.Log.d("PadFlowSwipe","owned paired raise");
-            orderPhonePair(info.taskId,next,false);
+            orderPhoneGroup(info.taskId,next,false);
         } else if (phonePair!=null && focusChanged && focused && raised && r==0 && !exiting) {
-            orderPhonePair(info.taskId,next,true);
+            orderPhoneGroup(info.taskId,next,true);
         }
         if (!raised && focused && (header==null || focusChanged) && !exiting) {
             handler.removeCallbacks(raiseVisible);

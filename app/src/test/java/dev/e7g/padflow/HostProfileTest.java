@@ -125,6 +125,35 @@ public class HostProfileTest {
         assertFalse(pair.loss(7,148));
     }
 
+    @Test public void thirdWindowLeavesEachTaskReachableEvenAtTheBack() {
+        var a=new HostProfile.Footprint(8,261,575,819,1655);
+        var b=new HostProfile.Footprint(7,151,725,929,2080);
+        var center=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        var goal=center.third(1080,2160,a,b,625);
+        assertEquals(new HostProfile.PhoneLanding(287,875,1065,2080,2.5f,7,8),goal);
+        assertEquals(goal,center.third(1080,2160,b,a,625));
+        assertNull(center.third(1080,2160,a,b,1475));
+        assertNull(center.third(1080,2160,a,a,625));
+        assertFalse(a.exposed(b,new HostProfile.Footprint(9,151,343,929,1818),135));
+        var low=new HostProfile.Footprint(8,261,925,819,2005);
+        var big=new HostProfile.Footprint(7,151,343,929,1818);
+        assertEquals(193,center.third(1080,2160,low,big,625).top());
+    }
+
+    @Test public void thirdOfferRejectsSwappedDuplicateAndReplacedPeers() {
+        var t=new HostProfile.HomeTicket();
+        Object c=new Object();
+        t.offer(c,1,1,9,287,875,1065,2080,8,7);
+        t.offer(c,2,2,9,287,875,1065,2080,7,7);
+        t.offer(c,3,3,9,287,875,1065,2080,7,9);
+        assertNull(t.take(c,4));
+        t.offer(c,5,5,9,287,875,1065,2080,7,8);
+        var offer=t.take(c,6);
+        assertTrue(offer.matches(new HostProfile.PhoneLanding(287,875,1065,2080,2.5f,7,8)));
+        assertFalse(offer.matches(new HostProfile.PhoneLanding(287,875,1065,2080,2.5f,7,10)));
+        assertFalse(offer.matches(new HostProfile.PhoneLanding(287,875,1065,2080,2.5f,7)));
+    }
+
     @Test public void smallSystemWindowRemainsReachableInBothOrders() {
         var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
         var goal=a.beside(2160,9,575,1655,625);

@@ -96,9 +96,32 @@ final class HostProfile {
         return "HOME".equals(target) || (!early && ("RECENTS".equals(target) || "NEW_TASK".equals(target)));
     }
 
+    record Footprint(int id,int left,int top,int right,int bottom) {
+        boolean valid(int width,int height) {
+            return id>=0 && left>=0 && top>=0 && left<right && top<bottom && right<=width && bottom<=height;
+        }
+        private boolean clear(int x,int y,int size) {
+            return x>=right || x+size<=left || y>=bottom || y+size<=top;
+        }
+        // A square in the complement of two rectangles can slide up and
+        // left until it touches its own edge or a blocking edge.
+        boolean exposed(Footprint a,Footprint b,int size) {
+            for (int xi=0;xi<3;xi++) {
+                int x=xi==0 ? left : xi==1 ? a.right : b.right;
+                if (x<left || x+size>right) continue;
+                for (int yi=0;yi<3;yi++) {
+                    int y=yi==0 ? top : yi==1 ? a.bottom : b.bottom;
+                    if (y>=top && y+size<=bottom && a.clear(x,y,size) && b.clear(x,y,size)) return true;
+                }
+            }
+            return false;
+        }
+    }
+
     // Same integer midpoint convention as the final activity launch, even
     // when the height is odd. The spring radius is in source buffer pixels.
-    record PhoneLanding(int left,int top,int right,int bottom,float density,int peer) {
+    record PhoneLanding(int left,int top,int right,int bottom,float density,int peer,int second) {
+        PhoneLanding(int l,int t,int r,int b,float d,int peer) { this(l,t,r,b,d,peer,-1); }
         static PhoneLanding centered(int width,int height,float density) {
             if (width<=0 || height<=width || !Float.isFinite(density) || density<=0) return null;
             int w=DockCrop.taskWidth(width,density),h=DockCrop.taskHeight(height,density);
@@ -112,6 +135,32 @@ final class HostProfile {
             var span=cascade(screen,bottom-top,otherTop,otherBottom,density,Math.max(minimum,right-left));
             if (Math.abs(span.top-otherTop)<Math.round(60*density)) return null;
             return new PhoneLanding(left,span.top,right,span.bottom,density,task);
+        }
+        PhoneLanding third(int width,int height,Footprint a,Footprint b,int minimum) {
+            if (peer>=0 || a==null || b==null || a.id==b.id ||
+                    !a.valid(width,height) || !b.valid(width,height)) return null;
+            int pad=Math.round(6*density),margin=Math.round(32*density);
+            int gap=Math.round(60*density),touch=Math.round(54*density);
+            int w=right-left,h=bottom-top;
+            int low=Math.max(top,Math.max(a.top,b.top)+gap);
+            int high=Math.min(top,Math.min(a.top,b.top)-gap);
+            // Prefer preserving the normal size, then a reachable top strip.
+            for (int pass=0;pass<4;pass++) {
+                boolean lower=(pass&1)==0;
+                int y=lower ? low : Math.max(margin,high);
+                int end=Math.min(height-margin,y+h);
+                if (!lower && high<margin)
+                    end=Math.min(end,Math.min(a.bottom,b.bottom)-gap);
+                if (end-y<Math.max(minimum,w) || (end-y==h)!=(pass<2)) continue;
+                for (int side=0;side<3;side++) {
+                    int x=side==0 ? left : side==1 ? width-w-pad : pad;
+                    if (x<pad || x+w>width-pad) continue;
+                    Footprint c=new Footprint(-1,x,y,x+w,end);
+                    if (a.exposed(b,c,touch) && b.exposed(a,c,touch) && c.exposed(a,b,touch))
+                        return new PhoneLanding(x,y,x+w,end,density,Math.min(a.id,b.id),Math.max(a.id,b.id));
+                }
+            }
+            return null;
         }
         float radius(float w,float h) {
             if (!(w>0 && h>0 && Float.isFinite(w) && Float.isFinite(h))) return 0;
@@ -185,18 +234,23 @@ final class HostProfile {
         private java.lang.ref.WeakReference<Object> owner;
         private long newest;
         private Offer pending;
-        record Offer(int task,int left,int top,int right,int bottom,int peer) {
+        record Offer(int task,int left,int top,int right,int bottom,int peer,int second) {
             boolean matches(PhoneLanding expected) {
-                return expected!=null && peer==expected.peer && left==expected.left && top==expected.top &&
+                return expected!=null && peer==expected.peer && second==expected.second &&
+                        left==expected.left && top==expected.top &&
                         right==expected.right && bottom==expected.bottom;
             }
         }
-        synchronized void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer) {
+        void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer) {
+            offer(controller,stamp,now,id,l,t,r,b,peer,-1);
+        }
+        synchronized void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer,int second) {
             if (controller==null || stamp<=newest || stamp>now || now-stamp>TTL ||
+                    second< -1 || second==id || (second>=0 && (peer<0 || second<=peer)) ||
                     id<0 || peer==id || peer< -1 || l<0 || t<0 || r<=l || b<=t) return;
             newest=stamp;
             owner=new java.lang.ref.WeakReference<>(controller);
-            pending=new Offer(id,l,t,r,b,peer);
+            pending=new Offer(id,l,t,r,b,peer,second);
         }
         synchronized Offer take(Object controller,long now) {
             if (pending==null || controller==null || owner.get()!=controller) return null;

@@ -94,6 +94,7 @@ final class PhoneReturn extends BroadcastReceiver {
         // that could match a later gesture on the same application.
         extras.putBinder("home",controller);
         extras.putInt("peer",goal.peer());
+        extras.putInt("second",goal.second());
         intent.putExtras(extras);
         Rect bounds=new Rect(goal.left(),goal.top(),goal.right(),goal.bottom());
         return send(context,intent,SystemClock.elapsedRealtimeNanos(),task,bounds);
@@ -133,7 +134,8 @@ final class PhoneReturn extends BroadcastReceiver {
                 IBinder controller=intent.getExtras().getBinder("home");
                 if (controller instanceof android.os.Binder && bounds!=null && id>=0)
                     ticket.offer(controller,intent.getLongExtra("stamp",0),SystemClock.elapsedRealtimeNanos(),
-                            id,bounds.left,bounds.top,bounds.right,bounds.bottom,intent.getIntExtra("peer",-1));
+                            id,bounds.left,bounds.top,bounds.right,bounds.bottom,intent.getIntExtra("peer",-1),
+                            intent.getIntExtra("second",-1));
                 return;
             }
             if (bounds==null) {
@@ -236,7 +238,11 @@ final class PhoneReturn extends BroadcastReceiver {
         Rect area=(Rect)callMethod(cfg,"getBounds");
         if (area.left!=0 || area.top!=0 || (int)callMethod(cfg,"getRotation")!=0) return null;
         var goal=HostProfile.PhoneLanding.centered(area.width(),area.height(),configuration.densityDpi/160f);
-        if (windows.size()!=0) {
+        if (windows.size()==2) {
+            if (goal==null || offer.peer()!=windows.keyAt(0) || offer.second()!=windows.keyAt(1)) return null;
+            goal=goal.third(area.width(),area.height(),footprint(offer.peer(),windows.valueAt(0).phoneHomePeer()),
+                    footprint(offer.second(),windows.valueAt(1).phoneHomePeer()),minimumHeight(task,goal.density()));
+        } else if (windows.size()!=0) {
             if (goal==null || windows.size()!=1 || offer.peer()!=windows.keyAt(0)) return null;
             Rect other=windows.valueAt(0).phoneHomePeer();
             if (other==null) return null;
@@ -250,6 +256,10 @@ final class PhoneReturn extends BroadcastReceiver {
             return null;
         return new Closing(transition,token,surface,finish,new Rect(area),
                 new Rect(goal.left(),goal.top(),goal.right(),goal.bottom()),goal.density(),goal.peer()>=0);
+    }
+
+    static HostProfile.Footprint footprint(int id,Rect r) {
+        return r==null ? null : new HostProfile.Footprint(id,r.left,r.top,r.right,r.bottom);
     }
 
     private static void merge(XC_MethodHook.MethodHookParam p,Closing c) {

@@ -64,14 +64,27 @@ public class CompactOrderTest {
         var old=root(42,1,1,0,true,false);
         var front=root(9,2,2,0,true,true);
         var rows=new CompactLayers.Root[]{home,front,old};
-        assertSame(front,CompactLayers.Root.phonePair(rows,9,42));
-        assertNull(CompactLayers.Root.phonePair(rows,42,9));
-        assertNull(CompactLayers.Root.phonePair(rows,9,9));
-        assertNull(CompactLayers.Root.phonePair(rows,9,43));
+        assertArrayEquals(new CompactLayers.Root[]{front,old},CompactLayers.Root.phoneOrder(rows,9,42));
+        assertNull(CompactLayers.Root.phoneOrder(rows,42,9));
+        assertNull(CompactLayers.Root.phoneOrder(rows,9,9));
+        assertNull(CompactLayers.Root.phoneOrder(rows,9,43));
         rows[2]=root(42,1,1,1,true,false);
-        assertNull(CompactLayers.Root.phonePair(rows,9,42));
+        assertNull(CompactLayers.Root.phoneOrder(rows,9,42));
         rows[2]=root(42,1,1,0,false,false);
-        assertNull(CompactLayers.Root.phonePair(rows,9,42));
+        assertNull(CompactLayers.Root.phoneOrder(rows,9,42));
+    }
+
+    @Test public void thirdReturnRequiresTheEntireVerifiedBlock() {
+        var a=root(13,0,1,0,true,false);
+        var b=root(91,1,0,0,true,false);
+        var c=root(22,2,2,0,true,true);
+        var rows=new CompactLayers.Root[]{a,b,c};
+        assertArrayEquals(new CompactLayers.Root[]{c,a,b},CompactLayers.Root.phoneOrder(rows,22,91,13));
+        assertNull(CompactLayers.Root.phoneOrder(rows,22,13));
+        assertNull(CompactLayers.Root.phoneOrder(rows,22,13,90));
+        assertNull(CompactLayers.Root.phoneOrder(rows,13,22,91));
+        rows[1]=new CompactLayers.Root(91,0,a.token(),1,0,false,false,true);
+        assertNull(CompactLayers.Root.phoneOrder(rows,22,13,91));
     }
 
     @Test public void committedLandingRequiresContiguousBlockAndRealFocus() {
