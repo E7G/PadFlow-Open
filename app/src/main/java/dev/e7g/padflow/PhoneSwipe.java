@@ -6,12 +6,13 @@ import android.app.KeyguardManager;
 import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
-import android.widget.TextView;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import static de.robv.android.xposed.XposedHelpers.*;
@@ -23,7 +24,8 @@ final class PhoneSwipe {
     private Class<?> launcher,wrapper;
     private Object home;
     private ViewGroup root;
-    private TextView badge;
+    private final Hint hint=new Hint();
+    private Hint badge;
     private long down=-1,serial;
     private int pointer=-1,inputRotation;
     private float x,y;
@@ -260,16 +262,19 @@ final class PhoneSwipe {
     }
 
     private void armPreview(Object handler,int id,int w,int h,float d) {
-        if (inputRotation!=0 || w<=0 || h<=w || getBooleanField(handler,"mIsSwipeForSplit") ||
-                !closingFullscreen(handler,id)) return;
+        if (inputRotation!=0 || w<=0 || h<=w || getBooleanField(handler,"mIsSwipeForSplit")) return;
+        // Match and validate the same live target. Don't resolve findTask
+        // twice while handling one MOVE, or carry its result into the next.
         Object targets=getObjectField(handler,"mRecentsAnimationTargets");
-        if (!(getObjectField(targets,"apps") instanceof Object[] apps) || apps.length!=1 ||
-                apps[0]!=callMethod(targets,"findTask",id)) return;
+        if (targets==null || !(getObjectField(targets,"apps") instanceof Object[] apps) ||
+                apps.length!=1 || apps[0]==null) return;
+        Object target=apps[0];
+        if (target!=callMethod(targets,"findTask",id) || !matchesFullscreen(target,id)) return;
         previewGoal=HostProfile.PhoneLanding.centered(w,h,d);
         if (previewGoal==null) return;
         previewWidth=w;
         previewHeight=h;
-        previewTarget=new java.lang.ref.WeakReference<>(apps[0]);
+        previewTarget=new java.lang.ref.WeakReference<>(target);
         if (badge!=null) selectedTarget=previewTarget;
     }
 
@@ -683,6 +688,74 @@ final class PhoneSwipe {
                 "held turn: stable after axis jump" : "held turn: pause deadline reached");
     }
 
+    // The cue is paint only: no input target, layout pass or retained Activity.
+    // Drawable bounds use host coordinates, not the moving task's transform.
+    private static final class Hint extends Drawable {
+        private static final String LABEL="松手小窗";
+        private final Paint text=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint.FontMetricsInt metrics=new Paint.FontMetricsInt();
+        private final Rect ink=new Rect();
+        private float radius,baseline;
+        private int width,height,weight=Integer.MIN_VALUE;
+        private float density;
+
+        Hint() {
+            fill.setColor(0xe62963dc);
+            text.setColor(0xffffffff);
+            text.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void place(ViewGroup host,float d) {
+            var res=host.getResources();
+            var config=res.getConfiguration();
+            float size=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                    15,res.getDisplayMetrics());
+            var locales=config.getLocales();
+            int adjustment=config.fontWeightAdjustment;
+            if (density!=d || text.getTextSize()!=size || weight!=adjustment ||
+                    !locales.equals(text.getTextLocales())) {
+                var font=android.graphics.Typeface.DEFAULT;
+                if (adjustment!=android.content.res.Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED &&
+                        adjustment!=0)
+                    font=android.graphics.Typeface.create(font,Math.min(1000,Math.max(1,font.getWeight()+adjustment)),false);
+                text.setTypeface(font);
+                text.setTextSize(size);
+                if (!locales.isEmpty()) text.setTextLocales(locales);
+                text.getFontMetricsInt(metrics);
+                text.getTextBounds(LABEL,0,LABEL.length(),ink);
+                int pad=Math.round(16*d);
+                int ascent=Math.min(metrics.top,ink.top);
+                width=(int)Math.ceil(text.measureText(LABEL))+2*pad;
+                height=Math.max(metrics.bottom,ink.bottom)-ascent+2*(pad/2);
+                baseline=pad/2-ascent;
+                radius=28*d;
+                density=d;
+                weight=adjustment;
+            }
+            int left=(host.getWidth()-width)/2,top=Math.round(60*d);
+            setBounds(left,top,left+width,top+height);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect r=getBounds();
+            c.drawRoundRect(r.left,r.top,r.right,r.bottom,radius,radius,fill);
+            c.drawText(LABEL,r.exactCenterX(),r.top+baseline,text);
+        }
+
+        @Override public void setAlpha(int alpha) {
+            fill.setAlpha(230*alpha/255);
+            text.setAlpha(alpha);
+            invalidateSelf();
+        }
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) {
+            text.setColorFilter(filter);
+            fill.setColorFilter(filter);
+            invalidateSelf();
+        }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     private void hide() {
         if (down>=0) clearPreview();
         if (badge!=null) root.getOverlay().remove(badge);
@@ -775,19 +848,8 @@ final class PhoneSwipe {
         if (!release) {
             hide();
             root=decor;
-            badge=new TextView(owner);
-            badge.setText("\u677e\u624b\u5c0f\u7a97");
-            badge.setTextColor(0xffffffff);
-            badge.setTextSize(15);
-            int pad=Math.round(16*d);
-            badge.setPadding(pad,pad/2,pad,pad/2);
-            GradientDrawable shape=new GradientDrawable();
-            shape.setCornerRadius(28*d);
-            shape.setColor(0xe62963dc);
-            badge.setBackground(shape);
-            badge.measure(0,0);
-            int left=(decor.getWidth()-badge.getMeasuredWidth())/2,top=Math.round(60*d);
-            badge.layout(left,top,left+badge.getMeasuredWidth(),top+badge.getMeasuredHeight());
+            hint.place(decor,d);
+            badge=hint;
             decor.getOverlay().add(badge);
             if (owner.getDisplay().getRotation()==android.view.Surface.ROTATION_0)
                 armPreview(handler,id,decor.getWidth(),decor.getHeight(),d);
@@ -842,7 +904,10 @@ final class PhoneSwipe {
 
     private static boolean closingFullscreen(Object handler,int id) {
         Object targets=getObjectField(handler,"mRecentsAnimationTargets");
-        Object target=targets==null ? null : callMethod(targets,"findTask",id);
+        return targets!=null && matchesFullscreen(callMethod(targets,"findTask",id),id);
+    }
+
+    private static boolean matchesFullscreen(Object target,int id) {
         Object live=target==null ? null : getObjectField(target,"taskInfo");
         return live!=null && getIntField(target,"mode")==1 &&
                 getIntField(live,"taskId")==id && getIntField(live,"displayId")==0 &&
