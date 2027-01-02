@@ -23,6 +23,7 @@ final class PhoneSwipe {
     private static final String QS="com.android.quickstep.";
     private Class<?> launcher,wrapper;
     private OverviewGate.InputAccess input;
+    private OverviewGate.SpringPass springPass;
     private Object home;
     private ViewGroup root;
     private final Hint hint=new Hint();
@@ -320,6 +321,10 @@ final class PhoneSwipe {
         Class<?> generic=findClass(QS+"LauncherSwipeHandlerV2$2",loader);
         Class<?> taskView=findClass(QS+"views.TaskView",loader);
         Class<?> runner=findClass(QS+"SwipeUpAnimationLogic$SpringAnimationRunner",loader);
+        Class<?> params=findClass(QS+"util.TransformParams",loader);
+        springPass=OverviewGate.SpringPass.bind(android.view.Choreographer.class,runner,params,
+                findClassIfExists(QS+"util.SurfaceTransactionApplier",loader),taskView,
+                findClassIfExists(QS+"RemoteAnimationTargets",loader));
         var owner=findField(runner,"mAnimationFactory");
         findAndHookMethod(runner,"onUpdate",RectF.class,float.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) throws IllegalAccessException {
@@ -357,6 +362,16 @@ final class PhoneSwipe {
                             entry.right+(landing.right()-entry.right)*f,
                             entry.bottom+(landing.bottom()-entry.bottom)*f);
                     p.args[0]=adjusted;
+                    // Only the selected, centered generic Home runner. Its
+                    // rectangle is a pure function of this entry and elapsed
+                    // time. Never merge different launcher progress values.
+                    if (springPass!=null && r.rotation==0 && f<1 && landing.peer()<0 && landing.second()<0 &&
+                            android.os.Looper.myLooper()==android.os.Looper.getMainLooper()) {
+                        boolean skip=springPass.duplicate(p,android.view.Choreographer.getInstance(),
+                                p.thisObject,elapsed,(float)p.args[1]);
+                        if (skip) p.setResult(null);
+                        if (android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.springPass",skip ? 2 : 1);
+                    }
                     return;
                 }
                 float w=HostProfile.PhoneLanding.blend(elapsed,r.springMs);
@@ -368,6 +383,10 @@ final class PhoneSwipe {
                         rect.right+(landing.right()-rect.right)*w,
                         rect.bottom+(landing.bottom()-rect.bottom)*w);
                 p.args[0]=adjusted;
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (springPass!=null && springPass.finish(p,!p.hasThrowable() && p.args[0]==adjusted) &&
+                        android.os.Trace.isEnabled()) android.os.Trace.setCounter("PadFlow.springPass",3);
             }
         });
         findAndHookMethod(factory,"getWindowAlpha",float.class,new XC_MethodHook(){
@@ -421,7 +440,6 @@ final class PhoneSwipe {
         // Quickstep applies the simulator's initial transform BEFORE the
         // spring runner's first callback. Measure without submitting that
         // thumbnail, only for a verified generic factory and one closing task.
-        Class<?> params=findClass(QS+"util.TransformParams",loader);
         findAndHookMethod(QS+"SwipeUpAnimationLogic",loader,"updateProgressForStartRect",
                 android.graphics.Matrix[].class,float.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
@@ -627,6 +645,7 @@ final class PhoneSwipe {
     }
 
     private void reset() {
+        if (springPass!=null) springPass.clear();
         builtPreview=false;
         latePortrait=false;
         lead.reset();

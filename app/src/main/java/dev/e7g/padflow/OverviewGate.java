@@ -68,6 +68,15 @@ final class OverviewGate {
         }
     }
 
+    private static java.lang.reflect.Field field(Class<?> host,String name,Class<?> type)
+            throws ReflectiveOperationException {
+        var f=host.getDeclaredField(name);
+        if (f.getType()!=type || java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+            throw new NoSuchFieldException(name);
+        f.setAccessible(true);
+        return f;
+    }
+
     // Phone Quickstep can change the handler and each slop bit during a
     // gesture. Bind the layout once, never memoize a value from a MOVE.
     static final class InputAccess {
@@ -83,15 +92,6 @@ final class OverviewGate {
             pilfer=field(host,"mPassedPilferInputSlop",boolean.class);
             move=field(host,"mPassedWindowMoveSlop",boolean.class);
             gesture=field(host,"mPassedSlopOnThisGesture",boolean.class);
-        }
-
-        private static java.lang.reflect.Field field(Class<?> host,String name,Class<?> type)
-                throws ReflectiveOperationException {
-            var f=host.getDeclaredField(name);
-            if (f.getType()!=type || java.lang.reflect.Modifier.isStatic(f.getModifiers()))
-                throw new NoSuchFieldException(name);
-            f.setAccessible(true);
-            return f;
         }
 
         static InputAccess bind(Class<?> host,Class<?> child,Class<?> base,Class<?> context) {
@@ -115,6 +115,93 @@ final class OverviewGate {
         Object owner(Object value) throws IllegalAccessException { return container.get(value); }
         boolean passed(Object host) throws IllegalAccessException {
             return pilfer.getBoolean(host) && move.getBoolean(host) && gesture.getBoolean(host);
+        }
+    }
+
+    // X, Y and scale can each invoke the same runner in one animation
+    // phase. A duplicate is safe only after one successful queued apply,
+    // never just because the elapsed milliseconds happen to match.
+    static final class SpringPass {
+        private final java.lang.reflect.Field callbacks,time,params,card,applier,targets,sequence;
+        private java.lang.ref.WeakReference<Object> queue,set;
+        private Object inFlight;
+        private long frame,elapsed;
+        private int number;
+        private float progress;
+        private boolean submitted;
+
+        private SpringPass(Class<?> clock,Class<?> runner,Class<?> transform,Class<?> writer,
+                           Class<?> view,Class<?> remote)
+                throws ReflectiveOperationException {
+            callbacks=field(clock,"mCallbacksRunning",boolean.class);
+            time=field(clock,"mLastFrameTimeNanos",long.class);
+            params=field(runner,"mLocalTransformParams",transform);
+            card=field(runner,"mTargetTaskView",view);
+            applier=field(transform,"mSyncTransactionApplier",writer);
+            targets=field(transform,"mTargetSet",remote);
+            sequence=field(writer,"mLastSequenceNumber",int.class);
+        }
+
+        static SpringPass bind(Class<?> clock,Class<?> runner,Class<?> transform,Class<?> writer,
+                               Class<?> view,Class<?> remote) {
+            if (writer==null || view==null || remote==null) return null;
+            try { return new SpringPass(clock,runner,transform,writer,view,remote); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return null; }
+        }
+
+        void clear() {
+            queue=set=null;
+            inFlight=null;
+            submitted=false;
+        }
+
+        boolean duplicate(Object event,Object clock,Object runner,long ms,float value) {
+            try {
+                if (inFlight!=null || ms<0 || !(value>=0 && value<1) ||
+                        !callbacks.getBoolean(clock) || card.get(runner)!=null) {
+                    clear();
+                    return false;
+                }
+                long now=time.getLong(clock);
+                Object local=params.get(runner);
+                if (now<=0 || local==null || local.getClass()!=params.getType()) {
+                    clear();
+                    return false;
+                }
+                Object sync=applier.get(local),live=targets.get(local);
+                if (sync==null || sync.getClass()!=applier.getType() || live==null) {
+                    clear();
+                    return false;
+                }
+                int current=sequence.getInt(sync);
+                if (queue==null || queue.get()!=sync || set.get()!=live) {
+                    queue=new java.lang.ref.WeakReference<>(sync);
+                    set=new java.lang.ref.WeakReference<>(live);
+                } else if (submitted && frame==now && elapsed==ms && progress==value && number==current) {
+                    return true;
+                }
+                submitted=false;
+                frame=now;
+                elapsed=ms;
+                progress=value;
+                number=current;
+                inFlight=event;
+            } catch (IllegalAccessException | RuntimeException | LinkageError unavailable) { clear(); }
+            return false;
+        }
+
+        boolean finish(Object event,boolean success) {
+            if (inFlight!=event || event==null) return false;
+            inFlight=null;
+            Object sync=queue.get();
+            try {
+                if (success && sync!=null && sequence.getInt(sync)==number+1) {
+                    number++;
+                    submitted=true;
+                    return true;
+                }
+            } catch (IllegalAccessException | RuntimeException | LinkageError unavailable) { clear(); }
+            return false;
         }
     }
 

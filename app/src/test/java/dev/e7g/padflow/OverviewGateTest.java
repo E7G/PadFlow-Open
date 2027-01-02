@@ -4,6 +4,94 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class OverviewGateTest {
+    private static final class Phase {
+        boolean mCallbacksRunning=true;
+        long mLastFrameTimeNanos=92000000;
+    }
+    private static final class Writer { int mLastSequenceNumber; }
+    private static final class Transform {
+        Writer mSyncTransactionApplier=new Writer();
+        Object mTargetSet=new Object();
+    }
+    private static final class Runner {
+        Object mTargetTaskView;
+        final Transform mLocalTransformParams=new Transform();
+    }
+    private static final class PassTest {
+        final Runner runner=new Runner();
+        final Phase clock=new Phase();
+        final Transform local=runner.mLocalTransformParams;
+        final OverviewGate.SpringPass gate=OverviewGate.SpringPass.bind(Phase.class,Runner.class,
+                Transform.class,Writer.class,Object.class,Object.class);
+        boolean repeat(long ms,float progress) {
+            Object call=new Object();
+            if (gate.duplicate(call,clock,runner,ms,progress)) return true;
+            local.mSyncTransactionApplier.mLastSequenceNumber++;
+            gate.finish(call,true);
+            return false;
+        }
+    }
+
+    @Test public void springOnlyMergesIdenticalProgressAndPoseInOneActiveFrame() {
+        var t=new PassTest();
+        assertFalse(t.repeat(16,.3f));
+        assertTrue(t.repeat(16,.3f));
+        assertFalse(t.repeat(16,Math.nextUp(.3f)));
+        assertFalse(t.repeat(17,Math.nextUp(.3f)));
+        t.clock.mLastFrameTimeNanos++;
+        assertFalse(t.repeat(17,Math.nextUp(.3f)));
+        t.clock.mCallbacksRunning=false;
+        assertFalse(t.repeat(17,Math.nextUp(.3f)));
+        t.clock.mCallbacksRunning=true;
+        assertFalse(t.repeat(17,Math.nextUp(.3f)));
+    }
+
+    @Test public void interveningWriterTargetOrTaskCardInvalidatesSpringSubmission() {
+        var t=new PassTest();
+        assertFalse(t.repeat(12,.2f));
+        t.local.mSyncTransactionApplier.mLastSequenceNumber++;
+        assertFalse(t.repeat(12,.2f));
+        Writer next=new Writer();
+        next.mLastSequenceNumber=t.local.mSyncTransactionApplier.mLastSequenceNumber;
+        t.local.mSyncTransactionApplier=next;
+        assertFalse(t.repeat(12,.2f));
+        t.local.mTargetSet=new Object();
+        assertFalse(t.repeat(12,.2f));
+        t.runner.mTargetTaskView=new Object();
+        assertFalse(t.repeat(12,.2f));
+        t.runner.mTargetTaskView=null;
+        assertFalse(t.repeat(12,.2f));
+        t.gate.clear();
+        assertFalse(t.repeat(12,.2f));
+    }
+
+    @Test public void unfinishedFailedOrDirectSpringUpdatesDoNotSuppressRetries() {
+        var t=new PassTest();
+        for (int advance:new int[]{0,1,2}) {
+            Object call=new Object();
+            assertFalse(t.gate.duplicate(call,t.clock,t.runner,15,.25f));
+            t.local.mSyncTransactionApplier.mLastSequenceNumber+=advance;
+            assertFalse(t.gate.finish(call,advance!=1));
+        }
+        Object outer=new Object();
+        assertFalse(t.gate.duplicate(outer,t.clock,t.runner,15,.25f));
+        assertFalse(t.repeat(15,.25f));
+        assertFalse(t.gate.finish(outer,true));
+        assertFalse(t.repeat(15,.25f));
+    }
+
+    @Test public void terminalOrUnsupportedSpringPathsAlwaysPassThrough() {
+        var t=new PassTest();
+        for (float value:new float[]{-1,Float.NaN,1,1.05f}) {
+            assertFalse(t.repeat(25,value));
+            assertFalse(t.repeat(25,value));
+        }
+        t.local.mSyncTransactionApplier=null;
+        assertFalse(t.gate.duplicate(new Object(),t.clock,t.runner,1,.5f));
+        assertNull(OverviewGate.SpringPass.bind(Phase.class,Runner.class,Transform.class,
+                Object.class,Object.class,Object.class));
+    }
+
     private static class InputHost {
         private HandlerBase mInteractionHandler;
         private boolean mPassedPilferInputSlop,mPassedWindowMoveSlop,mPassedSlopOnThisGesture;
