@@ -30,6 +30,7 @@ final class PhoneSwipe {
     private Request pending;
     private Request straight;
     private final HostProfile.TurnPath path=new HostProfile.TurnPath();
+    private final HostProfile.TurnHold hold=new HostProfile.TurnHold();
     private java.lang.ref.WeakReference<Object> landingFactory;
     private java.lang.ref.WeakReference<Object> landingRunner;
     private final RectF adjusted=new RectF();
@@ -39,7 +40,7 @@ final class PhoneSwipe {
     private boolean turnMapped;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
-                           int springMs,boolean early,long gestureMs) {}
+                           int springMs,boolean early,long gestureMs,int side) {}
 
     void install(ClassLoader loader) {
         launcher=findClass(QS+"LauncherSwipeHandlerV2",loader);
@@ -103,8 +104,13 @@ final class PhoneSwipe {
                 if (p.hasThrowable() || Boolean.TRUE.equals(p.args[3]) || !valid(r,340) ||
                         !(p.getResult() instanceof Enum<?> target)) return;
                 try {
-                    boolean fast=HostProfile.fastTurn(r.early,target.name(),r.gestureMs,
-                            r.rotation,r.owner.getDisplay().getRotation());
+                    int rotation=r.owner.getDisplay().getRotation();
+                    boolean fast=HostProfile.fastTurn(r.early,target.name(),r.gestureMs,r.rotation,rotation);
+                    if (!fast && r.side!=0 && p.args[0] instanceof PointF speed &&
+                            HostProfile.reversedTurn(r.early,target.name(),r.gestureMs,
+                                    r.rotation,rotation,r.side,speed.x,speed.y) &&
+                            !(boolean)callMethod(getObjectField(r.handler,"mDeviceState"),"isOverviewDisabled"))
+                        fast=true;
                     if (!fast && !HostProfile.phoneTarget(r.early,target.name())) return;
                     if (task(r.handler,false,r.early)!=r.task) return;
                     if (fast) {
@@ -126,6 +132,11 @@ final class PhoneSwipe {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 try { track(p.thisObject,(MotionEvent)p.args[0]); }
                 catch (Throwable unavailable) { reset(); ShellEntry.report(unavailable); }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (down<0 || inputRotation!=2 || p.hasThrowable()) return;
+                try { checkHold(p.thisObject,(MotionEvent)p.args[0]); }
+                catch (Throwable unavailable) { ShellEntry.report(unavailable); }
             }
         });
         XposedBridge.log("PadFlow: phone swipe ready");
@@ -360,7 +371,55 @@ final class PhoneSwipe {
         pending=null;
         straight=null;
         path.clear();
+        hold.clear();
         hide();
+    }
+
+    // OtherActivityInputConsumer has already updated its own pause gate and
+    // restarted its Alarm for this MOVE. Only give back the elapsed hold;
+    // the launcher owns cancellation, haptics, resumed motion and end target.
+    private void checkHold(Object consumer,MotionEvent e) {
+        if (e.getActionMasked()!=MotionEvent.ACTION_MOVE || e.getDownTime()!=down ||
+                e.getPointerCount()!=1 || e.getPointerId(0)!=pointer) return;
+        for (int i=0;i<e.getHistorySize();i++)
+            hold.sample(e.getHistoricalX(i)-x,y-e.getHistoricalY(i),y,e.getHistoricalEventTime(i)-down);
+        hold.sample(e.getX()-x,y-e.getY(),y,e.getEventTime()-down);
+        if (!hold.ready() || e.getToolType(0)!=MotionEvent.TOOL_TYPE_FINGER ||
+                !getBooleanField(consumer,"mPassedPilferInputSlop") ||
+                !getBooleanField(consumer,"mPassedWindowMoveSlop") ||
+                !getBooleanField(consumer,"mPassedSlopOnThisGesture")) return;
+        Object detector=getObjectField(consumer,"mMotionPauseDetector");
+        if (detector==null || getBooleanField(detector,"mIsPaused") ||
+                getBooleanField(detector,"mDisallowPause") || getBooleanField(detector,"mIsTrackpadGesture") ||
+                getBooleanField(detector,"mMakePauseHarderToTrigger") ||
+                getObjectField(detector,"mOnMotionPauseListener")==null) return;
+        Object alarm=getObjectField(detector,"mForcePauseTimeout");
+        if (alarm==null || !(boolean)callMethod(alarm,"alarmPending") ||
+                (long)callMethod(alarm,"getLastSetTimeout")!=HostProfile.TurnHold.DELAY) return;
+        Object handler=getObjectField(consumer,"mInteractionHandler");
+        if (!launcher.isInstance(handler) || !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
+                owner.isFinishing() || owner.isDestroyed() || owner.getDisplay()==null ||
+                owner.getDisplay().getDisplayId()!=0 || owner.getDisplay().getRotation()!=android.view.Surface.ROTATION_0 ||
+                getBooleanField(handler,"mIsSwipeForSplit") ||
+                (boolean)callMethod(getObjectField(handler,"mDeviceState"),"isOverviewDisabled") ||
+                callMethod(getObjectField(handler,"mGestureState"),"getEndTarget")!=null) return;
+        var decor=owner.getWindow().getDecorView();
+        if (!hold.straight(x,decor.getHeight()-y,decor.getWidth(),decor.getHeight(),
+                decor.getResources().getDisplayMetrics().density)) return;
+        int id=task(handler,false,false);
+        if (id<0 || !closingFullscreen(handler,id) || ShellEntry.taskLocked(owner,null) ||
+                owner.getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+        // This tracker belongs to the pause detector alone. Duplicate
+        // coordinates can leave it reporting fast motion after a real hold.
+        // Begin a fresh speed history for subsequent movement. Do not clear
+        // the consumer's fling tracker or the detector/listener itself.
+        Object provider=getObjectField(detector,"mVelocityProvider");
+        if (provider==null || !provider.getClass().getName().equals(
+                QS+"util.MotionPauseDetector$SystemVelocityProvider")) return;
+        callMethod(provider,"clear");
+        callMethod(alarm,"setAlarm",0L);
+        android.util.Log.d("PadFlowSwipe",hold.interrupted() ?
+                "held turn: stable after axis jump" : "held turn: pause deadline reached");
     }
 
     private void hide() {
@@ -445,7 +504,8 @@ final class PhoneSwipe {
             return;
         }
         Request r=new Request(handler,owner,id,inputRotation,serial,SystemClock.uptimeMillis(),
-                HostProfile.homeSpringMs(duration),early,duration);
+                HostProfile.homeSpringMs(duration),early,duration,
+                early && inputRotation==2 && !vertical && duration<=180 ? path.committedSide(dx,up,d) : 0);
         if (vertical) {
             if (decor.postDelayed(()->{ if (straight==r) straight=null; },180)) straight=r;
             return;

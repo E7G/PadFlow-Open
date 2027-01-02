@@ -4,6 +4,129 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void aSecondHalfTurnJumpMustNotPoisonTheSubsequentHold() {
+        var h=new HostProfile.TurnHold();
+        h.sample(0,20,2153,15);
+        h.sample(0,2084,2153,63);
+        h.sample(0,253,2153,144);
+        h.sample(0,345,2153,180);
+        h.sample(0,1937,2153,196);
+        h.sample(0,426,2153,219);
+        h.sample(0,494,2153,246);
+        h.sample(0,494,2153,545);
+        assertFalse(h.ready());
+        h.sample(0,494,2153,546);
+        assertTrue(h.interrupted());
+        assertTrue(h.ready());
+        h.clear();
+        assertFalse(h.interrupted());
+        h.sample(0,494,2153,145);
+        h.sample(0,1937,2153,205);
+        h.sample(0,494,2153,232);
+        h.sample(0,494,2153,480);
+        assertFalse(h.ready());
+    }
+
+    @Test public void lateExcursionsAndOrdinaryRetreatsRemainExcluded() {
+        var h=new HostProfile.TurnHold();
+        for (int peak : new int[]{800,1937}) {
+            h.clear();
+            h.sample(0,494,2153,145);
+            h.sample(0,peak,2153,peak==800 ? 205 : 320);
+            h.sample(0,494,2153,360);
+            h.sample(0,494,2153,670);
+            assertFalse(h.ready());
+            assertFalse(h.interrupted());
+        }
+    }
+
+    @Test public void aHalfTurnCanReverseBothVelocityAxesBeforeBinding() {
+        for (int side : new int[]{-1,1}) {
+            float vx=-side*.709f,vy=1.184f;
+            assertTrue(HostProfile.reversedTurn(true,"LAST_TASK",126,2,0,side,vx,vy));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",126,2,0,side,-vx,vy));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",126,2,0,side,vx,-vy));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",126,2,0,side,0,vy));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",126,2,0,side,vx,0));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",126,2,0,side,vx,Float.NaN));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",181,2,0,side,vx,vy));
+            assertFalse(HostProfile.reversedTurn(false,"LAST_TASK",126,2,0,side,vx,vy));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",126,0,0,side,vx,vy));
+            assertFalse(HostProfile.reversedTurn(true,"LAST_TASK",126,2,2,side,vx,vy));
+            assertFalse(HostProfile.reversedTurn(true,"RECENTS",126,2,0,side,vx,vy));
+        }
+    }
+
+    @Test public void reversingVelocityAloneCannotTurnARetreatIntoAWindow() {
+        var path=new HostProfile.TurnPath();
+        for (int side : new int[]{-1,1}) {
+            path.clear();
+            path.move(0,2106,2153,43);
+            assertEquals(0,path.committedSide(294*side,491,2.5f));
+            path.move(286*side,480,2153,110);
+            assertEquals(side,path.committedSide(294*side,491,2.5f));
+            assertEquals(0,path.committedSide(-294*side,491,2.5f));
+            assertEquals(0,path.committedSide(240*side,491,2.5f));
+            assertEquals(0,path.committedSide(294*side,430,2.5f));
+            path.move(-65*side,395,2153,115);
+            assertEquals(0,path.committedSide(294*side,491,2.5f));
+        }
+    }
+
+    @Test public void repeatedMovesCreditOneFullStationaryDeadline() {
+        var hold=new HostProfile.TurnHold();
+        for (int wobble : new int[]{0,2}) {
+            hold.clear();
+            hold.sample(0,2010,2153,39);
+            hold.sample(0,491,2153,460);
+            for (int i=1;i<300;i++) {
+                hold.sample(wobble*(i%3-1),491+wobble*(i%3-1),2153,460+i);
+                assertFalse(hold.ready());
+            }
+            hold.sample(0,491,2153,760);
+            assertTrue(hold.ready());
+            assertTrue(hold.straight(540,7,1080,2160,2.5f));
+            assertFalse(hold.straight(30,7,1080,2160,2.5f));
+            assertFalse(hold.straight(540,90,1080,2160,2.5f));
+            hold.sample(0,491,2153,1150);
+            assertFalse(hold.ready());
+        }
+    }
+
+    @Test public void aMovingAnchorOrReversalIsNotAStationaryHold() {
+        var hold=new HostProfile.TurnHold();
+        for (int slope : new int[]{-1,1}) {
+            hold.clear();
+            for (int i=0;i<=80;i++) {
+                hold.sample(0,491+slope*i,2153,240+i*10);
+                assertFalse(hold.ready());
+            }
+        }
+        for (float x : new float[]{294,-294,Float.NaN}) {
+            hold.clear();
+            hold.sample(x,491,2153,240);
+            hold.sample(0,491,2153,400);
+            hold.sample(0,491,2153,760);
+            assertFalse(hold.ready());
+        }
+    }
+
+    @Test public void cancelledAndStaleHoldsCannotLeakIntoNextGesture() {
+        var hold=new HostProfile.TurnHold();
+        hold.clear();
+        hold.sample(0,491,2153,230);
+        hold.clear();
+        hold.sample(0,491,2153,531);
+        assertFalse(hold.ready());
+        hold.sample(0,491,2153,530);
+        hold.sample(0,491,2153,900);
+        assertFalse(hold.ready());
+        hold.clear();
+        hold.sample(0,491,2153,120);
+        hold.sample(0,491,2153,1450);
+        assertFalse(hold.ready());
+    }
+
     @Test public void onlyClaimTheNewHomeWindowAtItsVerifiedBoundsOnce() {
         var claim=new HostProfile.HomeRaise();
         Object token=new Object();

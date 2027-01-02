@@ -118,15 +118,89 @@ final class HostProfile {
                 "NEW_TASK".equals(target));
     }
 
+    // A held finger can keep sending MOVE. Measure from a fixed point rather
+    // than the previous sample so slow continuous scrolling is not a pause.
+    static final class TurnHold {
+        static final long DELAY=300;
+        private long since=-1,last;
+        private float anchorX,anchorUp,peak,across;
+        private boolean done,interrupted;
+        void clear() {
+            since=-1;
+            last=0;
+            peak=across=0;
+            done=interrupted=false;
+        }
+        void sample(float dx,float up,float originY,long elapsed) {
+            if (done) return;
+            if (elapsed<last || elapsed>1400 || !(originY>0) ||
+                    !Float.isFinite(dx) || !Float.isFinite(up)) {
+                done=true;
+                return;
+            }
+            last=elapsed;
+            // A second axis flip can arrive even after the controller binds.
+            // A jump from the lower half to the far edge breaks continuity:
+            // discard all hold credit, but don't poison the subsequent peak.
+            if (elapsed<=250 && peak<=originY*.48f && up>=originY*.80f && up<=originY &&
+                    Math.abs(dx)<=originY*.04f) {
+                since=-1;
+                interrupted=true;
+                return;
+            }
+            peak=Math.max(peak,up);
+            across=Math.max(across,Math.abs(dx));
+            if (up<originY*.14f || up>originY*.48f || across>up*.16f ||
+                    peak-up>originY*.01f) {
+                since=-1;
+                return;
+            }
+            float tolerance=originY/350;
+            if (since<0 || Math.abs(dx-anchorX)>tolerance || Math.abs(up-anchorUp)>tolerance) {
+                since=elapsed;
+                anchorX=dx;
+                anchorUp=up;
+            }
+        }
+        boolean ready() {
+            if (done || since<0 || last-since<DELAY) return false;
+            done=true;
+            return true;
+        }
+        boolean interrupted() { return interrupted; }
+        boolean straight(float x,float bottom,float width,float height,float d) {
+            return width>0 && height>width && d>0 && x>=width*.3f && x<=width*.7f &&
+                    bottom>=0 && bottom<=32*d && across<=28*d && anchorUp>=128*d;
+        }
+    }
+
+    static boolean reversedTurn(boolean early,String target,long duration,int from,int home,
+                                int side,float vx,float vy) {
+        return early && "LAST_TASK".equals(target) && from==2 && home==0 &&
+                duration>0 && duration<=180 && (side==1 || side==-1) &&
+                Float.isFinite(vy) && vy>0 && -side*vx>=vy*.30f && -side*vx<=vy;
+    }
+
     static final class TurnPath {
-        private float peak,across;
-        void clear() { peak=across=0; }
+        private float peak,across,left,right;
+        void clear() { peak=across=left=right=0; }
         void move(float dx,float up,float originY,long elapsed) {
             // WM and the input surface can disagree for the first samples.
             // Ignore only the opposite-edge glitch, never an ordinary retreat.
             if (elapsed<=100 && up>=originY*.80f && up<=originY) return;
             peak=Math.max(peak,up);
             across=Math.max(across,Math.abs(dx));
+            left=Math.max(left,-dx);
+            right=Math.max(right,dx);
+        }
+        // Only called after the regular diagonal gate. Require real progress
+        // on both axes before UP and reject an overshoot or change of side.
+        int committedSide(float dx,float up,float d) {
+            float slack=8*d;
+            if (!(d>0 && up>=128*d && peak>=up*.70f && peak<=up+slack &&
+                    across>=Math.abs(dx)*.70f && across<=Math.abs(dx)+slack)) return 0;
+            if (dx<0 && right<=slack) return -1;
+            return dx>0 && left<=slack ? 1 : 0;
         }
         boolean forward(float end,float density) {
             return peak-end<=8*density && across<=28*density && across<=end*.16f;
