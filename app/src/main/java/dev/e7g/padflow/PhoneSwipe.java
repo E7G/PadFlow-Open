@@ -38,6 +38,7 @@ final class PhoneSwipe {
     private long offeredSerial=-1;
     private HostProfile.PhoneLanding landing;
     private boolean turnMapped;
+    private int fullWidth,fullHeight;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
                            int springMs,boolean early,long gestureMs,int side) {}
@@ -164,7 +165,6 @@ final class PhoneSwipe {
                     Object f=landingFactory.get();
                     if (f==null || owner.get(p.thisObject)!=f) return;
                     landingRunner=new java.lang.ref.WeakReference<>(p.thisObject);
-                    landingAt=SystemClock.uptimeMillis();
                     if (r.rotation!=0) {
                         try {
                             android.view.View decor=r.owner.getWindow().getDecorView();
@@ -178,9 +178,18 @@ final class PhoneSwipe {
                                     Math.round(adjusted.right)==expected.right() && Math.round(adjusted.bottom)==expected.bottom();
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                     }
+                    landingAt=landingTime();
                 }
                 if (p.thisObject!=landingRunner.get()) return;
-                float w=HostProfile.PhoneLanding.blend(SystemClock.uptimeMillis()-landingAt,r.springMs);
+                long elapsed=landingTime()-landingAt;
+                if (fullWidth>0 && turnMapped && r.rotation==2) {
+                    float f=HostProfile.PhoneLanding.shrink(elapsed,r.springMs);
+                    adjusted.set(landing.left()*f,landing.top()*f,
+                            fullWidth+(landing.right()-fullWidth)*f,fullHeight+(landing.bottom()-fullHeight)*f);
+                    p.args[0]=adjusted;
+                    return;
+                }
+                float w=HostProfile.PhoneLanding.blend(elapsed,r.springMs);
                 if (w==0) return;
                 // RectFSpringAnim shares its rect with other listeners. Only
                 // replace the argument to this runner; keep progress intact.
@@ -230,6 +239,50 @@ final class PhoneSwipe {
                 } catch (Throwable missing) { ShellEntry.report(missing); }
             }
         });
+        // Quickstep applies the simulator's initial transform BEFORE the
+        // spring runner's first callback. Measure without submitting that
+        // thumbnail, only for a verified generic factory and one late task.
+        Class<?> params=findClass(QS+"util.TransformParams",loader);
+        findAndHookMethod(QS+"SwipeUpAnimationLogic",loader,"updateProgressForStartRect",
+                android.graphics.Matrix[].class,float.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Request r=pending;
+                if (r==null || r.handler!=p.thisObject || landing==null || landingFactory==null ||
+                        landingFactory.get()==null || landingRunner!=null || fullWidth!=0 ||
+                        !(p.args[0] instanceof android.graphics.Matrix[] maps) || maps.length!=1 ||
+                        r.rotation!=2 || !r.early) return;
+                try {
+                    var decor=r.owner.getWindow().getDecorView();
+                    int w=decor.getWidth(),h=decor.getHeight();
+                    if (!springOwned(r) || !landing.fromFull(r.early,r.rotation,r.owner.getDisplay().getRotation(),
+                            r.gestureMs,(float)p.args[1],w,h) || !closingFullscreen(r.handler,r.task)) return;
+                    if (!(getObjectField(r.handler,"mRemoteTargetHandles") instanceof Object[] handles) ||
+                            handles.length!=1 || handles[0]==null) return;
+                    Object sim=callMethod(handles[0],"getTaskViewSimulator");
+                    Object measure=newInstance(params);
+                    if (sim==null || callMethod(measure,"getTargetSet")!=null) return;
+                    callMethod(sim,"apply",measure);
+                    var map=new android.graphics.Matrix();
+                    callMethod(sim,"applyWindowToHomeRotation",map);
+                    if (!map.isIdentity() || !getBooleanField(sim,"mLayoutValid") ||
+                            !(callMethod(sim,"getCurrentCropRect") instanceof RectF crop) ||
+                            !HostProfile.PhoneLanding.fullCrop(crop.left,crop.top,crop.right,crop.bottom,w,h)) return;
+                    maps[0]=map;
+                    fullWidth=w;
+                    fullHeight=h;
+                    p.setResult(new RectF[]{new RectF(0,0,w,h)});
+                    android.util.Log.d("PadFlowSwipe","half turn fullscreen start");
+                } catch (Throwable missing) { ShellEntry.report(missing); }
+            }
+        });
+    }
+
+    // The spring may update several axes in one display frame. Use the
+    // frame's locked timestamp for the fullscreen contraction only; do not
+    // change uptime deadlines for ownership, the finish or the shell offer.
+    private long landingTime() {
+        return fullWidth>0 && turnMapped ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
+                : SystemClock.uptimeMillis();
     }
 
     private HostProfile.PhoneLanding planLanding(Request r) {
@@ -365,6 +418,7 @@ final class PhoneSwipe {
         landingFactory=null;
         landingRunner=null;
         turnMapped=false;
+        fullWidth=fullHeight=0;
         landing=null;
         down=-1;
         serial++;

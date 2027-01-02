@@ -308,6 +308,25 @@ final class HostProfile {
             float t=(elapsed-20)/(float)(duration-40);
             return t*t*(3-2*t);
         }
+
+        // If the remote arrived after UP during a half turn, the user has
+        // seen fullscreen, not the simulator's virtual Overview thumbnail.
+        boolean fromFull(boolean early,int from,int home,long gesture,float shift,int width,int height) {
+            return early && from==2 && home==0 && gesture>0 && gesture<=180 &&
+                    peer<0 && second<0 && shift>0 && Float.isFinite(shift) &&
+                    height>width && left>0 && top>0 && right>left && bottom>top &&
+                    Math.abs(width-right-left)<=1 && Math.abs(height-bottom-top)<=1;
+        }
+        static boolean fullCrop(float l,float t,float r,float b,int w,int h) {
+            return w>0 && h>w && Math.abs(l)<.5f && Math.abs(t)<.5f &&
+                    Math.abs(r-w)<.5f && Math.abs(b-h)<.5f;
+        }
+        static float shrink(long elapsed,int duration) {
+            if (elapsed<=0 || duration<=20) return 0;
+            if (elapsed>=duration-20) return 1;
+            float t=elapsed/(float)(duration-20);
+            return t*t*(3-2*t);
+        }
     }
 
     static boolean returnRotation(int from,int home) {

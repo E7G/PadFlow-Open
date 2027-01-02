@@ -4,6 +4,40 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void aPartialRotatedOrInvalidCropCannotStandInForTheWholeDisplay() {
+        assertTrue(HostProfile.PhoneLanding.fullCrop(0,0,1080.01f,2159.98f,1080,2160));
+        assertFalse(HostProfile.PhoneLanding.fullCrop(0,0,2160,1080,1080,2160));
+        assertFalse(HostProfile.PhoneLanding.fullCrop(1,0,1080,2160,1080,2160));
+        assertFalse(HostProfile.PhoneLanding.fullCrop(0,0,1080,2159,1080,2160));
+        assertFalse(HostProfile.PhoneLanding.fullCrop(0,0,Float.NaN,2160,1080,2160));
+    }
+
+    @Test public void onlyALateSingleHalfTurnCanStartAtFullscreen() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        for (int from=0;from<4;from++) for (int home=0;home<4;home++)
+            assertEquals(from==2 && home==0,a.fromFull(true,from,home,120,.8f,1080,2160));
+        assertFalse(a.fromFull(false,2,0,120,.8f,1080,2160));
+        assertFalse(a.fromFull(true,2,0,181,.8f,1080,2160));
+        assertFalse(a.fromFull(true,2,0,120,.8f,2160,1080));
+        for (float shift : new float[]{-1,0,Float.NaN,Float.POSITIVE_INFINITY})
+            assertFalse(a.fromFull(true,2,0,120,shift,1080,2160));
+        var peer=new HostProfile.PhoneLanding(151,343,929,1818,2.5f,7);
+        assertFalse(peer.fromFull(true,2,0,120,.8f,1080,2160));
+    }
+
+    @Test public void fullscreenEntryDoesNotShrinkBelowTheLandingAndExpandAgain() {
+        for (int duration:new int[]{120,130,150}) {
+            float prev=0;
+            for (int ms=-2;ms<=duration+20;ms++) {
+                float t=HostProfile.PhoneLanding.shrink(ms,duration);
+                assertTrue(t>=prev && t<=1 && t-prev<.016f);
+                if (ms<=0) assertEquals(0f,t,0);
+                if (ms>=duration-20) assertEquals(1f,t,0);
+                prev=t;
+            }
+        }
+    }
+
     @Test public void aSecondHalfTurnJumpMustNotPoisonTheSubsequentHold() {
         var h=new HostProfile.TurnHold();
         h.sample(0,20,2153,15);
