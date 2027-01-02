@@ -601,8 +601,11 @@ final class HostProfile {
     // Visual lead-in only. Never use projected travel to select or release.
     static boolean approachingDiagonal(float dx,float up,float d,long ms) {
         if (ms<=0 || ms>180 || !(d>0) || !diagonalDirection(dx,up)) return false;
-        // At most two 60 Hz MOVE intervals ahead, and never before halfway.
-        float fraction=Math.max(.5f,ms/(ms+32f));
+        // The first native frame can arrive more than two vsyncs before
+        // selection. Also arm on real half-travel at a pace that reaches
+        // the gate within the fast gesture window. Keep the old 32 ms
+        // allowance near its end. Neither path can select a window.
+        float fraction=Math.max(.5f,ms/Math.max(180f,ms+32f));
         return Math.abs(dx)>=62*d*fraction && up>=104*d*fraction;
     }
     static boolean retracted(int rotation,float dx,float up,float d) {

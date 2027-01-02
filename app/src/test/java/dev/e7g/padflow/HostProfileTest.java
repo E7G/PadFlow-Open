@@ -163,6 +163,22 @@ public class HostProfileTest {
         }
     }
 
+    @Test public void mediumDiagonalLimitsTheFirstPoseWithoutSelecting() {
+        for (int side:new int[]{-1,1}) {
+            // 410 x 491 over 240 ms: real displacement after eight MOVE steps.
+            float dx=side*410f/3,up=491f/3;
+            assertTrue(HostProfile.approachingDiagonal(dx,up,2.5f,80));
+            assertFalse(HostProfile.diagonal(540,7,dx,up,1080,2.5f,80));
+            assertFalse(HostProfile.approachingDiagonal(dx,up,2.5f,130));
+            assertFalse(HostProfile.approachingDiagonal(side*77,145,2.5f,80));
+            assertFalse(HostProfile.approachingDiagonal(side*109,129,2.5f,80));
+            var lead=new HostProfile.PreviewLead();
+            float f=lead.fraction(100,1080,2160,side<0?0:122,109,958/1080f,true);
+            assertEquals(91.8f,135*f,.01f);
+            assertEquals(1,lead.fraction(117,1080,2160,side<0?0:153,137,927/1080f,true),0);
+        }
+    }
+
     @Test public void latePreviewSharesOneInsetBudgetAcrossAxesAndCallbacks() {
         var lead=new HostProfile.PreviewLead();
         float scale=798/1080f;
