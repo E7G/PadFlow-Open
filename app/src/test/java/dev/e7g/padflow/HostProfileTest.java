@@ -4,6 +4,37 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void onlyARecentPreviewFromAnEarlierFrameCanAdvanceTheSpring() {
+        assertEquals(0,HostProfile.PhoneLanding.previewAge(16,0));
+        assertEquals(0,HostProfile.PhoneLanding.previewAge(100,101));
+        assertEquals(0,HostProfile.PhoneLanding.previewAge(100,100));
+        assertEquals(9,HostProfile.PhoneLanding.previewAge(109,100));
+        assertEquals(16,HostProfile.PhoneLanding.previewAge(117,100));
+        assertEquals(16,HostProfile.PhoneLanding.previewAge(148,100));
+        assertEquals(0,HostProfile.PhoneLanding.previewAge(149,100));
+    }
+
+    @Test public void previewCarryAdvancesTheRepeatedPoseWithoutMovingTheFinish() {
+        for (int duration:new int[]{120,130,150,230}) {
+            for (int age:new int[]{0,4,9,16}) {
+                float prev=0;
+                for (int ms=0;ms<=duration;ms++) {
+                    float f=HostProfile.PhoneLanding.shrink(ms+age,duration+age);
+                    assertTrue(f>=prev && f<=1);
+                    if (age==0) assertEquals(HostProfile.PhoneLanding.shrink(ms,duration),f,0);
+                    if (ms==0 && age==16) {
+                        // The left edge used to be 0 on both adjacent frames.
+                        int x=Math.round(151*f);
+                        assertTrue(x>0 && x<=8);
+                    }
+                    if (ms<duration-20) assertTrue(f<1);
+                    else assertEquals(1,f,0);
+                    prev=f;
+                }
+            }
+        }
+    }
+
     @Test public void fastDiagonalCanPrepareTheFirstPoseButCannotReleaseEarly() {
         for (int side:new int[]{-1,1}) {
             assertTrue(HostProfile.approachingDiagonal(side*214,256,2.5f,74));

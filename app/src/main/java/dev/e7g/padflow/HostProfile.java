@@ -368,6 +368,13 @@ final class HostProfile {
         static float previewOffset(float start,float before,float after,int length) {
             return Math.max(0,Math.min(length*(1-after),start+(before-after)*length*.5f));
         }
+        // The first dynamic-animation tick writes its initial value. When
+        // that exact preview was submitted earlier, use up to one 60 Hz
+        // interval of its age. Keep the same end time, even after a stall.
+        static int previewAge(long frame,long preview) {
+            if (preview<=0 || frame<=preview || frame-preview>48) return 0;
+            return (int)Math.min(frame-preview,16);
+        }
         static float shrink(long elapsed,int duration) {
             if (elapsed<=0 || duration<=20) return 0;
             if (elapsed>=duration-20) return 1;

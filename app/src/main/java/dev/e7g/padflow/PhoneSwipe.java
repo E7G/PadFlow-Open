@@ -42,6 +42,8 @@ final class PhoneSwipe {
     private final float[] entryMatrix=new float[9];
     private final android.graphics.Matrix previewMatrix=new android.graphics.Matrix();
     private final RectF shown=new RectF();
+    private long shownAt,entryAt;
+    private int entryAge;
     private final HostProfile.PreviewLead lead=new HostProfile.PreviewLead();
     private java.lang.ref.WeakReference<Object> awaitingController;
     private long awaitingUntil;
@@ -220,8 +222,8 @@ final class PhoneSwipe {
                     if (scale==0) return;
                     float l=HostProfile.PhoneLanding.previewOffset(x,sx,scale,w);
                     float t=HostProfile.PhoneLanding.previewOffset(y,sy,scale,h);
-                    float f=lead.fraction(android.view.animation.AnimationUtils.currentAnimationTimeMillis(),
-                            w,h,l,t,scale,true);
+                    long frame=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
+                    float f=lead.fraction(frame,w,h,l,t,scale,true);
                     if (f<1) {
                         l*=f;
                         t*=f;
@@ -233,6 +235,7 @@ final class PhoneSwipe {
                         write.invoke(p.args[0],previewMatrix);
                     }
                     shown.set(l,t,l+w*scale,t+h*scale);
+                    shownAt=frame;
                 } catch (Throwable unavailable) {
                     clearPreview();
                     ShellEntry.report(unavailable);
@@ -302,6 +305,7 @@ final class PhoneSwipe {
         previewTarget=null;
         previewGoal=null;
         shown.setEmpty();
+        shownAt=0;
     }
 
     // Keep Quickstep in charge of the actual leash, crop and spring.
@@ -336,11 +340,13 @@ final class PhoneSwipe {
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                     }
                     landingAt=landingTime();
+                    if (turnMapped && r.rotation==0 && !entry.isEmpty())
+                        entryAge=HostProfile.PhoneLanding.previewAge(landingAt,entryAt);
                 }
                 if (p.thisObject!=landingRunner.get()) return;
                 long elapsed=landingTime()-landingAt;
                 if (!entry.isEmpty() && turnMapped) {
-                    float f=HostProfile.PhoneLanding.shrink(elapsed,r.springMs);
+                    float f=HostProfile.PhoneLanding.shrink(elapsed+entryAge,r.springMs+entryAge);
                     adjusted.set(entry.left+(landing.left()-entry.left)*f,
                             entry.top+(landing.top()-entry.top)*f,
                             entry.right+(landing.right()-entry.right)*f,
@@ -385,14 +391,23 @@ final class PhoneSwipe {
                 } catch (Throwable missing) { ShellEntry.report(missing); }
             }
         });
+        // Resolve the inherited lookup before the first release. Keep the
+        // current view and its pooled running card local to this callback.
+        var recents=findFieldIfExists(launcher,"mRecentsView");
+        var running=OverviewGate.Query.bind(findClassIfExists(QS+"views.RecentsView",loader),
+                "getRunningTaskView",taskView);
         findAndHookMethod(launcher,"findWorkspaceView",java.util.List.class,taskView,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 Request r=pending;
                 if (r==null || r.handler!=p.thisObject || landingFactory!=null) return;
                 try {
-                    if (p.args[1]!=null &&
-                            callMethod(getObjectField(r.handler,"mRecentsView"),"getRunningTaskView")!=p.args[1])
-                        return;
+                    if (p.args[1]!=null) {
+                        Object view=recents!=null ? recents.get(r.handler) : getObjectField(r.handler,"mRecentsView");
+                        if (view==null) return;
+                        Object current=running!=null && running.supports(view)
+                                ? running.read(view) : callMethod(view,"getRunningTaskView");
+                        if (current!=p.args[1]) return;
+                    }
                     landing=planLanding(r);
                     if (landing!=null) p.setResult(null);
                 } catch (Throwable missing) { ShellEntry.report(missing); }
@@ -445,6 +460,7 @@ final class PhoneSwipe {
                                 previewTarget.get()==callMethod(getObjectField(r.handler,"mRecentsAnimationTargets"),
                                         "findTask",r.task)) {
                             start.set(shown);
+                            entryAt=shownAt;
                             android.util.Log.d("PadFlowSwipe","bounded preview handoff");
                         }
                     }
@@ -604,6 +620,8 @@ final class PhoneSwipe {
         landingRunner=null;
         turnMapped=false;
         entry.setEmpty();
+        entryAt=0;
+        entryAge=0;
         landing=null;
         down=-1;
         serial++;
