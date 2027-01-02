@@ -103,6 +103,36 @@ final class HostProfile {
                 ("RECENTS".equals(target) || "NEW_TASK".equals(target));
     }
 
+    // A paused end target can be reported even with a clean input path.
+    // Check the whole stroke, not the last sample's velocity.
+    static boolean straightAfterTurn(int from,float x,float bottom,float dx,float up,
+                                     float width,float height,float d,long duration) {
+        return from==2 && duration>0 && duration<=180 && d>0 && width>0 && height>width &&
+                x>=width*.3f && x<=width*.7f && bottom>=0 && bottom<=32*d &&
+                Math.abs(dx)<=28*d && Math.abs(dx)<=up*.16f &&
+                up>=128*d && up<=height*.38f && up>=duration*d;
+    }
+
+    static boolean straightHome(boolean early,String target,int home) {
+        return early && home==0 && ("RECENTS".equals(target) || "LAST_TASK".equals(target) ||
+                "NEW_TASK".equals(target));
+    }
+
+    static final class TurnPath {
+        private float peak,across;
+        void clear() { peak=across=0; }
+        void move(float dx,float up,float originY,long elapsed) {
+            // WM and the input surface can disagree for the first samples.
+            // Ignore only the opposite-edge glitch, never an ordinary retreat.
+            if (elapsed<=100 && up>=originY*.80f && up<=originY) return;
+            peak=Math.max(peak,up);
+            across=Math.max(across,Math.abs(dx));
+        }
+        boolean forward(float end,float density) {
+            return peak-end<=8*density && across<=28*density && across<=end*.16f;
+        }
+    }
+
     record Footprint(int id,int left,int top,int right,int bottom) {
         boolean valid(int width,int height) {
             return id>=0 && left>=0 && top>=0 && left<right && top<bottom && right<=width && bottom<=height;

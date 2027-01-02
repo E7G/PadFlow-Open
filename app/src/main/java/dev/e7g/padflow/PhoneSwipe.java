@@ -28,6 +28,8 @@ final class PhoneSwipe {
     private int pointer=-1,inputRotation;
     private float x,y;
     private Request pending;
+    private Request straight;
+    private final HostProfile.TurnPath path=new HostProfile.TurnPath();
     private java.lang.ref.WeakReference<Object> landingFactory;
     private java.lang.ref.WeakReference<Object> landingRunner;
     private final RectF adjusted=new RectF();
@@ -73,6 +75,28 @@ final class PhoneSwipe {
         findAndHookMethod(QS+"AbsSwipeUpHandler",loader,"calculateEndTarget",PointF.class,
                 float.class,boolean.class,boolean.class,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
+                // Never publish this observation as a freeform request. Only
+                // correct the early end target on the same handler.
+                Request vertical=straight;
+                if (vertical!=null && vertical.handler==p.thisObject) {
+                    straight=null;
+                    try {
+                        if (!p.hasThrowable() && !Boolean.TRUE.equals(p.args[3]) &&
+                                p.getResult() instanceof Enum<?> target && valid(vertical,180) &&
+                                HostProfile.straightHome(vertical.early,target.name(),
+                                        vertical.owner.getDisplay().getRotation()) &&
+                                !getBooleanField(vertical.handler,"mIsSwipeForSplit") &&
+                                !(boolean)callMethod(getObjectField(vertical.handler,"mDeviceState"),
+                                        "isOverviewDisabled") &&
+                                task(vertical.handler,false,true)==vertical.task &&
+                                (getObjectField(vertical.handler,"mRecentsAnimationController")==null ||
+                                        verified(vertical))) {
+                            p.setResult(home);
+                            android.util.Log.d("PadFlowSwipe","straight turn to Home from "+target.name());
+                        }
+                    } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                    return;
+                }
                 Request r=pending;
                 if (r==null || r.handler!=p.thisObject) return;
                 pending=null;
@@ -334,6 +358,8 @@ final class PhoneSwipe {
         down=-1;
         serial++;
         pending=null;
+        straight=null;
+        path.clear();
         hide();
     }
 
@@ -366,7 +392,13 @@ final class PhoneSwipe {
         long duration=e.getEventTime()-down;
         if (release) { down=-1; hide(); }
         float dx=e.getX()-x,up=y-e.getY();
-        if (up<100 || Math.abs(dx)<60 || duration>650) { hide(); return; }
+        if (!release && inputRotation==2 && duration<=180) {
+            path.move(dx,up,y,duration);
+            for (int i=e.getHistorySize()-1;i>=0;i--)
+                path.move(e.getHistoricalX(i)-x,y-e.getHistoricalY(i),y,e.getHistoricalEventTime(i)-down);
+        }
+        if (up<100 || (Math.abs(dx)<60 && !(release && inputRotation==2 && duration<=180)) ||
+                duration>650) { hide(); return; }
         Object handler=getObjectField(consumer,"mInteractionHandler");
         if (!launcher.isInstance(handler) || !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
                 owner.isDestroyed() || !(owner.getWindow().getDecorView() instanceof ViewGroup decor)) {
@@ -378,8 +410,10 @@ final class PhoneSwipe {
         int shortSide=Math.min(decor.getWidth(),decor.getHeight());
         int longSide=Math.max(decor.getWidth(),decor.getHeight());
         boolean wide=(inputRotation&1)!=0;
-        if (!HostProfile.diagonal(x,(wide ? shortSide : longSide)-y,dx,up,
-                wide ? longSide : shortSide,d,duration) ||
+        boolean vertical=release && HostProfile.straightAfterTurn(inputRotation,x,longSide-y,dx,up,
+                shortSide,longSide,d,duration) && path.forward(up,d);
+        if ((!vertical && !HostProfile.diagonal(x,(wide ? shortSide : longSide)-y,dx,up,
+                wide ? longSide : shortSide,d,duration)) ||
                 !getBooleanField(consumer,"mPassedPilferInputSlop") ||
                 !getBooleanField(consumer,"mPassedWindowMoveSlop") ||
                 !getBooleanField(consumer,"mPassedSlopOnThisGesture")) {
@@ -388,6 +422,7 @@ final class PhoneSwipe {
         }
         if (!release && badge!=null && root==decor) return;
         boolean early=release && getObjectField(handler,"mRecentsAnimationController")==null;
+        if (vertical && !early) return;
         int id=task(handler,release,early);
         if (id<0 || owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0) return;
         if (!release) {
@@ -411,6 +446,10 @@ final class PhoneSwipe {
         }
         Request r=new Request(handler,owner,id,inputRotation,serial,SystemClock.uptimeMillis(),
                 HostProfile.homeSpringMs(duration),early,duration);
+        if (vertical) {
+            if (decor.postDelayed(()->{ if (straight==r) straight=null; },180)) straight=r;
+            return;
+        }
         if (decor.postDelayed(()->{ if (pending==r) pending=null; },1300)) pending=r;
     }
 

@@ -433,6 +433,51 @@ public class HostProfileTest {
         }
     }
 
+    @Test public void straightCorrectionOnlyOnEarlyReturnToUprightHome() {
+        for (int home=0;home<4;home++) {
+            assertEquals(home==0,HostProfile.straightHome(true,"RECENTS",home));
+            assertFalse(HostProfile.straightHome(false,"RECENTS",home));
+            assertEquals(home==0,HostProfile.straightHome(true,"LAST_TASK",home));
+            assertFalse(HostProfile.straightHome(false,"LAST_TASK",home));
+            assertEquals(home==0,HostProfile.straightHome(true,"NEW_TASK",home));
+            assertFalse(HostProfile.straightHome(false,"NEW_TASK",home));
+            for (String target:new String[]{"HOME","ALL_APPS",null})
+                assertFalse(HostProfile.straightHome(true,target,home));
+        }
+    }
+
+    @Test public void straightPathRejectsRetractionAndSidewaysDetours() {
+        var path=new HostProfile.TurnPath();
+        path.move(0,2105,2153,64);
+        path.move(0,470,2153,117);
+        assertTrue(path.forward(491,2.5f));
+        path.move(0,512,2153,119);
+        assertFalse(path.forward(491,2.5f));
+        path.clear();
+        path.move(100,160,2153,64);
+        assertFalse(path.forward(491,2.5f));
+        path.clear();
+        path.move(65,140,2153,62);
+        assertFalse(path.forward(360,2.5f));
+        path.clear();
+        assertTrue(path.forward(491,2.5f));
+        path.move(0,2105,2153,101);
+        assertFalse(path.forward(491,2.5f));
+    }
+
+    @Test public void onlyCorrectAQuickStraightReturnFromReversePortrait() {
+        for (int rotation=0;rotation<4;rotation++)
+            assertEquals(rotation==2,HostProfile.straightAfterTurn(rotation,540,7,0,491,1080,2160,2.5f,128));
+        for (int dx:new int[]{-294,-90,90,294})
+            assertFalse(HostProfile.straightAfterTurn(2,540,7,dx,491,1080,2160,2.5f,128));
+        for (int dy:new int[]{-40,180,300,900,2105})
+            assertFalse(HostProfile.straightAfterTurn(2,540,7,0,dy,1080,2160,2.5f,128));
+        for (int ms:new int[]{0,181,460})
+            assertFalse(HostProfile.straightAfterTurn(2,540,7,0,491,1080,2160,2.5f,ms));
+        assertFalse(HostProfile.straightAfterTurn(2,12,7,0,491,1080,2160,2.5f,128));
+        assertFalse(HostProfile.straightAfterTurn(2,540,90,0,491,1080,2160,2.5f,128));
+    }
+
     @Test public void fastTurnRequiresAnUprightHomeAndAShortDiagonal() {
         for (String target:new String[]{"HOME","RECENTS","NEW_TASK","LAST_TASK","ALL_APPS",null}) {
             for (int ms:new int[]{-1,0,1,123,180,181,460,650}) {
