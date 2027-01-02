@@ -31,6 +31,11 @@ final class PhoneReturn extends BroadcastReceiver {
     private final android.util.SparseArray<TaskWindow> windows;
 
     PhoneReturn(android.util.SparseArray<TaskWindow> windows) { this.windows=windows; }
+
+    static int minimumHeight(Object info,float density) {
+        int px=getIntField(info,"minHeight");
+        return px>0 ? px : (int)Math.ceil(Math.max(250,getIntField(info,"defaultMinSize"))*density);
+    }
     private final ThreadLocal<Closing> finishing=new ThreadLocal<>();
     private record Closing(Object transition,Object token,SurfaceControl surface,
                            SurfaceControl.Transaction finish,Rect source,Rect target,float density,
@@ -235,7 +240,7 @@ final class PhoneReturn extends BroadcastReceiver {
             if (goal==null || windows.size()!=1 || offer.peer()!=windows.keyAt(0)) return null;
             Rect other=windows.valueAt(0).phoneHomePeer();
             if (other==null) return null;
-            goal=goal.beside(area.height(),offer.peer(),other.top,other.bottom);
+            goal=goal.beside(area.height(),offer.peer(),other.top,other.bottom,minimumHeight(task,goal.density()));
         }
         if (!offer.matches(goal)) return null;
         Object token=getObjectField(state,"mToken"),transition=getObjectField(controller,"mTransition");

@@ -79,15 +79,75 @@ public class HostProfileTest {
 
     @Test public void homeSpringKeepsBothTitlesReachableAfterResize() {
         var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
-        assertEquals(493,a.beside(2160,9,343,1818).top());
-        assertEquals(343,a.beside(2160,9,493,1300).top());
-        assertNull(a.beside(2160,9,-1,600));
+        assertEquals(493,a.beside(2160,9,343,1818,625).top());
+        assertEquals(643,a.beside(2160,9,493,1300,625).top());
+        assertNull(a.beside(2160,9,-1,600,625));
         for (int top=0;top<=1560;top++) {
-            var b=a.beside(2160,9,top,top+600);
-            assertTrue(Math.abs(b.top()-top)>=150);
+            var b=a.beside(2160,9,top,top+600,625);
+            assertTrue(b.top()>=top+150 && b.bottom()>=top+600+150 ||
+                    b.top()<=top-150 && b.bottom()<=top+600-150);
             assertTrue(b.top()>=80 && b.bottom()<=2080);
-            assertEquals(1475,b.bottom()-b.top());
+            assertTrue(b.bottom()-b.top()>=778 && b.bottom()-b.top()<=1475);
         }
+    }
+
+    @Test public void delayedOutsideReceiptCanOnlyCorrectOneCompletedTitleTap() {
+        var pair=new HostProfile.TitleOrder();
+        pair.begin(7,100);
+        assertFalse(pair.loss(7,103));
+        pair.tap(7,100);
+        assertFalse(pair.loss(8,105));
+        assertTrue(pair.loss(7,149));
+        assertFalse(pair.loss(7,149));
+        pair.begin(7,150);
+        pair.tap(7,150);
+        assertFalse(pair.loss(7,200));
+    }
+
+    @Test public void outsideDismissNewGripAndMismatchedUpCancelTheCorrection() {
+        var pair=new HostProfile.TitleOrder();
+        pair.begin(7,100);
+        pair.tap(7,101);
+        assertFalse(pair.loss(7,104));
+        pair.tap(7,100);
+        pair.cancel(7);
+        assertFalse(pair.loss(7,105));
+        pair.begin(7,110);
+        pair.tap(7,110);
+        pair.begin(8,119);
+        assertFalse(pair.loss(7,122));
+        pair.tap(8,119);
+        pair.cancel(7);
+        assertTrue(pair.loss(8,139));
+        pair.begin(7,145);
+        pair.tap(7,145);
+        pair.begin(-1,0);
+        assertFalse(pair.loss(7,148));
+    }
+
+    @Test public void smallSystemWindowRemainsReachableInBothOrders() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        var goal=a.beside(2160,9,575,1655,625);
+        assertEquals(new HostProfile.PhoneLanding(151,725,929,2080,2.5f,9),goal);
+        assertEquals(343,a.beside(2160,9,493,1968,625).top());
+        assertEquals(275,a.beside(2160,9,600,1900,625).top());
+    }
+
+    @Test public void cascadeHonorsMinimumAndExposesOppositeEdgesAtAllNormalSizes() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        assertNull(a.beside(2160,9,575,1655,1476));
+        var tight=a.beside(2160,9,575,1655,1400);
+        assertEquals(80,tight.top());
+        assertEquals(1505,tight.bottom());
+        for (int height:new int[]{625,778,1080,1355,1475,1625})
+            for (int y=80;y<=2080-height;y++) {
+                var b=a.beside(2160,9,y,y+height,625);
+                assertNotNull(b);
+                assertTrue(b.top()>=80 && b.bottom()<=2080);
+                assertTrue(b.bottom()-b.top()>=778 && b.bottom()-b.top()<=1475);
+                assertTrue(b.top()>=y+150 && b.bottom()>=y+height+150 ||
+                        b.top()<=y-150 && b.bottom()<=y+height-150);
+            }
     }
 
     @Test public void shellMustConfirmTheSamePeerEvenAtTheSameCoordinates() {
@@ -98,14 +158,14 @@ public class HostProfileTest {
         assertNull(t.take(c,2));
         t.offer(c,3,4,7,151,343,929,1818,9);
         var offer=t.take(c,5);
-        assertTrue(offer.matches(a.beside(2160,9,493,1968)));
+        assertTrue(offer.matches(a.beside(2160,9,493,1968,625)));
         assertFalse(offer.matches(a));
-        assertFalse(offer.matches(a.beside(2160,10,493,1968)));
-        assertFalse(offer.matches(a.beside(2160,9,343,1818)));
+        assertFalse(offer.matches(a.beside(2160,10,493,1968,625)));
+        assertFalse(offer.matches(a.beside(2160,9,343,1818,625)));
     }
 
     @Test public void cascadedReturnOnlyMatchesTheNewTaskAtItsOffset() {
-        int top=HostProfile.cascade(2160,1475,343,1818,2.5f);
+        int top=HostProfile.cascade(2160,1475,343,1818,2.5f,778).top();
         assertEquals(493,top);
         var hint=new HostProfile.ReturnHint();
         hint.receive(10,11,2,151,top,929,top+1475);
@@ -290,11 +350,11 @@ public class HostProfileTest {
     }
 
     @Test public void cascadeLeavesAnExposedHandleAndKeepsNavigationClear() {
-        assertEquals(493,HostProfile.cascade(2160,1475,343,1818,2.5f));
-        assertEquals(80,HostProfile.cascade(2160,1475,575,1655,2.5f));
-        assertEquals(342,HostProfile.cascade(2160,1475,-1,1818,2.5f));
+        assertEquals(493,HostProfile.cascade(2160,1475,343,1818,2.5f,778).top());
+        assertEquals(725,HostProfile.cascade(2160,1475,575,1655,2.5f,778).top());
+        assertEquals(343,HostProfile.cascade(2160,1475,-1,1818,2.5f,778).top());
         for (int y=0;y<=685;y++) {
-            int pos=HostProfile.cascade(2160,1475,y,y+1475,2.5f);
+            int pos=HostProfile.cascade(2160,1475,y,y+1475,2.5f,778).top();
             assertTrue(pos>=80 && pos<=605 && Math.abs(pos-y)>=150);
         }
     }

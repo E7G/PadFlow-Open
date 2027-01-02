@@ -224,8 +224,50 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     SurfaceControl layerTask() { return task; }
 
-    private Object phonePair;
+    private HostProfile.TitleOrder phonePair;
     private int phoneFocusEpoch;
+
+    // An outside app touch and the next caption touch reach WM along
+    // different paths. Shell's last isFocused bit may predate both.
+    private TaskWindow phoneFront() {
+        if (phonePair==null || group.size()!=2 || group.get(currentInfo.taskId)!=this ||
+                locked() || context.getDisplay().getRotation()!=android.view.Surface.ROTATION_0) return null;
+        try {
+            Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+            Object root=callMethod(atm,"getFocusedRootTaskInfo");
+            if (root==null || getIntField(root,"displayId")!=0 || getIntField(root,"userId")!=0 ||
+                    !(boolean)callMethod(root,"isFreeform") || !getBooleanField(root,"isVisible") ||
+                    (boolean)callMethod(root,"hasParentTask")) return null;
+            TaskWindow front=group.get(getIntField(root,"taskId"));
+            if (front==null || front.phonePair!=phonePair || !front.token.equals(getObjectField(root,"token")))
+                return null;
+            return front;
+        } catch (RuntimeException | LinkageError unavailable) { return null; }
+    }
+
+    // Only a completed tap that skipped reorder at DOWN can do this.
+    // Do not add a focus query to title moves, or replay an issued reorder.
+    private boolean correctTitleTap() {
+        if (phonePair==null || !phonePair.loss(currentInfo.taskId,SystemClock.uptimeMillis())) return false;
+        try {
+            TaskWindow front=phoneFront();
+            if (front==null || phoneHomePeer(true)==null) return false;
+            if (front==this) return true;
+            if (front.phoneHomePeer()==null) return false;
+            reorderPhone();
+            android.util.Log.d("PadFlowSwipe","paired title focus corrected");
+            return true;
+        } catch (Throwable failure) {
+            ShellEntry.report(failure);
+            return false;
+        }
+    }
+
+    private void reorderPhone() {
+        Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
+        callMethod(wct,"reorder",token,true);
+        callMethod(organizer,"applyTransaction",wct);
+    }
 
     Rect phoneHomePeer() { return phoneHomePeer(false); }
 
@@ -264,7 +306,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                     try (SurfaceControl.Transaction tx=new SurfaceControl.Transaction()) {
                         tx.setLayer(old.task,r.rank()).setLayer(task,front.rank()).apply();
                     }
-                    if (!refocus) phonePair=old.phonePair=new Object();
+                    if (!refocus) phonePair=old.phonePair=new HostProfile.TitleOrder();
                     android.util.Log.d("PadFlowSwipe",refocus ? "paired focus order" : "paired surface order");
                     return;
                 }
@@ -349,7 +391,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             clearLayoutPress();
             m.discardHeldTap();
             captionAfterDrop=false;
-            hideCaption();
+            if (menu==null || menu.closing() || !correctTitleTap()) hideCaption();
             titleStart.clear();
             if (source==header && header!=null && (directTouch || titleDrop.waiting())) {
                 // A preview grab can precede the notification OPEN focus
@@ -1685,11 +1727,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private OpenFocus.Dispatch focus(boolean titleFinger,boolean headerDown,boolean fingerTab) {
         if (getBooleanField(currentInfo,"isFocused")) return null;
         if (ShellEntry.phone()) {
-            if (!locked() && liveVisibleTask()!=null && !(boolean)callMethod(currentInfo,"hasParentTask")) {
-                Object wct=newInstance(findClass("android.window.WindowContainerTransaction",null));
-                callMethod(wct,"reorder",token,true);
-                callMethod(organizer,"applyTransaction",wct);
-            }
+            if (!locked() && liveVisibleTask()!=null && !(boolean)callMethod(currentInfo,"hasParentTask"))
+                reorderPhone();
             return null;
         }
         if (fingerTab && headerDown && titleFinger && hasTab()) {
@@ -2868,6 +2907,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     private void hideCaption() {
         if (menu==null) return;
+        if (phonePair!=null) phonePair.cancel(currentInfo.taskId);
         CaptionMenu old=menu;
         menu=null;
         old.release();
@@ -3865,6 +3905,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         try {
             CornerTicket.Press first=CornerTicket.Press.NONE;
             if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                if (phonePair!=null) phonePair.begin(-1,0);
                 if (!nativeContact && coverQueued && rotation==coverRotation && view==header &&
                         e.getPointerCount()==1 && e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
                         e.getToolType(0)==MotionEvent.TOOL_TYPE_FINGER && (e.getFlags()&3)==0)
@@ -3914,8 +3955,13 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 if (borrowedDrag!=null) {
                     ShellEntry.liftPhase(50);
                     miniGrab.begin(e.getEventTimeNanos(),context.getDisplay().getRefreshRate());
-                } else order=focus(titleFinger,view==header && startGrip==Motion.Grip.MOVE,
-                        (e.getFlags()&3)==0);
+                } else {
+                    if (phonePair!=null && view==header && startGrip==Motion.Grip.MOVE &&
+                            getBooleanField(currentInfo,"isFocused") && m.mode==Motion.Mode.NORMAL)
+                        phonePair.begin(currentInfo.taskId,e.getDownTime());
+                    order=focus(titleFinger,view==header && startGrip==Motion.Grip.MOVE,
+                            (e.getFlags()&3)==0);
+                }
                 if (m.animating() && startGrip!=Motion.Grip.MOVE &&
                         (!m.canRegrab(startGrip) || (startGrip==Motion.Grip.BAR &&
                                 (viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE))))
@@ -4080,6 +4126,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                             request();
                         }
                         return false;
+                    }
+                    if (phonePair!=null && view==header) {
+                        phonePair.tap(currentInfo.taskId,e.getDownTime());
+                        if (!lastFocused) correctTitleTap();
                     }
                     return true;
                 }

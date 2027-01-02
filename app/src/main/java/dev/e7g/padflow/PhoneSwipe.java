@@ -203,7 +203,9 @@ final class PhoneSwipe {
         Object cfg=getObjectField(getObjectField(peer,"configuration"),"windowConfiguration");
         if (!(boolean)callMethod(cfg,"isAlwaysOnTop")) return null;
         Rect other=(Rect)callMethod(cfg,"getBounds");
-        return target.beside(area.height(),id,other.top,other.bottom);
+        Object info=getObjectField(apps[0],"taskInfo");
+        if (info==null || getIntField(info,"taskId")!=r.task) return null;
+        return target.beside(area.height(),id,other.top,other.bottom,PhoneReturn.minimumHeight(info,target.density()));
     }
 
     // On chiron HOME uses RectFSpringAnim, not the duration-based AnimatorSet.
@@ -460,8 +462,16 @@ final class PhoneSwipe {
             int w=DockCrop.taskWidth(area.width(),d),h=DockCrop.taskHeight(area.height(),d);
             int left=area.centerX()-w/2,top=area.centerY()-h/2;
             if (peer!=null) {
-                // Leave the earlier title reachable even with equal launch sizes.
-                top=area.top+HostProfile.cascade(area.height(),h,peer.top-area.top,peer.bottom-area.top,d);
+                int minimum=h;
+                try {
+                    Object running=callMethod(getObjectField(r.handler,"mGestureState"),"getRunningTask");
+                    Object info=running==null ? null : getObjectField(running,"mTopTask");
+                    if (info!=null && getIntField(info,"taskId")==r.task)
+                        minimum=Math.max(w,PhoneReturn.minimumHeight(info,d));
+                } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                var span=HostProfile.cascade(area.height(),h,peer.top-area.top,peer.bottom-area.top,d,minimum);
+                top=area.top+span.top();
+                h=span.bottom()-span.top();
             }
             Rect target=new Rect(left,top,left+w,top+h);
             ActivityOptions options=ActivityOptions.makeBasic().setLaunchDisplayId(0).setLaunchBounds(target);

@@ -67,14 +67,28 @@ final class HostProfile {
         return mode==1 && !parent && start>=0 && start<=3 && start==end && end==rotation;
     }
 
-    static int cascade(int screen,int height,int top,int bottom,float density) {
-        int center=(screen-height)/2;
-        int margin=Math.round(32*density);
-        if (top<0 || bottom<=top || bottom>screen || center<=margin) return center;
-        int gap=Math.round(60*density);
-        int limit=screen-height-margin;
-        if (top+gap<=limit) return Math.min(limit,Math.max(center,top+gap));
-        return Math.max(margin,Math.min(center,bottom-height-gap));
+    record PhoneSpan(int top,int bottom) {}
+
+    // Both edges must move in the same direction. Comparing titles alone
+    // lets the larger task completely swallow the smaller one on refocus.
+    static PhoneSpan cascade(int screen,int height,int top,int bottom,float density,int minimum) {
+        int center=screen/2-height/2,margin=Math.round(32*density);
+        if (top<0 || bottom<=top || bottom>screen || center<=margin)
+            return new PhoneSpan(center,center+height);
+        int gap=Math.round(60*density),end=screen-margin;
+        int below=Math.max(center,Math.max(top+gap,bottom+gap-height));
+        if (below+height<=end) return new PhoneSpan(below,below+height);
+        int above=Math.min(center,Math.min(top-gap,bottom-gap-height));
+        if (above>=margin) return new PhoneSpan(above,above+height);
+        // Only shorten the arriving task if neither full-size order fits.
+        // Prefer the older title to a bottom strip. Never shrink the peer.
+        if (bottom+gap<=end && end-below>=minimum) return new PhoneSpan(below,end);
+        if (top-gap>=margin && bottom-gap-margin>=minimum)
+            return new PhoneSpan(margin,bottom-gap);
+        // Oversized peer or restrictive app minimum: preserve launch size
+        // and leave as much as possible of the older window accessible.
+        int y=end-height-top>=bottom-margin-height ? end-height : margin;
+        return new PhoneSpan(y,y+height);
     }
 
     static boolean phoneTarget(boolean early,String target) {
@@ -92,16 +106,12 @@ final class HostProfile {
             int x=width/2-w/2,y=height/2-h/2;
             return new PhoneLanding(x,y,x+w,y+h,density,-1);
         }
-        // Keep the existing title reachable without moving the older task.
-        // Use the actual top, not bottom minus the new height after a resize.
-        PhoneLanding beside(int screen,int task,int otherTop,int otherBottom) {
+        PhoneLanding beside(int screen,int task,int otherTop,int otherBottom,int minimum) {
             if (task<0 || peer>=0 || otherTop<0 || otherBottom<=otherTop || otherBottom>screen) return null;
-            int gap=Math.round(60*density),margin=Math.round(32*density);
-            int y=top,h=bottom-top,limit=screen-margin-h;
-            if (Math.abs(top-otherTop)<gap)
-                y=otherTop+gap<=limit ? otherTop+gap : otherTop-gap;
-            if (y<margin || y>limit || Math.abs(y-otherTop)<gap) return null;
-            return new PhoneLanding(left,y,right,y+h,density,task);
+            if (minimum>bottom-top) return null;
+            var span=cascade(screen,bottom-top,otherTop,otherBottom,density,Math.max(minimum,right-left));
+            if (Math.abs(span.top-otherTop)<Math.round(60*density)) return null;
+            return new PhoneLanding(left,span.top,right,span.bottom,density,task);
         }
         float radius(float w,float h) {
             if (!(w>0 && h>0 && Float.isFinite(w) && Float.isFinite(h))) return 0;
@@ -122,6 +132,30 @@ final class HostProfile {
         // Quickstep can return to its fixed upright Home during the gesture,
         // including from reverse portrait (same dimensions, different axes).
         return from>=0 && from<=3 && (from==home || home==0);
+    }
+
+    // Android 15 delays an outside freeform press by 50 ms. An earlier
+    // receipt may win AFTER a newer title tap. Never wait on the tap or
+    // retry an order: only a skipped one gets a single correction.
+    static final class TitleOrder {
+        private int owner=-1;
+        private long down;
+        private boolean tapped;
+
+        void begin(int id,long time) {
+            owner=id;
+            down=time;
+            tapped=false;
+        }
+        void cancel(int id) { if (owner==id) owner=-1; }
+        void tap(int id,long time) {
+            if (owner==id && down==time) tapped=true;
+        }
+        boolean loss(int id,long now) {
+            if (owner<0 || owner!=id || !tapped) return false;
+            owner=-1;
+            return now>=down && now-down<50;
+        }
     }
 
     static final class HomeRaise {
