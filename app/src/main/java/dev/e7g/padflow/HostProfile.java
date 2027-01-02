@@ -424,6 +424,17 @@ final class HostProfile {
         static float previewOffset(float start,float before,float after,int length) {
             return Math.max(0,Math.min(length*(1-after),start+(before-after)*length*.5f));
         }
+        // Once width stops shrinking, keeping the native center makes
+        // both edges climb together, then reverse on the way to Home.
+        // Give back part of the extra half-height, approaching the screen
+        // midpoint without passing it or moving past the native top.
+        static float previewTop(float y,float before,float after,int height) {
+            float projected=previewOffset(y,before,after,height);
+            float room=height*(1-after)*.5f-projected;
+            float extra=y-projected;
+            if (after<=before || room<=0 || extra<=0) return projected;
+            return projected+room*extra/(room+extra);
+        }
         // The first dynamic-animation tick writes its initial value. When
         // that exact preview was submitted earlier, use up to one 60 Hz
         // interval of its age. Keep the same end time, even after a stall.

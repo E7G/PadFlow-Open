@@ -264,6 +264,44 @@ public class HostProfileTest {
         assertEquals(0,a.previewScale(1080,2160,.61f,.61f,-450,0),0);
     }
 
+    @Test public void previewTopPreservesTheNativePathUntilTheWidthFloor() {
+        for (float s:new float[]{1,.96f,.8f,778/1080f}) {
+            for (float y:new float[]{0,100,260,330,600}) {
+                assertEquals(HostProfile.PhoneLanding.previewOffset(y,s,s,2160),
+                        HostProfile.PhoneLanding.previewTop(y,s,s,2160),0);
+            }
+        }
+    }
+
+    @Test public void previewTopNeverOverrunsTheSourceOrCrossesCenter() {
+        for (float scale:new float[]{.6f,778/1080f,.91f}) {
+            float mid=1080*(1-scale);
+            for (float nativeScale=.4f;nativeScale<scale;nativeScale+=.01f) {
+                for (float y=0;y<=2160*(1-nativeScale);y+=7) {
+                    float centerAligned=HostProfile.PhoneLanding.previewOffset(y,nativeScale,scale,2160);
+                    float t=HostProfile.PhoneLanding.previewTop(y,nativeScale,scale,2160);
+                    assertTrue(t>=centerAligned && t<=y+.001f && t<=2*mid+.001f);
+                    if (centerAligned>=mid) assertEquals(centerAligned,t,0);
+                    else assertTrue(t<=mid+.001f);
+                }
+            }
+        }
+    }
+
+    @Test public void previewTopCanReverseWithoutCarryingAnEarlierSample() {
+        float floor=778/1080f;
+        float first=HostProfile.PhoneLanding.previewTop(270,floor,floor,2160);
+        float under=HostProfile.PhoneLanding.previewTop(270,Math.nextDown(floor),floor,2160);
+        assertEquals(first,under,.001f);
+        // At the same projected y, a larger scale deficit allows more
+        // compensation. Retracting must not keep that correction.
+        float a=HostProfile.PhoneLanding.previewTop(275,floor-30/1080f,floor,2160);
+        float b=HostProfile.PhoneLanding.previewTop(365,floor-120/1080f,floor,2160);
+        assertTrue(245<a && a<b && b<302);
+        assertEquals(a,HostProfile.PhoneLanding.previewTop(275,floor-30/1080f,floor,2160),0);
+        assertEquals(first,HostProfile.PhoneLanding.previewTop(270,floor,floor,2160),0);
+    }
+
     @Test public void portraitPreviewPreservesLiveCardButNeverAnAdjacentTask() {
         var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
         assertTrue(a.preview(1080,2160,325,314,1051,1765));

@@ -230,7 +230,7 @@ final class PhoneSwipe {
                     float scale=previewGoal.previewScale(w,h,sx,sy,x,y);
                     if (scale==0) return;
                     float l=HostProfile.PhoneLanding.previewOffset(x,sx,scale,w);
-                    float t=HostProfile.PhoneLanding.previewOffset(y,sy,scale,h);
+                    float t=HostProfile.PhoneLanding.previewTop(y,sy,scale,h);
                     long frame=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
                     float f=lead.fraction(frame,w,h,l,t,scale,true);
                     if (f<1) {
