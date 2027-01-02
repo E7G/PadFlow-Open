@@ -5167,7 +5167,38 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // travels in the WCT. Never close, apply or retain Shell's transaction.
     private final class PhoneGrowth implements Runnable,Choreographer.VsyncCallback {
         RunningTaskInfo layout;
+        HostProfile.GrowthWait waitForReply;
+        boolean deferred;
         boolean queued,translated;
+
+        // Only the slow path reads Shell's queue again. A nonempty queue
+        // alone is not proof that it still owns this task's resize.
+        boolean deferTimeout() {
+            if (deferred || waitForReply==null || closed || pending.isEmpty() ||
+                    !task.isValid() || !lastFocused || header==null || footer==null ||
+                    viewport.adjusted || imeCrop!=0 || slots.keyboardTop()!=Integer.MAX_VALUE ||
+                    (layout!=null && layout!=currentInfo)) return false;
+            try {
+                Object queue=getObjectField(decor,"mSyncQueue");
+                if (queue==null || !(getObjectField(queue,"mQueue") instanceof java.util.List<?> list) ||
+                        !(getObjectField(queue,"mOnReplyTimeout") instanceof Runnable alarm) ||
+                        !(getObjectField(getObjectField(queue,"mMainExecutor"),"mHandler") instanceof Handler owner) ||
+                        owner.getLooper()!=Looper.myLooper()) return false;
+                boolean armed=owner.hasCallbacks(alarm);
+                long until;
+                synchronized (list) {
+                    Object active=getObjectField(queue,"mInFlight");
+                    if (active==null || list.isEmpty() ||
+                            !(getObjectField(queue,"mRunnables") instanceof java.util.List<?> callbacks)) return false;
+                    until=waitForReply.deadline(SystemClock.uptimeMillis(),active,list.get(0),
+                            getObjectField(active,"mWCT"),callbacks,armed);
+                }
+                deferred=until!=0 && handler.postAtTime(timeout,until);
+                return deferred;
+            } catch (RuntimeException | LinkageError unsupported) {
+                return false;
+            }
+        }
 
         void preview() {
             if (!queued) {
@@ -5226,17 +5257,26 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
         @Override public void run() {
             if (growth!=this) return;
+            HostProfile.GrowthWait wait=waitForReply;
             cancelGrowth();
-            if (layout==null || layout!=currentInfo || closed || pending.isEmpty()) return;
+            if (closed || pending.isEmpty()) return;
+            if (layout==null || layout!=currentInfo) {
+                // Reply before task info: don't leave the ordinary layout
+                // recovery waiting for the queue's entire timeout.
+                if (deferred && wait!=null)
+                    handler.postAtTime(timeout,wait.layoutDeadline(SystemClock.uptimeMillis()));
+                return;
+            }
             try {
                 if (!update(layout)) detach.run();
             } catch (Throwable failure) { fail(failure); }
         }
     }
 
-    // Don't let a second, shorter timer release the old buffer before
-    // Shell replies. Keep the ordinary layout watchdog for a missing reply.
+    // Releasing an in-flight projection here would paint the old buffer
+    // at native size while Shell is still waiting for the new draw.
     private void layoutTimeout() {
+        if (growth!=null && growth.deferTimeout()) return;
         if (growth!=null && growth.layout!=null && growth.layout==currentInfo) growth.run();
         else recover();
     }
@@ -5244,6 +5284,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private void cancelGrowth() {
         if (growth!=null) {
             handler.removeCallbacks(growth);
+            if (growth.deferred) handler.removeCallbacks(timeout);
+            growth.waitForReply=null;
             if (growth.queued) clock.removeVsyncCallback(growth);
         }
         growth=null;
@@ -5286,6 +5328,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 sent=true;
                 callMethod(queue,"queue",wct);
                 callMethod(queue,"runInSync",cb);
+                next.waitForReply=new HostProfile.GrowthWait(wct,cb,SystemClock.uptimeMillis());
             }
         } catch (RuntimeException | LinkageError unsupported) {
             cancelGrowth();

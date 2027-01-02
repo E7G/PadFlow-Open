@@ -30,6 +30,33 @@ final class HostProfile {
                 Math.abs(w*sx-width)<=.5f && Math.abs(h*sy-height)<=.5f;
     }
 
+    // A15 SyncTransactionQueue has a 5300 ms fallback of its own. Keep
+    // one absolute deadline; never renew it when another WCT arrives.
+    static final class GrowthWait {
+        private final Object request,callback;
+        private final long until;
+        private boolean checked;
+
+        GrowthWait(Object request,Object callback,long sent) {
+            this.request=request;
+            this.callback=callback;
+            until=sent+5300;
+        }
+
+        long layoutDeadline(long now) { return Math.min(until,now+750); }
+
+        long deadline(long now,Object active,Object head,Object wct,
+                      java.util.List<?> callbacks,boolean armed) {
+            if (checked) return 0;
+            checked=true;
+            if (!armed || now>=until || active==null || active!=head ||
+                    wct!=request || request==null || callback==null || callbacks==null) return 0;
+            for (int i=0;i<callbacks.size();i++)
+                if (callbacks.get(i)==callback) return until;
+            return 0;
+        }
+    }
+
     // Validate the A15 layout before hiding any control. A different
     // caption must keep all of its original affordances.
     static boolean phoneButton(int index,String name) {

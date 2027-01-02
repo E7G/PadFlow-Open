@@ -4,6 +4,41 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void growthSurvivesTheLayoutTimerOnlyWhileShellOwnsTheSameRequest() {
+        Object request=new Object(),flight=new Object(),callback=new Object();
+        var callbacks=java.util.Arrays.asList(new Object(),callback);
+        var wait=new HostProfile.GrowthWait(request,callback,12000);
+        assertEquals(17300,wait.deadline(12750,flight,flight,request,callbacks,true));
+        // An early reply without configuration gets just the normal layout
+        // allowance, never another full Shell deadline.
+        assertEquals(13855,wait.layoutDeadline(13105));
+        assertEquals(17300,wait.layoutDeadline(17200));
+        assertEquals(0,wait.deadline(14000,flight,flight,request,callbacks,true));
+    }
+
+    @Test public void growthNeverBorrowsAnotherSyncOrExtendsADeadQueue() {
+        // Structural equality is insufficient; the proxy must not be
+        // queried via equals() while the queue lock is held.
+        Object flight=new String("flight"),request=new String("request");
+        Object callback=new Object(){
+            @Override public boolean equals(Object other) { throw new AssertionError(); }
+            @Override public int hashCode() { return 1; }
+        };
+        var callbacks=java.util.Collections.singletonList(callback);
+        java.util.function.Supplier<HostProfile.GrowthWait> fresh=
+                ()->new HostProfile.GrowthWait(request,callback,1000);
+        assertEquals(0,fresh.get().deadline(6300,flight,flight,request,callbacks,true));
+        assertEquals(0,fresh.get().deadline(1750,null,flight,request,callbacks,true));
+        assertEquals(0,fresh.get().deadline(1750,flight,new String("flight"),request,callbacks,true));
+        assertEquals(0,fresh.get().deadline(1750,flight,flight,new String("request"),callbacks,true));
+        assertEquals(0,fresh.get().deadline(1750,flight,flight,request,null,true));
+        assertEquals(0,fresh.get().deadline(1750,flight,flight,request,
+                java.util.Collections.singletonList(new Object()),true));
+        var disarmed=fresh.get();
+        assertEquals(0,disarmed.deadline(1750,flight,flight,request,callbacks,false));
+        assertEquals(0,disarmed.deadline(2200,flight,flight,request,callbacks,true));
+    }
+
     @Test public void growingCornersMatchTheSubmittedScaleAndStayAnchored() {
         assertTrue(HostProfile.cornerGrowth(261,575,558,1080,261,575,650,1250,650f/558,1250f/1080));
         assertTrue(HostProfile.cornerGrowth(361,575,550,1100,261,575,650,1300,650f/550,1300f/1100));
