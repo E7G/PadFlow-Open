@@ -16,6 +16,20 @@ final class HostProfile {
         return chiron(android.os.Build.VERSION.SDK_INT,android.os.Build.DEVICE);
     }
 
+    // On Android 15 the corner resize WCT must carry bounds only. The
+    // resize cover already has a layout-only path that needs no draw fence.
+    static boolean watchResizeDraw(int sdk,boolean resizing) {
+        return sdk==37 && resizing;
+    }
+
+    // Keep the old projection only on growth: a smaller crop could clip it.
+    static boolean cornerGrowth(int left,int top,int w,int h,int x,int y,int width,int height,
+                                float sx,float sy) {
+        return w>0 && h>0 && y==top && (x==left || x+width==left+w) &&
+                width>=w && height>=h && (width>w || height>h) &&
+                Math.abs(w*sx-width)<=.5f && Math.abs(h*sy-height)<=.5f;
+    }
+
     // Validate the A15 layout before hiding any control. A different
     // caption must keep all of its original affordances.
     static boolean phoneButton(int index,String name) {

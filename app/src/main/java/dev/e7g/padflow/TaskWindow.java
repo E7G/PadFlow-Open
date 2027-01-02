@@ -52,6 +52,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     private boolean captionAfterDrop;
     private boolean acceptResizePress;
     private ResizePress resizePress;
+    private PhoneGrowth growth;
     private SideLanding.Press slidePress;
     private static int slideContacts;
     private long dismissedDown=-1;
@@ -568,6 +569,14 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // transition, an unrelated relayout, or a position-only commit.
         boolean resizeAck=header!=null && r==rotation && !entry.active() &&
                 pending.equals(next) && (bounds.width()!=next.width() || bounds.height()!=next.height());
+        // Keep the existing projected grips and real press tracker until the
+        // matching Shell reply. A different layout goes through immediately.
+        if (resizeAck && growth!=null && focused && ox==0 && oy==0 &&
+                slots.keyboardTop()==Integer.MAX_VALUE && stable.left==m.left && stable.top==m.top &&
+                stable.right==m.right && stable.bottom==m.bottom) {
+            growth.layout=info;
+            return true;
+        }
         ResizePress held=resizeAck && focused && ox==0 && oy==0 ? resizePress : null;
         SideLanding.Press arriving=slidePress!=null && r==rotation && ox==0 && oy==0 &&
                 pending.equals(next) && pending.equals(slideTo) && bounds.equals(slideFrom) &&
@@ -5113,6 +5122,90 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         } else recover();
     }
 
+    // Android 15 Shell owns and applies the sync reply. No client transaction
+    // travels in the WCT. Never close, apply or retain Shell's transaction.
+    private final class PhoneGrowth implements Runnable {
+        RunningTaskInfo layout;
+
+        void ready(SurfaceControl.Transaction tx) {
+            if (Looper.myLooper()!=handler.getLooper() || growth!=this) return;
+            try {
+                if (!closed && !pending.isEmpty() && task.isValid() && lastFocused &&
+                        header!=null && footer!=null && !viewport.adjusted && imeCrop==0) {
+                    int w=pending.width(),h=pending.height();
+                    tx.setScale(task,1,1).setCrop(task,new Rect(0,0,w,h));
+                    TaskCurve.apply(tx,task,Math.round(18*m.density));
+                    header.followResize(footer,new GripProjection(),tx,w,1,h,1,true);
+                }
+            } catch (RuntimeException | LinkageError unsupported) {
+                ShellEntry.report(unsupported);
+            } finally {
+                // Leave the queue's lock and let Shell submit before layout.
+                handler.post(this);
+            }
+        }
+
+        @Override public void run() {
+            if (growth!=this) return;
+            cancelGrowth();
+            if (layout==null || layout!=currentInfo || closed || pending.isEmpty()) return;
+            try {
+                if (!update(layout)) detach.run();
+            } catch (Throwable failure) { fail(failure); }
+        }
+    }
+
+    private void cancelGrowth() {
+        if (growth!=null) handler.removeCallbacks(growth);
+        growth=null;
+    }
+
+    private boolean queueGrowth(Object wct) {
+        if (!ShellEntry.phone() || !acceptResizePress || !transformed || drawn!=Motion.Mode.NORMAL ||
+                veil.visible() || m.fit.active() || m.lift.factor!=1 || m.animating() ||
+                launchFrame!=null || entry.active() || !ValueAnimator.areAnimatorsEnabled() ||
+                !HostProfile.cornerGrowth(bounds.left,bounds.top,bounds.width(),bounds.height(),
+                        pending.left,pending.top,pending.width(),pending.height(),m.scaleX(),m.scale)) return false;
+        boolean sent=false;
+        try {
+            Object queue=getObjectField(decor,"mSyncQueue");
+            if (queue==null || !queue.getClass().getName().equals("com.android.wm.shell.common.SyncTransactionQueue") ||
+                    !(getObjectField(getObjectField(queue,"mMainExecutor"),"mHandler") instanceof Handler owner) ||
+                    owner.getLooper()!=handler.getLooper() || owner.getLooper()!=Looper.myLooper() ||
+                    !(getObjectField(queue,"mQueue") instanceof java.util.List<?> list)) return false;
+            Class<?> type=findClass(queue.getClass().getName()+"$TransactionRunnable",queue.getClass().getClassLoader());
+            findMethodExact(type,"runWithTransaction",SurfaceControl.Transaction.class);
+            findMethodExact(queue.getClass(),"queue",wct.getClass());
+            findMethodExact(queue.getClass(),"runInSync",type);
+            PhoneGrowth next=new PhoneGrowth();
+            Object cb=java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),new Class<?>[]{type},
+                    (proxy,method,args)->{
+                        switch (method.getName()) {
+                            case "equals": return args[0]==proxy;
+                            case "hashCode": return System.identityHashCode(proxy);
+                            case "toString": return "PadFlow.Resize";
+                            case "runWithTransaction":
+                                if (args[0] instanceof SurfaceControl.Transaction tx) next.ready(tx);
+                        }
+                        return null;
+                    });
+            synchronized (list) {
+                if (!list.isEmpty() || getObjectField(queue,"mInFlight")!=null ||
+                        !handler.postDelayed(next,350)) return false;
+                growth=next;
+                // Never retry an ambiguous submission. Existing bounds timeout
+                // recovers a lost layout independently of the reply watchdog.
+                sent=true;
+                callMethod(queue,"queue",wct);
+                callMethod(queue,"runInSync",cb);
+            }
+        } catch (RuntimeException | LinkageError unsupported) {
+            cancelGrowth();
+            ShellEntry.report(unsupported);
+        }
+        return sent;
+    }
+
     private void finish(Motion.Action action) {
         finish(action,false);
     }
@@ -5195,7 +5288,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             acceptResizePress=resize && lastFocused && source==null && m.mode==Motion.Mode.NORMAL &&
                     slots.keyboardTop()==Integer.MAX_VALUE;
             if (batch!=null) return;
-            try (SurfaceControl.Transaction draw=resize ? veil.watch(handler,this::request) : null) {
+            if (resize && queueGrowth(wct)) return;
+            boolean watch=HostProfile.watchResizeDraw(android.os.Build.VERSION.SDK_INT,resize);
+            try (SurfaceControl.Transaction draw=watch ? veil.watch(handler,this::request) : null) {
                 if (draw!=null) {
                     try { callMethod(wct,"setBoundsChangeTransaction",token,draw); }
                     catch (RuntimeException | LinkageError unsupported) { veil.interruptDraw(); }
@@ -5316,6 +5411,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private void stopGesture() {
+        cancelGrowth();
         discardArrival();
         previewEvent("stop");
         clearFirstStep();

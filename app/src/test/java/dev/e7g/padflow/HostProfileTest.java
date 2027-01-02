@@ -4,6 +4,30 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void growingCornersMatchTheSubmittedScaleAndStayAnchored() {
+        assertTrue(HostProfile.cornerGrowth(261,575,558,1080,261,575,650,1250,650f/558,1250f/1080));
+        assertTrue(HostProfile.cornerGrowth(361,575,550,1100,261,575,650,1300,650f/550,1300f/1100));
+        assertTrue(HostProfile.cornerGrowth(261,575,550,1100,261,575,550,1250,1,1250.4f/1100));
+        assertTrue(HostProfile.cornerGrowth(261,575,550,1100,161,575,650,1100,649.6f/550,1));
+    }
+
+    @Test public void noProjectionForMixedShrinkOrUnrelatedBounds() {
+        assertFalse(HostProfile.cornerGrowth(261,575,650,1300,261,575,550,1100,550f/650,1100f/1300));
+        assertFalse(HostProfile.cornerGrowth(261,575,650,1300,261,575,700,1100,700f/650,1100f/1300));
+        assertFalse(HostProfile.cornerGrowth(261,575,550,1100,261,575,550,1100,1,1));
+        assertFalse(HostProfile.cornerGrowth(261,575,550,1100,211,575,650,1300,650f/550,1300f/1100));
+        assertFalse(HostProfile.cornerGrowth(261,575,550,1100,261,576,650,1300,650f/550,1300f/1100));
+        assertFalse(HostProfile.cornerGrowth(261,575,550,1100,261,575,650,1300,1,1));
+        assertFalse(HostProfile.cornerGrowth(261,575,550,1100,261,575,650,1300,Float.NaN,1300f/1100));
+    }
+
+    @Test public void onlyAndroid17ResizesMayAttachTheCoverReceipt() {
+        for (int sdk:new int[]{34,35,36,37,38}) {
+            assertFalse(HostProfile.watchResizeDraw(sdk,false));
+            assertEquals(sdk==37,HostProfile.watchResizeDraw(sdk,true));
+        }
+    }
+
     @Test public void pairedLandingUsesTheOriginalCenteredPreviewBeforeAvoidance() {
         var src=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
         for (int[] bounds:new int[][]{{925,2005},{575,1655},{343,1818}}) {
