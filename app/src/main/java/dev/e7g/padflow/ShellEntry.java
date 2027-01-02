@@ -245,6 +245,8 @@ public final class ShellEntry implements IXposedHookLoadPackage {
             catch (Throwable missing) { report(missing); }
             try { phoneShortcut(p.classLoader); }
             catch (Throwable missing) { report(missing); }
+            try { OverviewEntry.installPhoneCards(p.classLoader); }
+            catch (Throwable missing) { report(missing); }
             try { CaptionSplit.install(p.classLoader); }
             catch (Throwable missing) { report(missing); }
             return;

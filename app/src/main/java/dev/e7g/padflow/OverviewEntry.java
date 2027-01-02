@@ -366,6 +366,49 @@ final class OverviewEntry {
         });
     }
 
+    // Android 15 uses a one-argument load plan and plain GroupTask for
+    // single cards. Never change RecentTasksList or the running task.
+    static void installPhoneCards(ClassLoader loader) {
+        Class<?> grid=findClass(QUICK+"views.LauncherRecentsView",loader);
+        Class<?> group=findClass(QUICK+"util.GroupTask",loader);
+        java.util.function.ToIntFunction<Object> candidate=item->{
+            if (item==null || item.getClass()!=group || getObjectField(item,"task2")!=null ||
+                    getObjectField(item,"mSplitBounds")!=null) return -1;
+            Object task=getObjectField(item,"task1");
+            if (task==null) return -1;
+            Object key=getObjectField(task,"key");
+            if (key==null) return -1;
+            int mode=getIntField(key,"windowingMode");
+            if (mode!=5) return -1;
+            return OverviewGate.phoneCandidate(getIntField(key,"id"),getIntField(key,"userId"),
+                    mode,getIntField(key,"displayId"));
+        };
+        findAndHookMethod(QUICK+"views.RecentsView",loader,"applyLoadPlan",List.class,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!grid.isInstance(p.thisObject) || !(p.args[0] instanceof List<?> plan)) return;
+                View view=(View)p.thisObject;
+                if (view.getDisplay()==null || view.getDisplay().getDisplayId()!=0) return;
+                try {
+                    p.args[0]=OverviewGate.phoneCards(plan,candidate,OverviewEntry::phoneWindows);
+                } catch (RuntimeException | LinkageError unavailable) { ShellEntry.report(unavailable); }
+            }
+        });
+    }
+
+    private static java.util.Set<Integer> phoneWindows() {
+        Object atm=callStaticMethod(findClass("android.app.ActivityTaskManager",null),"getService");
+        if (!(callMethod(atm,"getAllRootTaskInfosOnDisplay",0) instanceof List<?> roots)) return null;
+        java.util.Set<Integer> ids=new java.util.HashSet<>();
+        for (Object root:roots) {
+            if (!getBooleanField(root,"isVisible") || !getBooleanField(root,"isRunning") ||
+                    getIntField(root,"displayId")!=0 || getIntField(root,"userId")!=0 ||
+                    (int)callMethod(root,"getWindowingMode")!=5 || (int)callMethod(root,"getActivityType")!=1 ||
+                    (boolean)callMethod(root,"hasParentTask")) continue;
+            ids.add(getIntField(root,"taskId"));
+        }
+        return ids;
+    }
+
     // clover: the Shell handler is offered *every* transition. Only
     // Quickstep knows whether the grid, rather than Home, owns the screen.
     private static void installOverview(ClassLoader loader) {

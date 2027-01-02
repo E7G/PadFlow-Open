@@ -219,6 +219,35 @@ final class OverviewGate {
         return mode==5 && (display==0 || display==-1);
     }
 
+    static int phoneCandidate(int id,int user,int mode,int display) {
+        return id>0 && user==0 && omitCard(mode,display) ? id : -1;
+    }
+
+    // A recent task may still be labelled freeform after it closed. Resolve
+    // live roots once, only if a standalone freeform card was actually found.
+    static <T> java.util.List<T> phoneCards(java.util.List<T> plan,
+            java.util.function.ToIntFunction<? super T> candidate,
+            java.util.function.Supplier<java.util.Set<Integer>> live) {
+        java.util.Set<Integer> ids=null;
+        java.util.ArrayList<T> copy=null;
+        for (int i=0;i<plan.size();i++) {
+            T group=plan.get(i);
+            int id=candidate.applyAsInt(group);
+            if (id>0) {
+                if (ids==null) {
+                    ids=live.get();
+                    if (ids==null || ids.isEmpty()) return plan;
+                }
+                if (ids.contains(id)) {
+                    if (copy==null) copy=new java.util.ArrayList<>(plan.subList(0,i));
+                    continue;
+                }
+            }
+            if (copy!=null) copy.add(group);
+        }
+        return copy==null ? plan : copy;
+    }
+
     static boolean shareSheet(String pkg,String cls) {
         if (pkg==null || cls==null) return false;
         return ("android".equals(pkg) || "com.android.intentresolver".equals(pkg) ||

@@ -360,6 +360,39 @@ public final class OverviewGateTest {
         }
     }
 
+    @Test public void phoneOnlyConsidersPrimaryUserFreeformKeys() {
+        assertEquals(12,OverviewGate.phoneCandidate(12,0,5,0));
+        assertEquals(12,OverviewGate.phoneCandidate(12,0,5,-1));
+        assertEquals(-1,OverviewGate.phoneCandidate(12,10,5,0));
+        assertEquals(-1,OverviewGate.phoneCandidate(12,0,5,1));
+        assertEquals(-1,OverviewGate.phoneCandidate(12,0,1,0));
+        assertEquals(-1,OverviewGate.phoneCandidate(0,0,5,0));
+    }
+
+    @Test public void phoneDoesNotScanRootsForNormalOrGroupedCards() {
+        var plan=java.util.List.of(-1,-1,0);
+        assertSame(plan,OverviewGate.phoneCards(plan,x->x,()->{throw new AssertionError();}));
+    }
+
+    @Test public void phoneUsesOneSnapshotAndKeepsHistoryAndOrder() {
+        var plan=java.util.List.of(-1,12,13,-1,15,0);
+        int[] calls={0};
+        var result=OverviewGate.phoneCards(plan,x->x,()->{
+            calls[0]++;
+            return java.util.Set.of(12,15);
+        });
+        assertEquals(1,calls[0]);
+        assertEquals(java.util.List.of(-1,13,-1,0),result);
+        assertEquals(java.util.List.of(-1,12,13,-1,15,0),plan);
+    }
+
+    @Test public void phonePreservesUnmatchedPlanAndAllowsLastCardToLeave() {
+        var plan=java.util.List.of(12);
+        assertSame(plan,OverviewGate.phoneCards(plan,x->x,()->null));
+        assertSame(plan,OverviewGate.phoneCards(plan,x->x,()->java.util.Set.of(13)));
+        assertTrue(OverviewGate.phoneCards(plan,x->x,()->java.util.Set.of(12)).isEmpty());
+    }
+
     @Test public void chooserNotArbitrarySystemWindows() {
         assertTrue(OverviewGate.shareSheet("com.android.intentresolver","a.ChooserActivityLauncher"));
         assertTrue(OverviewGate.shareSheet("android","a.ChooserActivity"));
