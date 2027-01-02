@@ -157,7 +157,8 @@ final class EdgeSlots {
         Motion front=normalPeer(back);
         if (front==null || front.slotUser!=back.slotUser || front.slotRotation!=back.slotRotation ||
                 front.stableFront==null || !front.stableFront.getAsBoolean() ||
-                !front.atHome() || !covered(back,back.x,back.y,front)) return false;
+                !front.atHome() || back.fit.keepPhoneHomes(back,front) ||
+                !covered(back,back.x,back.y,front)) return false;
         if (!front.planAround(back,restore) || covered(back,restore.x,restore.y,front)) return false;
         back.fit.rememberClamp(back);
         back.x=restore.x; back.y=restore.y;

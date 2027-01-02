@@ -10,6 +10,7 @@ final class RotationFit {
     private int rawX,rawY,rawW,rawH;
     private float fractionX,fractionY;
     private boolean anchored,autoMove;
+    private boolean phoneColumn;
     private int autoX,autoY;
 
     // Only an acknowledged automatic clamp may preserve the previous
@@ -51,6 +52,7 @@ final class RotationFit {
                 ((rawX==px && rawY==py) || (autoMove && autoX==px && autoY==py));
         autoMove=false;
         if (!same) anchored=false;
+        if (!same || px!=rawX || py!=rawY) phoneColumn=false;
         rawX=px; rawY=py; rawW=w; rawH=h;
         x=px; y=py;
         float roomX=r-l,roomY=b-t;
@@ -58,6 +60,7 @@ final class RotationFit {
             zoom=1; inset=0;
             return;
         }
+        phoneColumn=false;
         inset=inset(roomX,shortSide,old.density);
         // A round trip may pass through a layout with no horizontal
         // travel. Do not replace a user's fraction with its zero fallback.
@@ -80,6 +83,59 @@ final class RotationFit {
         // integer visual rectangle inside the same limits used by placement.
         x=Math.min(x,Math.round(r-inset)-Math.round(w*zoom));
         y=Math.min(y,Math.round(b)-Math.round(h*zoom));
+    }
+
+    // The portrait homes remain WM's source of truth. In landscape, derive
+    // every column from those same rectangles, never a half-rotated peer.
+    // Only change the fitted origin; leave the anchor and buffer untouched.
+    void spreadPhone(Motion m,int id,HostProfile.Footprint[] homes) {
+        if (m.fit!=this || !active() || !m.atHome() || m.mode!=Motion.Mode.NORMAL ||
+                m.displayWidth<=m.displayHeight || homes.length<2 || homes.length>3) return;
+        int screenW=Math.round(m.displayWidth),screenH=Math.round(m.displayHeight);
+        int start=Math.round(m.left+inset),end=Math.round(m.right-inset);
+        int before=0,total=0,rank=0;
+        HostProfile.Footprint own=null;
+        for (int i=0;i<homes.length;i++) {
+            var h=homes[i];
+            if (h==null || !h.valid(screenH,screenW)) return;
+            for (int j=0;j<i;j++) if (homes[j].id()==h.id()) return;
+            if (h.id()==id) own=h;
+        }
+        if (own==null || rawX!=own.left() || rawY!=own.top() ||
+                rawW!=own.right()-rawX || rawH!=own.bottom()-rawY) return;
+        for (var h:homes) {
+            int w=h.right()-h.left(),height=h.bottom()-h.top();
+            if (height<=m.bottom-m.top) return;
+            int span=Math.round(w*projection(m.right-m.left,m.bottom-m.top,w,height,inset));
+            if (span<=0) return;
+            total+=span;
+            int dx=h.left()+h.right()-own.left()-own.right();
+            if (dx<0 || (dx==0 && (h.top()<own.top() ||
+                    (h.top()==own.top() && h.id()<id)))) {
+                rank++;
+                before+=span;
+            }
+        }
+        int gap=Math.min(Math.round(20*m.density),(end-start-total)/(homes.length-1));
+        if (gap<Math.round(6*m.density)) return;
+        int origin=start+(end-start-total-gap*(homes.length-1))/2;
+        m.x=m.homeX=x=origin+before+rank*gap;
+        phoneColumn=true;
+    }
+
+    // A title can be behind its peer while the bottom strip is still
+    // reachable. Do not commit a new native origin merely for changing
+    // focus in landscape. A real clamp or a changed home still wins.
+    boolean keepPhoneHomes(Motion back,Motion front) {
+        if (back.fit!=this || !phoneColumn || !front.fit.phoneColumn ||
+                !returningToNative() || !front.fit.returningToNative() ||
+                !back.atHome() || !front.atHome() || back.displayHeight<=back.displayWidth) return false;
+        RotationFit other=front.fit;
+        int gap=Math.round(54*back.density);
+        int dx=rawX-other.rawX,dy=rawY-other.rawY;
+        int right=dx+rawW-other.rawW,bottom=dy+rawH-other.rawH;
+        return (dx>=gap && right>=gap) || (dx<=-gap && right<=-gap) ||
+                (dy>=gap && bottom>=gap) || (dy<=-gap && bottom<=-gap);
     }
 
     boolean active() { return zoom<1; }

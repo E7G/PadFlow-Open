@@ -271,6 +271,34 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     Rect phoneHomePeer() { return phoneHomePeer(false); }
 
+    private void spreadPhoneHomes(int id) {
+        int size=group.size();
+        if (size<2 || size>3 || group.get(id)!=this || slots.keyboardTop()!=Integer.MAX_VALUE) return;
+        var homes=new HostProfile.Footprint[size];
+        boolean grouped=phonePair!=null;
+        for (int i=0;i<size;i++) {
+            TaskWindow w=group.valueAt(i);
+            if (!w.raised || w.m.slotUser!=0 || w.slots!=slots ||
+                    !w.idle() || w.exiting || w.m.mode!=Motion.Mode.NORMAL || w.offsetX!=0 ||
+                    w.offsetY!=0 || w.viewport.adjusted || !getBooleanField(w.currentInfo,"isVisible")) return;
+            grouped&=w.phonePair==phonePair;
+            homes[i]=PhoneReturn.footprint(group.keyAt(i),w.bounds);
+        }
+        // A rotated TO_FRONT has no shared Home finish. Admit an exact
+        // portrait layout for projection only, never for focus or Z order.
+        if (!grouped) {
+            boolean matched=false;
+            for (int i=0;i<size && !matched;i++) {
+                int minimum=PhoneReturn.minimumHeight(group.valueAt(i).currentInfo,m.density);
+                matched=HostProfile.PhoneLanding.returned(Math.round(m.displayHeight),
+                        Math.round(m.displayWidth),m.density,minimum,homes[i],homes[(i+1)%size],
+                        size==3 ? homes[(i+2)%size] : null);
+            }
+            if (!matched) return;
+        }
+        m.fit.spreadPhone(m,id,homes);
+    }
+
     private Rect phoneHomePeer(boolean refocus) {
         if (!idle(refocus) || exiting || rotation!=0 || !raised || !m.atHome() || m.fit.active() ||
                 m.mode!=Motion.Mode.NORMAL || viewport.adjusted || (!refocus && menu!=null) || barTransition!=null ||
@@ -546,6 +574,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         m.sync(stable.left,stable.top,stable.right,stable.bottom,
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
                 getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
+        if ((r==1 || r==3) && m.fit.active() && ShellEntry.phone()) spreadPhoneHomes(info.taskId);
         if (!reuse || !m.atHome() || m.fit.active()) drawn=null;
         if (initial!=null && firstVisible && acceptLateHint && initial.deliver(info.taskId,
                 appearedAt,SystemClock.elapsedRealtime(),landing)) acceptLateHint=false;

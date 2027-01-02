@@ -136,6 +136,16 @@ final class HostProfile {
             if (Math.abs(span.top-otherTop)<Math.round(60*density)) return null;
             return new PhoneLanding(left,span.top,right,span.bottom,density,task);
         }
+        static boolean returned(int width,int height,float density,int minimum,
+                                Footprint window,Footprint a,Footprint b) {
+            var center=centered(width,height,density);
+            if (center==null || a==null || !a.valid(width,height) || window==null ||
+                    window.id==a.id || (b!=null && window.id==b.id)) return false;
+            var goal=b==null ? center.beside(height,a.id,a.top,a.bottom,minimum)
+                    : center.third(width,height,a,b,minimum);
+            return goal!=null && goal.left==window.left && goal.top==window.top &&
+                    goal.right==window.right && goal.bottom==window.bottom;
+        }
         PhoneLanding third(int width,int height,Footprint a,Footprint b,int minimum) {
             if (peer>=0 || a==null || b==null || a.id==b.id ||
                     !a.valid(width,height) || !b.valid(width,height)) return null;

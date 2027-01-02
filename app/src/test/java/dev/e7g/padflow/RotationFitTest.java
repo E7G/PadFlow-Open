@@ -7,6 +7,76 @@ import static dev.e7g.padflow.Motion.Grip.*;
 import static dev.e7g.padflow.Motion.Action.*;
 
 public class RotationFitTest {
+    private static final HostProfile.Footprint A=new HostProfile.Footprint(9,261,575,819,1655);
+    private static final HostProfile.Footprint B=new HostProfile.Footprint(3,151,725,929,2080);
+    private static final HostProfile.Footprint C=new HostProfile.Footprint(1,287,875,1065,2080);
+
+    private static Motion phone(HostProfile.Footprint h,HostProfile.Footprint... group) {
+        Motion m=new Motion(2.5f);
+        int w=h.right()-h.left(),height=h.bottom()-h.top();
+        m.sync(0,70,1080,2100,w,height,h.left(),h.top(),1080,2160);
+        m.sync(0,70,2160,1020,w,height,h.left(),h.top(),2160,1080);
+        if (group.length>0) m.fit.spreadPhone(m,h.id(),group);
+        return m;
+    }
+
+    @Test public void phoneLandscapePreservesNativePortraitHomes() {
+        Motion a=phone(A),b=phone(B);
+        assertTrue(a.x>=b.x && a.x+a.w*a.scale<=b.x+b.w*b.scale);
+        float zoom=a.scale;
+        a.fit.spreadPhone(a,9,new HostProfile.Footprint[]{B,A});
+        b.fit.spreadPhone(b,3,new HostProfile.Footprint[]{A,B});
+        assertEquals(537,a.x,0);
+        assertEquals(1078,b.x,0);
+        assertEquals(zoom,a.scale,0);
+        assertTrue(a.atHome() && b.atHome());
+        a.sync(0,70,1080,2100,558,1080,261,575,1080,2160);
+        assertEquals(261,a.x,0);
+        assertEquals(575,a.y,0);
+        assertEquals(1,a.scale,0);
+    }
+
+    @Test public void threePhoneColumnsIndependentOfArrivalOrder() {
+        Motion a=phone(A,B,C,A),b=phone(B,C,A,B),c=phone(C,A,B,C);
+        assertTrue(a.x>0 && a.x+Math.round(a.w*a.scale)+50==b.x);
+        assertEquals(b.x+Math.round(b.w*b.scale)+50,c.x,0);
+        assertTrue(c.x+c.w*c.scale<2160);
+        assertEquals(phone(A,C,A,B).x,a.x,0);
+    }
+
+    @Test public void focusSwitchInLandscapeDoesNotRewriteReachablePortraitHomes() {
+        EdgeSlots slots=new EdgeSlots();
+        Motion a=new Motion(2.5f,slots),b=new Motion(2.5f,slots);
+        for (Motion m:new Motion[]{a,b}) {
+            var h=m==a ? A : B;
+            int w=h.right()-h.left(),height=h.bottom()-h.top();
+            m.sync(0,70,1080,2100,w,height,h.left(),h.top(),1080,2160);
+            m.sync(0,70,2160,1020,w,height,h.left(),h.top(),2160,1080);
+            m.fit.spreadPhone(m,h.id(),new HostProfile.Footprint[]{A,B});
+            m.sync(0,70,1080,2100,w,height,h.left(),h.top(),1080,2160);
+        }
+        a.stableFront=()->true;
+        slots.show(a,true);
+        assertTrue(b.fit.keepPhoneHomes(b,a));
+        assertFalse(slots.revealOnRotation(b));
+        assertEquals(725,b.y,0);
+        a.sync(0,70,1080,2100,558,1080,261,725,1080,2160);
+        assertFalse(b.fit.keepPhoneHomes(b,a));
+        assertTrue(slots.revealOnRotation(b));
+    }
+
+    @Test public void incompatibleOrMovedPhoneGroupKeepsItsProjection() {
+        float x=phone(A).x;
+        assertEquals(x,phone(A,A,A).x,0);
+        assertEquals(x,phone(A,A,new HostProfile.Footprint(2,80,100,880,900)).x,0);
+        var wide=new HostProfile.Footprint(2,0,200,1080,1160);
+        assertEquals(x,phone(A,A,wide,new HostProfile.Footprint(7,0,300,1080,1260)).x,0);
+        Motion a=phone(A);
+        a.x+=10;
+        a.fit.spreadPhone(a,9,new HostProfile.Footprint[]{A,B});
+        assertEquals(x+10,a.x,0);
+    }
+
     private static void wide(Motion m,boolean portrait) {
         m.sync(0,49,portrait ? 1200 : 1920,portrait ? 1822 : 1102,
                 1295,888,601,156,portrait ? 1200 : 1920,portrait ? 1920 : 1200);

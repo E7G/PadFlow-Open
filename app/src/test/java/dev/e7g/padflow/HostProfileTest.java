@@ -140,6 +140,20 @@ public class HostProfileTest {
         assertEquals(193,center.third(1080,2160,low,big,625).top());
     }
 
+    @Test public void rotatedHomeRequiresAnExactReturnWithBothPeers() {
+        var a=new HostProfile.Footprint(8,261,575,819,1655);
+        var b=new HostProfile.Footprint(7,151,725,929,2080);
+        var c=new HostProfile.Footprint(9,287,875,1065,2080);
+        var covered=new HostProfile.Footprint(9,151,343,929,1818);
+        assertTrue(HostProfile.PhoneLanding.returned(1080,2160,2.5f,625,b,a,null));
+        assertTrue(HostProfile.PhoneLanding.returned(1080,2160,2.5f,625,c,b,a));
+        assertFalse(HostProfile.PhoneLanding.returned(1080,2160,2.5f,625,covered,b,a));
+        assertFalse(HostProfile.PhoneLanding.returned(1080,2160,2.5f,625,c,b,b));
+        assertFalse(HostProfile.PhoneLanding.returned(1080,2160,2.5f,625,c,b,null));
+        assertFalse(HostProfile.PhoneLanding.returned(1080,2160,2.5f,1400,c,a,b));
+        assertFalse(HostProfile.PhoneLanding.returned(2160,1080,2.5f,625,c,a,b));
+    }
+
     @Test public void thirdOfferRejectsSwappedDuplicateAndReplacedPeers() {
         var t=new HostProfile.HomeTicket();
         Object c=new Object();
