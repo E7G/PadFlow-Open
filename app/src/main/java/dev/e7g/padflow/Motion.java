@@ -21,6 +21,7 @@ final class Motion {
     private final BottomPull pull=new BottomPull();
     private final BarCatch barCatch=new BarCatch();
     private boolean flexible,gridDrag,carrySize;
+    private boolean projectedCorner;
     private float minWidth,minHeight,extraX,startExtra,targetExtra;
     private Grip resizeGrip;
     private float resizeMin,resizeMax,previewMin,previewMax,stretchCap;
@@ -122,7 +123,8 @@ final class Motion {
         float targetHeight=LiftDock.height(displayShortSide,displayShortSide,density);
         miniScale=Math.min(.78f,Math.min(targetHeight/h,
                 Math.min((r-l)*.46f/w,(b-t)*.40f/h)));
-        miniBoundary=(int)((miniScale+.1f*fit.zoom)*w)/w;
+        miniBoundary=(int)((miniScale+.1f*fit.ceiling)*w)/w;
+        projectedCorner=fit.adjusted();
         limits(-1,-1,0);
         homeX=fit.x; homeY=fit.y;
         compactHome.layout(this);
@@ -315,15 +317,45 @@ final class Motion {
         return true;
     }
 
+    // WM's minimum is for layout, not a lower bound on the visible
+    // rectangle of a portrait buffer already fitted below that minimum.
+    void phoneCorner() {
+        projectedCorner=fit.adjusted() || (mode==Mode.NORMAL && fit.active() &&
+                displayWidth>displayHeight && h>bottom-top && h>w &&
+                (w*fit.zoom<minWidth || h*fit.zoom<minHeight));
+    }
+
+    boolean localDrop() {
+        return mode==Mode.NORMAL && projectedCorner && fit.active() &&
+                (fit.adjusted() || scale!=fit.zoom);
+    }
+
+    boolean placeLocal() {
+        if (!localDrop() || animating() || gridDrag || extraX!=0 ||
+                !(scale>=miniBoundary && scale<=fit.ceiling &&
+                x>=left && y>=top && x+w*scale<=right+.5f && y+h*scale<=bottom+.5f)) return false;
+        fit.place(this);
+        carrySize=false;
+        return true;
+    }
+
     private void prepareResize(Grip grip) {
         resizeGrip=grip;
         float maxX=grip==Grip.LEFT ? startX+w*(startScale+startExtra)-left : right-startX;
         float maxY=bottom-(mode==Mode.MINI ? top : startY);
-        gridDrag=flexible && mode==Mode.NORMAL &&
+        boolean local=projectedCorner && mode==Mode.NORMAL;
+        gridDrag=!local && flexible && mode==Mode.NORMAL &&
                 grid.prepare(w*fit.zoom,h*fit.zoom,minWidth,minHeight,maxX,maxY,
                         miniScale/fit.zoom,Math.min(displayWidth,displayHeight));
         resizeMin=Math.min(fit.zoom,Math.max(minScale,miniBoundary));
         resizeMax=Math.max(fit.zoom,Math.min(maxX/w,maxY/h));
+        if (local) {
+            // Leave both bottom corners and at least 48dp of the middle
+            // grip usable. Pulling past the mini threshold still docks.
+            float controls=(2*CornerDrop.widthDp(displayHeight/density)+48)*density;
+            resizeMin=Math.min(fit.zoom,Math.max(controls/w,miniBoundary));
+            resizeMax=Math.min(resizeMax,fit.ceiling);
+        }
         // Preview may pass the app minimum. On takeover, count any existing
         // overshoot against the budget, without compressing it a second time.
         float floor=mode==Mode.MINI ? miniScale : miniBoundary;

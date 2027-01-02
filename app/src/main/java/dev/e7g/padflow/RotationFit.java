@@ -7,6 +7,9 @@ package dev.e7g.padflow;
  */
 final class RotationFit {
     float zoom=1,x,y,inset;
+    float ceiling=1;
+    private boolean adjusted;
+    private int turn;
     private int rawX,rawY,rawW,rawH;
     private float fractionX,fractionY;
     private boolean anchored,autoMove;
@@ -48,6 +51,12 @@ final class RotationFit {
     }
 
     void sync(Motion old,float l,float t,float r,float b,int w,int h,int px,int py,float shortSide) {
+        // A local corner drop owns only this projection, not the portrait
+        // anchor. A real WM edit or a different work area supersedes it.
+        if (adjusted && turn==old.slotRotation && rawW==w && rawH==h &&
+                rawX==px && rawY==py && old.left==l && old.top==t &&
+                old.right==r && old.bottom==b) return;
+        adjusted=false;
         boolean same=rawW==w && rawH==h &&
                 ((rawX==px && rawY==py) || (autoMove && autoX==px && autoY==py));
         autoMove=false;
@@ -57,7 +66,7 @@ final class RotationFit {
         x=px; y=py;
         float roomX=r-l,roomY=b-t;
         if (w<=0 || h<=0 || roomX<=0 || roomY<=0 || (w<=roomX && h<=roomY)) {
-            zoom=1; inset=0;
+            ceiling=zoom=1; inset=0;
             return;
         }
         phoneColumn=false;
@@ -70,7 +79,7 @@ final class RotationFit {
             fractionX=fraction(px,old.left+margin,old.right-margin,w);
             fractionY=fraction(py,old.top,old.bottom,h);
         }
-        zoom=projection(roomX,roomY,w,h,inset);
+        ceiling=zoom=projection(roomX,roomY,w,h,inset);
         if (!same) {
             // A new task or an explicit move while fitted defines a fresh home.
             fractionX=fraction(px,l+inset,r-inset,w*zoom);
@@ -89,7 +98,7 @@ final class RotationFit {
     // every column from those same rectangles, never a half-rotated peer.
     // Only change the fitted origin; leave the anchor and buffer untouched.
     void spreadPhone(Motion m,int id,HostProfile.Footprint[] homes) {
-        if (m.fit!=this || !active() || !m.atHome() || m.mode!=Motion.Mode.NORMAL ||
+        if (m.fit!=this || adjusted || !active() || !m.atHome() || m.mode!=Motion.Mode.NORMAL ||
                 m.displayWidth<=m.displayHeight || homes.length<2 || homes.length>3) return;
         int screenW=Math.round(m.displayWidth),screenH=Math.round(m.displayHeight);
         int start=Math.round(m.left+inset),end=Math.round(m.right-inset);
@@ -136,6 +145,16 @@ final class RotationFit {
         int right=dx+rawW-other.rawW,bottom=dy+rawH-other.rawH;
         return (dx>=gap && right>=gap) || (dx<=-gap && right<=-gap) ||
                 (dy>=gap && bottom>=gap) || (dy<=-gap && bottom<=-gap);
+    }
+
+    boolean adjusted() { return adjusted; }
+
+    void place(Motion m) {
+        adjusted=true;
+        turn=m.slotRotation;
+        zoom=m.scale;
+        x=m.homeX=m.x;
+        y=m.homeY=m.y;
     }
 
     boolean active() { return zoom<1; }

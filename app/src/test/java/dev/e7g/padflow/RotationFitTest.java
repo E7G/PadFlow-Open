@@ -7,6 +7,101 @@ import static dev.e7g.padflow.Motion.Grip.*;
 import static dev.e7g.padflow.Motion.Action.*;
 
 public class RotationFitTest {
+    private static Motion phoneLandscape() {
+        Motion m=new Motion(2.5f);
+        m.sync(0,70,1080,2080,650,1250,261,575,1080,2160);
+        m.slotRotation=1;
+        m.sync(0,70,2160,1020,650,1250,261,575,2160,1080);
+        m.limits(-1,-1,220,true);
+        assertEquals(494,m.w*m.scale,.01);
+        return m;
+    }
+
+    private static void corner(Motion m,Motion.Grip grip,int dx) {
+        m.phoneCorner();
+        m.begin();
+        m.drag(grip,dx,0);
+        assertEquals(COMMIT,m.end(grip,1000,730,dx,0,0,0,false,0));
+        m.step(Long.MAX_VALUE);
+        assertTrue(m.placeLocal());
+        m.cancel();
+        assertTrue(m.atHome() && m.keepBuffer());
+    }
+
+    @Test public void phoneBothCornersChangeProjectionNotPortraitLayout() {
+        for (Motion.Grip grip:new Motion.Grip[]{LEFT,RIGHT}) {
+            Motion m=phoneLandscape();
+            float x=m.x;
+            corner(m,grip,grip==LEFT ? 96 : -96);
+            assertEquals(398,m.w*m.scale,.01);
+            assertEquals(x+(grip==LEFT ? 96 : 0),m.x,.01);
+            assertEquals(650,m.w,0);
+            assertEquals(1250,m.h,0);
+            m.sync(0,70,2160,1020,650,1250,261,575,2160,1080);
+            assertEquals(398,m.w*m.scale,.01);
+            corner(m,grip,grip==LEFT ? -180 : 180);
+            assertEquals(494,m.w*m.scale,.01);
+            assertEquals(x,m.x,.01);
+            m.slotRotation=0;
+            m.sync(0,70,1080,2080,650,1250,261,575,1080,2160);
+            assertFalse(m.fit.adjusted());
+            assertEquals(1,m.scale,0);
+            assertEquals(261,m.x,0);
+            assertEquals(575,m.y,0);
+        }
+    }
+
+    @Test public void phoneAdjustedTitleDragCancelAndChangedBounds() {
+        Motion m=phoneLandscape();
+        corner(m,RIGHT,-96);
+        float x=m.x,y=m.y;
+        m.beginMove();
+        m.drag(MOVE,72,72);
+        assertEquals(COMMIT,m.end(MOVE,x+172,y+85,72,72,0,0,false,0));
+        m.step(Long.MAX_VALUE);
+        assertTrue(m.placeLocal());
+        m.begin();
+        m.drag(LEFT,44,0);
+        m.cancel();
+        assertEquals(x+72,m.x,.01);
+        assertEquals(y+72,m.y,.01);
+        assertEquals(398,m.w*m.scale,.01);
+        m.sync(0,70,2160,1020,650,1250,263,575,2160,1080);
+        assertFalse(m.fit.adjusted());
+        assertEquals(494,m.w*m.scale,.01);
+    }
+
+    @Test public void projectedPhonePreservesControlsThenAllowsMiniAndRestore() {
+        Motion m=phoneLandscape();
+        corner(m,RIGHT,-220);
+        assertEquals(320,m.w*m.scale,.01);
+        m.begin();
+        m.drag(RIGHT,-200,0);
+        m.end(RIGHT,800,440,-200,0,0,0,false,0);
+        m.step(Long.MAX_VALUE);
+        assertEquals(Motion.Mode.MINI,m.mode);
+        tap(m);
+        assertEquals(Motion.Mode.NORMAL,m.mode);
+        assertEquals(320,m.w*m.scale,.01);
+    }
+
+    @Test public void noLocalResizeWithoutPhoneHostOrBelowMinimumFit() {
+        Motion m=phoneLandscape();
+        m.begin();
+        m.drag(RIGHT,-96,0);
+        m.end(RIGHT,800,640,-96,0,0,0,false,0);
+        m.step(Long.MAX_VALUE);
+        assertFalse(m.localDrop());
+        assertEquals(494,m.w*m.scale,.01);
+        m.sync(0,70,2160,1020,628,837,151,70,2160,1080);
+        m.limits(-1,-1,220,true);
+        m.phoneCorner();
+        m.begin();
+        m.drag(RIGHT,-50,-70);
+        assertTrue(m.changingAspect());
+        assertFalse(m.localDrop());
+    }
+
     private static final HostProfile.Footprint A=new HostProfile.Footprint(9,261,575,819,1655);
     private static final HostProfile.Footprint B=new HostProfile.Footprint(3,151,725,929,2080);
     private static final HostProfile.Footprint C=new HostProfile.Footprint(1,287,875,1065,2080);

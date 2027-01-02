@@ -3983,6 +3983,8 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             if (view==footer) footer.pressCorner(grip);
             m.limits(getIntField(currentInfo,"minWidth"),getIntField(currentInfo,"minHeight"),
                     getIntField(currentInfo,"defaultMinSize"),flexible(currentInfo));
+            if (ShellEntry.phone() && offsetX==0 && offsetY==0 && !viewport.adjusted &&
+                    imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE) m.phoneCorner();
         }
         viewport.grab(m,grip);
         if (grip==Motion.Grip.MOVE) {
@@ -5319,6 +5321,17 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             return;
         }
         if (action==Motion.Action.COMMIT) {
+            if (m.localDrop()) {
+                // No setBounds or draw acknowledgement for a display-only
+                // change. Rebuild the caption and both hit regions once.
+                boolean show=captionAfterDrop && lastFocused;
+                if (ShellEntry.phone() && offsetX==0 && offsetY==0 && !viewport.adjusted &&
+                        imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE && m.placeLocal())
+                    drawn=null;
+                recover();
+                if (show && !closed) captionClick();
+                return;
+            }
             Object wct=batch!=null ? batch : newInstance(findClass("android.window.WindowContainerTransaction",null));
             int l=Math.round(m.x), t=Math.round(m.y);
             if (m.keepBuffer()) pending.set(l,t,l+bounds.width(),t+bounds.height());
