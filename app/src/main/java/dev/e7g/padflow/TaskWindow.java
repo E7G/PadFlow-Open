@@ -270,6 +270,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     Rect phoneHomePeer() { return phoneHomePeer(false); }
+    Rect phoneHomePeer(int from) { return phoneHomePeer(false,from); }
 
     private void spreadPhoneHomes(int id) {
         int size=group.size();
@@ -300,7 +301,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     }
 
     private Rect phoneHomePeer(boolean refocus) {
-        if (!idle(refocus) || exiting || rotation!=0 || !raised || !m.atHome() || m.fit.active() ||
+        return phoneHomePeer(refocus,0);
+    }
+
+    private Rect phoneHomePeer(boolean refocus,int from) {
+        if (!idle(refocus) || exiting || rotation!=from || !raised || !m.atHome() ||
+                (from==0 && m.fit.active()) ||
                 m.mode!=Motion.Mode.NORMAL || viewport.adjusted || (!refocus && menu!=null) || barTransition!=null ||
                 offsetX!=0 || offsetY!=0 || veil.visible() || cover.active()) return null;
         RunningTaskInfo live=liveVisibleTask();
@@ -511,11 +517,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         veil.bind(context,info,getIntField(info,"userId"),handler,task,this::veilReady);
         boolean night=(cfg.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
         if (header!=null) header.updateDots(info.taskDescription,night,focused);
-        if (header==null && !raised && ShellEntry.phone() && r==0 &&
+        if (header==null && !raised && ShellEntry.phone() &&
                 (boolean)callMethod(window,"isAlwaysOnTop") && PhoneReturn.takeRaise(token,next)) {
             raised=true;
             android.util.Log.d("PadFlowSwipe","owned paired raise");
-            orderPhoneGroup(info.taskId,next,false);
+            if (r==0) orderPhoneGroup(info.taskId,next,false);
         } else if (phonePair!=null && focusChanged && focused && raised && r==0 && !exiting) {
             orderPhoneGroup(info.taskId,next,true);
         }
@@ -574,7 +580,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         m.sync(stable.left,stable.top,stable.right,stable.bottom,
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
                 getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
-        if ((r==1 || r==3) && m.fit.active() && ShellEntry.phone()) spreadPhoneHomes(info.taskId);
+        // The first freeform notification can arrive with portrait bounds
+        // while Shell still has the old landscape layout. Its fit is not
+        // the transform of the outgoing fullscreen buffer.
+        boolean projecting=m.fit.active() && (r==1 || r==3) && ShellEntry.phone() &&
+                PhoneReturn.projectingTurn(token,bounds,r);
+        if (!projecting && (r==1 || r==3) && m.fit.active() && ShellEntry.phone()) spreadPhoneHomes(info.taskId);
         if (!reuse || !m.atHome() || m.fit.active()) drawn=null;
         if (initial!=null && firstVisible && acceptLateHint && initial.deliver(info.taskId,
                 appearedAt,SystemClock.elapsedRealtime(),landing)) acceptLateHint=false;
@@ -597,9 +608,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         // layout. Reassert once in the existing frame, not on every MOVE.
         lastRadius=-1;
         // Don't overwrite Shell's launch transition. Only reset a transform that we own.
-        paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || m.fit.active(),null,false,mounting);
+        paint(wasTransformed || m.mode!=Motion.Mode.NORMAL || (m.fit.active() && !projecting),null,false,mounting);
         if (firstVisible && ShellEntry.phone() && ox==0 && oy==0)
-            checkPhoneCaption();
+            checkPhoneCaption(projecting);
         if (firstVisible && arrivingSide>=0) ShellEntry.liftPhase(14);
         if (ox==0 && oy==0 && !(boolean)callMethod(info,"hasParentTask")) {
             if (firstVisible && ShellEntry.phone() && ReopenPlacement.outside(m)) {
@@ -719,7 +730,16 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (closed || header==null || handler.getLooper()!=Looper.myLooper() ||
                 !token.equals(getObjectField(info,"token")) || !ShellEntry.eligible(info) ||
                 getIntField(info,"userId")!=0) return;
-        stylePhoneTitle(caption);
+        if (stylePhoneTitle(caption)!=null && header.title==null && drawn==Motion.Mode.NORMAL) {
+            // A rotation can publish the native row after the first grip
+            // layout. Wait for relayout to finish before consulting its map.
+            Object owner=header;
+            handler.post(()->{
+                if (closed || owner!=header || exiting || group.get(info.taskId)!=this) return;
+                try { latePhoneTitle(); }
+                catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+            });
+        }
     }
 
     private void hidePhoneButtons(ViewGroup row) {
@@ -757,11 +777,11 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // changed mode. The observer then has no Change from which to create the
     // caption or restore the parent position. Reconcile only a missing decor
     // after Shell is idle, never replace an existing caption or replay OPEN.
-    private void checkPhoneCaption() {
+    private void checkPhoneCaption(boolean turning) {
         try {
             SparseArray<?> captions=(SparseArray<?>)getObjectField(decor,"mWindowDecorByTaskId");
             int id=currentInfo.taskId;
-            if (captions.get(id)!=null) return;
+            if (captions.get(id)!=null && !turning) return;
             Object owner=header;
             Rect initial=new Rect(bounds);
             int orientation=rotation;
@@ -769,7 +789,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
             Runnable reconcile=()->{
                 try {
                     if (!idle() || owner!=header || group.get(id)!=this ||
-                            !lastFocused || exiting || menu!=null || rotation!=orientation ||
+                            !lastFocused || exiting || menu!=null || (turning ? rotation!=0 : rotation!=orientation) ||
                             !bounds.equals(initial) || offsetX!=0 || offsetY!=0 || !m.atHome() ||
                             m.mode!=Motion.Mode.NORMAL || viewport.adjusted || slots.keyboardTop()!=Integer.MAX_VALUE ||
                             SystemClock.elapsedRealtime()-start>1000 || locked()) return;

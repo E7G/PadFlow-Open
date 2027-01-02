@@ -172,6 +172,18 @@ final class HostProfile {
             }
             return null;
         }
+        // The animation ends on the outgoing display. WM receives the
+        // unrotated bounds; the existing buffer stays in display space.
+        Footprint projected(int sourceWidth,int sourceHeight,int rotation) {
+            if (rotation==0) return new Footprint(0,left,top,right,bottom);
+            if (sourceWidth<=sourceHeight || left<0 || top<0 || right>sourceHeight ||
+                    bottom>sourceWidth || left>=right || top>=bottom) return null;
+            return switch (rotation) {
+                case 1 -> new Footprint(0,top,sourceHeight-right,bottom,sourceHeight-left);
+                case 3 -> new Footprint(0,sourceWidth-bottom,left,sourceWidth-top,right);
+                default -> null;
+            };
+        }
         float radius(float w,float h) {
             if (!(w>0 && h>0 && Float.isFinite(w) && Float.isFinite(h))) return 0;
             float scale=Math.max((right-left)/w,(bottom-top)/h);
@@ -244,7 +256,7 @@ final class HostProfile {
         private java.lang.ref.WeakReference<Object> owner;
         private long newest;
         private Offer pending;
-        record Offer(int task,int left,int top,int right,int bottom,int peer,int second) {
+        record Offer(int task,int left,int top,int right,int bottom,int peer,int second,int rotation) {
             boolean matches(PhoneLanding expected) {
                 return expected!=null && peer==expected.peer && second==expected.second &&
                         left==expected.left && top==expected.top &&
@@ -254,13 +266,17 @@ final class HostProfile {
         void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer) {
             offer(controller,stamp,now,id,l,t,r,b,peer,-1);
         }
-        synchronized void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer,int second) {
+        void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer,int second) {
+            offer(controller,stamp,now,id,l,t,r,b,peer,second,0);
+        }
+        synchronized void offer(Object controller,long stamp,long now,int id,int l,int t,int r,int b,int peer,int second,int rotation) {
+            if (rotation!=0 && rotation!=1 && rotation!=3) return;
             if (controller==null || stamp<=newest || stamp>now || now-stamp>TTL ||
                     second< -1 || second==id || (second>=0 && (peer<0 || second<=peer)) ||
                     id<0 || peer==id || peer< -1 || l<0 || t<0 || r<=l || b<=t) return;
             newest=stamp;
             owner=new java.lang.ref.WeakReference<>(controller);
-            pending=new Offer(id,l,t,r,b,peer,second);
+            pending=new Offer(id,l,t,r,b,peer,second,rotation);
         }
         synchronized Offer take(Object controller,long now) {
             if (pending==null || controller==null || owner.get()!=controller) return null;

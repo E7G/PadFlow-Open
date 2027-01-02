@@ -140,6 +140,26 @@ public class HostProfileTest {
         assertEquals(193,center.third(1080,2160,low,big,625).top());
     }
 
+    @Test public void outgoingBufferMapsToTheSamePhysicalPhoneWindow() {
+        var g=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        assertEquals(new HostProfile.Footprint(0,343,151,1818,929),g.projected(2160,1080,1));
+        assertEquals(new HostProfile.Footprint(0,342,151,1817,929),g.projected(2160,1080,3));
+        assertEquals(new HostProfile.Footprint(0,151,343,929,1818),g.projected(1080,2160,0));
+        assertNull(g.projected(2160,1080,2));
+        assertNull(g.projected(1080,2160,1));
+        assertNull(g.projected(1800,1080,3));
+    }
+
+    @Test public void homeTicketCarriesSourceRotationOnlyOnValidTurns() {
+        Object c=new Object();
+        var t=new HostProfile.HomeTicket();
+        t.offer(c,1,1,9,151,343,929,1818,-1,-1,2);
+        assertNull(t.take(c,2));
+        t.offer(c,3,3,9,151,343,929,1818,-1,-1,3);
+        assertEquals(3,t.take(c,4).rotation());
+        assertNull(t.take(c,5));
+    }
+
     @Test public void rotatedHomeRequiresAnExactReturnWithBothPeers() {
         var a=new HostProfile.Footprint(8,261,575,819,1655);
         var b=new HostProfile.Footprint(7,151,725,929,2080);

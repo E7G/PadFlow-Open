@@ -34,6 +34,7 @@ final class PhoneSwipe {
     private long landingAt;
     private long offeredSerial=-1;
     private HostProfile.PhoneLanding landing;
+    private boolean turnMapped;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
                            int springMs,boolean early) {}
@@ -120,6 +121,17 @@ final class PhoneSwipe {
                     if (f==null || owner.get(p.thisObject)!=f) return;
                     landingRunner=new java.lang.ref.WeakReference<>(p.thisObject);
                     landingAt=SystemClock.uptimeMillis();
+                    if (r.rotation!=0) {
+                        try {
+                            android.view.View decor=r.owner.getWindow().getDecorView();
+                            var expected=landing.projected(decor.getHeight(),decor.getWidth(),r.rotation);
+                            var map=(android.graphics.Matrix)getObjectField(p.thisObject,"mHomeToWindowPositionMap");
+                            adjusted.set(landing.left(),landing.top(),landing.right(),landing.bottom());
+                            turnMapped=expected!=null && map.mapRect(adjusted) &&
+                                    Math.round(adjusted.left)==expected.left() && Math.round(adjusted.top)==expected.top() &&
+                                    Math.round(adjusted.right)==expected.right() && Math.round(adjusted.bottom)==expected.bottom();
+                        } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
+                    }
                 }
                 if (p.thisObject!=landingRunner.get()) return;
                 float w=HostProfile.PhoneLanding.blend(SystemClock.uptimeMillis()-landingAt,r.springMs);
@@ -175,8 +187,8 @@ final class PhoneSwipe {
     }
 
     private HostProfile.PhoneLanding planLanding(Request r) {
-        if (r.rotation!=android.view.Surface.ROTATION_0 || r.owner.getDisplay()==null ||
-                r.owner.getDisplay().getRotation()!=android.view.Surface.ROTATION_0 ||
+        if (r.rotation==2 || r.owner.getDisplay()==null ||
+                !HostProfile.returnRotation(r.rotation,r.owner.getDisplay().getRotation()) ||
                 !springOwned(r) || getBooleanField(r.handler,"mIsSwipeForSplit") ||
                 !closingFullscreen(r.handler,r.task)) return null;
         Object targets=getObjectField(r.handler,"mRecentsAnimationTargets");
@@ -188,6 +200,12 @@ final class PhoneSwipe {
         }
         Rect area=r.owner.getWindowManager().getMaximumWindowMetrics().getBounds();
         if (area.left!=0 || area.top!=0) return null;
+        if (r.rotation!=0) {
+            android.view.View decor=r.owner.getWindow().getDecorView();
+            int w=decor.getWidth(),h=decor.getHeight();
+            if (h<=w || w!=Math.min(area.width(),area.height()) || h!=Math.max(area.width(),area.height())) return null;
+            area=new Rect(0,0,w,h);
+        }
         var target=HostProfile.PhoneLanding.centered(area.width(),area.height(),
                 r.owner.getResources().getDisplayMetrics().density);
         // An already raised freeform may not be a participant in Recents.
@@ -201,8 +219,7 @@ final class PhoneSwipe {
         return withPeers(r,area,target,atm,peer,PhoneReturn.minimumHeight(info,target.density()));
     }
 
-    // After a display turn the Home spring cannot be reused, but the final
-    // launch needs the same two-peer check as a direct portrait handoff.
+    // The fallback launch and the Home spring use the same two-peer check.
     private static HostProfile.PhoneLanding withPeers(Request r,Rect area,HostProfile.PhoneLanding target,
                                                       Object atm,Object peer,int minimum) {
         int id=getIntField(peer,"taskId");
@@ -263,7 +280,7 @@ final class PhoneSwipe {
                     // shortly before END; only a real finish-to-Home can consume it.
                     if (landingFactory!=null) r.owner.getWindow().getDecorView().postDelayed(()->{
                         try {
-                            if (pending!=r || landingRunner==null || landing==null ||
+                            if (pending!=r || landingRunner==null || landing==null || (r.rotation!=0 && !turnMapped) ||
                                     animations[0]!=anim || getObjectField(r.handler,"mRunningWindowAnim")!=animations ||
                                     getObjectField(r.handler,"mParallelRunningAnim")!=parallel ||
                                     getObjectField(r.handler,"mRecentsAnimationController")!=controller ||
@@ -271,7 +288,7 @@ final class PhoneSwipe {
                                     !landing.equals(planLanding(r)) || !verified(r)) return;
                             Object compat=getObjectField(controller,"mController");
                             if (getObjectField(compat,"mAnimationController") instanceof android.os.IInterface remote &&
-                                    PhoneReturn.finishHome(r.owner,remote.asBinder(),r.task,landing))
+                                    PhoneReturn.finishHome(r.owner,remote.asBinder(),r.task,landing,r.rotation))
                                 offeredSerial=r.serial;
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
                     },Math.max(0,r.springMs-48));
@@ -300,6 +317,7 @@ final class PhoneSwipe {
     private void reset() {
         landingFactory=null;
         landingRunner=null;
+        turnMapped=false;
         landing=null;
         down=-1;
         serial++;

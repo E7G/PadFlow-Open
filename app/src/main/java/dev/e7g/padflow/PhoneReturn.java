@@ -38,8 +38,8 @@ final class PhoneReturn extends BroadcastReceiver {
     }
     private final ThreadLocal<Closing> finishing=new ThreadLocal<>();
     private record Closing(Object transition,Object token,SurfaceControl surface,
-                           SurfaceControl.Transaction finish,Rect source,Rect target,float density,
-                           boolean pair) {}
+                           SurfaceControl.Transaction finish,Rect source,Rect target,Rect visual,float density,
+                           boolean pair,int rotation) {}
 
     // The existing task owns its own always-on-top bit. Only claim the bit
     // we set on the arriving root, so maximize can release it before exit.
@@ -56,11 +56,13 @@ final class PhoneReturn extends BroadcastReceiver {
         private final Handler owner=new Handler(Looper.myLooper());
         private final Object token;
         private final Rect target;
+        private final int rotation;
         private Runnable waiting;
 
         CaptionFence(Closing c,SurfaceControl.Transaction draw) {
             token=c.token;
             target=c.target;
+            rotation=c.rotation;
             draw.addTransactionCommittedListener(owner::post,()->{
                 owner.removeCallbacks(this);
                 release(true);
@@ -79,6 +81,12 @@ final class PhoneReturn extends BroadcastReceiver {
     }
     private static volatile CaptionFence fence;
 
+    static boolean projectingTurn(Object token,Rect bounds,int rotation) {
+        CaptionFence f=fence;
+        return f!=null && rotation!=0 && rotation==f.rotation &&
+                f.owner.getLooper()==Looper.myLooper() && f.token.equals(token) && f.target.equals(bounds);
+    }
+
     static void afterHomeDraw(Object token,Rect bounds,Runnable action) {
         CaptionFence f=fence;
         if (f!=null && f.owner.getLooper()==Looper.myLooper() && f.token.equals(token) &&
@@ -86,7 +94,7 @@ final class PhoneReturn extends BroadcastReceiver {
         else action.run();
     }
 
-    static boolean finishHome(Context context,IBinder controller,int task,HostProfile.PhoneLanding goal) {
+    static boolean finishHome(Context context,IBinder controller,int task,HostProfile.PhoneLanding goal,int rotation) {
         if (controller==null) return false;
         Intent intent=new Intent(ACTION);
         android.os.Bundle extras=new android.os.Bundle();
@@ -95,6 +103,7 @@ final class PhoneReturn extends BroadcastReceiver {
         extras.putBinder("home",controller);
         extras.putInt("peer",goal.peer());
         extras.putInt("second",goal.second());
+        extras.putInt("rotation",rotation);
         intent.putExtras(extras);
         Rect bounds=new Rect(goal.left(),goal.top(),goal.right(),goal.bottom());
         return send(context,intent,SystemClock.elapsedRealtimeNanos(),task,bounds);
@@ -135,7 +144,7 @@ final class PhoneReturn extends BroadcastReceiver {
                 if (controller instanceof android.os.Binder && bounds!=null && id>=0)
                     ticket.offer(controller,intent.getLongExtra("stamp",0),SystemClock.elapsedRealtimeNanos(),
                             id,bounds.left,bounds.top,bounds.right,bounds.bottom,intent.getIntExtra("peer",-1),
-                            intent.getIntExtra("second",-1));
+                            intent.getIntExtra("second",-1),intent.getIntExtra("rotation",-1));
                 return;
             }
             if (bounds==null) {
@@ -236,26 +245,32 @@ final class PhoneReturn extends BroadcastReceiver {
         var configuration=(android.content.res.Configuration)getObjectField(task,"configuration");
         Object cfg=getObjectField(configuration,"windowConfiguration");
         Rect area=(Rect)callMethod(cfg,"getBounds");
-        if (area.left!=0 || area.top!=0 || (int)callMethod(cfg,"getRotation")!=0) return null;
-        var goal=HostProfile.PhoneLanding.centered(area.width(),area.height(),configuration.densityDpi/160f);
+        int rotation=(int)callMethod(cfg,"getRotation");
+        if (area.left!=0 || area.top!=0 || rotation!=offer.rotation()) return null;
+        boolean turn=rotation!=0;
+        int width=turn ? area.height() : area.width(),height=turn ? area.width() : area.height();
+        var goal=HostProfile.PhoneLanding.centered(width,height,configuration.densityDpi/160f);
         if (windows.size()==2) {
             if (goal==null || offer.peer()!=windows.keyAt(0) || offer.second()!=windows.keyAt(1)) return null;
-            goal=goal.third(area.width(),area.height(),footprint(offer.peer(),windows.valueAt(0).phoneHomePeer()),
-                    footprint(offer.second(),windows.valueAt(1).phoneHomePeer()),minimumHeight(task,goal.density()));
+            goal=goal.third(width,height,footprint(offer.peer(),windows.valueAt(0).phoneHomePeer(rotation)),
+                    footprint(offer.second(),windows.valueAt(1).phoneHomePeer(rotation)),minimumHeight(task,goal.density()));
         } else if (windows.size()!=0) {
             if (goal==null || windows.size()!=1 || offer.peer()!=windows.keyAt(0)) return null;
-            Rect other=windows.valueAt(0).phoneHomePeer();
+            Rect other=windows.valueAt(0).phoneHomePeer(rotation);
             if (other==null) return null;
-            goal=goal.beside(area.height(),offer.peer(),other.top,other.bottom,minimumHeight(task,goal.density()));
+            goal=goal.beside(height,offer.peer(),other.top,other.bottom,minimumHeight(task,goal.density()));
         }
         if (!offer.matches(goal)) return null;
+        var visual=goal.projected(area.width(),area.height(),rotation);
+        if (visual==null) return null;
         Object token=getObjectField(state,"mToken"),transition=getObjectField(controller,"mTransition");
         if (transition==null || token==null || !token.equals(getObjectField(task,"token")) ||
                 !(getObjectField(state,"mTaskSurface") instanceof SurfaceControl surface) || !surface.isValid() ||
                 !(getObjectField(controller,"mFinishTransaction") instanceof SurfaceControl.Transaction finish))
             return null;
         return new Closing(transition,token,surface,finish,new Rect(area),
-                new Rect(goal.left(),goal.top(),goal.right(),goal.bottom()),goal.density(),goal.peer()>=0);
+                new Rect(goal.left(),goal.top(),goal.right(),goal.bottom()),
+                new Rect(visual.left(),visual.top(),visual.right(),visual.bottom()),goal.density(),goal.peer()>=0,rotation);
     }
 
     static HostProfile.Footprint footprint(int id,Rect r) {
@@ -283,7 +298,7 @@ final class PhoneReturn extends BroadcastReceiver {
         // Preserve the spring's projection until WM merges the reset into
         // the first main-window draw at the new size (not a timer).
         int w=c.target.width(),h=c.target.height();
-        float sx=(float)w/c.source.width(),sy=(float)h/c.source.height();
+        float sx=(float)c.visual.width()/c.source.width(),sy=(float)c.visual.height()/c.source.height();
         float radius=Math.round(18*c.density);
         SurfaceControl.Transaction draw=new SurfaceControl.Transaction();
         p.setObjectExtra("pfHomeDraw",draw);
@@ -295,7 +310,7 @@ final class PhoneReturn extends BroadcastReceiver {
         callMethod(wct,"merge",add,true);
         if (c.pair) raise.sent(c.token,c.target.left,c.target.top,c.target.right,c.target.bottom,
                 SystemClock.elapsedRealtime());
-        c.finish.setPosition(c.surface,c.target.left,c.target.top)
+        c.finish.setPosition(c.surface,c.visual.left,c.visual.top)
                 .setScale(c.surface,sx,sy).setCrop(c.surface,c.source).setVisibility(c.surface,true);
         TaskCurve.apply(c.finish,c.surface,radius/Math.max(sx,sy));
         // Keep the existing recovery path if the app never presents a draw.
