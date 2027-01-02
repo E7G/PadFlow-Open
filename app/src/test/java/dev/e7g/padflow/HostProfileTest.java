@@ -4,6 +4,33 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void pairedLandingUsesTheOriginalCenteredPreviewBeforeAvoidance() {
+        var src=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        for (int[] bounds:new int[][]{{925,2005},{575,1655},{343,1818}}) {
+            var goal=src.beside(2160,41,bounds[0],bounds[1],625);
+            assertTrue(goal.pairPreview(src,1080,2160,42));
+            assertFalse(goal.pairPreview(null,1080,2160,42));
+            assertFalse(goal.pairPreview(goal,1080,2160,42));
+            assertFalse(goal.pairPreview(src,1080,2160,41));
+            assertFalse(goal.pairPreview(src,2160,1080,42));
+            assertFalse(goal.pairPreview(src,1080,2200,42));
+            assertFalse(goal.preview(1080,2160,0,243,778,1799));
+        }
+    }
+
+    @Test public void unrelatedLayoutsCannotBorrowAPairedStart() {
+        var src=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        assertFalse(src.pairPreview(src,1080,2160,42));
+        for (var goal:new HostProfile.PhoneLanding[]{
+                new HostProfile.PhoneLanding(151,725,929,2080,2.5f,41,43),
+                new HostProfile.PhoneLanding(151,725,929,2080,2f,41),
+                new HostProfile.PhoneLanding(152,725,930,2080,2.5f,41),
+                new HostProfile.PhoneLanding(151,725,929,1500,2.5f,41),
+                new HostProfile.PhoneLanding(151,343,929,1820,2.5f,41),
+                new HostProfile.PhoneLanding(151,800,929,2275,2.5f,41)})
+            assertFalse(goal.pairPreview(src,1080,2160,42));
+    }
+
     @Test public void onlyARecentPreviewFromAnEarlierFrameCanAdvanceTheSpring() {
         assertEquals(0,HostProfile.PhoneLanding.previewAge(16,0));
         assertEquals(0,HostProfile.PhoneLanding.previewAge(100,101));

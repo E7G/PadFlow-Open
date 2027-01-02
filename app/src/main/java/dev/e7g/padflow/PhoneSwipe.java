@@ -428,8 +428,10 @@ final class PhoneSwipe {
                 try {
                     var decor=r.owner.getWindow().getDecorView();
                     int w=decor.getWidth(),h=decor.getHeight();
-                    if (!springOwned(r) || landing.peer()>=0 || landing.second()>=0 ||
-                            !closingFullscreen(r.handler,r.task)) return;
+                    if (!springOwned(r) || landing.second()>=0 || !closingFullscreen(r.handler,r.task)) return;
+                    boolean paired=landing.peer()>=0;
+                    if (paired && (r.rotation!=0 || shown.isEmpty() || previewWidth!=w || previewHeight!=h ||
+                            !landing.pairPreview(previewGoal,w,h,r.task))) return;
                     int homeRotation=r.owner.getDisplay().getRotation();
                     if (homeRotation!=android.view.Surface.ROTATION_0 || (r.rotation==2 &&
                             !landing.fromFull(r.early,r.rotation,homeRotation,r.gestureMs,(float)p.args[1],w,h))) return;
@@ -453,16 +455,18 @@ final class PhoneSwipe {
                         // another thumbnail. Never mutate the simulator's matrix.
                         var matrix=(android.graphics.Matrix)callMethod(sim,"getCurrentMatrix");
                         matrix.getValues(entryMatrix);
+                        var source=paired ? previewGoal : landing;
                         if (!matrix.isAffine() || entryMatrix[0]<=0 || entryMatrix[4]<=0 ||
-                                !matrix.mapRect(start) || !landing.preview(w,h,start.left,start.top,
+                                !matrix.mapRect(start) || !source.preview(w,h,start.left,start.top,
                                 start.right,start.bottom)) return;
-                        if (!shown.isEmpty() && previewTarget!=null && landing.equals(previewGoal) &&
-                                previewTarget.get()==callMethod(getObjectField(r.handler,"mRecentsAnimationTargets"),
+                        Object live=previewTarget==null ? null : previewTarget.get();
+                        if (!shown.isEmpty() && live!=null && source.equals(previewGoal) &&
+                                live==callMethod(getObjectField(r.handler,"mRecentsAnimationTargets"),
                                         "findTask",r.task)) {
                             start.set(shown);
                             entryAt=shownAt;
                             android.util.Log.d("PadFlowSwipe","bounded preview handoff");
-                        }
+                        } else if (paired) return; // Never guess a second window's start from the simulator.
                     }
                     clearPreview();
                     entry.set(start);

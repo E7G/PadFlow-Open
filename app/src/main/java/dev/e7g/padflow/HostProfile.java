@@ -271,6 +271,14 @@ final class HostProfile {
             if (Math.abs(span.top-otherTop)<Math.round(60*density)) return null;
             return new PhoneLanding(left,span.top,right,span.bottom,density,task);
         }
+        // beside() may shift or shorten the destination, never the preview.
+        // planLanding owns peer validation; here check only source compatibility.
+        boolean pairPreview(PhoneLanding source,int width,int height,int task) {
+            return peer>=0 && peer!=task && task>=0 && second<0 && source!=null &&
+                    source.equals(centered(width,height,density)) &&
+                    left==source.left && right==source.right && top>=0 && bottom<=height &&
+                    bottom-top>=right-left && bottom-top<=source.bottom-source.top;
+        }
         static boolean returned(int width,int height,float density,int minimum,
                                 Footprint window,Footprint a,Footprint b) {
             var center=centered(width,height,density);
