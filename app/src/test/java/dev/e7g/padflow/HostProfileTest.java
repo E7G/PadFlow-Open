@@ -4,6 +4,50 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void returningGuardRequiresTheOriginalBottomArea() {
+        assertTrue(HostProfile.retracted(0,0,0,2.5f));
+        assertTrue(HostProfile.retracted(0,-80,80,2.5f));
+        assertFalse(HostProfile.retracted(0,81,0,2.5f));
+        assertFalse(HostProfile.retracted(0,0,81,2.5f));
+        assertFalse(HostProfile.retracted(0,294,491,2.5f));
+        assertFalse(HostProfile.retracted(2,0,0,2.5f));
+        assertFalse(HostProfile.retracted(0,Float.NaN,0,2.5f));
+    }
+
+    @Test public void lateScrollCannotDisplaceAFullSizeReturningTask() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        for (float x:new float[]{56,-58,-32,-20,-12,-7,-3,-1,0})
+            assertEquals(0,x+a.edgeShift(1080,2160,1,1,x,0),.001f);
+        assertEquals(0,a.edgeShift(1080,2160,1,1,-540,0),0);
+    }
+
+    @Test public void unselectedDiagonalOnlyCorrectsHorizontalOverflow() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        float left=877/1080f,right=872/1080f;
+        assertEquals(28,a.edgeShift(1080,2160,left,left,-28,182),.001f);
+        assertEquals(-45,a.edgeShift(1080,2160,right,right,253,186),.001f);
+        assertEquals(0,a.edgeShift(1080,2160,.6f,.6f,11,230),0);
+        assertEquals(0,a.edgeShift(1080,2160,.6f,.7f,-20,230),0);
+        assertEquals(0,a.edgeShift(1080,2160,.9f,.9f,-180,14),0);
+        assertEquals(0,a.edgeShift(1080,2160,.9f,.9f,-20,-35),0);
+        assertEquals(0,a.edgeShift(1080,2160,Float.NaN,.9f,-8,30),0);
+        assertEquals(0,new HostProfile.PhoneLanding(151,343,929,1818,2.5f,7)
+                .edgeShift(1080,2160,left,left,-28,182),0);
+    }
+
+    @Test public void earlyPathCannotSelectAWindowOrClaimQuickSwitch() {
+        for (int sign:new int[]{-1,1}) {
+            assertTrue(HostProfile.diagonalPath(540,7,sign*60,72,1080,2.5f,80));
+            assertFalse(HostProfile.diagonal(540,7,sign*60,72,1080,2.5f,80));
+            assertFalse(HostProfile.diagonalPath(540,7,sign*80,72,1080,2.5f,80));
+            assertFalse(HostProfile.diagonalPath(540,7,sign*20,72,1080,2.5f,80));
+            assertFalse(HostProfile.diagonalPath(540,7,sign*60,72,1080,2.5f,651));
+            assertFalse(HostProfile.diagonalPath(540,120,sign*60,72,1080,2.5f,80));
+            assertFalse(HostProfile.diagonalPath(990,7,sign*60,72,1080,2.5f,80));
+        }
+        assertFalse(HostProfile.diagonalPath(540,7,0,0,1080,2.5f,80));
+    }
+
     @Test public void portraitPreviewFloorPreservesScaleAndKeepsTheSelectedCardInBounds() {
         var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
         for (float s:new float[]{.55f,.61f,.72f,.78f,.91f,1f}) {

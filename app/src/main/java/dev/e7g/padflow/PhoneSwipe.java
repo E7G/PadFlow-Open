@@ -45,6 +45,8 @@ final class PhoneSwipe {
     private java.lang.ref.WeakReference<Object> previewTarget;
     private HostProfile.PhoneLanding previewGoal;
     private int previewWidth,previewHeight;
+    private java.lang.ref.WeakReference<Object> selectedTarget,returnGesture;
+    private long returnUntil;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
                            int springMs,boolean early,long gestureMs,int side) {}
@@ -155,7 +157,7 @@ final class PhoneSwipe {
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
     }
 
-    // Only the closing app in the selected diagonal. Keep the unmodified
+    // Only the closing app on a diagonal path. Keep the unmodified
     // simulator for hit testing, cancellations, and unrelated recents cards.
     private void installPreview(ClassLoader loader) {
         Class<?> sim=findClass(QS+"util.TaskViewSimulator",loader);
@@ -167,9 +169,15 @@ final class PhoneSwipe {
                 QS+"util.TransformParams",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (previewTarget==null || previewTarget.get()!=p.args[1] || p.hasThrowable() ||
-                        (badge==null && pending==null) || landingRunner!=null) return;
+                        landingRunner!=null) return;
                 shown.setEmpty();
                 try {
+                    if (down<0 && pending==null) {
+                        Object gesture=returnGesture==null ? null : returnGesture.get();
+                        if (gesture==null || SystemClock.uptimeMillis()>returnUntil ||
+                                !(callMethod(gesture,"getEndTarget") instanceof Enum<?> end) ||
+                                !"LAST_TASK".equals(end.name())) return;
+                    }
                     int w=previewWidth,h=previewHeight;
                     var bounds=(Rect)crop.get(p.thisObject);
                     if (bounds==null || bounds.left!=0 || bounds.top!=0 ||
@@ -178,6 +186,15 @@ final class PhoneSwipe {
                     original.getValues(entryMatrix);
                     if (!original.isAffine() || entryMatrix[1]!=0 || entryMatrix[3]!=0) return;
                     float sx=entryMatrix[0],sy=entryMatrix[4],x=entryMatrix[2],y=entryMatrix[5];
+                    if (badge==null && pending==null) {
+                        float shift=previewGoal.edgeShift(w,h,sx,sy,x,y);
+                        if (shift!=0) {
+                            previewMatrix.set(original);
+                            previewMatrix.postTranslate(shift,0);
+                            write.invoke(p.args[0],previewMatrix);
+                        }
+                        return; // Never seed the spring from an unselected frame.
+                    }
                     float scale=previewGoal.previewScale(w,h,sx,sy,x,y);
                     if (scale==0) return;
                     float l=HostProfile.PhoneLanding.previewOffset(x,sx,scale,w);
@@ -207,9 +224,36 @@ final class PhoneSwipe {
         previewWidth=w;
         previewHeight=h;
         previewTarget=new java.lang.ref.WeakReference<>(apps[0]);
+        if (badge!=null) selectedTarget=previewTarget;
+    }
+
+    // A cancelled diagonal can reach full size before RecentsView's scroll
+    // offset has settled. Keep only the horizontal guard, never a launch.
+    private void watchReturn(Object consumer,float dx,float up) {
+        var ref=selectedTarget;
+        selectedTarget=null;
+        if (ref==null || ref.get()==null || inputRotation!=0) return;
+        Object handler=getObjectField(consumer,"mInteractionHandler");
+        if (!launcher.isInstance(handler) || !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
+                owner.isDestroyed() || owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0 ||
+                owner.getDisplay().getRotation()!=android.view.Surface.ROTATION_0) return;
+        var decor=owner.getWindow().getDecorView();
+        float d=decor.getResources().getDisplayMetrics().density;
+        if (!HostProfile.retracted(inputRotation,dx,up,d)) return;
+        int id=task(handler,false,false);
+        if (id<0) return;
+        clearPreview();
+        armPreview(handler,id,decor.getWidth(),decor.getHeight(),d);
+        if (previewTarget==null || previewTarget.get()!=ref.get()) {
+            clearPreview();
+            return;
+        }
+        returnGesture=new java.lang.ref.WeakReference<>(getObjectField(handler,"mGestureState"));
+        returnUntil=SystemClock.uptimeMillis()+340;
     }
 
     private void clearPreview() {
+        returnGesture=null;
         previewTarget=null;
         previewGoal=null;
         shown.setEmpty();
@@ -508,6 +552,7 @@ final class PhoneSwipe {
     }
 
     private void reset() {
+        selectedTarget=null;
         clearPreview();
         landingFactory=null;
         landingRunner=null;
@@ -598,15 +643,22 @@ final class PhoneSwipe {
         }
         boolean release=action==MotionEvent.ACTION_UP;
         long duration=e.getEventTime()-down;
-        if (release) { down=-1; hide(); }
         float dx=e.getX()-x,up=y-e.getY();
+        if (release) {
+            if (badge==null) clearPreview();
+            down=-1;
+            hide();
+            watchReturn(consumer,dx,up);
+        }
         if (!release && inputRotation==2 && duration<=180) {
             path.move(dx,up,y,duration);
             for (int i=e.getHistorySize()-1;i>=0;i--)
                 path.move(e.getHistoricalX(i)-x,y-e.getHistoricalY(i),y,e.getHistoricalEventTime(i)-down);
         }
-        if (up<100 || (Math.abs(dx)<60 && !(release && inputRotation==2 && duration<=180)) ||
-                duration>650) { hide(); return; }
+        boolean portraitMove=!release && inputRotation==0;
+        boolean tooShort=portraitMove ? !HostProfile.diagonalDirection(dx,up) :
+                up<100 || (Math.abs(dx)<60 && !(release && inputRotation==2 && duration<=180));
+        if (tooShort || duration>650) { hide(); return; }
         Object handler=getObjectField(consumer,"mInteractionHandler");
         if (!launcher.isInstance(handler) || !(getObjectField(handler,"mContainer") instanceof Activity owner) ||
                 owner.isDestroyed() || !(owner.getWindow().getDecorView() instanceof ViewGroup decor)) {
@@ -620,8 +672,11 @@ final class PhoneSwipe {
         boolean wide=(inputRotation&1)!=0;
         boolean vertical=release && HostProfile.straightAfterTurn(inputRotation,x,longSide-y,dx,up,
                 shortSide,longSide,d,duration) && path.forward(up,d);
-        if ((!vertical && !HostProfile.diagonal(x,(wide ? shortSide : longSide)-y,dx,up,
-                wide ? longSide : shortSide,d,duration)) ||
+        boolean selected=vertical || HostProfile.diagonal(x,(wide ? shortSide : longSide)-y,dx,up,
+                wide ? longSide : shortSide,d,duration);
+        boolean edgeOnly=!selected && portraitMove && badge==null &&
+                HostProfile.diagonalPath(x,longSide-y,dx,up,shortSide,d,duration);
+        if ((!selected && !edgeOnly) ||
                 !getBooleanField(consumer,"mPassedPilferInputSlop") ||
                 !getBooleanField(consumer,"mPassedWindowMoveSlop") ||
                 !getBooleanField(consumer,"mPassedSlopOnThisGesture")) {
@@ -629,10 +684,16 @@ final class PhoneSwipe {
             return;
         }
         if (!release && badge!=null && root==decor) return;
+        if (edgeOnly && previewTarget!=null) return;
         boolean early=release && getObjectField(handler,"mRecentsAnimationController")==null;
         if (vertical && !early) return;
         int id=task(handler,release,early);
         if (id<0 || owner.getDisplay()==null || owner.getDisplay().getDisplayId()!=0) return;
+        if (edgeOnly) {
+            if (owner.getDisplay().getRotation()==android.view.Surface.ROTATION_0)
+                armPreview(handler,id,decor.getWidth(),decor.getHeight(),d);
+            return;
+        }
         if (!release) {
             hide();
             root=decor;

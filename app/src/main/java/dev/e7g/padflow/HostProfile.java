@@ -336,6 +336,11 @@ final class HostProfile {
                     !preview(w,h,x,y,x+sx*w,y+sy*h)) return 0;
             return Math.max(sx,(right-left)/(float)w);
         }
+        // Before selection, keep the native scale, Y and in-bounds X.
+        float edgeShift(int w,int h,float sx,float sy,float x,float y) {
+            if (sx>1 || previewScale(w,h,sx,sy,x,y)==0) return 0;
+            return previewOffset(x,sx,sx,w)-x;
+        }
         static float previewOffset(float start,float before,float after,int length) {
             return Math.max(0,Math.min(length*(1-after),start+(before-after)*length*.5f));
         }
@@ -482,11 +487,20 @@ final class HostProfile {
 
     // Phone gesture navigation: leave the assistant corners, quick switch,
     // straight-up Home and long Overview holds to the launcher.
-    static boolean diagonal(float startX,float bottom,float dx,float up,float width,float d,long ms) {
+    static boolean diagonalDirection(float dx,float up) {
         float across=Math.abs(dx);
+        return up>0 && across>=up*.39f && across<=up*.94f;
+    }
+    static boolean retracted(int rotation,float dx,float up,float d) {
+        return rotation==0 && d>0 && Math.abs(dx)<=32*d && Math.abs(up)<=32*d;
+    }
+    static boolean diagonalPath(float startX,float bottom,float dx,float up,float width,float d,long ms) {
         return d>0 && width>0 && startX>=width*.21f && startX<=width*.79f &&
                 bottom>=0 && bottom<=32*d && ms>=0 && ms<=650 &&
-                across>=62*d && up>=104*d && across>=up*.39f && across<=up*.94f;
+                diagonalDirection(dx,up);
+    }
+    static boolean diagonal(float startX,float bottom,float dx,float up,float width,float d,long ms) {
+        return Math.abs(dx)>=62*d && up>=104*d && diagonalPath(startX,bottom,dx,up,width,d,ms);
     }
 
     static boolean retiredPicker(boolean sameOwner,boolean samePicker,boolean focused,
