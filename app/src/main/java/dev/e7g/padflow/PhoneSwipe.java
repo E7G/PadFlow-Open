@@ -38,7 +38,13 @@ final class PhoneSwipe {
     private long offeredSerial=-1;
     private HostProfile.PhoneLanding landing;
     private boolean turnMapped;
-    private int fullWidth,fullHeight;
+    private final RectF entry=new RectF();
+    private final float[] entryMatrix=new float[9];
+    private final android.graphics.Matrix previewMatrix=new android.graphics.Matrix();
+    private final RectF shown=new RectF();
+    private java.lang.ref.WeakReference<Object> previewTarget;
+    private HostProfile.PhoneLanding previewGoal;
+    private int previewWidth,previewHeight;
 
     private record Request(Object handler,Activity owner,int task,int rotation,long serial,long at,
                            int springMs,boolean early,long gestureMs,int side) {}
@@ -145,6 +151,68 @@ final class PhoneSwipe {
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
         try { installLanding(loader); }
         catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+        try { installPreview(loader); }
+        catch (Throwable unsupported) { ShellEntry.report(unsupported); }
+    }
+
+    // Only the closing app in the selected diagonal. Keep the unmodified
+    // simulator for hit testing, cancellations, and unrelated recents cards.
+    private void installPreview(ClassLoader loader) {
+        Class<?> sim=findClass(QS+"util.TaskViewSimulator",loader);
+        Class<?> props=findClass(QS+"util.SurfaceTransaction$SurfaceProperties",loader);
+        var matrix=findField(sim,"mMatrix");
+        var crop=findField(sim,"mTmpCropRect");
+        var write=findMethodExact(props,"setMatrix",android.graphics.Matrix.class);
+        findAndHookMethod(sim,"onBuildTargetParams",props,"android.view.RemoteAnimationTarget",
+                QS+"util.TransformParams",new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (previewTarget==null || previewTarget.get()!=p.args[1] || p.hasThrowable() ||
+                        (badge==null && pending==null) || landingRunner!=null) return;
+                shown.setEmpty();
+                try {
+                    int w=previewWidth,h=previewHeight;
+                    var bounds=(Rect)crop.get(p.thisObject);
+                    if (bounds==null || bounds.left!=0 || bounds.top!=0 ||
+                            bounds.right!=w || bounds.bottom!=h) return;
+                    var original=(android.graphics.Matrix)matrix.get(p.thisObject);
+                    original.getValues(entryMatrix);
+                    if (!original.isAffine() || entryMatrix[1]!=0 || entryMatrix[3]!=0) return;
+                    float sx=entryMatrix[0],sy=entryMatrix[4],x=entryMatrix[2],y=entryMatrix[5];
+                    float scale=previewGoal.previewScale(w,h,sx,sy,x,y);
+                    if (scale==0) return;
+                    float l=HostProfile.PhoneLanding.previewOffset(x,sx,scale,w);
+                    float t=HostProfile.PhoneLanding.previewOffset(y,sy,scale,h);
+                    if (scale!=sx || scale!=sy || x!=l || y!=t) {
+                        previewMatrix.setScale(scale,scale);
+                        previewMatrix.postTranslate(l,t);
+                        write.invoke(p.args[0],previewMatrix);
+                    }
+                    shown.set(l,t,l+w*scale,t+h*scale);
+                } catch (Throwable unavailable) {
+                    clearPreview();
+                    ShellEntry.report(unavailable);
+                }
+            }
+        });
+    }
+
+    private void armPreview(Object handler,int id,int w,int h,float d) {
+        if (inputRotation!=0 || w<=0 || h<=w || getBooleanField(handler,"mIsSwipeForSplit") ||
+                !closingFullscreen(handler,id)) return;
+        Object targets=getObjectField(handler,"mRecentsAnimationTargets");
+        if (!(getObjectField(targets,"apps") instanceof Object[] apps) || apps.length!=1 ||
+                apps[0]!=callMethod(targets,"findTask",id)) return;
+        previewGoal=HostProfile.PhoneLanding.centered(w,h,d);
+        if (previewGoal==null) return;
+        previewWidth=w;
+        previewHeight=h;
+        previewTarget=new java.lang.ref.WeakReference<>(apps[0]);
+    }
+
+    private void clearPreview() {
+        previewTarget=null;
+        previewGoal=null;
+        shown.setEmpty();
     }
 
     // Keep Quickstep in charge of the actual leash, crop and spring.
@@ -165,7 +233,7 @@ final class PhoneSwipe {
                     Object f=landingFactory.get();
                     if (f==null || owner.get(p.thisObject)!=f) return;
                     landingRunner=new java.lang.ref.WeakReference<>(p.thisObject);
-                    if (r.rotation!=0) {
+                    if (r.rotation!=0 || !entry.isEmpty()) {
                         try {
                             android.view.View decor=r.owner.getWindow().getDecorView();
                             int rotation=HostProfile.landingRotation(r.rotation,r.owner.getDisplay().getRotation());
@@ -173,7 +241,7 @@ final class PhoneSwipe {
                             var map=(android.graphics.Matrix)getObjectField(p.thisObject,"mHomeToWindowPositionMap");
                             adjusted.set(landing.left(),landing.top(),landing.right(),landing.bottom());
                             // A symmetric rectangle alone cannot distinguish a half turn.
-                            turnMapped=expected!=null && (r.rotation!=2 || map.isIdentity()) && map.mapRect(adjusted) &&
+                            turnMapped=expected!=null && ((r.rotation&1)!=0 || map.isIdentity()) && map.mapRect(adjusted) &&
                                     Math.round(adjusted.left)==expected.left() && Math.round(adjusted.top)==expected.top() &&
                                     Math.round(adjusted.right)==expected.right() && Math.round(adjusted.bottom)==expected.bottom();
                         } catch (Throwable unavailable) { ShellEntry.report(unavailable); }
@@ -182,10 +250,12 @@ final class PhoneSwipe {
                 }
                 if (p.thisObject!=landingRunner.get()) return;
                 long elapsed=landingTime()-landingAt;
-                if (fullWidth>0 && turnMapped && r.rotation==2) {
+                if (!entry.isEmpty() && turnMapped) {
                     float f=HostProfile.PhoneLanding.shrink(elapsed,r.springMs);
-                    adjusted.set(landing.left()*f,landing.top()*f,
-                            fullWidth+(landing.right()-fullWidth)*f,fullHeight+(landing.bottom()-fullHeight)*f);
+                    adjusted.set(entry.left+(landing.left()-entry.left)*f,
+                            entry.top+(landing.top()-entry.top)*f,
+                            entry.right+(landing.right()-entry.right)*f,
+                            entry.bottom+(landing.bottom()-entry.bottom)*f);
                     p.args[0]=adjusted;
                     return;
                 }
@@ -241,47 +311,70 @@ final class PhoneSwipe {
         });
         // Quickstep applies the simulator's initial transform BEFORE the
         // spring runner's first callback. Measure without submitting that
-        // thumbnail, only for a verified generic factory and one late task.
+        // thumbnail, only for a verified generic factory and one closing task.
         Class<?> params=findClass(QS+"util.TransformParams",loader);
         findAndHookMethod(QS+"SwipeUpAnimationLogic",loader,"updateProgressForStartRect",
                 android.graphics.Matrix[].class,float.class,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 Request r=pending;
                 if (r==null || r.handler!=p.thisObject || landing==null || landingFactory==null ||
-                        landingFactory.get()==null || landingRunner!=null || fullWidth!=0 ||
+                        landingFactory.get()==null || landingRunner!=null || !entry.isEmpty() ||
                         !(p.args[0] instanceof android.graphics.Matrix[] maps) || maps.length!=1 ||
-                        r.rotation!=2 || !r.early) return;
+                        (r.rotation!=0 && r.rotation!=2)) return;
                 try {
                     var decor=r.owner.getWindow().getDecorView();
                     int w=decor.getWidth(),h=decor.getHeight();
-                    if (!springOwned(r) || !landing.fromFull(r.early,r.rotation,r.owner.getDisplay().getRotation(),
-                            r.gestureMs,(float)p.args[1],w,h) || !closingFullscreen(r.handler,r.task)) return;
+                    if (!springOwned(r) || landing.peer()>=0 || landing.second()>=0 ||
+                            !closingFullscreen(r.handler,r.task)) return;
+                    int homeRotation=r.owner.getDisplay().getRotation();
+                    if (homeRotation!=android.view.Surface.ROTATION_0 || (r.rotation==2 &&
+                            !landing.fromFull(r.early,r.rotation,homeRotation,r.gestureMs,(float)p.args[1],w,h))) return;
                     if (!(getObjectField(r.handler,"mRemoteTargetHandles") instanceof Object[] handles) ||
                             handles.length!=1 || handles[0]==null) return;
                     Object sim=callMethod(handles[0],"getTaskViewSimulator");
-                    Object measure=newInstance(params);
-                    if (sim==null || callMethod(measure,"getTargetSet")!=null) return;
-                    callMethod(sim,"apply",measure);
+                    if (sim==null) return;
+                    if (r.rotation==2) {
+                        Object measure=newInstance(params);
+                        if (callMethod(measure,"getTargetSet")!=null) return;
+                        callMethod(sim,"apply",measure);
+                    }
                     var map=new android.graphics.Matrix();
                     callMethod(sim,"applyWindowToHomeRotation",map);
                     if (!map.isIdentity() || !getBooleanField(sim,"mLayoutValid") ||
                             !(callMethod(sim,"getCurrentCropRect") instanceof RectF crop) ||
                             !HostProfile.PhoneLanding.fullCrop(crop.left,crop.top,crop.right,crop.bottom,w,h)) return;
+                    var start=new RectF(0,0,w,h);
+                    if (r.rotation==0) {
+                        // Read the last live preview BEFORE updateValue predicts
+                        // another thumbnail. Never mutate the simulator's matrix.
+                        var matrix=(android.graphics.Matrix)callMethod(sim,"getCurrentMatrix");
+                        matrix.getValues(entryMatrix);
+                        if (!matrix.isAffine() || entryMatrix[0]<=0 || entryMatrix[4]<=0 ||
+                                !matrix.mapRect(start) || !landing.preview(w,h,start.left,start.top,
+                                start.right,start.bottom)) return;
+                        if (!shown.isEmpty() && previewTarget!=null && landing.equals(previewGoal) &&
+                                previewTarget.get()==callMethod(getObjectField(r.handler,"mRecentsAnimationTargets"),
+                                        "findTask",r.task)) {
+                            start.set(shown);
+                            android.util.Log.d("PadFlowSwipe","bounded preview handoff");
+                        }
+                    }
+                    clearPreview();
+                    entry.set(start);
                     maps[0]=map;
-                    fullWidth=w;
-                    fullHeight=h;
-                    p.setResult(new RectF[]{new RectF(0,0,w,h)});
-                    android.util.Log.d("PadFlowSwipe","half turn fullscreen start");
+                    p.setResult(new RectF[]{start});
+                    android.util.Log.d("PadFlowSwipe",r.rotation==0 ? "portrait preview start" :
+                            "half turn fullscreen start");
                 } catch (Throwable missing) { ShellEntry.report(missing); }
             }
         });
     }
 
     // The spring may update several axes in one display frame. Use the
-    // frame's locked timestamp for the fullscreen contraction only; do not
+    // frame's locked timestamp for the confirmed entry only; do not
     // change uptime deadlines for ownership, the finish or the shell offer.
     private long landingTime() {
-        return fullWidth>0 && turnMapped ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
+        return !entry.isEmpty() && turnMapped ? android.view.animation.AnimationUtils.currentAnimationTimeMillis()
                 : SystemClock.uptimeMillis();
     }
 
@@ -415,10 +508,11 @@ final class PhoneSwipe {
     }
 
     private void reset() {
+        clearPreview();
         landingFactory=null;
         landingRunner=null;
         turnMapped=false;
-        fullWidth=fullHeight=0;
+        entry.setEmpty();
         landing=null;
         down=-1;
         serial++;
@@ -477,6 +571,7 @@ final class PhoneSwipe {
     }
 
     private void hide() {
+        if (down>=0) clearPreview();
         if (badge!=null) root.getOverlay().remove(badge);
         badge=null;
         root=null;
@@ -555,6 +650,8 @@ final class PhoneSwipe {
             int left=(decor.getWidth()-badge.getMeasuredWidth())/2,top=Math.round(60*d);
             badge.layout(left,top,left+badge.getMeasuredWidth(),top+badge.getMeasuredHeight());
             decor.getOverlay().add(badge);
+            if (owner.getDisplay().getRotation()==android.view.Surface.ROTATION_0)
+                armPreview(handler,id,decor.getWidth(),decor.getHeight(),d);
             return;
         }
         Request r=new Request(handler,owner,id,inputRotation,serial,SystemClock.uptimeMillis(),
@@ -564,7 +661,11 @@ final class PhoneSwipe {
             if (decor.postDelayed(()->{ if (straight==r) straight=null; },180)) straight=r;
             return;
         }
-        if (decor.postDelayed(()->{ if (pending==r) pending=null; },1300)) pending=r;
+        if (decor.postDelayed(()->{ if (pending==r) pending=null; },1300)) {
+            pending=r;
+            if (previewTarget==null && !early && owner.getDisplay().getRotation()==android.view.Surface.ROTATION_0)
+                armPreview(handler,id,decor.getWidth(),decor.getHeight(),d);
+        }
     }
 
     private static boolean verified(Request r) {

@@ -321,6 +321,24 @@ final class HostProfile {
             return w>0 && h>w && Math.abs(l)<.5f && Math.abs(t)<.5f &&
                     Math.abs(r-w)<.5f && Math.abs(b-h)<.5f;
         }
+        // Some live cards already cross a side slightly before the diagonal
+        // is recognized. Never accept a neighbouring thumbnail as the source.
+        boolean preview(int w,int h,float l,float t,float r,float b) {
+            float width=r-l,height=b-t;
+            return peer<0 && second<0 && w>0 && h>w && left>0 && top>0 &&
+                    Math.abs(w-left-right)<=1 && Math.abs(h-top-bottom)<=1 &&
+                    width>=w*.4f && width<=w+.5f && height>=h*.4f && height<=h+.5f &&
+                    l>=-w*.12f && r<=w*1.12f && t>=-.5f && b<=h+.5f &&
+                    Math.abs(width/w-height/h)<.005f;
+        }
+        float previewScale(int w,int h,float sx,float sy,float x,float y) {
+            if (!(sx>0 && sy>0 && Math.abs(sx-sy)<.001f) ||
+                    !preview(w,h,x,y,x+sx*w,y+sy*h)) return 0;
+            return Math.max(sx,(right-left)/(float)w);
+        }
+        static float previewOffset(float start,float before,float after,int length) {
+            return Math.max(0,Math.min(length*(1-after),start+(before-after)*length*.5f));
+        }
         static float shrink(long elapsed,int duration) {
             if (elapsed<=0 || duration<=20) return 0;
             if (elapsed>=duration-20) return 1;

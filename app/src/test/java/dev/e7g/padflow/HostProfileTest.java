@@ -4,6 +4,36 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HostProfileTest {
+    @Test public void portraitPreviewFloorPreservesScaleAndKeepsTheSelectedCardInBounds() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        for (float s:new float[]{.55f,.61f,.72f,.78f,.91f,1f}) {
+            for (float x:new float[]{-12f,540*(1-s),1080*(1-s)+10}) {
+                float scale=a.previewScale(1080,2160,s,s,x,1080*(1-s));
+                assertTrue(scale>=s && scale*1080>=777.99f);
+                float l=HostProfile.PhoneLanding.previewOffset(x,s,scale,1080);
+                assertTrue(l>=0 && l+scale*1080<=1080.01f);
+                if (x==540*(1-s)) assertEquals(540,l+540*scale,.001f);
+            }
+        }
+        assertEquals(0,a.previewScale(1080,2160,.61f,.8f,0,0),0);
+        assertEquals(0,a.previewScale(1080,2160,Float.NaN,.8f,0,0),0);
+        assertEquals(0,a.previewScale(1080,2160,.61f,.61f,-450,0),0);
+    }
+
+    @Test public void portraitPreviewPreservesLiveCardButNeverAnAdjacentTask() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        assertTrue(a.preview(1080,2160,325,314,1051,1765));
+        assertTrue(a.preview(1080,2160,-11,283,752,1809));
+        assertTrue(a.preview(1080,2160,0,0,1080,2160));
+        assertFalse(a.preview(1080,2160,-400,283,363,1809));
+        assertFalse(a.preview(1080,2160,325,314,1051,1444));
+        assertFalse(a.preview(1080,2160,0,0,0,0));
+        assertFalse(a.preview(1080,2160,0,0,Float.NaN,2160));
+        assertFalse(a.preview(2160,1080,0,0,2160,1080));
+        assertFalse(new HostProfile.PhoneLanding(151,343,929,1818,2.5f,7)
+                .preview(1080,2160,325,314,1051,1765));
+    }
+
     @Test public void aPartialRotatedOrInvalidCropCannotStandInForTheWholeDisplay() {
         assertTrue(HostProfile.PhoneLanding.fullCrop(0,0,1080.01f,2159.98f,1080,2160));
         assertFalse(HostProfile.PhoneLanding.fullCrop(0,0,2160,1080,1080,2160));
