@@ -44,6 +44,7 @@ final class PhoneSwipe {
     private final float[] entryMatrix=new float[9];
     private final android.graphics.Matrix previewMatrix=new android.graphics.Matrix();
     private final RectF shown=new RectF();
+    private boolean builtPreview,latePortrait;
     private long shownAt,entryAt;
     private int entryAge;
     private final HostProfile.PreviewLead lead=new HostProfile.PreviewLead();
@@ -176,6 +177,9 @@ final class PhoneSwipe {
                 QS+"util.TransformParams",new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (p.hasThrowable() || landingRunner!=null) return;
+                // clearPreview() can retire a hint before UP. Keep separate
+                // evidence of a real target build until the gesture resets.
+                if (inputRotation==0 && (down>=0 || pending!=null)) builtPreview=true;
                 if (awaitingController!=null && down>=0 && previewTarget==null) {
                     try { bindFirstPreview(); }
                     catch (Throwable unavailable) { clearPreview(); ShellEntry.report(unavailable); }
@@ -346,7 +350,8 @@ final class PhoneSwipe {
                     }
                     landingAt=landingTime();
                     if (turnMapped && r.rotation==0 && !entry.isEmpty())
-                        entryAge=HostProfile.PhoneLanding.previewAge(landingAt,entryAt);
+                        entryAge=latePortrait ? HostProfile.PhoneLanding.releaseAge(landingAt,r.at) :
+                                HostProfile.PhoneLanding.previewAge(landingAt,entryAt);
                 }
                 if (p.thisObject!=landingRunner.get()) return;
                 long elapsed=landingTime()-landingAt;
@@ -438,13 +443,16 @@ final class PhoneSwipe {
                     if (hasPeers && (r.rotation!=0 || shown.isEmpty() || previewWidth!=w || previewHeight!=h ||
                             !landing.peerPreview(previewGoal,w,h,r.task))) return;
                     int homeRotation=r.owner.getDisplay().getRotation();
-                    if (homeRotation!=android.view.Surface.ROTATION_0 || (r.rotation==2 &&
-                            !landing.fromFull(r.early,r.rotation,homeRotation,r.gestureMs,(float)p.args[1],w,h))) return;
+                    if (homeRotation!=android.view.Surface.ROTATION_0) return;
+                    boolean full=landing.fromFull(r.early,r.rotation,homeRotation,r.gestureMs,
+                            (float)p.args[1],w,h,builtPreview || !shown.isEmpty() || previewTarget!=null);
+                    if (r.rotation==2 && !full) return;
                     if (!(getObjectField(r.handler,"mRemoteTargetHandles") instanceof Object[] handles) ||
                             handles.length!=1 || handles[0]==null) return;
                     Object sim=callMethod(handles[0],"getTaskViewSimulator");
                     if (sim==null) return;
-                    if (r.rotation==2) {
+                    if (full) {
+                        // Resolve the crop without submitting a virtual thumbnail.
                         Object measure=newInstance(params);
                         if (callMethod(measure,"getTargetSet")!=null) return;
                         callMethod(sim,"apply",measure);
@@ -455,7 +463,7 @@ final class PhoneSwipe {
                             !(callMethod(sim,"getCurrentCropRect") instanceof RectF crop) ||
                             !HostProfile.PhoneLanding.fullCrop(crop.left,crop.top,crop.right,crop.bottom,w,h)) return;
                     var start=new RectF(0,0,w,h);
-                    if (r.rotation==0) {
+                    if (!full) {
                         // Read the last live preview BEFORE updateValue predicts
                         // another thumbnail. Never mutate the simulator's matrix.
                         var matrix=(android.graphics.Matrix)callMethod(sim,"getCurrentMatrix");
@@ -474,10 +482,12 @@ final class PhoneSwipe {
                         } else if (hasPeers) return; // Never substitute a peer's thumbnail for the live preview.
                     }
                     clearPreview();
+                    latePortrait=full && r.rotation==0;
                     entry.set(start);
                     maps[0]=map;
                     p.setResult(new RectF[]{start});
-                    android.util.Log.d("PadFlowSwipe",r.rotation==0 ? "portrait preview start" :
+                    android.util.Log.d("PadFlowSwipe",!full ? "portrait preview start" :
+                            r.rotation==0 ? "late portrait fullscreen start" :
                             "half turn fullscreen start");
                 } catch (Throwable missing) { ShellEntry.report(missing); }
             }
@@ -622,6 +632,8 @@ final class PhoneSwipe {
     }
 
     private void reset() {
+        builtPreview=false;
+        latePortrait=false;
         lead.reset();
         selectedTarget=null;
         clearPreview();

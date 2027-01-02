@@ -387,10 +387,12 @@ final class HostProfile {
             return t*t*(3-2*t);
         }
 
-        // If the remote arrived after UP during a half turn, the user has
-        // seen fullscreen, not the simulator's virtual Overview thumbnail.
-        boolean fromFull(boolean early,int from,int home,long gesture,float shift,int width,int height) {
-            return early && from==2 && home==0 && gesture>0 && gesture<=180 &&
+        // With no live portrait preview the simulator's predicted Overview
+        // thumbnail is not a valid source for a fast release. Never rewind
+        // an existing upright preview. Keep the half-turn rule independent.
+        boolean fromFull(boolean early,int from,int home,long gesture,float shift,int width,int height,
+                         boolean previewed) {
+            return early && (from==2 || from==0 && !previewed) && home==0 && gesture>0 && gesture<=180 &&
                     peer<0 && second<0 && shift>0 && Float.isFinite(shift) &&
                     height>width && left>0 && top>0 && right>left && bottom>top &&
                     Math.abs(width-right-left)<=1 && Math.abs(height-bottom-top)<=1;
@@ -428,6 +430,13 @@ final class HostProfile {
         static int previewAge(long frame,long preview) {
             if (preview<=0 || frame<=preview || frame-preview>48) return 0;
             return (int)Math.min(frame-preview,16);
+        }
+        // When the controller arrived after UP the first spring tick would
+        // otherwise just re-submit fullscreen. Credit only elapsed time,
+        // capped at one 60 Hz interval. Never fast-forward a stale handoff.
+        static int releaseAge(long frame,long up) {
+            if (up<=0 || frame<=up || frame-up>180) return 0;
+            return (int)Math.min(frame-up,16);
         }
         static float shrink(long elapsed,int duration) {
             if (elapsed<=0 || duration<=20) return 0;

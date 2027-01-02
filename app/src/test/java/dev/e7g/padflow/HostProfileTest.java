@@ -286,17 +286,53 @@ public class HostProfileTest {
         assertFalse(HostProfile.PhoneLanding.fullCrop(0,0,Float.NaN,2160,1080,2160));
     }
 
-    @Test public void onlyALateSingleHalfTurnCanStartAtFullscreen() {
+    @Test public void onlyALateHalfTurnOrUnpreviewedUprightCanStartAtFullscreen() {
         var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
         for (int from=0;from<4;from++) for (int home=0;home<4;home++)
-            assertEquals(from==2 && home==0,a.fromFull(true,from,home,120,.8f,1080,2160));
-        assertFalse(a.fromFull(false,2,0,120,.8f,1080,2160));
-        assertFalse(a.fromFull(true,2,0,181,.8f,1080,2160));
-        assertFalse(a.fromFull(true,2,0,120,.8f,2160,1080));
-        for (float shift : new float[]{-1,0,Float.NaN,Float.POSITIVE_INFINITY})
-            assertFalse(a.fromFull(true,2,0,120,shift,1080,2160));
+            for (boolean preview:new boolean[]{true,false})
+                assertEquals((from==2 || from==0 && !preview) && home==0,
+                        a.fromFull(true,from,home,120,.8f,1080,2160,preview));
         var peer=new HostProfile.PhoneLanding(151,343,929,1818,2.5f,7);
-        assertFalse(peer.fromFull(true,2,0,120,.8f,1080,2160));
+        for (int from:new int[]{0,2}) {
+            assertFalse(a.fromFull(false,from,0,120,.8f,1080,2160,false));
+            assertFalse(a.fromFull(true,from,0,181,.8f,1080,2160,false));
+            assertFalse(a.fromFull(true,from,0,120,.8f,2160,1080,false));
+            for (float shift : new float[]{-1,0,Float.NaN,Float.POSITIVE_INFINITY})
+                assertFalse(a.fromFull(true,from,0,120,shift,1080,2160,false));
+            assertFalse(peer.fromFull(true,from,0,120,.8f,1080,2160,false));
+        }
+    }
+
+    @Test public void earlyPortraitFlickCannotSeedTheSpringFromTheSmallOverviewCard() {
+        var a=HostProfile.PhoneLanding.centered(1080,2160,2.5f);
+        for (int duration:new int[]{65,120,180}) {
+            assertTrue(a.fromFull(true,0,0,duration,.75f,1080,2160,false));
+            assertFalse(a.fromFull(true,0,0,duration,.75f,1080,2160,true));
+            int last=1080;
+            for (int ms=0;ms<=HostProfile.homeSpringMs(duration);ms++) {
+                float f=HostProfile.PhoneLanding.shrink(ms,HostProfile.homeSpringMs(duration));
+                int width=Math.round(1080-(1080-a.right()+a.left())*f);
+                assertTrue(width<=last && width>=778);
+                last=width;
+            }
+            assertEquals(778,last);
+        }
+    }
+
+    @Test public void latePortraitCanUseOneElapsedFrameWithoutFinishingEarly() {
+        assertEquals(0,HostProfile.PhoneLanding.releaseAge(50,0));
+        assertEquals(0,HostProfile.PhoneLanding.releaseAge(100,101));
+        assertEquals(0,HostProfile.PhoneLanding.releaseAge(100,100));
+        assertEquals(0,HostProfile.PhoneLanding.releaseAge(281,100));
+        for (int delay=1;delay<=180;delay++) {
+            int age=HostProfile.PhoneLanding.releaseAge(100+delay,100);
+            assertEquals(Math.min(delay,16),age);
+            int duration=HostProfile.homeSpringMs(65);
+            float first=HostProfile.PhoneLanding.shrink(age,duration+age);
+            assertTrue(first>0 && first*343<=18);
+            assertTrue(HostProfile.PhoneLanding.shrink(duration-21+age,duration+age)<1);
+            assertEquals(1,HostProfile.PhoneLanding.shrink(duration-20+age,duration+age),0);
+        }
     }
 
     @Test public void fullscreenEntryDoesNotShrinkBelowTheLandingAndExpandAgain() {
