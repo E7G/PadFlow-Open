@@ -9,7 +9,16 @@ final class RotationFit {
     float zoom=1,x,y,inset;
     float ceiling=1;
     private boolean adjusted;
-    private int turn;
+    private Landscape placed;
+    // Display coordinates are logical. With the same work area, a half
+    // turn needs neither mirroring nor a second round of fitting.
+    private record Landscape(int user,float width,float height,float l,float t,float r,float b,
+                             float x,float y,float scale,boolean column) {
+        boolean matches(Motion m,float left,float top,float right,float bottom) {
+            return user==m.slotUser && width==m.displayWidth && height==m.displayHeight &&
+                    l==left && t==top && r==right && b==bottom;
+        }
+    }
     private int rawX,rawY,rawW,rawH;
     private float fractionX,fractionY;
     private boolean anchored,autoMove;
@@ -51,11 +60,21 @@ final class RotationFit {
     }
 
     void sync(Motion old,float l,float t,float r,float b,int w,int h,int px,int py,float shortSide) {
-        // A local corner drop owns only this projection, not the portrait
-        // anchor. A real WM edit or a different work area supersedes it.
-        if (adjusted && turn==old.slotRotation && rawW==w && rawH==h &&
-                rawX==px && rawY==py && old.left==l && old.top==t &&
-                old.right==r && old.bottom==b) return;
+        // Park the fitted pose while the native portrait home is shown.
+        // Never use a stale projection after a real WM move or resize.
+        if (placed!=null) {
+            if (rawW!=w || rawH!=h || rawX!=px || rawY!=py || placed.user!=old.slotUser)
+                placed=null;
+            else if (placed.matches(old,l,t,r,b)) {
+                inset=inset(r-l,shortSide,old.density);
+                ceiling=projection(r-l,b-t,w,h,inset);
+                x=placed.x; y=placed.y; zoom=placed.scale;
+                phoneColumn=placed.column;
+                adjusted=true;
+                return;
+            } else if (placed.width!=old.displayHeight || placed.height!=old.displayWidth ||
+                    w>r-l || h>b-t) placed=null;
+        }
         adjusted=false;
         boolean same=rawW==w && rawH==h &&
                 ((rawX==px && rawY==py) || (autoMove && autoX==px && autoY==py));
@@ -149,9 +168,13 @@ final class RotationFit {
 
     boolean adjusted() { return adjusted; }
 
+    boolean hasPlacement() { return placed!=null; }
+    void forgetPlacement() { placed=null; }
+
     void place(Motion m) {
         adjusted=true;
-        turn=m.slotRotation;
+        placed=new Landscape(m.slotUser,m.displayWidth,m.displayHeight,m.left,m.top,m.right,m.bottom,
+                m.x,m.y,m.scale,phoneColumn);
         zoom=m.scale;
         x=m.homeX=m.x;
         y=m.homeY=m.y;

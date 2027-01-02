@@ -226,6 +226,7 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     SurfaceControl layerTask() { return task; }
 
     private HostProfile.TitleOrder phonePair;
+    private HostProfile.Footprint[] placedGroup;
     private int phoneFocusEpoch;
 
     // An outside app touch and the next caption touch reach WM along
@@ -276,6 +277,21 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
 
     Rect phoneHomePeer() { return phoneHomePeer(false); }
     Rect phoneHomePeer(int from) { return phoneHomePeer(false,from); }
+
+    // SparseArray is sorted by task id, independent of focus/Z order.
+    // A changed neighbour must get a fresh column calculation.
+    private HostProfile.Footprint[] phoneGroup() {
+        int size=group.size();
+        if (size<1 || size>3 || group.get(currentInfo.taskId)!=this) return null;
+        var homes=new HostProfile.Footprint[size];
+        for (int i=0;i<size;i++) {
+            TaskWindow w=group.valueAt(i);
+            if (w.closed || w.header==null || w.m.slotUser!=m.slotUser ||
+                    !getBooleanField(w.currentInfo,"isVisible") || w.bounds.isEmpty()) return null;
+            homes[i]=PhoneReturn.footprint(group.keyAt(i),w.bounds);
+        }
+        return homes;
+    }
 
     private void spreadPhoneHomes(int id) {
         int size=group.size();
@@ -594,9 +610,12 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         SideBridge mounting=firstVisible && ox==0 && oy==0 && barTransition==null ? arrivals : null;
         boolean staged=firstVisible && standby!=null;
         if (firstVisible && !staged) createGrips(info,mounting,night,focused,null);
+        if (m.fit.hasPlacement() && (placedGroup==null ||
+                !java.util.Arrays.equals(placedGroup,phoneGroup()))) m.fit.forgetPlacement();
         m.sync(stable.left,stable.top,stable.right,stable.bottom,
                 bounds.width(),bounds.height(),bounds.left,bounds.top,
                 getIntField(layout,"mWidth"),getIntField(layout,"mHeight"));
+        if (!m.fit.hasPlacement()) placedGroup=null;
         // The first freeform notification can arrive with portrait bounds
         // while Shell still has the old landscape layout. Its fit is not
         // the transform of the outgoing fullscreen buffer.
@@ -5326,8 +5345,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                 // change. Rebuild the caption and both hit regions once.
                 boolean show=captionAfterDrop && lastFocused;
                 if (ShellEntry.phone() && offsetX==0 && offsetY==0 && !viewport.adjusted &&
-                        imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE && m.placeLocal())
+                        imeCrop==0 && slots.keyboardTop()==Integer.MAX_VALUE && m.placeLocal()) {
+                    placedGroup=phoneGroup();
                     drawn=null;
+                }
                 recover();
                 if (show && !closed) captionClick();
                 return;

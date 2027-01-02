@@ -80,6 +80,7 @@ final class Motion {
     // resolve a fresh destination on the current display when it reappears.
     void suspend() {
         compactHome.clear();
+        fit.forgetPlacement();
         resetTransient();
         fit.clearClamp();
         slots.hide(this); durationNs=0; returning=null; departing=false;

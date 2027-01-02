@@ -115,6 +115,59 @@ public class RotationFitTest {
         return m;
     }
 
+    @Test public void phonePairKeepsIndependentDropsAcrossBothTurnsAndPortrait() {
+        Motion a=phone(A,A,B),b=phone(B,B,A);
+        a.slotRotation=b.slotRotation=1;
+        corner(a,RIGHT,-103);
+        corner(b,LEFT,115);
+        float ax=a.x,bx=b.x,az=a.scale,bz=b.scale;
+        for (int turn:new int[]{3,1,0,3,0,1}) {
+            for (Motion m:new Motion[]{b,a}) {
+                var h=m==a ? A : B;
+                int w=h.right()-h.left(),height=h.bottom()-h.top();
+                m.slotRotation=turn;
+                if (turn==0) {
+                    m.sync(0,70,1080,2080,w,height,h.left(),h.top(),1080,2160);
+                    assertFalse(m.fit.adjusted());
+                    assertEquals(1,m.scale,0);
+                    assertEquals(h.left(),m.x,0);
+                    assertEquals(h.top(),m.y,0);
+                } else {
+                    m.sync(0,70,2160,1020,w,height,h.left(),h.top(),2160,1080);
+                    m.fit.spreadPhone(m,h.id(),new HostProfile.Footprint[]{A,B});
+                    assertTrue(m.fit.adjusted() && m.atHome());
+                    assertEquals(m==a ? ax : bx,m.x,0);
+                    assertEquals(m==a ? az : bz,m.scale,0);
+                    assertEquals(950f/height,m.fit.ceiling,0);
+                }
+            }
+            if (turn==0) assertTrue(b.fit.keepPhoneHomes(b,a));
+            else assertTrue(a.x+a.w*a.scale<b.x);
+        }
+        corner(a,RIGHT,130);
+        assertEquals(950,a.h*a.scale,.01);
+    }
+
+    @Test public void phoneDoesNotReuseLandscapeAfterChangingOwnerBoundsOrWorkArea() {
+        for (int change=0;change<7;change++) {
+            Motion m=phoneLandscape();
+            corner(m,RIGHT,-95);
+            m.slotRotation=0;
+            m.sync(0,70,1080,2080,650,1250,261,575,1080,2160);
+            assertTrue(m.fit.hasPlacement());
+            if (change==0) m.slotUser++;
+            if (change==1) m.suspend();
+            if (change==2) m.fit.forgetPlacement();
+            if (change==3) m.sync(0,70,1080,2080,650,1250,261,615,1080,2160);
+            m.slotRotation=3;
+            m.sync(0,70,2160,change==4 ? 990 : 1020,650,change==5 ? 1210 : 1250,
+                    261,575,2160,change==6 ? 1160 : 1080);
+            assertFalse(m.fit.hasPlacement());
+            assertFalse(m.fit.adjusted());
+            assertEquals(m.fit.ceiling,m.scale,0);
+        }
+    }
+
     @Test public void phoneLandscapePreservesNativePortraitHomes() {
         Motion a=phone(A),b=phone(B);
         assertTrue(a.x>=b.x && a.x+a.w*a.scale<=b.x+b.w*b.scale);
