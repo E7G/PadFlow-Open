@@ -410,17 +410,32 @@ final class HostProfile {
     // retry an order: only a skipped one gets a single correction.
     static final class TitleOrder {
         private int owner=-1;
-        private long down;
+        private long down,interrupted=-1;
         private boolean tapped;
 
         void begin(int id,long time) {
             owner=id;
             down=time;
+            interrupted=-1;
             tapped=false;
         }
         void cancel(int id) { if (owner==id) owner=-1; }
         void tap(int id,long time) {
             if (owner==id && down==time) tapped=true;
+        }
+        // Observe a delayed outside focus while the same finger is still
+        // holding the title. This observation alone must never raise a task.
+        void duringPress(int id,long now) {
+            if (owner==id && !tapped && now>=down && now-down<50) interrupted=now;
+        }
+        boolean pendingPress(int id,long time) {
+            return owner>=0 && owner==id && down==time && !tapped;
+        }
+        boolean release(int id,long time,long up,long now,int longPress) {
+            if (!pendingPress(id,time)) return false;
+            owner=-1;
+            if (up<down || now<up || now-up>=50 || up-down>=longPress) return false;
+            return now-down<50 || (interrupted>=down && interrupted<=up);
         }
         boolean loss(int id,long now) {
             if (owner<0 || owner!=id || !tapped) return false;

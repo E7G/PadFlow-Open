@@ -418,6 +418,63 @@ public class HostProfileTest {
         }
     }
 
+    @Test public void expiredHeldTitleCannotBecomeABackgroundMenuOrRetry() {
+        var pair=new HostProfile.TitleOrder();
+        pair.begin(-1,0);
+        assertFalse(pair.pendingPress(7,100)); // already ordered on DOWN
+        pair.begin(7,100);
+        pair.duringPress(7,135);
+        assertFalse(pair.pendingPress(8,100));
+        assertFalse(pair.pendingPress(7,101));
+        assertTrue(pair.pendingPress(7,100));
+        assertFalse(pair.release(7,100,500,501,400));
+        assertFalse(pair.pendingPress(7,100));
+        pair.tap(7,100);
+        assertFalse(pair.loss(7,140));
+        pair.begin(7,600);
+        pair.tap(7,600);
+        assertFalse(pair.pendingPress(7,600));
+        assertTrue(pair.loss(7,640));
+    }
+
+    @Test public void priorOutsideFocusCanArriveDuringAStationaryTitlePress() {
+        var pair=new HostProfile.TitleOrder();
+        pair.begin(7,100);
+        pair.duringPress(7,112);
+        assertFalse(pair.loss(7,113));
+        assertTrue(pair.release(7,100,210,213,400));
+        assertFalse(pair.release(7,100,210,214,400));
+        assertFalse(pair.loss(7,214));
+        pair.begin(7,300);
+        assertTrue(pair.release(7,300,303,305,400));
+    }
+
+    @Test public void unrelatedStaleOrLongReleasesCannotRenewTheFocusWindow() {
+        var pair=new HostProfile.TitleOrder();
+        for (long loss:new long[]{99,150,180}) {
+            pair.begin(7,100);
+            pair.duringPress(7,loss);
+            assertFalse(pair.release(7,100,210,211,400));
+        }
+        pair.begin(7,100);
+        pair.duringPress(8,111);
+        assertFalse(pair.release(7,100,210,211,400));
+        for (long[] end:new long[][]{{110,180},{210,260},{210,209},{500,502},{90,105}}) {
+            pair.begin(7,100);
+            pair.duringPress(7,120);
+            assertFalse(pair.release(7,100,end[0],end[1],400));
+        }
+        pair.begin(7,100);
+        pair.duringPress(7,120);
+        assertFalse(pair.release(7,101,210,212,400));
+        pair.cancel(7);
+        assertFalse(pair.release(7,100,210,212,400));
+        pair.begin(7,100);
+        pair.duringPress(7,120);
+        pair.begin(7,300);
+        assertFalse(pair.release(7,300,410,412,400));
+    }
+
     @Test public void delayedOutsideReceiptCanOnlyCorrectOneCompletedTitleTap() {
         var pair=new HostProfile.TitleOrder();
         pair.begin(7,100);

@@ -249,6 +249,10 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
     // Do not add a focus query to title moves, or replay an issued reorder.
     private boolean correctTitleTap() {
         if (phonePair==null || !phonePair.loss(currentInfo.taskId,SystemClock.uptimeMillis())) return false;
+        return restoreTitleFocus();
+    }
+
+    private boolean restoreTitleFocus() {
         try {
             TaskWindow front=phoneFront();
             if (front==null || phoneHomePeer(true)==null) return false;
@@ -426,6 +430,9 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
         if (focusChanged) { slots.refreshRail(); layers.schedule(); }
         if (!focused) pullTarget.release();
         if (!focused && focusChanged) {
+            if (phonePair!=null && group.size()==2 && header!=null && source==header &&
+                    grip==Motion.Grip.MOVE && tracking && !dragged && m.mode==Motion.Mode.NORMAL)
+                phonePair.duringPress(currentInfo.taskId,SystemClock.uptimeMillis());
             if (expiredMini!=null) retryMini();
             // A parked single window just lost focus. Warm only the idle
             // receiver here, never resolve a target or submit an order.
@@ -4191,8 +4198,20 @@ final class TaskWindow implements Choreographer.VsyncCallback,CaptionMenu.Owner 
                         return false;
                     }
                     if (phonePair!=null && view==header) {
-                        phonePair.tap(currentInfo.taskId,e.getDownTime());
-                        if (!lastFocused) correctTitleTap();
+                        if (!lastFocused && group.size()==2 &&
+                                phonePair.pendingPress(currentInfo.taskId,e.getDownTime())) {
+                            // A skipped DOWN order must not leave a menu on a
+                            // background task if the press expired or lost ownership.
+                            if (!phonePair.release(currentInfo.taskId,e.getDownTime(),e.getEventTime(),
+                                    SystemClock.uptimeMillis(),ViewConfiguration.getLongPressTimeout()) ||
+                                    !restoreTitleFocus()) {
+                                recover();
+                                return false;
+                            }
+                        } else {
+                            phonePair.tap(currentInfo.taskId,e.getDownTime());
+                            if (!lastFocused) correctTitleTap();
+                        }
                     }
                     return true;
                 }
